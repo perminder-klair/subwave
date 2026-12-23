@@ -76,6 +76,11 @@ function LibraryBody() {
     // doorway card's un-shrinkable copy blew the column past a phone viewport.
     <div className="grid grid-cols-1 gap-5">
       <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-3">
+        <a href="/admin/library/sub-flow" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft">
+          <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white"><AudioLines size={18} /></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Flows</span><span className="block font-mono text-[10px] text-muted">Keep album tracks together</span></span>
+          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
+        </a>
         <a href="/admin/library/stems" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft">
           <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white"><AudioLines size={18} /></span>
           <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Stems</span><span className="block font-mono text-[10px] text-muted">Stem Blend · Stem Beats · transition data</span></span>

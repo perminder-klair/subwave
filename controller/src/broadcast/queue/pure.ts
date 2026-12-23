@@ -17,6 +17,7 @@ interface TransitionItem {
   track: Track;
   sent?: boolean;
   stemSeam?: boolean;
+  flow?: { occurrenceId: string };
   stemBlend?: { kind?: string } | null;
 }
 
@@ -34,14 +35,16 @@ export function nextTransitionLabel(
   incoming: TransitionItem | null | undefined,
 ): string | null {
   if (!incoming || incoming.sent !== true) return null;
+  if (incoming.flow && outgoing?.flow?.occurrenceId === incoming.flow.occurrenceId) return 'Flow (gapless)';
+  if (incoming.flow) return 'Normal';
   if (incoming.stemSeam) return outgoing?.stemBlend?.kind === 'stem-beats' ? 'Stem Beats' : 'Stem blend';
   // radio.liq reads liq_show_fade off the OUTGOING track and disarms all six
   // gestures, on both sides of the seam: what airs is the plain crossfade.
   if (outgoing?.track.showFade) return 'Normal';
 
   const labels: string[] = [];
-  const washing = outgoing?.track.washout === true;
-  const looping = outgoing?.track.loop === true && !washing;
+  const washing = !outgoing?.flow && outgoing?.track.washout === true;
+  const looping = !outgoing?.flow && outgoing?.track.loop === true && !washing;
 
   if (washing) labels.push('Washout');
   else if (looping) labels.push('Loop');

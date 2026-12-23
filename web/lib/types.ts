@@ -189,6 +189,7 @@ export interface QueueEntry {
    *  crossfade. Stamped once the seam's clip is queued, so it's definitive,
    *  not a prediction (#1257). */
   stemSeam?: boolean;
+  flow?: { id: string; label: string; index: number; size: number };
   /** A rendered Stem Beats clip follows this track. */
   stemBeats?: boolean;
   /** This track arrives via a rendered Stem Beats clip. */

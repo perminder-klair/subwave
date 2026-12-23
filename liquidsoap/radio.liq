@@ -540,24 +540,92 @@ end
 dj_queue = request.queue(id="dj_queue")
 jingle_now_queue = request.queue(id="jingle_now_queue")
 
+# A prepared Flow is one finite local request, with metadata-only member events.
+# All timing below uses the output audio clock, which freezes during idle.
+flow_pending_id = ref("")
+flow_waiting_uri = ref("")
+flow_pending_at = ref(0.)
+flow_entry_clear = ref(true)
+flow_last_busy = ref(-10.)
+flow_output_id = ref("")
+flow_clock = ref(0.)
+flow_origin = ref(-1.)
+flow_offsets = ref([0.])
+flow_before = ref(5.)
+flow_after = ref(5.)
+flow_trailing_until = ref(-1.)
+flow_last_event = ref("")
+flow_started_id = ref("")
+
+def flow_fits(clip_sec) =
+  if flow_pending_id() != "" then false
+  elsif flow_clock() < flow_trailing_until() then false
+  elsif flow_origin() < 0. then true
+  elsif (idle_mode() or not stream_on()) and not list.for_all(fun(offset) -> flow_clock() >= flow_origin() + offset + flow_after(), flow_offsets()) then false
+  else
+    list.for_all(fun(offset) ->
+      flow_clock() >= flow_origin() + offset + flow_after() + 0.05 or
+      (clip_sec > 0. and flow_clock() + clip_sec + 1.2 < flow_origin() + offset - flow_before()),
+      flow_offsets())
+  end
+end
+
+server.register("subflow.status", fun(_) -> json.stringify(compact=true, {
+  version=2, pending=flow_pending_id(), playing=flow_output_id()
+}))
+server.register("subflow.can_air", fun(arg) -> string(flow_fits(float_of_string(default=0., arg))))
+server.register("subflow.cancel", fun(occurrence) -> begin
+  if occurrence != "" and occurrence == flow_pending_id() and flow_waiting_uri() != "" then
+    flow_waiting_uri := ""
+    flow_pending_id := ""
+    "OK"
+  else "NOT WAITING" end
+end)
+
 take_next = take_handoff("next.txt")
 def poll_queue() =
-  contents = take_next()
-  if contents != "" then
-    if string.match(pattern="^\\[", contents) then
-      try
-        let json.parse (bundle : [string]) = contents
-        if list.length(bundle) == 3 then
-          list.iter(fun(uri) -> ignore(dj_queue.push(request.create(uri))), bundle)
-        else
-          log(level=2, "Invalid Stem Beats handoff bundle")
-        end
-      catch _ do
-        log(level=2, "Could not read the Stem Beats handoff bundle")
+  if flow_waiting_uri() != "" then
+    if flow_entry_clear() and time() > flow_pending_at() + 0.5 then
+      prepared = request.create(flow_waiting_uri())
+      if request.resolve(timeout=5., content_type=blank(), prepared) then
+        ignore(dj_queue.push(prepared))
+      else
+        request.destroy(prepared)
+        log(level=2, "Prepared Flow could not resolve")
+        flow_pending_id := ""
       end
-    else
-      log("Queueing: #{redact_subhttp_uri(contents)}")
-      ignore(dj_queue.push(request.create(contents)))
+      flow_waiting_uri := ""
+    end
+  elsif not file.exists("#{state_dir}/next.txt") then
+    ()
+  else
+    raw = string.trim(file.contents("#{state_dir}/next.txt"))
+    occurrence = list.assoc(default="", 1, string.extract(pattern="subwave_flow=\\\"([^\\\"]+)\\\"", raw))
+    if occurrence == "" or (not bed_on_air() and not pause_talk_on_air()) then
+      contents = take_next()
+      if contents != "" then
+        if string.match(pattern="^\\[", contents) then
+          try
+            let json.parse (bundle : [string]) = contents
+            if list.length(bundle) == 3 then
+              list.iter(fun(uri) -> ignore(dj_queue.push(request.create(uri))), bundle)
+            else
+              log(level=2, "Invalid Stem Beats handoff bundle")
+            end
+          catch _ do
+            log(level=2, "Could not read the Stem Beats handoff bundle")
+          end
+        else
+          log("Queueing: #{redact_subhttp_uri(contents)}")
+          if occurrence != "" then
+            flow_pending_id := occurrence
+            flow_pending_at := time()
+            flow_waiting_uri := contents
+          else
+            ignore(dj_queue.push(request.create(contents)))
+          end
+        end
+      end
     end
   end
 end
@@ -845,6 +913,37 @@ music = fallback(
   [dj_queue, auto_slot]
 )
 
+# Insert member metadata without creating internal track marks. The request's
+# own start/end remain intact for the ordinary outer crossfades and jingles.
+flow_input = music
+flow_metadata = ref([])
+flow_member = ref(0)
+flow_input.on_metadata(synchronous=true, fun(m) -> begin
+  previous = flow_metadata()
+  if m["subwave_flow"] != previous["subwave_flow"] or m["subwave_flow"] == "" then
+    flow_metadata := m
+    flow_member := 0
+  end
+end)
+music = insert_metadata(flow_input)
+flow_input.on_frame(synchronous=true, fun() -> begin
+  m = flow_metadata()
+  index = flow_member() + 1
+  count = int_of_string(default=0, m["subwave_flow_count"])
+  offset = float_of_string(default=1e12, m["subwave_flow_#{index}_offset"])
+  if m["subwave_flow"] != "" and index < count and source.elapsed(flow_input) >= offset then
+    flow_member := index
+    music.insert_metadata(new_track=false, list.append([
+      ("title", m["subwave_flow_#{index}_title"]),
+      ("artist", m["subwave_flow_#{index}_artist"]),
+      ("album", m["subwave_flow_#{index}_album"]),
+      ("subsonic_id", m["subwave_flow_#{index}_id"]),
+      ("subwave_flow", m["subwave_flow"]),
+      ("subwave_flow_index", "#{index}")
+    ], list.filter(fun(pair) -> not list.mem(fst(pair), ["title", "artist", "album", "subsonic_id", "subwave_flow_index", "subwave_flow"]), m)))
+  end
+end)
+
 # HARD TRACK-LENGTH CAP (#447) — the controller stamps liq_cue_out on autonomous
 # picks and auto.m3u entries when a max-track-length is set; listener requests
 # are deliberately UN-stamped. On 2.4.x liq_cue_in/liq_cue_out are applied at
@@ -940,7 +1039,7 @@ def cross_stamps(~grid=0., m) =
     safe_lead = float_of_string(default=-1., m["liq_safe_lead"])
     own = if lead < 0. and mix_lead < 0. and safe_bar > 0. and safe_lead > 0. then safe_lead + 2. * safe_bar + clip_seam_slack else own end
     stamps = [
-      ("liq_cross_start_duration", string(cross_prev_end())),
+      ("liq_cross_start_duration", string(min(cross_prev_end(), float_of_string(default=cross_prev_end(), m["subwave_flow_entry"])))),
       ("liq_cross_end_duration", string(own)),
       ("liq_cross_duration", "")
     ]
@@ -1071,7 +1170,8 @@ end
 def dj_transition(a, b) =
   stamp = float_of_string(default=crossfade_duration(), a.metadata["liq_cross_end_duration"])
   buffered = min(source.remaining(a.source), source.remaining(b.source))
-  d = if buffered > 0. and buffered < 600. then buffered else stamp end
+  d = if b.metadata["subwave_flow"] != "" and float_of_string(default=1., b.metadata["subwave_flow_entry"]) <= 0. then 0.
+      elsif buffered > 0. and buffered < 600. then buffered else stamp end
   if abs(d - stamp) > 0.25 then
     log(label="cross.size", level=2, "transition buffer #{d}s differs from the outgoing stamp #{stamp}s — fading over the buffer")
   end
@@ -1255,7 +1355,11 @@ def dj_transition(a, b) =
   # and over a mid-record cut there is no ending for any of that to describe.
   # They cannot merely be left alone: forcing washing/looping false would ARM
   # the `b` gestures on seams where the outgoing one used to suppress them.
-  boundary_fading = a.metadata["liq_show_fade"] == "true"
+  flow_out = a.metadata["subwave_flow"] != ""
+  # A Flow's exit may use the incoming track's picker-selected entry gesture.
+  # A Flow's entry and show-boundary cuts stay plain; its protected internal
+  # joins are inside the prepared WAV and never reach dj_transition.
+  boundary_fading = a.metadata["liq_show_fade"] == "true" or b.metadata["subwave_flow"] != ""
   # A Hot Mix seam is the beat-matched blend itself: no gesture on either side.
   # The controller strips them first; this keeps an old stamp from arming one.
   mixed = mix_lead >= 0.
@@ -1305,8 +1409,8 @@ def dj_transition(a, b) =
   # seam's delay (b_delay) is not built on one. The outgoing washout/loop never
   # arm then either: a jingle never carries their flags.
   # (scripts/fx-render-test.sh orphans)
-  washing = a.metadata["liq_washout"] == "true" and not boundary_fading and not mixed and not safe_on
-  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading and not mixed and not safe_on
+  washing = a.metadata["liq_washout"] == "true" and not boundary_fading and not flow_out and not mixed and not safe_on
+  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading and not flow_out and not mixed and not safe_on
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
@@ -2188,13 +2292,17 @@ def dj_transition(a, b) =
   # to have a tail of its own keeps its last words, into a track or into another
   # jingle. This is the one seam the INVARIANT above does not describe.
   seam =
-    if jingle_in or jingle_out then
+    if b.metadata["subwave_flow"] != "" and float_of_string(default=1., b.metadata["subwave_flow_entry"]) <= 0. then
+      (sequence([a.source, b.source]) : source)
+    elsif jingle_in or jingle_out then
       (sequence([(if jingle_out then a.source else a_source end), b.source]) : source)
     else
       add(normalize=false, [a_source, b_source])
     end
   # Carry the incoming clock mark at the same delay as its audio.
-  seam = if not (jingle_in or jingle_out) and b.metadata["subsonic_id"] != "" then
+  seam = if b.metadata["subwave_flow"] != "" then
+    metadata.map(update=false, fun(_) -> b.metadata, seam)
+  elsif not (jingle_in or jingle_out) and b.metadata["subsonic_id"] != "" then
     seam = insert_metadata(seam)
     seam.insert_metadata(new_track=false, [
       ("subwave_clock_id", b.metadata["subsonic_id"]),
@@ -2660,6 +2768,38 @@ music = cross(
   music
 )
 
+# Metadata crossing this point follows the actual audio through cross's buffer.
+# Companion events are published here rather than from the pre-cross capture.
+flow_output = music
+# source.time follows the shared clock even when idle_gate stops pulling this
+# branch. Count emitted frames instead, so a pause cannot move the windows.
+flow_output.on_frame(synchronous=true, fun() -> flow_clock := flow_clock() + frame.duration())
+flow_output.on_metadata(synchronous=true, fun(m) -> begin
+  occurrence = m["subwave_flow"]
+  index = int_of_string(default=0, m["subwave_flow_index"])
+  if occurrence != "" and index == 0 and flow_started_id() != occurrence then
+    # A long trailing window can outlast the previous Flow's final member.
+    if flow_origin() >= 0. then
+      flow_trailing_until := list.fold(fun(until, offset) ->
+        if flow_clock() >= flow_origin() + offset then max(until, flow_origin() + offset + flow_after()) else until end,
+        flow_trailing_until(), flow_offsets())
+    end
+    flow_started_id := occurrence
+    flow_origin := flow_clock()
+    legacy_buffer = float_of_string(default=5., m["subwave_flow_buffer"])
+    flow_before := float_of_string(default=legacy_buffer, m["subwave_flow_before"])
+    flow_after := float_of_string(default=legacy_buffer, m["subwave_flow_after"])
+    count = int_of_string(default=2, m["subwave_flow_count"])
+    flow_offsets := list.map(fun(i) -> float_of_string(default=1e12, m["subwave_flow_#{i}_offset"]), list.init(count - 1, fun(i) -> i + 1))
+    flow_pending_id := ""
+    flow_output_id := occurrence
+  elsif occurrence == "" then
+    flow_output_id := ""
+    # A skip/failure can end the group before future joins ever occur.
+    flow_offsets := list.filter(fun(offset) -> flow_clock() >= flow_origin() + offset, flow_offsets())
+  end
+end)
+
 # DJ VOICE — TTS clips dropped as paths into say.txt / intro.txt.
 # voice_queue = solo voice (heavy duck: station IDs, hourly, request
 # back-announce); intro_queue = talk-over links (light duck).
@@ -2858,6 +2998,21 @@ intro_queue.on_metadata(synchronous=false, voice_marker("intro", intro_tmp_dir))
 # mic-chained: the audio is already produced.
 sfx_queue = request.queue(id="sfx_queue")
 
+# Let already-started clips and their duck recovery finish before admitting
+# the Flow. Once pending is set, the pollers cannot start another clip.
+thread.run(every=0.2, fun() -> begin
+  clear = time() > voice_until() and
+    source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0 and
+    source.remaining(intro_queue) <= 0. and list.length(intro_queue.queue()) == 0 and
+    source.remaining(sfx_queue) <= 0. and list.length(sfx_queue.queue()) == 0
+  if not clear then flow_last_busy := time() end
+  flow_entry_clear := clear and time() >= flow_last_busy() + 1.2
+  if music_starved() and not source.is_ready(flow_output) and flow_output_id() != "" then
+    flow_output_id := ""
+    flow_origin := -1.
+  end
+end)
+
 # Silent lead-in clip, pushed immediately before each speech file: smooth_add
 # ducks over the silence so the dip completes BEFORE the DJ's first word.
 # request.queue plays the two pushes gaplessly. A clip annotated
@@ -2871,16 +3026,27 @@ else
   log("No #{leadin_path} — DJ voice will duck without a pre-roll lead-in")
 end
 
+def flow_channel_fits(channel_empty, clip_sec, padding) =
+  flow_fits(if clip_sec > 0. then clip_sec + padding else 0. end) and
+  (flow_origin() < 0. or list.for_all(fun(offset) -> flow_clock() >= flow_origin() + offset + flow_after(), flow_offsets()) or
+   channel_empty)
+end
+
 take_say = take_handoff("say.txt")
 def poll_voice() =
-  contents = take_say()
-  if contents != "" then
-    log("DJ says: #{contents}")
-    if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
-      ignore(voice_queue.push(request.create(leadin_path)))
+  if file.exists("#{state_dir}/say.txt") then
+    clip_sec = jingle_duration(string.trim(file.contents("#{state_dir}/say.txt")))
+    if flow_channel_fits(source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0, clip_sec, 3.) then
+      contents = take_say()
+      if contents != "" then
+        log("DJ says: #{contents}")
+        if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
+          ignore(voice_queue.push(request.create(leadin_path)))
+        end
+        ignore(voice_queue.push(request.create(contents)))
+        write_pause_voice_accepted(contents)
+      end
     end
-    ignore(voice_queue.push(request.create(contents)))
-    write_pause_voice_accepted(contents)
   end
 end
 thread.run(every=0.5, handoff_poll("say.txt", poll_voice))
@@ -2898,40 +3064,52 @@ end
 
 take_intro = take_handoff("intro.txt")
 def poll_intro() =
-  contents = take_intro()
-  overlay = string.contains(substring='subwave_jingle_overlay="true"', contents)
-  song_stamp = list.assoc(default="", 1, string.extract(pattern="subwave_overlay_track_at=\\\"([0-9]+)\\\"", contents))
-  if contents != "" and (not overlay or (
-    jingle_ratio() == 0 and jingle_overlay_safe() and
-    song_stamp == "#{overlay_music_timestamp()}"
-  )) then
-    # Protect the lead-in until voice_marker installs the measured deadline.
-    # Same 2s poll/duck slack as the clip marker above.
-    if overlay then
-      voice_until := max(voice_until(), time() + 2.)
-      cancel_jingle_overlay()
+  if file.exists("#{state_dir}/intro.txt") then
+    clip_sec = jingle_duration(string.trim(file.contents("#{state_dir}/intro.txt")))
+    if flow_channel_fits(source.remaining(intro_queue) <= 0. and list.length(intro_queue.queue()) == 0, clip_sec, 3.) then
+      contents = take_intro()
+
+      overlay = string.contains(substring='subwave_jingle_overlay="true"', contents)
+      song_stamp = list.assoc(default="", 1, string.extract(pattern="subwave_overlay_track_at=\\\"([0-9]+)\\\"", contents))
+      if contents != "" and (not overlay or (
+        jingle_ratio() == 0 and jingle_overlay_safe() and
+        song_stamp == "#{overlay_music_timestamp()}"
+      )) then
+        # Protect the lead-in until voice_marker installs the measured deadline.
+        # Same 2s poll/duck slack as the clip marker above.
+        if overlay then
+          voice_until := max(voice_until(), time() + 2.)
+          cancel_jingle_overlay()
+        end
+        epoch = "#{jingle_overlay_epoch()}"
+        contents = if overlay then
+          string.replace(pattern="^annotate:", fun(_) -> "annotate:subwave_overlay_epoch=\"#{epoch}\",", contents)
+        else contents end
+        log("DJ talk-over: #{contents}")
+        if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
+          leadin = if overlay then "annotate:subwave_jingle_overlay=\"true\",subwave_overlay_epoch=\"#{epoch}\",subwave_overlay_track_at=\"#{song_stamp}\":#{leadin_path}" else leadin_path end
+          ignore(intro_queue.push(request.create(leadin)))
+        end
+        ignore(intro_queue.push(request.create(contents)))
+      end
     end
-    epoch = "#{jingle_overlay_epoch()}"
-    contents = if overlay then
-      string.replace(pattern="^annotate:", fun(_) -> "annotate:subwave_overlay_epoch=\"#{epoch}\",", contents)
-    else contents end
-    log("DJ talk-over: #{contents}")
-    if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
-      leadin = if overlay then "annotate:subwave_jingle_overlay=\"true\",subwave_overlay_epoch=\"#{epoch}\",subwave_overlay_track_at=\"#{song_stamp}\":#{leadin_path}" else leadin_path end
-      ignore(intro_queue.push(request.create(leadin)))
-    end
-    ignore(intro_queue.push(request.create(contents)))
   end
 end
 thread.run(every=0.5, handoff_poll("intro.txt", poll_intro))
 
 take_sfx = take_handoff("sfx.txt")
 def poll_sfx() =
-  contents = take_sfx()
-  if contents != "" then
-    log("DJ sound effect: #{contents}")
-    # No lead-in: a stinger must start promptly to land under the voice.
-    ignore(sfx_queue.push(request.create(contents)))
+  if file.exists("#{state_dir}/sfx.txt") then
+    clip_sec = jingle_duration(string.trim(file.contents("#{state_dir}/sfx.txt")))
+    if flow_channel_fits(source.remaining(sfx_queue) <= 0. and list.length(sfx_queue.queue()) == 0, clip_sec, 1.) then
+      contents = take_sfx()
+
+      if contents != "" then
+        log("DJ sound effect: #{contents}")
+        # No lead-in: a stinger must start promptly to land under the voice.
+        ignore(sfx_queue.push(request.create(contents)))
+      end
+    end
   end
 end
 thread.run(every=0.5, handoff_poll("sfx.txt", poll_sfx))
@@ -3584,6 +3762,8 @@ def on_meta(m) =
       album = album,
       subsonic_id = subsonic_id,
       filename = filename,
+      flowId = m["subwave_flow"],
+      flowIndex = int_of_string(default=0, m["subwave_flow_index"]),
       requestId = m["rid"],
       timestamp = ts,
       cueOutSec = float_of_string(default=0., m["liq_cue_out"]),
@@ -3615,7 +3795,16 @@ end
 # on_metadata rather than on_track, because on_track gets swallowed by source
 # switches (request queue -> auto playlist). synchronous=false: on_meta does
 # file I/O, so it runs on the task queue, not the streaming thread.
-music_meta.on_metadata(synchronous=false, on_meta)
+music_meta.on_metadata(synchronous=false, fun(m) -> begin
+  if m["subwave_flow"] == "" or int_of_string(default=0, m["subwave_flow_index"]) == 0 then on_meta(m) end
+end)
+flow_output.on_metadata(synchronous=false, fun(m) -> begin
+  token = "#{m[\"subwave_flow\"]}:#{m[\"subwave_flow_index\"]}"
+  if m["subwave_flow"] != "" and int_of_string(default=0, m["subwave_flow_index"]) > 0 and flow_last_event() != token then
+    flow_last_event := token
+    on_meta(m)
+  end
+end)
 
 # OUTPUT — broadcast to Icecast.
 #

@@ -170,12 +170,13 @@ export function SeamCard({
                 title="Move down" aria-label={`Move ${track.title || 'track'} down`} className={ROW_ACTION}><ChevronDown size={13} /></button>
             </>}
             <button type="button" onClick={() => onRemove(track)} disabled={queueBusy || !!track.locked}
-              title="Remove from queue" aria-label={`Remove ${track.title || 'track'} from queue`} className={ROW_ACTION}><X size={13} /></button>
+              title={track.flow ? "Cancel the whole Flow" : "Remove from queue"} aria-label={track.flow ? `Cancel Flow ${track.flow.label}` : `Remove ${track.title || 'track'} from queue`} className={ROW_ACTION}><X size={13} /></button>
           </>}
         </span>
 
         <div className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px]', compact && 'text-[8px]')}>
           {queueTime && <span className="mono-num shrink-0 text-muted">{queueTime}</span>}
+          {track.flow && <span className="shrink-0 font-bold text-vermilion uppercase" title={`${track.flow.label} · track ${track.flow.index + 1} of ${track.flow.size}`}>Flow</span>}
           {arrival && <span className="shrink-0 font-bold text-muted uppercase" title={`Rendered ${arrival}`}>
             {arrival === 'Stem Beats' ? 'Beats' : 'Blend'}
           </span>}
