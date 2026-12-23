@@ -305,11 +305,11 @@ test('going back to the running selection clears the error of the one that faile
 });
 
 // A save rebuilds the running source, and a track can be mid-download then.
-test('a swapped-out source is closed only once its requests have finished', async () => {
+for (const endpoint of ['stream', 'download']) test(`a swapped-out source is closed only once its ${endpoint} requests have finished`, async () => {
   const log: string[] = ((globalThis as any).__closing = []);
   r.writeConfig(configWith([{ plugin: 'closing' }]));
   await reload();
-  const body = fetch(`${r.base}/rest/stream?${r.auth()}&id=cls-s1`).then((resp) => resp.arrayBuffer());
+  const body = fetch(`${r.base}/rest/${endpoint}?${r.auth()}&id=cls-s1`).then((resp) => resp.arrayBuffer());
   for (let i = 0; i < 40 && !log.includes('stream'); i++) await new Promise((ok) => setTimeout(ok, 10));
   r.writeConfig(configWith([{ plugin: 'mock' }]));
   await reload();

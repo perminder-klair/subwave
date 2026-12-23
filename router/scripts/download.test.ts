@@ -7,8 +7,11 @@
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { authQuery, configWith, startRouter, type RunningRouter } from './helpers.js';
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/plugins');
@@ -76,4 +79,28 @@ test('the media guard refuses a text body on download too', async () => {
   assert.equal(resp.status, 502);
   const body = ((await resp.json()) as any)['subsonic-response'];
   assert.match(body.error.message, /refused a application\/json body/);
+});
+
+// fetch() unpacks a compressed body but keeps the packed length, which would
+// save a file cut short.
+test('a file the backend compressed regardless downloads whole', async () => {
+  const plain = Buffer.alloc(50_000, 7);
+  const packed = gzipSync(plain);
+  const asked: (string | undefined)[] = [];
+  const backend = createServer((req, res) => {
+    asked.push(req.headers['accept-encoding'] as string | undefined);
+    res.writeHead(200, { 'content-type': 'audio/flac', 'content-encoding': 'gzip', 'content-length': packed.length }).end(packed);
+  });
+  await new Promise<void>((ok) => backend.listen(0, '127.0.0.1', ok));
+  try {
+    await use([{ plugin: 'url-stream', config: { url: `http://127.0.0.1:${(backend.address() as AddressInfo).port}/file` } }]);
+    const resp = await fetch(`${r.base}/rest/download?${r.auth()}&id=us-u1`);
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get('content-length'), null);
+    assert.ok((await bytes(resp)).equals(plain));
+    assert.deepEqual(asked, ['identity']);
+  } finally {
+    backend.closeAllConnections();
+    backend.close();
+  }
 });

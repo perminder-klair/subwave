@@ -48,22 +48,26 @@ test('favourites still decorate a song when they answer', async () => {
   assert.equal(res.body.song.starred, 'then');
 });
 
-test('a stream the backend breaks off is reported as that, not as the client leaving', async () => {
+// `stream` and `download` serve the same bytes, so a rule about one holds for both.
+const MEDIA = ['stream', 'download'] as const;
+
+for (const endpoint of MEDIA) test(`a ${endpoint} the backend breaks off is reported as that, not as the client leaving`, async () => {
   resetActivity();
-  await run('stream', {
+  await run(endpoint, {
     stream: async () => ({
       status: 200,
       headers: {},
       body: (async function* () { yield new Uint8Array(8); throw new Error('upstream reset'); })(),
     }),
   });
+  assert.equal(activitySnapshot().requests[0]!.endpoint, endpoint);
   assert.match(activitySnapshot().requests[0]!.error ?? '', /upstream reset/);
 });
 
-for (const [kind, fail] of [
+for (const endpoint of MEDIA) for (const [kind, fail] of [
   ['rejects', async () => { throw new Error('close failed'); }],
   ['throws', () => { throw new Error('close failed'); }],
-] as const) test(`a plugin body whose cleanup ${kind} does not take the process down`, async () => {
+] as const) test(`${endpoint}: a plugin body whose cleanup ${kind} does not take the process down`, async () => {
   const unhandled: unknown[] = [];
   const note = (e: unknown) => unhandled.push(e);
   process.on('unhandledRejection', note);
@@ -74,7 +78,7 @@ for (const [kind, fail] of [
       next: async () => { res.destroy(); return { done: false as const, value: new Uint8Array(1) }; },
       return: fail,
     }) };
-    await handlers.stream!(req, res as unknown as Response, { name: 'x', stream: async () => ({ status: 200, headers: {}, body }) } as unknown as HostSource);
+    await handlers[endpoint]!(req, res as unknown as Response, { name: 'x', stream: async () => ({ status: 200, headers: {}, body }) } as unknown as HostSource);
     await new Promise((ok) => setTimeout(ok, 20));
     assert.deepEqual(unhandled, []);
   } finally {
