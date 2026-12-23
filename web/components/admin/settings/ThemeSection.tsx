@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { notify, errorMessage } from '../../../lib/notify';
 import { adminJson, useAdminMutation } from '../../../lib/admin-query';
-import { applyTheme, cacheTheme, resolveFont } from '../../../lib/theme';
+import { applyGeneratedTokens, applyTheme, cacheTheme, resolveFont } from '../../../lib/theme';
 import { useThemeSwitcher } from '../../ThemeProvider';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { Modal } from '../../ui/modal';
@@ -148,7 +148,8 @@ function ThemeEditorModal({
     if (t.name && !name.trim()) setName(t.name);
     if (t.description) setDescription(t.description);
     if (t.mode) setMode(t.mode);
-    if (t.tokens) setTokens(prev => ({ ...prev, ...t.tokens }));
+    const generated = t.tokens;
+    if (generated) setTokens(prev => applyGeneratedTokens(prev, generated));
   };
 
   const save = async () => {
