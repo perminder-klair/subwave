@@ -631,8 +631,8 @@ export default function DashPanel() {
       </div>
 
       {/* Who runs the station, and who is in the room: neither fills the page
-          alone. The voice row's split, so the gutters meet. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
+          alone. The Steer row's split, so the gutters meet: keep the two equal. */}
+      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
         <BroadcastCard
           mode={q.mode}
           modeRecord={modeRecord ?? null}
