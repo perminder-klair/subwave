@@ -150,7 +150,7 @@ async function renderRegularBlend(
         ...(stretch ? { stretch } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown } | undefined;
       // A stretched clip lasts as long as its incoming bars. An analyzer older
       // than the stretch renders the outgoing length instead, and the length
       // check below turns that into the normal transition.
@@ -169,7 +169,11 @@ async function renderRegularBlend(
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed during preparation');
       await rename(stagedPath, clipPath);
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed before arming');
-      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      // Absent: nothing to correct, no clear kicks, or an older analyzer.
+      const kickShift = clip.kick_shift_ms;
+      const aligned = typeof kickShift === 'number' && Number.isFinite(kickShift)
+        ? `, kicks moved ${kickShift > 0 ? '+' : '−'}${Math.abs(kickShift).toFixed(1)} ms` : '';
+      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}${aligned}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
         ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),

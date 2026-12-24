@@ -69,9 +69,13 @@ def _read(folder, side, frames):
     return parts
 
 
-def _stretch(parts, total, anchors, scratch, deadline):
-    """Apply one Rubber Band time map to all stems and channels together."""
-    source = np.concatenate([parts[name] for name in STEMS], axis=0).T
+def _stretch(parts, total, anchors, scratch, deadline, short_window=False):
+    """Apply one Rubber Band time map to every stem in `parts` and all their
+    channels together. `short_window` is for drums on their own: the normal
+    window smears a real kick's attack, which lands it 10-12 ms late (measured
+    on real drums at 2%; synthetic kicks barely show it)."""
+    names = [name for name in STEMS if name in parts]
+    source = np.concatenate([parts[name] for name in names], axis=0).T
     if total <= 0 or source.shape[0] <= 0 or not np.isfinite(source).all():
         raise ValueError("Invalid Stem Beats audition time map")
     binary = shutil.which("rubberband")
@@ -84,7 +88,7 @@ def _stretch(parts, total, anchors, scratch, deadline):
     sf.write(input_path, source * scale, SR, subtype="FLOAT")
     map_path.write_text("".join(f"{x} {y}\n" for x, y in anchors))
     try:
-        process = subprocess.run([binary, "-q", "-3", "--no-threads", "--ignore-clipping",
+        process = subprocess.run([binary, "-q", "-3", *(["--window-short"] if short_window else []), "--no-threads", "--ignore-clipping",
                         "--time", format(total / len(source), ".17g"), "--timemap", str(map_path),
                         str(input_path), str(output_path)], check=True, capture_output=True,
                         timeout=max(.1, deadline - time.monotonic()))
@@ -104,7 +108,7 @@ def _stretch(parts, total, anchors, scratch, deadline):
     if len(audio) < total:
         audio = np.pad(audio, ((0, total - len(audio)), (0, 0)), mode="edge")
     audio = audio[:total] / scale
-    return {name: audio[:, index * 2:index * 2 + 2].T for index, name in enumerate(STEMS)}
+    return {name: audio[:, index * 2:index * 2 + 2].T for index, name in enumerate(names)}
 
 
 def _check_workspace(output, out_spec, in_spec):
@@ -146,15 +150,63 @@ def _stretch_points(req, frames, clip_frames):
     return points
 
 
-def _tempo_matched(outgoing, points, clip_frames, req, started):
-    """The outgoing stems on the incoming tempo, clip_frames long. The opening
-    is the source itself, because the mixer overlaps it with the same audio off
-    the outgoing track and a resynthesised copy would comb against it."""
+# Kick alignment, on top of the tempo match: a beat grid can sit tens of
+# milliseconds off the kicks it describes, by its own steady amount per track.
+KICK_ALIGN_MIN_BEATS = 4      # fewer kicks met on both sides say nothing
+KICK_ALIGN_MAX_SPREAD_MS = 6  # median distance from the median: they must agree
+KICK_ALIGN_MAX_MS = 40        # past this it is another beat, not a grid's error
+
+
+def _kick_shift(out_drums, in_drums, points, clip_frames, bars_sec, beats_per_bar):
+    """Frames the outgoing side must move later (negative: earlier) for its
+    kicks to land on the incoming ones, or 0 when the kicks do not say so
+    clearly. Read off the audio, before anything is stretched: the outgoing
+    onset envelope is carried through the time map, then timed beat by beat
+    with the clip verifier's own kick measurement (clip_qa.py), so what is
+    corrected here is what is measured there."""
+    import clip_qa
+
+    if not bars_sec or not clip_qa._valid_beats_per_bar(beats_per_bar):
+        return 0
+    hop = clip_qa._onset_hop_sec(SR) * SR
+    source = clip_qa._onset_envelope(_mono(out_drums), SR)
+    incoming = clip_qa._onset_envelope(_mono(in_drums[:, :clip_frames]), SR)
+    clip_at = (np.arange(len(incoming)) + .5) * hop
+    source_at = np.interp(clip_at, [0, *(y for _, y in points)], [0, *(x for x, _ in points)])
+    outgoing = np.interp(source_at / hop - .5, np.arange(len(source)), source)
+    windows = clip_qa._beat_windows(bars_sec, beats_per_bar, clip_frames / SR)
+    lags, unmatched = clip_qa._segment_drift(outgoing, incoming, windows, SR)
+    if len(lags) < KICK_ALIGN_MIN_BEATS or len(lags) <= unmatched:
+        return 0
+    late = float(np.median(lags))  # incoming minus outgoing, ms
+    spread = float(np.median(np.abs(np.array(lags) - late)))
+    if spread > KICK_ALIGN_MAX_SPREAD_MS or abs(late) > KICK_ALIGN_MAX_MS:
+        return 0
+    shift = round(late / 1000 * SR)
+    # The first bar makes the shift up. Never bend it further than a map may.
+    (x1, y1), (x2, y2) = points[0], points[1]
+    if y2 + shift <= y1 or abs((x2 - x1) / (y2 + shift - y1) - 1) > .06:
+        return 0
+    return shift
+
+
+def _tempo_matched(outgoing, points, clip_frames, req, started, shift=0):
+    """The outgoing stems on the incoming tempo, clip_frames long, moved
+    `shift` frames later from the end of the first bar on. The opening is the
+    source itself, because the mixer overlaps it with the same audio off the
+    outgoing track and a resynthesised copy would comb against it."""
     limit = req.get("answer_within_ms")
     budget = min(90, limit / 1000 - 1) if isinstance(limit, (int, float)) and np.isfinite(limit) else 90
     with tempfile.TemporaryDirectory(prefix="stemblend-stretch-") as temp:
-        anchors = [tuple(p) for p in points[:-1]] + [(points[-1][0] - 1, points[-1][1] - 1)]
-        warped = _stretch(outgoing, clip_frames, anchors, Path(temp), started + budget)
+        total = clip_frames + shift
+        anchors = [tuple(points[0]), *((x, y + shift) for x, y in points[1:-1]), (points[-1][0] - 1, total - 1)]
+        warped = {}
+        for names in (("drums",), ("vocals", "bass", "other")):
+            warped.update(_stretch({name: outgoing[name] for name in names}, total, anchors,
+                                   Path(temp), started + budget, short_window=names == ("drums",)))
+    # The outgoing fade reaches silence at the clip's end, so the few ms a
+    # shift leaves over or short there are never heard.
+    warped = {name: np.pad(data[:, :clip_frames], ((0, 0), (0, max(0, -shift)))) for name, data in warped.items()}
     native = points[0][0]
     splice = round(.05 * SR)
     ramp = np.linspace(0, 1, splice, dtype=np.float32)
@@ -195,8 +247,14 @@ def _render_regular(req):
     outgoing = _read(out_spec["directory"], "tail", frames)
     incoming = _read(in_spec["directory"], "head", in_frames)
     out_level, in_level = _levels(req)
+    shift = 0
     if stretch:
-        outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started)
+        try:
+            shift = _kick_shift(outgoing["drums"], incoming["drums"], stretch, in_frames,
+                                *_grid(req, in_spec["startSample"]))
+        except Exception as e:  # noqa: BLE001 - the tempo match stands without it
+            _log(f"New Style Stem Blend: kicks not aligned ({e})")
+        outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started, shift)
         frames = in_frames
 
     position = np.linspace(0.0, 1.0, frames, endpoint=True, dtype=np.float32)
@@ -241,7 +299,9 @@ def _render_regular(req):
             blend_start_sec=0.0,
         )
     qa = _measure("New Style Stem Blend", qa_inputs, req, started)
-    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+    return {"ok": True, "path": output, "clip_sec": frames / SR,
+            **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
+            **({"qa": qa} if qa is not None else {})}
 
 
 def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=None):
