@@ -6,6 +6,9 @@
 #       print FILE without the records of those keys, everything else verbatim
 #   awk -v mode=get -v keys=STATE_DIR -f env-keys.awk FILE
 #       print the last value of that key, outer quotes removed (empty if unset)
+#   awk -v mode=getq -v keys=STATE_DIR -f env-keys.awk FILE
+#       the same, after its quote and a tab: ' or " or nothing. Compose expands $
+#       in an unquoted or double-quoted value, never in a single-quoted one.
 
 function scan_quotes(text, start,    i, char) {
     for (i = start; i <= length(text); i++) {
@@ -32,11 +35,18 @@ function unquote(v,    first) {
     return v
 }
 
+function quote_of(v,    first) {
+    sub(/^[[:space:]]+/, "", v)
+    first = substr(v, 1, 1)
+    return (first == "\"" || first == sprintf("%c", 39)) ? first : ""
+}
+
 function finish_record() {
     if (mode == "drop") {
         if (!(key in wanted)) printf "%s\n", record
     } else if (key in wanted) {
         found = unquote(value_text)
+        found_quote = quote_of(value_text)
     }
     record = ""
     key = ""
@@ -81,4 +91,5 @@ END {
         exit 2
     }
     if (mode == "get") printf "%s", found
+    if (mode == "getq") printf "%s\t%s", found_quote, found
 }

@@ -58,9 +58,11 @@ icecast config either.
 1. **One stack at a time.** Both compose files use fixed container names
    (`sub-wave-broadcast`, …) and host ports (Web `7700`, Controller `7701`,
    Icecast `7702`). A worktree stack and the main-checkout stack collide — stop
-   whatever is running before starting another. `docker compose down` acts only
-   on the project of the checkout it runs from, so it cannot stop a stack another
-   checkout started: Step 1 finds that checkout from the containers' own labels.
+   whatever is running before starting another. `docker compose down` acts on one
+   compose project, named after the checkout's folder unless `-p` says otherwise, so
+   from another checkout it reaches a stack only when both folders share a name.
+   Step 1 finds the stack's checkout from the containers' own labels and prints the
+   stop command with its own project name and compose files.
 2. **Dev hot-reloads the worktree's source.** The dev compose bind-mounts
    `controller/src`, and the controller runs under `tsx watch`; `npm run dev` does
    the same for the web app. Only a dependency or Dockerfile change needs
@@ -105,8 +107,9 @@ bash "<skill base directory>/scripts/running-stacks.sh" <worktree-path>
 | Exit | Meaning | Do |
 |---|---|---|
 | `0` | nothing running, or only this worktree's own stack | go on |
-| `3` | a stack from **another, live checkout** (often main's) | stop it from that checkout, with the command the script prints (`cd <that checkout> && docker compose -f … down`). A `down` from this worktree cannot reach it |
-| `4` | an **orphaned** stack: its checkout or compose file is gone | **stop here and tell the user.** Nothing can `compose down` it, and its controller may hold the only copy of that station's library (the file can be deleted under it). Download a backup first while it still runs (the script prints the `curl …/backup/export` command; the admin user and password are that station's), then **ask the user before stopping or removing anything** (`docker stop`/`docker rm` by name, once they agree) |
+| `3` | a stack from **another, live checkout** (often main's) | stop it with the command the script prints (`cd <that checkout> && docker compose -p <project> -f … down`) |
+| `4` | an **orphaned** stack: its checkout or compose file is gone | **stop here and tell the user.** No compose file is left to stop it with, and its controller may hold the only copy of that station's library (the file can be deleted under it). Follow the script's numbered steps: download a backup while it still runs (the admin user and password are that station's), and check with `unzip -l` that it lists `library.db`. Only then **ask the user before stopping or removing anything**. If it is not listed, an older controller left the library out because no file is at its path: the script's step 3 puts an empty file there, downloads again and takes the empty file away. If that backup still lacks it, **do not stop the stack**; leave it running and ask the user |
+| `5` | docker could not be asked | nothing is known: say so and stop. Do not assume nothing runs |
 
 Then free `:7700`, but only if `node` holds it, never macOS ControlCenter/AirPlay:
 
@@ -138,15 +141,33 @@ What it does with `STATE_DIR`:
 - **No `STATE_DIR` yet**: it adds one, naming this worktree's own folder.
 - **Already set, to a folder of the worktree's own**: kept as it is.
 - **Set to the main checkout's station** (an older prep copied main's `.env` whole):
-  replaced with the worktree's own folder, and it says so. A main `STEMS_DIR` copied
-  the same way is dropped. Prep refuses outright if the result would still be the
-  main station's data.
-- **A worktree staged the old way**, with its station in `./state` and no
-  `STATE_DIR`: left where it is, and it says so. Nothing is moved unless the user
-  asks. To move it out, stop its stack and rerun with `--move-state`, which refuses
-  while that stack runs, when the target already exists, or when the target is on
-  another disk (the containers' files are root-owned, so only a same-disk move works;
-  set `SUBWAVE_WORKTREE_STATE_ROOT` to a folder on the worktree's disk).
+  replaced with the worktree's own folder outside it, and it says so. A `./state`
+  that older prep scaffolded is left in place, unused (its stack ran on the main
+  station). A main `STEMS_DIR` copied the same way is dropped. Prep refuses outright
+  if the result would still be the main station's data.
+- **Read the way Compose reads it**: a leading `~`, `$HOME` or `${HOME}` is the home
+  folder (in main's `.env` and the worktree's), and a relative path is from the
+  checkout. Any other `$` in `STATE_DIR` or `STEMS_DIR` stops prep: it could not
+  tell where Compose would put that.
+- **A worktree staged the old way**, with its station inside it (a `./state` and no
+  `STATE_DIR`, or a `STATE_DIR` naming a folder in the worktree): left where it is,
+  and it says so. Nothing is moved unless the user asks. To move it out, stop its
+  stack and rerun with `--move-state`. That refuses while any stack uses the folder,
+  when docker cannot be asked, when the target already exists, or when the target is
+  on another disk (the containers' files are root-owned, so only a same-disk move
+  works; set `SUBWAVE_WORKTREE_STATE_ROOT` to a folder on the worktree's disk).
+
+`--reset-state` removes only a folder prep made for this worktree: prep marks each one
+it creates (`.prep-worktree-station`, naming the worktree), and a folder without that
+mark (one the user chose, one an older prep made) is refused. It also refuses while
+any stack uses the folder, whichever checkout started it, and when docker cannot be
+asked.
+
+Files in main's station that only root can read (the stack writes `settings.json`,
+`setup-config.json` and `secrets.env` as 0600) are skipped, never read. Prep prints a
+`sudo cp -p …` line for each, and a note of what the station lacks without them.
+Give those lines to the user to run: they need sudo, which this skill never runs.
+Copies of those three files stay readable by their owner only.
 
 If the user opens the player from another device (e.g. over Tailscale), pass
 that host as `SUBWAVE_DEV_HOST=<ip>` so a scaffolded `web/.env.local` points
@@ -235,6 +256,7 @@ the removal; delete it yourself when you no longer want that station.
 - `--move-state` (moves a station's data; run it only when the user asked)
 - Stopping or removing an **orphaned** stack's containers (Step 1 exit `4`), and only after a backup
 - Deleting a worktree's station folder
+- Any `sudo` line prep prints (hand it to the user; never run it for them)
 - `docker compose down -v` (wipes volumes)
 - Killing a non-`node` process on `:7700`
 - Touching the **main checkout's** `.env`, its station data, or config
