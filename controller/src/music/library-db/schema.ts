@@ -1015,6 +1015,17 @@ function ensureNamedColumns(d: Database.Database): void {
     // so a prepared artist episode reads the same set from the mirror as from
     // the artist's albums (#2333). NULL = not walked since this column arrived.
     ['album_artist_id', 'TEXT'],
+    // These were originally added by numbered language/lyrics migrations.
+    // Older request branches also used those version numbers, so a database
+    // can already be at the current user_version while missing these columns.
+    // Keep them in the by-name repair so every writer and language index sees
+    // the complete schema before the first walk after an upgrade.
+    ['musicbrainz_id', 'TEXT'],
+    ['language_primary', 'TEXT'], ['languages', 'TEXT'], ['language_mode', 'TEXT'],
+    ['language_source', 'TEXT'], ['language_confidence', 'TEXT'], ['language_checked_at', 'TEXT'],
+    ['language_model', 'TEXT'], ['language_contract_version', 'INTEGER'],
+    // The language returned by the lyrics enrichment provider (#2080).
+    ['lyrics_language', 'TEXT'],
     // Discogs crowd tags (music/discogs-tags.ts, opt-in): the album's styles
     // then genres as a JSON array, the record that answered, and when Discogs
     // last answered for the album, match or miss (NULL = owed while the

@@ -270,3 +270,39 @@ test('a version-36 request library gains the Sound: column', async () => {
     { language_primary: 'Hindi', languages: '["Hindi"]' });
   assert.equal(requireDb().pragma('user_version', { simple: true }), 38);
 });
+
+test('a version-38 library with partial language columns repairs the language write schema', async () => {
+  db.close();
+  const Database = (await import('better-sqlite3')).default as any;
+  const old = new Database(join(stateDir, 'library.db'));
+  dropLanguageStatsIndex(old);
+  old.exec(`
+    ALTER TABLE tracks DROP COLUMN musicbrainz_id;
+    ALTER TABLE tracks DROP COLUMN language_mode;
+    ALTER TABLE tracks DROP COLUMN language_source;
+    ALTER TABLE tracks DROP COLUMN language_confidence;
+    ALTER TABLE tracks DROP COLUMN language_checked_at;
+    ALTER TABLE tracks DROP COLUMN language_model;
+    ALTER TABLE tracks DROP COLUMN language_contract_version;
+    ALTER TABLE tracks DROP COLUMN lyrics_language;
+  `);
+  old.pragma('user_version = 38');
+  old.close();
+
+  await db.open({ embeddingDim: 4 });
+  const have = new Set(columns());
+  for (const column of [
+    'musicbrainz_id', 'language_primary', 'languages', 'language_mode', 'language_source',
+    'language_confidence', 'language_checked_at', 'language_model', 'language_contract_version',
+    'lyrics_language',
+  ]) assert.ok(have.has(column), `missing ${column}`);
+  assert.ok(hasIndex('idx_tracks_language_stats'), 'language stats index builds after its repaired columns exist');
+
+  db.upsertTrackMeta('spanish', { musicBrainzId: 'recording-id' });
+  db.upsertTrackLanguage('spanish', {
+    primaryLanguage: 'spa', languages: ['spa'], mode: 'single', source: 'lrclib',
+    confidence: 'high', contractVersion: 1,
+  });
+  assert.equal((requireDb().prepare('SELECT musicbrainz_id FROM tracks WHERE id = ?').get('spanish') as { musicbrainz_id: string }).musicbrainz_id, 'recording-id');
+  assert.equal(db.getTrack('spanish')?.language?.primaryLanguage, 'spa');
+});
