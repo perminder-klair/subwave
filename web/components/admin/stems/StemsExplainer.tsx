@@ -4,11 +4,13 @@
 // line and song B below it, and three ways across. The words a reader needs
 // are in HTML; the drawing is decoration to a screen reader.
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioWaveform, Drum, Guitar, Mic, Play, Square, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import { Btn, Card, Pill } from '../ui';
 import { STEM_NAMES, type StemName } from '../mixing-desk/stem-preview';
+import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
+import { demoDial, demoDialLine } from './demo-dial';
 import { DEMO_BINS, DEMO_LEAD_SEC, DEMO_SEC, demoChangeSec, demoWave, type DemoMode } from './stem-demo';
 import { playStemDemo, type StemDemo } from './stem-demo-audio';
 
@@ -50,6 +52,16 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
   const [silent, setSilent] = useState(false);
   const demo = useRef<StemDemo | null>(null);
   const lanes = useRef<HTMLDivElement>(null);
+  const dial = useRef<StemDialHandle>(null);
+  const [hot, setHot] = useState<StemName | null>(null);
+  // Where the dial is: it stays where the demo stopped until another begins.
+  const at = useRef(0);
+  const [line, setLine] = useState(() => demoDialLine('crossfade', 0));
+  const show = useCallback((seconds: number) => {
+    at.current = seconds;
+    dial.current?.draw(demoDial(mode, seconds, heard));
+    setLine(demoDialLine(mode, seconds));
+  }, [mode, heard]);
 
   const stop = () => {
     demo.current?.dispose();
@@ -65,15 +77,20 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
   useEffect(() => () => demo.current?.dispose(), []);
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing) {
+      show(at.current);
+      return;
+    }
     let frame = 0;
     const tick = () => {
-      lanes.current?.style.setProperty('--demo-at', `${(demo.current?.position() ?? 0) / DEMO_SEC * 100}%`);
+      const seconds = demo.current?.position() ?? at.current;
+      lanes.current?.style.setProperty('--demo-at', `${seconds / DEMO_SEC * 100}%`);
+      show(seconds);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, show]);
 
   const toggle = (stem: StemName) => {
     const next = new Set(heard);
@@ -97,7 +114,7 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
       <div role="group" aria-label="Ways to change songs" className="grid border-b border-ink md:grid-cols-3">
         {MODES.map(m => (
           <button key={m.id} type="button" aria-pressed={mode === m.id}
-            onClick={() => { setMode(m.id); if (playing) play(m.id); }}
+            onClick={() => { if (m.id !== mode) at.current = 0; setMode(m.id); if (playing) play(m.id); }}
             className={cn(
               'relative grid cursor-pointer content-start gap-1 border-ink p-4 text-left transition-colors max-md:[&:not(:first-child)]:border-t md:[&:not(:first-child)]:border-l',
               'focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[var(--accent)]',
@@ -125,40 +142,49 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
         </div>
         {silent && <p role="alert" className="text-sm text-destructive">This browser can’t play the demo.</p>}
 
-        <div ref={lanes} className="grid gap-1.5">
-          {STEM_NAMES.map(stem => {
-            const { name, icon: Icon } = PARTS[stem];
-            const on = heard.has(stem);
-            const Speaker = on ? Volume2 : VolumeX;
-            return (
-              <div key={stem} className="grid grid-cols-[7.25rem_minmax(0,1fr)] items-stretch gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
-                <button type="button" aria-pressed={on} onClick={() => toggle(stem)}
-                  title={on ? `Mute ${name.toLowerCase()}` : `Hear ${name.toLowerCase()}`}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-2 border px-2.5 text-left text-xs font-semibold transition-colors',
-                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
-                    on ? 'border-ink text-ink hover:bg-[var(--ink-soft)]' : 'border-dashed border-separator-strong text-muted',
-                  )}>
-                  <Icon size={15} aria-hidden className="shrink-0" />
-                  <span className="min-w-0 flex-1">{name}</span>
-                  <Speaker size={13} aria-hidden className="shrink-0" />
-                </button>
-                <div className={cn('relative h-12 border border-separator-strong bg-[var(--ink-softer)] transition-opacity', !on && 'opacity-25')}>
-                  <svg aria-hidden viewBox={`0 0 ${DEMO_BINS} ${HEIGHT}`} preserveAspectRatio="none" className="block h-full w-full">
-                    <rect x={DEMO_LEAD_SEC / DEMO_SEC * DEMO_BINS} width={demoChangeSec(mode) / DEMO_SEC * DEMO_BINS} height={HEIGHT} className="fill-[var(--ink-soft)]" />
-                    <path d={bars(demoWave(mode, 'a', stem), true)} vectorEffect="non-scaling-stroke" strokeWidth="2.5" className="fill-none stroke-[var(--ink)]" />
-                    <path d={bars(demoWave(mode, 'b', stem), false)} vectorEffect="non-scaling-stroke" strokeWidth="2.5" className="fill-none stroke-[var(--accent)]" />
-                  </svg>
-                  {playing && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-[var(--demo-at,0%)] w-0.5 bg-ink" />}
+        <div className="grid grid-cols-1 items-center gap-x-6 gap-y-4 lg:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="grid justify-items-center gap-2">
+            <StemDial ref={dial} className="[--dial:min(17rem,72vw)]" songs={['SONG A', 'SONG B']}
+              tilted={playing && mode !== 'crossfade'} hot={hot} onHover={setHot} onPress={toggle} />
+            <p className="text-xs font-semibold text-ink">{line}</p>
+          </div>
+          <div ref={lanes} className="grid gap-1.5">
+            {STEM_NAMES.map(stem => {
+              const { name, icon: Icon } = PARTS[stem];
+              const on = heard.has(stem);
+              const Speaker = on ? Volume2 : VolumeX;
+              return (
+                <div key={stem} onPointerEnter={e => { if (e.pointerType === 'mouse') setHot(stem); }} onPointerLeave={() => setHot(null)}
+                  className="grid grid-cols-[7.25rem_minmax(0,1fr)] items-stretch gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                  <button type="button" aria-pressed={on} onClick={() => toggle(stem)}
+                    title={on ? `Mute ${name.toLowerCase()}` : `Hear ${name.toLowerCase()}`}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-2 border px-2.5 text-left text-xs font-semibold transition-colors',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
+                      on ? 'border-ink text-ink' : 'border-dashed border-separator-strong text-muted',
+                      hot === stem && 'bg-[var(--ink-soft)]',
+                    )}>
+                    <Icon size={15} aria-hidden className="shrink-0" />
+                    <span className="min-w-0 flex-1">{name}</span>
+                    <Speaker size={13} aria-hidden className="shrink-0" />
+                  </button>
+                  <div className={cn('relative h-12 border border-separator-strong bg-[var(--ink-softer)] transition-opacity', !on && 'opacity-25')}>
+                    <svg aria-hidden viewBox={`0 0 ${DEMO_BINS} ${HEIGHT}`} preserveAspectRatio="none" className="block h-full w-full">
+                      <rect x={DEMO_LEAD_SEC / DEMO_SEC * DEMO_BINS} width={demoChangeSec(mode) / DEMO_SEC * DEMO_BINS} height={HEIGHT} className="fill-[var(--ink-soft)]" />
+                      <path d={bars(demoWave(mode, 'a', stem), true)} vectorEffect="non-scaling-stroke" strokeWidth="2.5" className="fill-none stroke-[var(--ink)]" />
+                      <path d={bars(demoWave(mode, 'b', stem), false)} vectorEffect="non-scaling-stroke" strokeWidth="2.5" className="fill-none stroke-[var(--accent)]" />
+                    </svg>
+                    {playing && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-[var(--demo-at,0%)] w-0.5 bg-ink" />}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
 
         <p className="text-sm leading-relaxed text-ink" aria-live="polite"><strong>Listen for:</strong> {chosen.listen}</p>
         <p className="text-xs leading-relaxed text-muted">
-          Press a part’s name to mute it in both songs. The shaded stretch is the changeover. The demo’s tune is made up
+          Press a part’s name, or its ring on the record, to mute it in both songs. The shaded stretch is the changeover. The demo’s tune is made up
           in your browser: it plays only to you, never on air.
         </p>
       </div>

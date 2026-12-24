@@ -1,0 +1,228 @@
+/* The stem dial (StemDial.tsx). Every length is a share of --dial, so its owner
+   sets that and nothing else. The ring materials are fixed: like the sleeve of a
+   record, they don't follow the theme. The meter lines do. */
+
+.dial {
+  --dial: 288px;
+  position: relative;
+  width: var(--dial);
+  height: var(--dial);
+  perspective: calc(var(--dial) * 2.4);
+}
+.dial[data-pressable][data-hot] {
+  cursor: pointer;
+}
+.deck,
+.ring,
+.face,
+.edge,
+.under,
+.glow,
+.glint,
+.dial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.deck {
+  transform-style: preserve-3d;
+}
+.dial[data-tilted] .deck {
+  transform: rotateX(50deg);
+}
+/* The platter, seen through the gaps between the rings. */
+.deck::before {
+  content: '';
+  position: absolute;
+  inset: 1.5%;
+  border-radius: 50%;
+  background: #0f0d0c;
+  box-shadow: 0 calc(var(--dial) * 0.035) calc(var(--dial) * 0.07) calc(var(--dial) * -0.02) rgb(0 0 0 / 0.45);
+}
+.ring {
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+/* Until the first draw it is the first song's whole record. */
+.ring[data-side='to'] {
+  visibility: hidden;
+}
+.under {
+  background: var(--metal);
+  opacity: 0;
+}
+.face,
+.edge {
+  -webkit-mask: radial-gradient(closest-side, #0000 var(--inner), #000 calc(var(--inner) + 0.35%), #000 calc(var(--outer) - 0.35%), #0000 var(--outer));
+  mask: radial-gradient(closest-side, #0000 var(--inner), #000 calc(var(--inner) + 0.35%), #000 calc(var(--outer) - 0.35%), #0000 var(--outer));
+}
+.face {
+  background: var(--metal);
+}
+/* Four slices under each face give a leaning ring its thickness. */
+.edge {
+  display: none;
+  background: var(--edge);
+}
+.dial[data-tilted] .edge {
+  display: block;
+}
+.edge[data-layer='1'] {
+  transform: translateZ(calc(var(--dial) * -0.0085));
+}
+.edge[data-layer='2'] {
+  transform: translateZ(calc(var(--dial) * -0.0170));
+}
+.edge[data-layer='3'] {
+  transform: translateZ(calc(var(--dial) * -0.0255));
+}
+.edge[data-layer='4'] {
+  transform: translateZ(calc(var(--dial) * -0.0340));
+}
+.ring[data-stem='vocals'] {
+  --inner: 15.385%;
+  --outer: 31.923%;
+}
+.ring[data-stem='bass'] {
+  --inner: 33.269%;
+  --outer: 51.731%;
+}
+.ring[data-stem='other'] {
+  --inner: 53.077%;
+  --outer: 72.115%;
+}
+.ring[data-stem='drums'] {
+  --inner: 73.269%;
+  --outer: 96.154%;
+}
+.dial [data-turns] {
+  will-change: transform;
+}
+
+/* ── What is cut into a face ─────────────────────────────────────────────── */
+.cut {
+  fill: none;
+  stroke: var(--cut);
+}
+.scribe {
+  fill: none;
+  stroke: var(--name);
+}
+.name {
+  fill: var(--name);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-weight: 700;
+}
+.glow {
+  background: radial-gradient(closest-side, #0000 17%, #fff9 24%, #0000 31%);
+  mix-blend-mode: soft-light;
+}
+.glint {
+  background: conic-gradient(from 300deg, #fff0, #ffffffd9 5%, #ffffffd9 13%, #fff0 18%, #fff0 52%, #ffffff66 57%, #ffffff66 62%, #fff0 67%);
+  -webkit-mask: radial-gradient(closest-side, #0000 26.6%, #000 27.4%, #000 29.4%, #0000 30.4%);
+  mask: radial-gradient(closest-side, #0000 26.6%, #000 27.4%, #000 29.4%, #0000 30.4%);
+}
+
+/* ── The next song's share of each part ──────────────────────────────────── */
+.meters circle {
+  fill: none;
+}
+.meterFrom {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.32;
+}
+.meterTo {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  visibility: hidden;
+}
+
+/* A muted part is a ghost of its ring, with a dashed line in its place. */
+.ring[data-muted] .face {
+  opacity: 0.1;
+  filter: saturate(0);
+}
+.ring[data-muted] .edge {
+  visibility: hidden;
+}
+.ghost {
+  stroke: #f3efe6;
+  stroke-width: 0.9;
+  stroke-dasharray: 3 3;
+  opacity: 0;
+}
+.ghost[data-on] {
+  opacity: 0.6;
+}
+/* Picking one out dims the rest. */
+.dial[data-hot='vocals'] .ring[data-stem]:not([data-stem='vocals'], [data-muted]) .face,
+.dial[data-hot='bass'] .ring[data-stem]:not([data-stem='bass'], [data-muted]) .face,
+.dial[data-hot='other'] .ring[data-stem]:not([data-stem='other'], [data-muted]) .face,
+.dial[data-hot='drums'] .ring[data-stem]:not([data-stem='drums'], [data-muted]) .face {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .deck {
+    transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .face,
+  .ghost {
+    transition: opacity 200ms;
+  }
+}
+/* Holding still, a ring gives way with a short fade instead of a throw. */
+.dial[data-still] .ring {
+  transition: opacity 120ms;
+}
+
+/* ── Materials ───────────────────────────────────────────────────────────── */
+.steel {
+  --edge: #4b4946;
+  --name: #161412;
+  --cut: rgb(0 0 0 / .16);
+  --metal: conic-gradient(from 200deg, #8d8b87, #f6f4ef 7%, #c9c6c0 14%, #7a7773 27%, #a9a6a1 36%, #fbf9f4 47%, #d2cfc8 55%, #7d7a76 68%, #b5b2ac 80%, #e4e1da 90%, #8d8b87);
+}
+.bluesteel {
+  --edge: #15183f;
+  --name: #e6e1d6;
+  --cut: rgb(0 0 20 / .28);
+  --metal: radial-gradient(closest-side, #0000 90%, #7a3fd088 98%), conic-gradient(from 200deg, #26348c, #6f8bf5 7%, #3a4fb8 14%, #161e58 27%, #2a3a97 36%, #7f97fa 47%, #3f55c4 55%, #161e58 68%, #2b3b99 80%, #5a73e4 90%, #26348c);
+}
+.brass {
+  --edge: #5f4718;
+  --name: #2a1d08;
+  --cut: rgb(70 45 5 / .5);
+  --metal: conic-gradient(from 160deg, #a9843a, #f8dfa0 8%, #cda552 18%, #8d6b2b 31%, #c49d4c 42%, #ffe9b0 52%, #cfa856 62%, #8a6829 76%, #d6b062 90%, #a9843a);
+}
+.copper {
+  --edge: #5e3322;
+  --name: #2b130a;
+  --cut: rgb(80 30 12 / .45);
+  --metal: conic-gradient(from 160deg, #b06c4c, #ffd8c0 8%, #d8906e 18%, #96553a 31%, #cc8464 42%, #ffdfca 52%, #d58f6e 62%, #93533a 76%, #dd9a7a 90%, #b06c4c);
+}
+.rubber {
+  --edge: #0b0a09;
+  --name: #d9d0bf;
+  --cut: #0009;
+  --metal: radial-gradient(closest-side, #0c0b0a 33.5%, #2b2826 38%, #3a3633 42%, #2a2725 47%, #0f0e0d 52%), #1b1918;
+}
+.cream {
+  --edge: #8d8473;
+  --name: #1b1815;
+  --cut: #6b62524d;
+  --metal: radial-gradient(closest-side, #a89e8b 33.5%, #ded5c4 37%, #f2ebdd 42%, #ddd4c3 47%, #a59b88 52%), #d9d0bd;
+}
+.red {
+  --edge: #5c0408;
+  --name: #ffe9e4;
+  --metal: radial-gradient(closest-side, #7a0509 15.5%, #e01b20 19.5%, #f5332f 24%, #d9181d 28%, #7a0509 32%);
+}
+.blue {
+  --edge: #052066;
+  --name: #eef5ff;
+  --metal: radial-gradient(closest-side, #06268a 15.5%, #1467d8 19.5%, #2f92f7 24%, #1262d2 28%, #06268a 32%);
+}
