@@ -221,6 +221,7 @@ export function PersonaRoster({
                     {(p.tags || []).map(t => (
                       <MetaChip key={`tag-${t}`} accent>#{t}</MetaChip>
                     ))}
+                    {p.djMode && <MetaChip accent>DJ mode</MetaChip>}
                     <MetaChip>{p.frequency}</MetaChip>
                     {p.scriptLength !== 'concise' && <MetaChip>{p.scriptLength}</MetaChip>}
                     <MetaChip>{engineChipLabel(p.tts.engine)}</MetaChip>
