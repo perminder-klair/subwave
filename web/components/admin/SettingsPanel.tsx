@@ -918,7 +918,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                           } : f)}
                         />
                       </div>
-                      <div className="field-hint">Blends instruments across compatible tracks using shared Beat This grids. When both options are on, Stem Beats gets the first attempt.</div>
+                      <div className="field-hint">Blends instruments across compatible tracks using shared Beat This grids. When both options are on, Stem Beats gets the first attempt. While this is on, the DJ also leans towards songs close in tempo to the one before.</div>
                     </div>
                   )}
 

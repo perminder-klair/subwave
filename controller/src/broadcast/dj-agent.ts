@@ -36,6 +36,7 @@ import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
+import { pickTempoLeanEnabled } from './regular-stem-mode.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
 import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
@@ -330,7 +331,8 @@ async function steerAwayCandidates<T>(
 // Build the exact discovery scope used by a live next-track pick. Diagnostics
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
-export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any } = {}) {
+// `pickAnchor` is the track the pick will follow.
+export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
   const preparedContext = context ? await prepareEpisodeContext(context) : null;
   // A steered playlist sets the prepared episode aside, with its brief.
   const { episodeSource, context: pickContext } = preparedContext
@@ -468,6 +470,9 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     // over the run's current waypoint, so the agent path drifts the sound the
     // same way the pool path does. The event text tells the agent to use it.
     audioWaypoint,
+    // The predecessor's own tempo, never a mix run's target: the target sits
+    // about 6 BPM away, which is already too far to blend.
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
     genreLock,
     eraLock,
     moodLock,
@@ -622,7 +627,7 @@ export function shouldExplore({ inRun, audioWaypoint, strictPlaylist }: {
 // the caller counts a breaker failure even though a track was queued.
 async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = null, pickAnchor = null, predecessor, showAt = null, rankTarget = null, editorialLeanings, explore = false, health = { modelFailed: false } }: { wantLink: boolean; audioWaypoint?: number[] | null; pickAnchor?: any; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; rankTarget?: { bpm: number | null; key: string | null } | null; editorialLeanings: EditorialLeaningsContext; explore?: boolean; health?: { modelFailed: boolean } }): Promise<boolean> {
   const pickStarted = performance.now();
-  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx });
+  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx, pickAnchor });
   // livePickerScope prepared the episode context (#1802). Every later use in
   // this pick, the link writer and the pool rescue included, must see that
   // prepared copy, not the raw one this function was handed.

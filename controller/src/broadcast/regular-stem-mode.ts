@@ -52,6 +52,13 @@ export function newStyleTempoMatchEnabled(): boolean {
   return settings.get()?.transitions?.newStyleTempoMatch === true;
 }
 
+/** Whether the DJ's searches lean towards the tempo of the track a pick follows
+ *  (music/tempo-lean.ts): only while New Style Stem Blend can run, because that
+ *  is the mix that needs two tempos close together. */
+export function pickTempoLeanEnabled(): boolean {
+  return regularStemWorkingMode() && regularStemBlendsEnabled();
+}
+
 export function stemBeatsEnabled(): boolean {
   return newStyleWanted().beats && newStyleStandDown() === null;
 }

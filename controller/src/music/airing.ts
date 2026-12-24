@@ -67,13 +67,15 @@ export function freshness(lastAiredMs: number | null | undefined, nowMs: number)
 
 // Freshness-biased shuffle: random base + weighted freshness, descending, so a
 // later cap keeps unaired tracks more often without excluding aired ones.
+// `bonus` is one more soft term on the same scale (tempo-lean.ts).
 export function freshnessBiasedOrder<T extends CandidateLike>(
   list: T[],
   index: AiredIndex,
   nowMs: number,
+  bonus: (song: T) => number = () => 0,
 ): T[] {
   return list
-    .map((t) => ({ t, score: Math.random() + AIRING_RANK_WEIGHT * freshness(lastAiredMsOf(t, index), nowMs) }))
+    .map((t) => ({ t, score: Math.random() + AIRING_RANK_WEIGHT * freshness(lastAiredMsOf(t, index), nowMs) + bonus(t) }))
     .sort((a, b) => b.score - a.score)
     .map((s) => s.t);
 }
