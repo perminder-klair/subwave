@@ -148,6 +148,85 @@ test('lengths, scores, ratios, counts, odds and titles keep their sentence', () 
   }
 });
 
+// A lead or "twenty to" followed by more words is how a model speaks a link
+// prompt's own forecast ("approaching 11am"), so the hour counts when one of
+// on, with, in or at follows, and only a count's idiom keeps it a count.
+test('an hour after a lead or "twenty to" counts with more words after it, and a stated time always goes', () => {
+  for (const line of [
+    'Just gone ten with Nina Simone.',
+    'Approaching eleven on SUB/WAVE.',
+    'Coming up on eleven in North Van.',
+    'Coming up on eleven in a minute.',
+    'Just after ten on a grey morning.',
+    'Twenty to eleven on SUB/WAVE.',
+    'Twenty to midnight at the station.',
+    'It is now ten fifty.',
+    'Ten thirty, and here is Air.',
+    'Good morning, ten thirty, and here we go.',
+    '10:45 on SUB/WAVE.',
+    'It\'s 10:45 from all of us.',
+    'See you at 10 am Pacific.',
+    'Ten am on the dot.',
+    'It is 2 am, and quiet.',
+  ]) {
+    assert.equal(stripClockSentences(line), '', `stripped: ${line}`);
+  }
+});
+
+test('a count, a rank, a tempo, a credited digit title and another language\'s "am" keep their sentence', () => {
+  for (const line of [
+    // A count's idiom after the hour.
+    'Nearly ten in a row now.',
+    'Five to ten at a time.',
+    'Almost eleven in all.',
+    'Nearly ten in a week.',
+    // A digit title, back-announced or introduced and credited to a name.
+    'That was 4:44 from Jay-Z.',
+    'Up next, 11:11 by Rufus Wainwright.',
+    // A rank.
+    'Top ten in the evening chart.',
+    'No. 3 in the morning charts.',
+    '#1 in the evening chart.',
+    // A tempo.
+    'Here it is at three fifty BPM.',
+    'It\'s one twenty BPM.',
+    // A bare "am" that is a word: German, the AM band, the verb.
+    'Platz 1 am Freitag.',
+    'Die Top 10 am Abend.',
+    'Two AM tracks to come.',
+    'Which one am I?',
+    // Minutes that run on into a count.
+    'Ten thirty-second spots, all day.',
+  ]) {
+    assert.deepEqual(findClockPhrases(line), [], `kept: ${line}`);
+    assert.equal(stripClockSentences(line), line, `kept: ${line}`);
+  }
+});
+
+// The cases the header lists as ambiguous, decided as it says.
+test('what stays ambiguous is decided as clock-phrases.ts says', () => {
+  for (const line of [
+    'That was 4:44.',
+    'Up next, 11:11.',
+    '10:15 Saturday Night by The Cure.',
+    'Nearly ten in the queue.',
+    'Five to ten on the list.',
+    'One twenty, please.',
+    'Nine eleven, and after.',
+  ]) {
+    assert.equal(stripClockSentences(line), '', `read as a time: ${line}`);
+  }
+  for (const line of [
+    'That was 10:45 from SUB/WAVE.',
+    'Ten to eleven drifts on.',
+    'It\'s ten, and the rain keeps on.',
+    'Doors 10 am Monday.',
+  ]) {
+    assert.equal(stripClockSentences(line), line, `read as not a time: ${line}`);
+  }
+  assert.equal(stripClockSentences('Doors at 10 am Monday.'), '', 'a clock word before a separate "am" makes it the clock');
+});
+
 test('a line wrapped in quotes is still the DJ telling the time', () => {
   assert.equal(stripClockSentences('"Ten past ten, and here we go."'), '');
 });
