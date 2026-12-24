@@ -8,7 +8,7 @@ import { djText } from '../strategy/text.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
 import { onAirLocationGrounding } from './grounding.js';
-import { NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE } from './requester-grounding.js';
+import { NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE, noRequestBriefLine, UNNAMED_REQUESTER_CLAUSE } from './requester-grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, decoratePrompt, pickTimePhrase, promptDaypart, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
@@ -179,6 +179,12 @@ export async function generateIntro({ track, context, requestedBy = null, reques
   // an unknown year is (#2117).
   const album = track.album && !albumIsCompilation(track) ? track.album : null;
   ctxLines.push(`Now starting: "${track.title}" by ${track.artist}${album ? ` from ${album}` : ''}${eraYear ? ` (${eraYear})` : ''}${feelSuffix}`);
+  // An unsigned request says so last, after the context lines rather than in
+  // the Rules above them: the show line among them can carry a brief that asks
+  // to credit whoever asked by name, so the rule comes after the brief, the
+  // order the hourly check's NO_REQUEST_BRIEF_CLAUSE takes (#2644). A named
+  // request adds nothing here.
+  if (!namedBy) ctxLines.push(UNNAMED_REQUESTER_CLAUSE);
 
   // Talk-within-the-intro (A.3 phase 1): when the track's intro runway is
   // known, budget the line to land before the vocals. Advisory + additive —
@@ -250,6 +256,8 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
     ? ` ${String(handover.nextShow.presenter).trim()} presents the next scheduled show, "${String(handover.nextShow.name).trim()}". If natural, give it one brief nod; never describe it as your own show, make it a required signpost, or explain the schedule.`
     : '';
   ctxLines.push(`Task: ${lengthPhrase('stationId', speaker)} for ${stationName} with ${djName}. A little understated.${clockNudge}${handoverNudge}`);
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return ctxLines.join('\n');
 }
 
@@ -607,6 +615,8 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   if (showWelcome && context?.activeShow?.name) {
     ctxLines.push(`The schedule is now in "${context.activeShow.name}". After the required time check, you may add one short, natural welcome to it. The complete line may be two short sentences. Do not introduce yourself by name, mention an outgoing presenter, or claim the show began at a particular time.`);
   }
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return djText({
     system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE + '\n\n' + NO_REQUEST_CLAUSE,
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
