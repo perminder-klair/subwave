@@ -566,6 +566,18 @@ RSS, on-this-day — must finish within 8 s or that tick simply yields no segmen
 With no `tool.mjs`, the skill is pure generation: the DJ writes from the brief
 alone.
 
+**Where the line lands.** A segment is written some seconds before it airs, so
+the DJ is told where its line will land on the track on air: while it is still
+playing, as it ends, or after it (with **Talk only between tracks** on, a line
+waits for the change into the next song). A line about the track is then worded
+as a back-announce when it lands at the end, rather than as an intro. The
+built-in `now-playing-dig` goes one step further. It isn't offered in a track's
+last minute or so (the LLM timeout plus 20 seconds), because its line would land
+over the next song. A dig waiting for a change airs only at the change out of
+the track it's about: if a link, or waiting for the singer to come in, pushed
+it to a later change, it's dropped. **Run now** still airs it, worded for where
+it lands.
+
 > **Security.** A `tool.mjs` runs operator-supplied code inside the controller
 > container, and `services` lets it spend your search-provider quota and read
 > your library — the same trust model as a locally-installed Claude Code skill.
