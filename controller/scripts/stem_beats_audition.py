@@ -223,6 +223,88 @@ def _tempo_matched(outgoing, points, clip_frames, req, started, shift=0):
     return warped
 
 
+# Two singers at once is the clash a listener notices first. Past this much of
+# it the blend hands the vocal over at one moment instead of crossfading it.
+VOCAL_CLASH_MAX_SEC = 1.0
+VOCAL_OUT_FADE_SEC = .3    # the outgoing singer is gone by the swap
+VOCAL_IN_FADE_SEC = .1     # and the incoming one is in just after it
+# Stopping or starting a singer inside a phrase costs as much as losing this
+# much singing, so the swap goes a little out of its way to a breath.
+VOCAL_PHRASE_CUT_SEC = 1.5
+VOCAL_BREATH_SEC = .15
+
+
+def _vocal_swap(out_vocals, in_vocals, mix_rms, frames):
+    """The frame where the outgoing singer hands over to the incoming one: the
+    moment that silences the least singing, each side counted at the level the
+    crossfade would have given it, and that falls between phrases where one is
+    near. Mono stems; the gate is the clip verifier's own."""
+    import clip_qa
+
+    out_on, in_on = (clip_qa._gate(clip_qa._frame_rms(v, SR), mix_rms) for v in (out_vocals, in_vocals))
+    count = min(out_on.size, in_on.size)
+    hop = clip_qa._gate_hop_sec(SR)
+    at = (np.arange(count) + .5) / count * (np.pi / 2)
+    heard_out = np.concatenate([[0.0], np.cumsum(out_on[:count] * np.cos(at))]) * hop
+    heard_in = np.concatenate([[0.0], np.cumsum(in_on[:count] * np.sin(at))]) * hop
+    fade, breath = round(VOCAL_OUT_FADE_SEC / hop), max(1, round(VOCAL_BREATH_SEC / hop))
+
+    def mid_phrase(on, k):
+        return bool(on[max(0, k - breath):k].any() and on[k:k + breath].any())
+
+    # Both seams stay whole: the clip opens on the outgoing track and closes
+    # on the incoming one, each with its own singer.
+    first = round(.35 / hop) + fade
+    best = min(range(first, count - first), key=lambda k: (
+        heard_out[count] - heard_out[k - fade] + heard_in[k]
+        + VOCAL_PHRASE_CUT_SEC * (mid_phrase(out_on, k - fade) + mid_phrase(in_on, k))))
+    return min(frames, round(best * hop * SR))
+
+
+def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames):
+    """The swap frame when the crossfaded vocals (`out_part`, `in_part`, over
+    `bed`) would clash, else None."""
+    import clip_qa
+
+    mix_rms = clip_qa._frame_rms(_mono(bed + out_part + in_part), SR)
+    if clip_qa.overlap_sec(SR, frames, mix_rms, _mono(out_part), _mono(in_part)) <= VOCAL_CLASH_MAX_SEC:
+        return None
+    return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames)
+
+
+# The blend holds parts of both tracks back, so its middle sags against the
+# songs either side. It is lifted to within this much of a straight line from how
+# loud the clip opens to how loud it closes, and never by more than the second.
+LEVEL_SAG_DB = 1.0
+LEVEL_LIFT_MAX_DB = 6.0
+
+
+def _held_level(mix):
+    """The gain, one per frame, that keeps the clip's loudness from sagging: a
+    slow ride, nothing at either end, and never past the peak ceiling. Where the
+    sum itself is over the ceiling it turns that part down, not the whole clip,
+    which would step at both seams."""
+    import clip_qa
+
+    frames = mix.shape[1]
+    step = round(.1 * SR)
+    at = np.arange(0, frames, step)
+    total = np.concatenate([[0.0], np.cumsum(clip_qa.k_weighted_power(mix.T, SR))])
+    half = round(1.5 * SR)
+    lo, hi = np.maximum(at - half, 0), np.minimum(at + half, frames)
+    loud = 10 * np.log10(np.maximum((total[hi] - total[lo]) / (hi - lo), 1e-9))
+    line = np.linspace(loud[0], loud[-1], len(at))
+    lift = np.clip(line - LEVEL_SAG_DB - loud, 0, LEVEL_LIFT_MAX_DB)
+    lift *= np.clip(np.minimum(at, frames - at) / SR, 0, 1)
+    peaks = np.maximum.reduceat(np.max(np.abs(mix), axis=0), at)
+    room = 20 * np.log10(10 ** (-1.01 / 20) / np.maximum(peaks, 1e-9))
+    # The lowest room within a second, then a one-second average: every value
+    # averaged has seen the peak under it, so the ride cannot pass the ceiling.
+    room = np.lib.stride_tricks.sliding_window_view(np.pad(room, 10, mode="edge"), 21).min(axis=1)
+    smooth = np.convolve(np.pad(np.minimum(lift, room), 5, mode="edge"), np.full(11, 1 / 11), mode="valid")
+    return (10 ** (np.interp(np.arange(frames), at, smooth) / 20)).astype(np.float32)
+
+
 def _render_regular(req):
     """Use the admitted sample-exact windows and the former Regular Blend mix."""
     delays = {
@@ -266,6 +348,7 @@ def _render_regular(req):
     out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)
     mix = np.zeros((2, frames), dtype=np.float32)
     placed = {"out": {}, "in": {}}  # mono copies for the verifier, never mixed
+    swap = None
     for name in ("drums", "bass", "other", "vocals"):
         ramp_start = delays[style].get(name, 0.0)
         ramp = np.clip((position - ramp_start) / (1.0 - ramp_start), 0.0, 1.0)
@@ -274,14 +357,38 @@ def _render_regular(req):
         # sum is bit-identical, the parts are kept for the verifier.
         out_part = (outgoing[name] * out_level) * out_gain
         in_part = (incoming[name][:, :frames] * in_level) * in_gain
+        # Vocals come last, so `mix` is everything else. Tempo match only:
+        # without it a render stays what it always was.
+        if name == "vocals" and stretch:
+            try:
+                swap = _swap_for_clash(outgoing[name] * out_level, incoming[name][:, :frames] * in_level,
+                                       out_part, in_part, mix, frames)
+            except Exception as e:  # noqa: BLE001 - the crossfade stands without it
+                _log(f"New Style Stem Blend: singers not swapped ({e})")
+            if swap is not None:
+                at = np.arange(frames, dtype=np.float32)
+                fade_out = np.clip((swap - at) / (VOCAL_OUT_FADE_SEC * SR), 0, 1)
+                fade_in = np.clip((at - swap) / (VOCAL_IN_FADE_SEC * SR), 0, 1)
+                # Each sings at full level: the two beds together are as loud
+                # as one track, and there is only one voice over them.
+                out_part = (outgoing[name] * out_level) * fade_out
+                in_part = (incoming[name][:, :frames] * in_level) * fade_in
         mix += out_part + in_part
         if name in QA_STEMS:
             placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
+    level = 1.0
+    if stretch:
+        try:
+            level = _held_level(mix)
+            mix *= level
+        except Exception as e:  # noqa: BLE001 - the mix stands without it
+            _log(f"New Style Stem Blend: level not held ({e})")
     peak = float(np.max(np.abs(mix)))
     limit = 1.0  # the whole-clip scale, for the verifier's limit_db only
     if peak > 10 ** (-1 / 20):
         mix *= 10 ** (-1 / 20) / peak
         limit = 10 ** (-1 / 20) / peak
+    applied = level * limit
     edge = max(1, int(.01 * SR))
     ramp = np.linspace(0.0, 1.0, edge, dtype=np.float32)
     mix[:, :edge] *= ramp
@@ -295,17 +402,18 @@ def _render_regular(req):
         bars, beats_per_bar = _grid(req, in_spec["startSample"])
         return dict(
             clip=mix.T,
-            out_placed={k: v * limit for k, v in placed["out"].items()},
-            in_placed={k: v * limit for k, v in placed["in"].items()},
-            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * limit),
+            out_placed={k: v * applied for k, v in placed["out"].items()},
+            in_placed={k: v * applied for k, v in placed["in"].items()},
+            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * applied),
             in_bars_sec=bars, beats_per_bar=beats_per_bar,
-            limit_scale=limit,
+            limit_scale=min(1.0, float(np.min(applied))),
             out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
             blend_start_sec=0.0,
         )
     qa = _measure("New Style Stem Blend", qa_inputs, req, started)
     return {"ok": True, "path": output, "clip_sec": frames / SR,
             **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
+            **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
             **({"qa": qa} if qa is not None else {})}
 
 

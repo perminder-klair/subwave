@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { stemSourceSeconds, type StemTransition } from './stem-preview';
+import { stemHandoverMarkers, stemSourceSeconds, stemStages, stemVolumes, type StemTransition } from './stem-preview';
 
 const blend = (stretch?: [number, number][]): StemTransition => ({
   kind: 'stem-blend', durationSec: 16, incomingAtSec: 0, outgoingUntilSec: 16,
@@ -18,4 +18,20 @@ test('a tempo-matched blend draws the outgoing waveform where the clip really pl
 test('a blend without a tempo match draws both sides at their own speed', () => {
   assert.equal(stemSourceSeconds(blend(), 'outgoing', 9), 109);
   assert.equal(stemSourceSeconds(blend(), 'incoming', 9), 14);
+});
+
+test('a singer swap draws one vocal at a time, whatever the style, and leaves the other stems alone', () => {
+  const plain = blend();
+  for (const style of ['drums-late', 'vocals-late'] as const) {
+    const swapped: StemTransition = { ...plain, regular: { ...plain.regular!, style, vocalSwapSec: 6 } };
+    for (let at = 0.1; at < 16; at += 0.05) {
+      const { outgoing, incoming } = stemVolumes(swapped, 'vocals', at);
+      assert.ok(outgoing === 0 || incoming === 0, `${style} at ${at}`);
+    }
+    assert.equal(stemVolumes(swapped, 'vocals', 5).outgoing, 1);
+    assert.equal(stemVolumes(swapped, 'vocals', 7).incoming, 1);
+    assert.deepEqual(stemVolumes(swapped, 'other', 7), stemVolumes(plain, 'other', 7));
+    assert.deepEqual(stemHandoverMarkers(swapped).filter(m => /inger|ocals/.test(m.label)), [{ at: 6, label: 'Singers swap' }]);
+    assert.equal(stemStages(swapped).filter(s => s.label === 'Incoming vocals enter').length, 0);
+  }
 });
