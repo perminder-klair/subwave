@@ -44,6 +44,11 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - `.admin-root` clips sideways overflow, so a too-wide card is cut off with no scrollbar to give it away. A `grid` whose cells hold truncating text needs `grid-cols-1`: an undeclared column grows to its content.
 - A class in `globals.css` that sets `display` (`.lib-mtag`, `.lib-chip`) beats a `hidden` utility on the same element. Put `hidden` on a wrapper.
 
+## Admin page turns
+
+- A route change moves only the page's content (`admin/PageTransition.tsx`, the browser's View Transitions through React). A rail link takes its direction from the rail's order (`admin/page-turn.ts`), any other link cross-fades, and lite, reduced motion and the phone's nav drawer don't move.
+- The moving content is painted above the rest of the window, so anything that must stay on top of it needs a `view-transition-name` in `globals.css` (ADMIN PAGE TURNS). Never name something that can unmount during a turn, such as the nav drawer: the browser drops the turn.
+
 ## Admin server state (TanStack Query)
 
 - `lib/admin-query.ts` is the one bridge: `adminResponse`, `adminJson`, `useAdminQuery`, `useAdminMutation`, `useQueryErrorToast`. Cacheable reads, retained polls and cache-affecting writes go through it with a feature-owned key factory. Downloads, previews, credential tests, SSE streams and operator commands stay imperative.

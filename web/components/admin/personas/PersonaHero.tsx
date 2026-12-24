@@ -45,6 +45,7 @@ export function PersonaHero({
         <span className="caption sm:ml-4">
           frequency · {onAirPersona ? onAirPersona.frequency : '—'}
         </span>
+        <span className="caption">DJ mode · {onAirPersona ? (onAirPersona.djMode ? 'on' : 'off') : '—'}</span>
         <span className="caption">voice · {onAirPersona ? engineLabel(onAirPersona, data) : '—'}</span>
         {onAirCloudIssue && (
           <span className="caption text-[var(--danger)]">

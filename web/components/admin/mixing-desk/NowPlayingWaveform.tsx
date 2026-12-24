@@ -3,17 +3,16 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Disc3 } from 'lucide-react';
-import { useGlassOn } from '../../../hooks/useGlassOn';
 import { useStationFeed } from '../../../hooks/useStationFeed';
 import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import { useDial } from '../../skins/useDial';
+import { PlayheadGrip } from './PlayheadGrip';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
-import { PlayheadLens } from './PlayheadLens';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
 import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
 
@@ -301,7 +300,6 @@ export default function NowPlayingWaveform({ children }: {
   const eventTimeline = useRef<HTMLDivElement>(null);
   const stemsTimeline = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
-  const glass = useGlassOn();
   const leadingPadding = useRef<HTMLDivElement>(null);
   const trailingPadding = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -783,9 +781,11 @@ export default function NowPlayingWaveform({ children }: {
           </div>}
         </div>
       </div>
-      <div ref={playhead} className={glass ? styles.playheadGlass : styles.playhead} data-syncing={syncing || undefined}>
-        {glass && <PlayheadLens timeline={waveformTimeline} />}
-        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline" />
+      <div ref={playhead} className={styles.playhead} data-playhead="" data-syncing={syncing || undefined}>
+        <span className={styles.playheadNeedle} aria-hidden="true" />
+        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline">
+          <PlayheadGrip syncing={syncing} />
+        </div>
         {syncing && <span className={styles.playheadReadout} aria-hidden="true">{formatOffset(syncOffsetMs)}</span>}
       </div>
     </div>

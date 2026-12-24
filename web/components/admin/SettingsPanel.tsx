@@ -918,7 +918,30 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                           } : f)}
                         />
                       </div>
-                      <div className="field-hint">Blends instruments across compatible tracks using shared Beat This grids. When both options are on, Stem Beats gets the first attempt.</div>
+                      <div className="field-hint">Blends instruments across compatible tracks using shared Beat This grids. When both options are on, Stem Beats gets the first attempt. While this is on, the DJ also leans towards songs close in tempo to the one before.</div>
+                    </div>
+                  )}
+
+                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style'
+                    && form.transitions.newStyleStemBlends && (
+                    <div className="field">
+                      <Label>Match tempo</Label>
+                      <div className="flex items-center gap-2">
+                        <Seg
+                          aria-label="Match tempo"
+                          options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                          value={form.transitions.newStyleTempoMatch ? 'on' : 'off'}
+                          onChange={id => setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, newStyleTempoMatch: id === 'on' },
+                          } : f)}
+                        />
+                      </div>
+                      <div className="field-hint">
+                        Stretches the end of the outgoing track to the next track&apos;s tempo, so the kicks stay
+                        together for the whole Stem Blend. Pairs without a steady beat get the normal transition.
+                        Off plays each track at its own tempo. Applies live.
+                      </div>
                     </div>
                   )}
 

@@ -5,7 +5,7 @@ export const STEM_NAMES = ['vocals', 'drums', 'bass', 'other'] as const;
 export type StemName = typeof STEM_NAMES[number];
 export type StemLanes = Record<StemName, { outgoing: number[]; incoming: number[] }>;
 export type StemTransition = {
-  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number };
+  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number };
   legacyTiming?: { outgoingDrumsFadeStartSec: number; incomingDrumsAtSec: number;
     outgoingDrumLoopStartSec: number; outgoingDrumLoopEndSec: number; gainsDb: [number, number] };
   version?: 1 | 2; transitionId?: string;
@@ -67,8 +67,11 @@ export function stemStages(transition: StemTransition) {
     : [{at:0,label:'Outgoing lead'}, {at:transition.incomingAtSec,label:'Incoming opening enters'}];
   if (transition.regular) {
     const delay = transition.regular.style === 'vocals-late' ? .75 : .5;
-    stages.push({at:delay*transition.durationSec,label:transition.regular.style === 'vocals-late'
-      ? 'Incoming vocals enter' : transition.regular.style === 'rhythm-late' ? 'Incoming rhythm enters' : 'Incoming drums enter'});
+    const swap = transition.regular.vocalSwapSec;
+    if (swap != null) stages.push({at:swap,label:'Singers swap'});
+    if (swap == null || transition.regular.style !== 'vocals-late')
+      stages.push({at:delay*transition.durationSec,label:transition.regular.style === 'vocals-late'
+        ? 'Incoming vocals enter' : transition.regular.style === 'rhythm-late' ? 'Incoming rhythm enters' : 'Incoming drums enter'});
   } else if (timing) {
     const sr = timing.sampleRate;
     if (timing.loop) stages.push({at:transition.incomingAtSec + timing.loop.startSample / sr / timing.incomingRate,
@@ -95,7 +98,9 @@ export function stemHandoverMarkers(transition: StemTransition) {
     else markers.push({ at: arrival, label: 'Rhythm handover' });
   } else if (transition.regular) {
     const style = transition.regular.style;
-    markers.push({ at: transition.durationSec * (style === 'vocals-late' ? .75 : .5),
+    const swap = transition.regular.vocalSwapSec;
+    if (swap != null) markers.push({ at: swap, label: 'Singers swap' });
+    if (swap == null || style !== 'vocals-late') markers.push({ at: transition.durationSec * (style === 'vocals-late' ? .75 : .5),
       label: style === 'vocals-late' ? 'Vocals enter' : style === 'rhythm-late' ? 'Rhythm enters' : 'Drums enter' });
   }
   if (transition.vocalSpacing) markers.push(
@@ -120,12 +125,15 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
     if (transition.regular) {
       const position = clamp(seconds/transition.durationSec);
       const style = transition.regular.style;
-      const delay = style === 'vocals-late' && stem === 'vocals' ? .75
+      const swap = stem === 'vocals' ? transition.regular.vocalSwapSec : undefined;
+      const delay = style === 'vocals-late' && stem === 'vocals' && swap == null ? .75
         : (style === 'drums-late' || style === 'rhythm-late') && stem === 'drums' ? .5
           : style === 'rhythm-late' && stem === 'bass' ? .5 : 0;
       const edge = Math.min(1,seconds/.01,(transition.durationSec-seconds)/.01);
       outgoing = Math.cos(position*Math.PI/2)*edge;
       incoming = Math.sin(clamp((position-delay)/(1-delay))*Math.PI/2)*edge;
+      // One singer at a time, each at full level, on the renderer's own two fades (stem_beats_audition.py).
+      if (swap != null) { outgoing = clamp((swap-seconds)/.3)*edge; incoming = clamp((seconds-swap)/.1)*edge; }
     } else if (timing) {
       const sr = timing.sampleRate;
       const arrival = timing.handoverFrame/sr;
@@ -189,6 +197,17 @@ export function stemDetailVisible(transition: StemTransition, currentId: string 
     && track.startedAt + (track.playedSeconds ?? track.duration) * 1000 > nowMs - historySeconds * 1000);
 }
 
+/** Where in the outgoing window a tempo-matched clip is reading: straight lines
+ *  between the renderer's own (source, clip) points, in seconds. */
+function unstretched(stretch: [number, number][] | undefined, seconds: number): number {
+  let from: [number, number] = [0, 0];
+  for (const to of stretch ?? []) {
+    if (seconds < to[1]) return from[0]+(seconds-from[1])*(to[0]-from[0])/(to[1]-from[1]);
+    from = to;
+  }
+  return from[0]+seconds-from[1];
+}
+
 /** Source sample corresponding to a position in the rendered clip, loops included. */
 export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' | 'incoming', seconds: number, stem: StemName = 'drums'): number | null {
   if (seconds < 0 || seconds >= transition.durationSec) return null;
@@ -201,7 +220,10 @@ export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' |
   }
   const timing = transition.timing;
   const region = transition.sources?.[side];
-  if (transition.regular) return (side === 'outgoing' ? transition.regular.outgoingStartSec : transition.regular.incomingStartSec)+seconds;
+  if (transition.regular) {
+    if (side === 'incoming') return transition.regular.incomingStartSec+seconds;
+    return transition.regular.outgoingStartSec+unstretched(transition.regular.stretch, seconds);
+  }
   if (!timing) {
     const start = side === 'outgoing' ? (region?.endSec ?? transition.durationSec) - transition.durationSec : 0;
     return start + seconds;

@@ -45,6 +45,20 @@ export function regularStemBlendsEnabled(): boolean {
     : transitions?.stemBlends === true;
 }
 
+/** Whether a New Style Stem Blend stretches the outgoing track onto the
+ *  incoming tempo (broadcast/stem-tempo-match.ts). Read by the render and by
+ *  the Mixing Desk's "can this pair blend", so the two never disagree. */
+export function newStyleTempoMatchEnabled(): boolean {
+  return settings.get()?.transitions?.newStyleTempoMatch === true;
+}
+
+/** Whether the DJ's searches lean towards the tempo of the track a pick follows
+ *  (music/tempo-lean.ts): only while New Style Stem Blend can run, because that
+ *  is the mix that needs two tempos close together. */
+export function pickTempoLeanEnabled(): boolean {
+  return regularStemWorkingMode() && regularStemBlendsEnabled();
+}
+
 export function stemBeatsEnabled(): boolean {
   return newStyleWanted().beats && newStyleStandDown() === null;
 }

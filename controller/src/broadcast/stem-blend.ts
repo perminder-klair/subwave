@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
-import { regularStemBlendsEnabled } from './regular-stem-mode.js';
+import { newStyleTempoMatchEnabled, regularStemBlendsEnabled } from './regular-stem-mode.js';
 import * as analyzer from '../music/analyzer.js';
 import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
@@ -16,7 +16,7 @@ import * as mix from '../music/mix.js';
 import * as loudness from '../music/loudness.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
-import { planRegularStemBlend, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { gridBpm, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { separationInFlight } from './pick-stems.js';
@@ -43,6 +43,11 @@ export type RegularStemPlayback = {
   gainsDb: [number, number];
   outgoingStartSec: number;
   incomingStartSec: number;
+  /** The outgoing window's time map, in seconds from its start (source, clip).
+   *  Absent: it plays at its own tempo. */
+  stretch?: [number, number][];
+  /** Clip second the outgoing singer hands over at. Absent: the vocals crossfade. */
+  vocalSwapSec?: number;
 };
 
 export type LegacyStemPlayback = NonNullable<analyzer.RenderTransitionResult['legacyTiming']>;
@@ -91,24 +96,31 @@ async function renderRegularBlend(
 ): Promise<BlendPlan | null> {
   const outId = outTrack.id!;
   const inId = inTrack.id!;
-  const readPlan = () => {
+  const readPlan = (refused?: Refused) => {
     const sides = blendSides(outId, inId);
     const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
     const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
-    const plan = sides && outGrid && inGrid
-      ? planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec)
-      : null;
+    if (!sides || !outGrid || !inGrid) {
+      const missing = !sides ? 'library analysis is missing' : !outGrid && !inGrid ? 'neither track has a usable beat grid'
+        : `the ${outGrid ? 'incoming' : 'outgoing'} track has no usable beat grid`;
+      refused?.(missing);
+      return null;
+    }
+    // The pair's overall tempos follow every reason, whatever it was: most
+    // pairs are simply too far apart, and the log should show that at a glance.
+    const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec,
+      newStyleTempoMatchEnabled(), refused && (why => refused(
+        `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
     return plan && {
       ...plan,
       outgoing: { ...plan.outgoing, revision: outGrid?.revision },
       incoming: { ...plan.incoming, revision: inGrid?.revision },
     };
   };
-  const plan = readPlan();
-  if (!plan) {
-    opts.log?.('Regular Stem Blend fallback: no compatible eight-bar windows in the current whole grids and acoustic evidence');
-    return null;
-  }
+  const plan = readPlan(why => opts.log?.(
+    `Regular Stem Blend fallback: "${outTrack.title ?? outId}" → "${inTrack.title ?? inId}": ${why}`));
+  if (!plan) return null;
+  const { stretch } = plan;
   const evidence = JSON.stringify(plan);
   const stillCurrent = () => opts.pairStillAdjacent?.() !== false
     && regularStemBlendsEnabled() && settings.get().transitions.stemsStyle === 'new-style'
@@ -129,16 +141,22 @@ async function renderRegularBlend(
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const renderStarted = performance.now();
-      const incomingGrid = verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
-        plan.incoming.startSample / plan.sampleRate * 1000, plan.incoming.endSample / plan.sampleRate * 1000);
+      const incomingGrid = plan.incomingGrid ?? verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
+        plan.incoming.startSample / plan.sampleRate * 1000,
+        plan.incoming.endSample / plan.sampleRate * 1000);
       const answer = await analyzer.requestStemBeatsAudition({
         ...windows, regular_style: plan.style, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,
         ...(incomingGrid ? { incoming_grid: incomingGrid } : {}),
+        ...(stretch ? { stretch } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown } | undefined;
-      const frames = plan.outgoing.endSample - plan.outgoing.startSample;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown } | undefined;
+      // A stretched clip lasts as long as its incoming bars. An analyzer older
+      // than the stretch renders the outgoing length instead, and the length
+      // check below turns that into the normal transition.
+      const span = stretch ? plan.incoming : plan.outgoing;
+      const frames = span.endSample - span.startSample;
       const clipSec = frames / plan.sampleRate;
       if (answer?.status !== 'ok' || clip?.path !== output || clip.clip_sec !== clipSec) {
         throw new Error(answer?.reason ?? 'the analyzer returned an invalid regular blend');
@@ -152,13 +170,23 @@ async function renderRegularBlend(
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed during preparation');
       await rename(stagedPath, clipPath);
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed before arming');
-      opts.log?.(`Regular Stem Blend ready (${plan.style}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      // Absent: nothing to correct, no clear kicks, or an older analyzer.
+      const kickShift = clip.kick_shift_ms;
+      const aligned = typeof kickShift === 'number' && Number.isFinite(kickShift)
+        ? `, kicks moved ${kickShift > 0 ? '+' : '−'}${Math.abs(kickShift).toFixed(1)} ms` : '';
+      // Absent: the singers barely meet, or an older analyzer.
+      const swap = clip.vocal_swap_sec;
+      const vocalSwapSec = typeof swap === 'number' && swap > 0 && swap < clipSec ? swap : undefined;
+      const swapped = vocalSwapSec === undefined ? '' : `, singers swap at ${vocalSwapSec.toFixed(1)}s`;
+      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
         ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
         regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
           outgoingStartSec: plan.outgoing.startSample / plan.sampleRate,
-          incomingStartSec: plan.incoming.startSample / plan.sampleRate },
+          incomingStartSec: plan.incoming.startSample / plan.sampleRate,
+          ...(stretch ? { stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]) } : {}),
+          ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }) },
         preview: { ...windows, directory: path.dirname(windows.outgoing.directory),
           outgoingTrackId: outId, incomingTrackId: inId },
       };

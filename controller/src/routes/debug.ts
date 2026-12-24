@@ -76,7 +76,7 @@ function discoveryBenchDisabled(res: express.Response): boolean {
 }
 
 async function discoveryBench() {
-  const { scope } = await livePickerScope(queue, { context: await getFullContext() });
+  const { scope } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
   const { tools } = buildPickerTools(scope);
   return { scope, tools };
 }
@@ -127,7 +127,7 @@ router.post('/debug/discovery/tool/:tool', requireAdmin, async (req, res) => {
 router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
   if (discoveryBenchDisabled(res)) return;
   try {
-    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext() });
+    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
     const current = queue.current?.track ?? null;
     const agentStarted = performance.now();
     // The live pick's messages, steer included, so the dry run sees what a pick would.

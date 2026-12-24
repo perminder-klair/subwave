@@ -339,6 +339,7 @@ export interface TransitionsForm {
   stemsStyle: 'legacy' | 'new-style';
   cacheNewStyleStems: boolean;
   newStyleStemBlends: boolean;
+  newStyleTempoMatch: boolean;  // stretch a Stem Blend's outgoing side onto the incoming tempo
   newStyleStemBeats: boolean;
   stemBlends: boolean;  // pre-rendered Legacy stem-blend seams (uses the stem cache)
   pickTimeStems: boolean;  // separate a held pick's missing stems while it waits (#2197)
@@ -505,6 +506,7 @@ export interface SettingsData {
       stemsStyle?: 'legacy' | 'new-style';
       cacheNewStyleStems?: boolean;
       newStyleStemBlends?: boolean;
+      newStyleTempoMatch?: boolean;
       newStyleStemBeats?: boolean;
       stemBlends?: boolean;
       pickTimeStems?: boolean;

@@ -412,6 +412,23 @@ Unfinished reads coalesce only for callers with the same cancellation signal;
 a request and a live pick with different deadlines fetch independently. Completed
 pools remain shared, and cancelled results cannot publish a cooldown.
 
+**Tempo lean** (`music/tempo-lean.ts`, only while New Style Stem Blend can run:
+`regular-stem-mode.ts` `pickTempoLeanEnabled`). A blend needs two tempos within
+6%, and most fallbacks were pairs further apart. The songs were there: over
+1,246 real picks from one station, a similarity search found 13 to 16 close
+tempos in its 60 neighbours, but the shuffle showed the model about 2 in 8, and
+it picked one 38% of the time (19% by chance). So `collect()` draws again with
+`TEMPO_LEAN_WEIGHT` × `bpmCompat` added, the pool picker's own tempo weight.
+Replaying half those picks, that shows 4 to 5 in 8, with the same similarity,
+energy and mood match; the share picked should reach about 64 to 71%, assuming
+the model favours a close tempo as much as it does now. It runs after every show
+filter and reorders only, so no lock, recency rule or artist cap changes; it
+draws from at most 60 tracks, because the best eight of a mood's two thousand
+would all share one tempo; and `tracksByMood`'s energy preference still leads.
+A source-ordered list and the request path never lean. The anchor is the
+predecessor's own tempo, never a mix run's target, which sits about 6 BPM away.
+With it off no track is scored. Pinned by `scripts/pick-tempo-lean.test.ts`.
+
 Energy inside `tracksByMood` is a soft preference: eligible matches lead, then
 other tracks in that same mood fill remaining slots. Recency, artist caps,
 exclusions and duration limits still apply across both groups. An explicit strict

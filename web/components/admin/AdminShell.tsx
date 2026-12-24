@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, m } from 'motion/react';
+import { m } from 'motion/react';
 import { useGlassOn } from '../../hooks/useGlassOn';
 import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
 import { GlassLayer, type GlassOptics } from '../liquid-glass/glass-layer';
@@ -53,6 +53,8 @@ import { useAdminAuth } from '../../lib/adminAuth';
 import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
+import PageTransition from './PageTransition';
+import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
 import { useStationFeed } from '../../hooks/useStationFeed';
 import { useTalking } from '../../hooks/useTalking';
@@ -245,6 +247,11 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+// Every rail link, top to bottom: the order a page turn takes its direction from.
+const RAIL_ORDER = NAV_SECTIONS.flatMap(s =>
+  s.items.flatMap(n => [n.href, ...(n.children ?? []).map(c => c.href)]),
+);
+
 const FOOTER_LINKS: { href: string; label: string; icon: NavIcon; pill: string }[] = [
   { href: '/manual', label: 'Manual', icon: BookOpen, pill: '↗' },
   { href: 'https://discord.gg/vjVbVKnMBa', label: 'Discord', icon: MessageCircle, pill: '↗' },
@@ -346,18 +353,12 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
                   : 'mx-auto w-full max-w-[1440px] min-w-0 px-6 py-6'
               }
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <m.div
-                  key={pathname}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.12 }}
-                  className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
-                >
-                  {children}
-                </m.div>
-              </AnimatePresence>
+              <PageTransition
+                pathname={pathname}
+                className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
+              >
+                {children}
+              </PageTransition>
             </div>
           </SidebarInset>
         </SidebarProvider>
@@ -572,6 +573,12 @@ function NavActiveBg() {
   );
 }
 
+// The transition types for a rail link (page-turn.ts).
+function useRailTurn(pathname: string | null) {
+  const { isMobile } = useSidebar();
+  return (href: string) => (isMobile ? STILL_TURN : pageTurn(pathname, href, RAIL_ORDER));
+}
+
 function NavItemRow({
   item,
   pathname,
@@ -582,11 +589,12 @@ function NavItemRow({
   onNavigate: () => void;
 }) {
   const active = !!pathname && pathname.startsWith(item.href);
+  const turn = useRailTurn(pathname);
   const Icon = item.icon;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={active} tooltip={item.label}>
-        <Link href={item.href} onClick={onNavigate}>
+        <Link href={item.href} transitionTypes={turn(item.href)} onClick={onNavigate}>
           {active && <NavActiveBg />}
           <Icon className="relative z-[1] shrink-0 opacity-80" strokeWidth={2} aria-hidden="true" />
           <span className="relative z-[1] flex-1 truncate">{item.label}</span>
@@ -609,6 +617,7 @@ function CollapsibleNavItem({
   onNavigate: () => void;
 }) {
   const children = item.children ?? [];
+  const turn = useRailTurn(pathname);
   const searchParams = useSearchParams();
 
   // Tab-based groups share the parent page, so a child is active when the page
@@ -641,7 +650,7 @@ function CollapsibleNavItem({
     <Collapsible open={open} onOpenChange={setOpen} asChild>
       <SidebarMenuItem>
         <SidebarMenuButton asChild isActive={parentActive} tooltip={item.label}>
-          <Link href={item.href} onClick={onNavigate}>
+          <Link href={item.href} transitionTypes={turn(item.href)} onClick={onNavigate}>
             {parentActive && <NavActiveBg />}
             <Icon
               className="relative z-[1] shrink-0 opacity-80"
@@ -666,7 +675,7 @@ function CollapsibleNavItem({
               return (
                 <SidebarMenuSubItem key={sub.id}>
                   <SidebarMenuSubButton asChild isActive={childActive(sub)}>
-                    <Link href={sub.href} onClick={onNavigate}>
+                    <Link href={sub.href} transitionTypes={turn(sub.href)} onClick={onNavigate}>
                       <SubIcon aria-hidden="true" />
                       <span className="truncate">{sub.label}</span>
                     </Link>

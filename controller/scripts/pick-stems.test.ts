@@ -49,6 +49,7 @@ interface AnalyzeBody {
   stem_beats_audition?: {
     outgoing: { startSample: number; endSample: number }; output: string;
     incoming_grid?: { bars_sec: number[]; beats_per_bar: number }; answer_within_ms?: number;
+    incoming: { startSample: number; endSample: number }; stretch?: [number, number][];
   };
 }
 
@@ -58,6 +59,9 @@ const seen = { analyze: [] as AnalyzeBody[], render: 0, renderBodies: [] as Rend
 // Set by a test to hold the fake worker mid-separation.
 let holdWorker: Promise<void> | null = null;
 let onWorkerStart: (() => void) | null = null;
+// Set by a test for an analyzer image older than the tempo match: it ignores
+// `stretch` and renders the outgoing window's own length.
+let ignoresStretch = false;
 // Set by a test for stem files of a real dir's size, written sparse so they
 // cost no disk: the budget reads st.size.
 let sparseStemBytes = 0;
@@ -127,13 +131,14 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       return;
     }
     if (body.stem_beats_audition) {
-      const { outgoing, output } = body.stem_beats_audition;
+      const { outgoing, incoming, output, stretch } = body.stem_beats_audition;
+      const span = stretch && !ignoresStretch ? incoming : outgoing;
       writeFileSync(output, Buffer.alloc(100));
       for (const part of ['lead.wav', 'entry.wav']) writeFileSync(path.join(path.dirname(output), part), Buffer.alloc(100));
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_audition: { status: 'ok', data: {
           stem_beats_audition: {
-            path: output, clip_sec: (outgoing.endSample - outgoing.startSample) / 44100,
+            path: output, clip_sec: (span.endSample - span.startSample) / 44100, ...(stretch ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48 } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -963,6 +968,82 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
   } finally {
     onWorkerStart = null;
   }
+});
+
+test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming bars; an older analyzer falls back', async () => {
+  await settings.update({
+    audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
+    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true, newStyleTempoMatch: true },
+  });
+  const putGrid = db.requireDb().prepare(
+    'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
+  );
+  const out = { id: 'matched-out', gainDb: 0, replayGain: null };
+  const inn = { id: 'matched-in', gainDb: 0, replayGain: null };
+  // 125 BPM into 122.4: 480 ms and 490 ms beats.
+  for (const [{ id }, beatMs] of [[out, 480], [inn, 490]] as const) {
+    addTrack(id);
+    const grid: WholeTrackBeatGrid = {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+      modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+      beatsMs: Array.from({ length: 400 }, (_, i) => i * beatMs),
+      downbeatsMs: Array.from({ length: 100 }, (_, i) => i * 4 * beatMs),
+      source: { complete: true, sha256: 'a'.repeat(64), bytes: 2048 },
+    };
+    putGrid.run(id, 'current', JSON.stringify(grid));
+  }
+  try {
+    const said: string[] = [];
+    const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log: line => said.push(line) });
+    assert.ok(clip);
+    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s\)/);
+    assert.equal(clip.regular?.vocalSwapSec, 7.48);
+    assert.equal(clip.clipSec, 15.68);
+    assert.equal(clip.inCueSec, 15.38);
+    const sent = seen.analyze.at(-1)!.stem_beats_audition!;
+    assert.deepEqual(sent.stretch?.at(-1), [15.36 * 44100, 15.68 * 44100].map(Math.round));
+    assert.deepEqual(clip.regular?.stretch?.at(-1), [15.36, 15.68].map(at => Math.round(at * 44100) / 44100));
+    assert.equal(sent.incoming_grid?.bars_sec.length, 9);
+
+    ignoresStretch = true;
+    const lines: string[] = [];
+    assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300, { log: line => lines.push(line) }), null);
+    assert.match(lines.join('\n'), /fallback: the analyzer returned an invalid regular blend/);
+  } finally {
+    ignoresStretch = false;
+    await settings.update({ transitions: { newStyleTempoMatch: false } });
+  }
+});
+
+test('a Stem Blend that falls back names the pair, the cause and both tempos in the booth log', async () => {
+  const putGrid = db.requireDb().prepare(
+    'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
+  );
+  for (const [id, beatMs] of [['slow-song', 600], ['fast-song', 480], ['no-grid-song', 0]] as const) {
+    addTrack(id);
+    if (!beatMs) continue;
+    const grid: WholeTrackBeatGrid = {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+      modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+      beatsMs: Array.from({ length: 330 }, (_, i) => i * beatMs),
+      downbeatsMs: Array.from({ length: 82 }, (_, i) => i * 4 * beatMs),
+      source: { complete: true, sha256: 'a'.repeat(64), bytes: 2048 },
+    };
+    putGrid.run(id, 'current', JSON.stringify(grid));
+  }
+  const song = (id: string, title: string) => ({ id, title, gainDb: 0, replayGain: null });
+  const said: string[] = [];
+  const log = (line: string) => said.push(line);
+  await settings.update({ transitions: { newStyleTempoMatch: true } });
+  try {
+    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
+    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
+  } finally {
+    await settings.update({ transitions: { newStyleTempoMatch: false } });
+  }
+  assert.equal(said.length, 2);
+  assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
+  assert.match(said[1], /fallback: "Slow" → "New": the incoming track has no usable beat grid$/);
 });
 
 test('both New Style paths use temporary windows when off and publish reusable keys when on', async () => {

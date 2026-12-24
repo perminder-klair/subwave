@@ -162,6 +162,15 @@ GATE_HOP_S = 512 / 44100.0
 # there to time.
 KICK_BAND_LO_HZ = 120.0
 KICK_BAND_HI_HZ = 200.0
+# A drum stem whose kick band never gets this loud has no kicks. What separation
+# leaves in a passage without drums is not silence, and every onset test below
+# is relative to the stem's own peak, so that residue used to be timed as kicks:
+# three real intros with no drums read as up to 22 beats apart. On 20 real drum
+# windows the kicks peaked at -21.5 dBFS or louder, and the residue at -44 or
+# under. The floor sits nearer the residue, so a quiet recording keeps its kicks.
+# Kick readings logged before this floor overstate unmatched beats and drift for
+# such pairs, so no threshold may be set from them (#2655).
+KICK_ABS_FLOOR = 10 ** (-36.0 / 20.0)
 # Onset envelope: the kick band's analytic-signal amplitude, averaged into
 # 1 ms frames, half-wave rectified difference. Its steepest rise is the attack
 # itself, so a grid pulse and a real kick land on the same frame.
@@ -382,12 +391,10 @@ def _low_band_envelope(x, sr):
 def _onset_envelope(x, sr):
     """Half-wave rectified rise of the kick-band envelope, averaged into 1 ms
     frames: one value per ms, the frame's rise over the previous frame. All
-    zeros when the band never reaches GATE_ABS_FLOOR (-80 dBFS): every onset
-    test downstream is relative to the envelope's own peak, and the FFT's
-    1e-16 residue in an empty band follows the signal closely enough to be
-    "timed" otherwise."""
+    zeros when the band never reaches KICK_ABS_FLOOR: a stem with no kicks has
+    no onsets, so it is never timed and never carries an energy dip."""
     env = _low_band_envelope(x, sr)
-    if env.size == 0 or float(env.max()) < GATE_ABS_FLOOR:
+    if env.size == 0 or float(env.max()) < KICK_ABS_FLOOR:
         env = np.zeros_like(env)
     hop = max(1, int(round(ONSET_HOP_MS / 1000.0 * sr)))
     frames = env.shape[0] // hop
