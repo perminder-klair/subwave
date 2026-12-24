@@ -595,6 +595,16 @@ export async function djAgent({
         // Set only by the single-turn terminal collapse below.
         let terminalObject: unknown;
         let terminalPrompt: string | undefined;
+        // Set only by a `done` the done-only recovery wrote as text.
+        let recoveryAnswer: { value: unknown } | null = null;
+
+        // A complete call to `name` the model wrote as TEXT in Gemma 4's own
+        // syntax (#2575), schema-checked, or null when there is none.
+        const leakedAnswer = (text: string, name: 'done' | 'emit'): { value: unknown } | null => {
+          const leaked = leakedToolCallArgs(stripThinking(text), name);
+          const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
+          return answer?.success ? { value: answer.data } : null;
+        };
 
         // What the model said INSTEAD of calling `done`, one entry per declining
         // attempt. Surfaced on the eventual throw via err.text, which
@@ -632,13 +642,21 @@ export async function djAgent({
           captureTrail(result);
           noteIfDeclined('recovery', result);
 
+          // The recovery run offers only `done`, so a `done` it wrote as text
+          // is its answer, as a real call there would be. Read it now: the
+          // collapse below would spend another call on a question already
+          // answered, and on a slow rig run into the deadline and throw the
+          // answer away.
+          recoveryAnswer = doneCallOf(result) ? null : leakedAnswer(String(result.text || ''), 'done');
+          if (recoveryAnswer) lastVia = 'ai-sdk:agent:recovery:text';
+
           // Last resort — collapse the loop into ONE single-turn forced-tool
           // call (#1157). The models that land here decline a terminal `done`
           // whatever tool_choice says, yet call a forced tool reliably from a
           // single user prompt, so the fix is conversation SHAPE. Do not add a
           // fourth leg: every attempt draws on the same shared deadline, so it
           // would never be reached on the slow rigs that need this most.
-          if (!doneCallOf(result)) {
+          if (!doneCallOf(result) && !recoveryAnswer) {
             console.log(`[${kind}] recovery also stopped without calling done — collapsing to a single-turn terminal call`);
             recordAgentRetry();
             lastVia = 'ai-sdk:agent:terminal';
@@ -658,10 +676,9 @@ export async function djAgent({
               // fallback, so log and carry on rather than throwing past both.
               const why = (e as Error)?.message || String(e);
               // The forced `emit` itself, written as text (Gemma 4, #2575).
-              const leaked = leakedToolCallArgs(stripThinking(String((e as { text?: unknown })?.text || '')), 'emit');
-              const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
-              if (answer?.success) {
-                terminalObject = answer.data;
+              const leakedEmit = leakedAnswer(String((e as { text?: unknown })?.text || ''), 'emit');
+              if (leakedEmit) {
+                terminalObject = leakedEmit.value;
                 terminalPrompt = prompt;
                 lastVia = `${lastVia}:text`;
                 steps += 1;
@@ -688,6 +705,9 @@ export async function djAgent({
           const doneCall = doneCallOf(result);
           if (doneCall) {
             object = doneCall.input;
+          } else if (recoveryAnswer) {
+            // Schema-checked where it was read, after the recovery run.
+            object = recoveryAnswer.value;
           } else if (terminalObject !== undefined) {
             // objectViaToolCall already Zod-parsed it, so it lands here
             // schema-valid, same as a done call.

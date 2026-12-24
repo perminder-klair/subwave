@@ -9,7 +9,7 @@ import { withoutExplicit } from '../../../../music/explicit-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
-import { leanTowardsTempo } from '../../../../music/tempo-lean.js';
+import { leanBpmOf, leanTowardsTempo } from '../../../../music/tempo-lean.js';
 import { SEED_NOT_A_PICK_CLAUSE } from '../../../../util/pick-seed.js';
 import { slim } from './slim.js';
 import { intersectEpisodeSource, type ArtistEpisodeSource } from '../../../../music/episode-source.js';
@@ -252,7 +252,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // and before the energy preference, which still leads. A source-ordered list
     // is an answer, not a draw.
     if (opts.order !== 'source') {
-      pool = leanTowardsTempo(pool, scope.tempoAnchorBpm, song => library.bpmKeyFor(song, 'head').bpm,
+      pool = leanTowardsTempo(pool, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
         library.lastAiredInfo(), Date.now());
     }
     // A mood's energy request is a preference: matches first, then the same

@@ -199,6 +199,9 @@
   border-top: 1px solid color-mix(in oklab, var(--ink) 10%, transparent);
 }
 
+.stemPart { transition: opacity 200ms; }
+.stemPart[data-dimmed] { opacity: .35; }
+
 .stemDetailName {
   color: var(--ink);
   font-size: 12px;

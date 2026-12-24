@@ -2,13 +2,15 @@
 
 import { useEffect, useRef } from 'react';
 import { type AdminFetch } from '../../../lib/admin-query';
-import { STEM_NAMES, stemHandoverMarkers, stemStages, type StemTransition } from './stem-preview';
+import { STEM_NAMES, stemHandoverMarkers, stemStages, type StemName, type StemTransition } from './stem-preview';
 import { StemWaveformRow } from './StemWaveformRow';
 import styles from './NowPlayingWaveform.module.css';
 
-export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, adminFetch, colors, outgoing, incoming}: {
+export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, adminFetch, colors, outgoing, incoming, hot, onHot}: {
   transition: StemTransition; startAt: number | null; nowMs: number; syncOffsetMs: number; adminFetch: AdminFetch;
   colors: {current:string;next:string}; outgoing: string; incoming: string;
+  /** The part picked out here and on the record. */
+  hot: StemName | null; onHot: (stem: StemName | null) => void;
 }) {
   const chart = useRef<HTMLDivElement>(null);
   const duration = transition.durationSec;
@@ -52,8 +54,11 @@ export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, admin
       <div className={styles.stemRuler} aria-label="Seconds from mix start">
         {[0,.25,.5,.75,1].map(fraction => <span key={fraction}>{(fraction*duration).toFixed(1)}s</span>)}
       </div>
-      {STEM_NAMES.map(stem => <StemWaveformRow key={stem} stem={stem} transition={transition}
-        adminFetch={adminFetch} markers={markers} handovers={handovers} styles={styles} />)}
+      {STEM_NAMES.map(stem => <div key={stem} className={styles.stemPart} data-dimmed={(hot && hot !== stem) || undefined}
+        onPointerEnter={e => { if (e.pointerType === 'mouse') onHot(stem); }} onPointerLeave={() => onHot(null)}>
+        <StemWaveformRow stem={stem} transition={transition}
+          adminFetch={adminFetch} markers={markers} handovers={handovers} styles={styles} />
+      </div>)}
     </div>
 
   </div>;
