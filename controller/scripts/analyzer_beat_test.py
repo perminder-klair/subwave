@@ -185,7 +185,13 @@ def t_baseline_failure_removes_recovered_wav_but_not_caller_input():
 def t_supporting_tempo():
     # Ten beats cannot establish a standalone BPM.
     short = np.arange(10) * 25
-    assert aw.librosa_local_candidate(120, short, 25600) is None
+    for frames, reason in [(short, "too-few-beats"),
+                           (np.cumsum([10, 40] * 10), "irregular-intervals"),
+                           (np.cumsum([25] * 10 + [45] + [25] * 10), "unstable-spans"),
+                           (np.arange(20) * 30, "pulse-fit-mismatch")]:
+        evidence = {}
+        assert aw.librosa_local_candidate(120, frames, 25600, diagnostics=evidence) is None
+        assert evidence["rejection"] == reason
     assert aw.supporting_edge_tempo(120, short, 25600) == 120
     assert aw.supporting_edge_tempo(120, short[:9], 25600) is None
     assert aw.supporting_edge_tempo(60, short, 25600) is None
@@ -240,6 +246,17 @@ def t_stale_tail_keeps_head_and_track():
         result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True})["librosa_tempos"]
         assert result["duration_reconciled"]
         assert result["track"]["bpm"] == 120
+        from unittest.mock import patch
+        with patch.object(aw, "librosa_track_candidate", return_value={"bpm": None, "support": 0, "sections": []}):
+            librosa.beat.beat_track.return_value = (np.array([112.0]), np.array([0, 1]))
+            legacy = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+                "include_legacy_fallback": True})["librosa_tempos"]
+            assert legacy["legacy_head"] == 112
+            without = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True})["librosa_tempos"]
+            assert "legacy_head" not in without
+        qualified = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+            "include_legacy_fallback": True})["librosa_tempos"]
+        assert "legacy_head" not in qualified
         source.complete = False
         result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": False})["librosa_tempos"]
         assert result["reason"] == "source-not-complete"

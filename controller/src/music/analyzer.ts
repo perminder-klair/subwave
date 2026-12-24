@@ -1470,6 +1470,7 @@ async function facetRequest(body: Record<string, unknown>, deadlineMs?: number):
 }
 
 export interface LibrosaTempos {
+  legacy_head?: number;
   exit_pulse?: { fit: number; peak: number };
   stale_tail_window?: boolean;
   duration_reconciled?: boolean;
@@ -1484,11 +1485,13 @@ export interface LibrosaTempos {
 
 export async function compareLibrosaTempos(
   songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
+  includeLegacyFallback = false,
 ): Promise<LibrosaTempos> {
   const msg = await rawFacetRequest({
     ...(completePath ? { path: completePath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
     compare_librosa_tempos: true, embed: false, vocal: false,
     ...(includePulseEvidence && { include_pulse_evidence: true }),
+    ...(includeLegacyFallback && { include_legacy_fallback: true }),
     ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
   }, 600_000);
   const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;

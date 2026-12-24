@@ -3228,6 +3228,18 @@ def contextual_edge(local, beats, start, end, track):
     return local
 
 
+def legacy_head_bpm(librosa, y, sr):
+    """Original catalogue tempo on the opening window, when available."""
+    import numpy as np
+    try:
+        tempo, _ = librosa.beat.beat_track(y=y[:int(ANALYZE_SECONDS * sr)], sr=sr)
+        tempo = float(np.atleast_1d(tempo)[0])
+        return round(tempo, 1) if np.isfinite(tempo) and 30 <= tempo <= 300 else None
+    except Exception as exc:
+        log(f"legacy opening tempo unavailable ({type(exc).__name__})")
+        return None
+
+
 def compare_librosa_tempos(librosa, req):
     """Read-only comparison. Decode once, use production window sizes, never load Beat This."""
     import numpy as np
@@ -3242,7 +3254,15 @@ def compare_librosa_tempos(librosa, req):
         if source.complete is not True or source.duration_s <= 0:
             return {"librosa_tempos": {"reason": "source-not-complete"}}
         if source.duration_s > 900:
-            return {"librosa_tempos": {"reason": "recording-too-long"}}
+            legacy = None
+            if req.get("include_legacy_fallback") is True:
+                try:
+                    opening, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=ANALYZE_SECONDS)
+                    legacy = legacy_head_bpm(librosa, opening, sr)
+                except Exception as exc:
+                    log(f"legacy opening decode unavailable ({type(exc).__name__})")
+            return {"librosa_tempos": {"reason": "recording-too-long",
+                                      **({"legacy_head": legacy} if legacy is not None else {})}}
         digest = hashlib.sha256()
         with open(source.src_path, "rb") as audio_file:
             for chunk in iter(lambda: audio_file.read(1024 * 1024), b""):
@@ -3250,7 +3270,9 @@ def compare_librosa_tempos(librosa, req):
         y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=901)
         duration = len(y) / sr
         if duration <= 0 or duration > 900:
-            return {"librosa_tempos": {"reason": "recording-too-long" if duration > 900 else "empty-decode"}}
+            legacy = legacy_head_bpm(librosa, y, sr) if duration > 900 and req.get("include_legacy_fallback") is True else None
+            return {"librosa_tempos": {"reason": "recording-too-long" if duration > 900 else "empty-decode",
+                                      **({"legacy_head": legacy} if legacy is not None else {})}}
         # A complete response may have an inaccurate MP3 header duration.
         # Use the actual decoded samples for BPM. Tail placement is checked
         # separately against this duration below.
@@ -3290,15 +3312,17 @@ def compare_librosa_tempos(librosa, req):
             tempo, frames, accent = pulse_track(librosa, y, sr)
         beats = librosa.frames_to_time(frames, sr=sr)
         track = librosa_track_candidate(beats, duration)
+        if duration < 30:
+            track["bpm"] = None
+        legacy_head = legacy_head_bpm(librosa, y, sr) if req.get("include_legacy_fallback") is True and not track["bpm"] else None
         head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
         tail = contextual_edge(tail, beats, end - OUTRO_SECONDS, end, track)
         for edge in (head, tail):
             if edge and edge.get("candidate") is not None:
                 edge.pop("rejection", None)
         track["accent"] = accent
-        if duration < 30:
-            track["bpm"] = None
         return {"librosa_tempos": {
+            **({"legacy_head": legacy_head} if legacy_head is not None else {}),
             **({"exit_pulse": exit_evidence} if exit_evidence else {}),
             **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),
             "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),

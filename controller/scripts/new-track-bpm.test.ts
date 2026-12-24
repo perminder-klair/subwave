@@ -12,6 +12,10 @@ const result: LibrosaTempos = {
 const score: PulseScore = { version: 'librosa-pulse-v1', bpm: 60, margin: .9, switched: true };
 
 test('fresh estimates prefer available audio evidence and label the nominal fallback', () => {
+  assert.deepEqual(freshTrackEstimate({ ...result, legacy_head: 112 }, 99),
+    { bpm: 112, source: 'legacy-head' });
+  assert.deepEqual(freshTrackEstimate({ ...result, legacy_head: 0 }, 99),
+    { bpm: 118, source: 'head' });
   assert.deepEqual(freshTrackEstimate(result, 99), { bpm: 118, source: 'head' });
   assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined }, 99),
     { bpm: 90, source: 'tail' });

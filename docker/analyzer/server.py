@@ -785,6 +785,7 @@ class AnalyzeRequest(BaseModel):
     # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
     compare_librosa_tempos: bool = False
     include_pulse_evidence: bool = False
+    include_legacy_fallback: bool = False
     score_librosa_pulse: bool = False
     pulse_evidence: str | None = Field(default=None, max_length=700000)
     pulse_context: dict[str, Any] | None = None
@@ -867,6 +868,8 @@ async def analyze(req: AnalyzeRequest):
         payload["compare_librosa_tempos"] = True
         if req.include_pulse_evidence:
             payload["include_pulse_evidence"] = True
+        if req.include_legacy_fallback:
+            payload["include_legacy_fallback"] = True
     if req.score_librosa_pulse:
         payload["score_librosa_pulse"] = True
         payload["pulse_evidence"] = req.pulse_evidence

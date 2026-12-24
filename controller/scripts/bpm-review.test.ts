@@ -22,6 +22,7 @@ let pulseScores: number[][] | undefined;
 let pulseRequests = 0;
 let lastPulseStored: number | null | undefined;
 let comparisonOverride: object | undefined;
+let lastLegacyFallback: boolean | undefined;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -40,6 +41,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   assert.equal(payload.compare_librosa_tempos, true);
+  lastLegacyFallback = payload.include_legacy_fallback;
   res.end(JSON.stringify({ ok: true, librosa_tempos: {
     ...(payload.include_pulse_evidence && { pulse_evidence: 'test-evidence' }),
     source_sha256: 'a'.repeat(64), track: { bpm: measured, support: .95 },
@@ -161,35 +163,31 @@ test('edge-only apply and undo retain a real outro and reject a stale token', as
   assert.equal(sql.prepare("SELECT outro_json FROM tracks WHERE id='edge'").pluck().get(), outro);
 });
 
-test('conflicting edges are deferred and an earlier matching review can be restored by undo', async () => {
+test('Basic recovers low catalogue BPMs with matching preview, apply, upgrade and undo', async () => {
   const id = 'conflicting-edges';
   db.upsertTrackMeta(id, { title: id, duration: 200 });
-  sql.prepare('UPDATE tracks SET bpm=120 WHERE id=?').run(id);
-  comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 120 }, tail: { candidate: 60 } };
+  sql.prepare('UPDATE tracks SET bpm=17.6 WHERE id=?').run(id);
+  comparisonOverride = { legacy_head: 118, track: { bpm: null, support: 0 },
+    head: { candidate: 120 }, tail: { candidate: 60 } };
+  const read = () => sql.prepare('SELECT bpm,track_bpm,head_bpm,tail_bpm,track_bpm_estimate FROM tracks WHERE id=?').get(id);
+  const expected = { bpm: 118, track_bpm: 118, head_bpm: 120, tail_bpm: 60, track_bpm_estimate: 'legacy-head' };
   try {
+    const original = read();
     assert.ok(review.startBpmReview('preview', 0, [id], () => false));
     await waitForJob();
-    assert.equal(review.bpmReviewJob()?.manual, 0);
-    assert.equal(review.bpmReviewJob()?.deferred, 1);
-    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
-    assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
-    const previous = JSON.stringify({ reason: 'Head and Tail disagree without a qualified Track', token: 'old' });
-    sql.prepare(`INSERT INTO bpm_review (track_id,stamp,original_bpm,proposed_bpm,origin,preview_json)
-      SELECT id,json_array(rowid,file_size,file_path,duration_sec),bpm,bpm,'librosa',? FROM tracks WHERE id=?`).run(previous, id);
-    sql.prepare(`INSERT INTO bpm_upgrade (track_id,stamp,version,batch,outcome,state,bpm,token)
-      SELECT id,json_array(rowid,file_size,file_path,duration_sec),4,'old','review',
-        json_array(track_bpm,head_bpm,tail_bpm,CASE WHEN json_valid(outro_json) THEN json_extract(outro_json,'$.bpm') END,
-          edge_tail_ms,decoded_duration_ms),bpm,'old' FROM tracks WHERE id=?`).run(id);
+    assert.deepEqual(read(), original);
+    const batch = review.bpmApprovalBatch(0, [id]);
+    assert.equal(batch.count, 1);
+    const token = batch.entries[0].token;
+    assert.ok(review.decideBpm(id, true, 17.6, 118, true, token));
+    assert.deepEqual(read(), expected);
+    assert.ok(review.undoBpmDecision(id, 118, token));
+    assert.deepEqual(read(), original);
     assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
     await waitForJob();
-    assert.equal(review.bpmReviewJob()?.deferred, 1);
-    assert.equal(db.getTrack(id)?.bpm, 120);
-    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
-    const saved = sql.prepare('SELECT outcome, deferred_json FROM bpm_upgrade WHERE track_id=?').get(id) as {outcome:string; deferred_json:string};
-    assert.equal(saved.outcome, 'deferred');
-    assert.deepEqual(JSON.parse(saved.deferred_json).values, { track: null, head: 120, tail: 60 });
+    assert.deepEqual(read(), expected);
     assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
-    assert.equal(sql.prepare('SELECT preview_json FROM bpm_review WHERE track_id=?').pluck().get(id), previous);
+    assert.deepEqual(read(), original);
   } finally {
     comparisonOverride = undefined;
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
@@ -594,6 +592,13 @@ test('failed or partial remeasurement preserves a pending review and invalidates
     await waitForJob();
     assert.equal(read(), original);
     pulseFailure = false;
+    comparisonOverride = { legacy_head: 115, track: { bpm: null, support: 0 } };
+    for (const mode of ['preview', 'upgrade'] as const) {
+      assert.ok(review.startBpmReview(mode, 0, [id], () => false));
+      await waitForJob();
+      assert.equal(read(), original);
+      assert.equal(db.getTrack(id)?.bpm, 117.5);
+    }
     comparisonOverride = { tail: null, stale_tail_window: true };
     assert.ok(review.startBpmReview('preview', 0, [id], () => false));
     await waitForJob();
@@ -834,5 +839,58 @@ test('a qualified remeasurement replaces a fresh estimate and undo restores its 
     comparisonOverride = undefined;
     sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('fresh tagging uses the legacy opening measurement only when Track is unqualified', async () => {
+  const id = 'fresh-legacy-fallback';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  comparisonOverride = { legacy_head: 112, track: { bpm: null, support: 0 },
+    head: { candidate: 107 }, tail: { candidate: null } };
+  try {
+    await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: null }));
+    assert.equal(lastLegacyFallback, true);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id),
+      { bpm: 112, track_bpm: 112, track_bpm_estimate: 'legacy-head' });
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(lastLegacyFallback, true);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('previously unavailable, deferred and Track-less current records re-enter upgrades', async () => {
+  for (const outcome of ['unavailable', 'deferred', 'current']) {
+    const id = 'recover-' + outcome;
+    db.upsertTrackMeta(id, { title: id, duration: 200 });
+    sql.prepare('UPDATE tracks SET bpm=100 WHERE id=?').run(id);
+    sql.prepare(`INSERT INTO bpm_upgrade (track_id,stamp,version,batch,outcome,state,bpm)
+      SELECT id,json_array(rowid,file_size,file_path,duration_sec),5,'old',?,
+        json_array(track_bpm,head_bpm,tail_bpm,CASE WHEN json_valid(outro_json) THEN json_extract(outro_json,'$.bpm') END,
+          edge_tail_ms,decoded_duration_ms),bpm FROM tracks WHERE id=?`).run(outcome, id);
+    comparisonOverride = { legacy_head: 101, track: { bpm: null, support: 0 },
+      head: { candidate: 102 }, tail: { candidate: 150 } };
+    try {
+      assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+      await waitForJob();
+      assert.deepEqual(sql.prepare('SELECT bpm,track_bpm,head_bpm,tail_bpm,track_bpm_estimate FROM tracks WHERE id=?').get(id),
+        { bpm: 101, track_bpm: 101, head_bpm: 102, tail_bpm: 150, track_bpm_estimate: 'legacy-head' });
+      assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+      assert.deepEqual(sql.prepare('SELECT bpm,track_bpm,track_bpm_estimate FROM tracks WHERE id=?').get(id),
+        { bpm: 100, track_bpm: null, track_bpm_estimate: null });
+      comparisonOverride = { track: { bpm: null }, head: { candidate: null }, tail: { candidate: null } };
+      assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+      await waitForJob();
+      assert.deepEqual(sql.prepare('SELECT bpm,track_bpm,track_bpm_estimate FROM tracks WHERE id=?').get(id),
+        { bpm: 100, track_bpm: 100, track_bpm_estimate: 'catalogue' });
+    } finally {
+      comparisonOverride = undefined;
+      sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
   }
 });

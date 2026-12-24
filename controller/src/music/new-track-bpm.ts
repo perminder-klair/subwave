@@ -8,6 +8,7 @@ const valid = (v: number | null | undefined): number | null =>
 // cannot qualify one. Keep the source explicit so it can be replaced later.
 export function freshTrackEstimate(result: LibrosaTempos, analysisBpm: number | null | undefined) {
   const candidates = [
+    ['legacy-head', result.legacy_head],
     ['whole-track-supporting', result.track?.supporting],
     ['head', result.head?.candidate],
     ['whole-track-median', result.track?.median],
