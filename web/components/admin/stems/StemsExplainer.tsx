@@ -12,7 +12,7 @@ import { STEM_NAMES, type StemName } from '../mixing-desk/stem-preview';
 import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
 import { demoDial, demoDialLine } from './demo-dial';
 import { DEMO_BINS, DEMO_LEAD_SEC, DEMO_SEC, demoChangeSec, demoWave, type DemoMode } from './stem-demo';
-import { playStemDemo, type StemDemo } from './stem-demo-audio';
+import { DEMO_MODES, useStemDemo } from './useStemDemo';
 
 const PARTS: Record<StemName, { name: string; icon: LucideIcon }> = {
   vocals: { name: 'Vocals', icon: Mic },
@@ -21,24 +21,6 @@ const PARTS: Record<StemName, { name: string; icon: LucideIcon }> = {
   other: { name: 'The rest', icon: Guitar },
 };
 
-const MODES: { id: DemoMode; name: string; what: string; listen: string }[] = [
-  {
-    id: 'crossfade', name: 'Ordinary crossfade',
-    what: 'One whole song fades down while the other fades up.',
-    listen: 'Halfway through, two singers and two basslines are playing over each other.',
-  },
-  {
-    id: 'stem-blend', name: 'Stem Blend',
-    what: 'The parts fade separately, and one of the new song’s parts waits its turn.',
-    listen: 'Song B’s singer holds back until song A’s has nearly gone, so they don’t compete.',
-  },
-  {
-    id: 'stem-beats', name: 'Stem Beats',
-    what: 'Both songs lock to one beat, then swap parts on it, the way a club DJ would.',
-    listen: 'Song B’s drums build up underneath, then bass and melody change hands in four beats.',
-  },
-];
-
 const HEIGHT = 48;
 const bars = (values: number[], up: boolean) => values.map((value, bin) => {
   const h = Math.sqrt(value) * (HEIGHT / 2 - 2);
@@ -46,11 +28,7 @@ const bars = (values: number[], up: boolean) => values.map((value, bin) => {
 }).join('');
 
 export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'on' | 'off'>> }) {
-  const [mode, setMode] = useState<DemoMode>('crossfade');
-  const [heard, setHeard] = useState<ReadonlySet<StemName>>(() => new Set(STEM_NAMES));
-  const [playing, setPlaying] = useState(false);
-  const [silent, setSilent] = useState(false);
-  const demo = useRef<StemDemo | null>(null);
+  const { mode, heard, playing, silent, position, playOrStop, pick, toggle } = useStemDemo('crossfade');
   const lanes = useRef<HTMLDivElement>(null);
   const dial = useRef<StemDialHandle>(null);
   const [hot, setHot] = useState<StemName | null>(null);
@@ -63,19 +41,6 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
     setLine(demoDialLine(mode, seconds));
   }, [mode, heard]);
 
-  const stop = () => {
-    demo.current?.dispose();
-    demo.current = null;
-    setPlaying(false);
-  };
-  const play = (next: DemoMode) => {
-    demo.current?.dispose();
-    demo.current = playStemDemo(next, heard, stop);
-    setSilent(!demo.current);
-    setPlaying(!!demo.current);
-  };
-  useEffect(() => () => demo.current?.dispose(), []);
-
   useEffect(() => {
     if (!playing) {
       show(at.current);
@@ -83,22 +48,16 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
     }
     let frame = 0;
     const tick = () => {
-      const seconds = demo.current?.position() ?? at.current;
+      const seconds = position() ?? at.current;
       lanes.current?.style.setProperty('--demo-at', `${seconds / DEMO_SEC * 100}%`);
       show(seconds);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, show]);
+  }, [playing, show, position]);
 
-  const toggle = (stem: StemName) => {
-    const next = new Set(heard);
-    if (!next.delete(stem)) next.add(stem);
-    demo.current?.setHeard(stem, next.has(stem));
-    setHeard(next);
-  };
-  const chosen = MODES.find(m => m.id === mode)!;
+  const chosen = DEMO_MODES.find(m => m.id === mode)!;
 
   return (
     <Card bodyClass="!p-0" anchor="stems-demo">
@@ -112,9 +71,9 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
       </div>
 
       <div role="group" aria-label="Ways to change songs" className="grid border-b border-ink md:grid-cols-3">
-        {MODES.map(m => (
+        {DEMO_MODES.map(m => (
           <button key={m.id} type="button" aria-pressed={mode === m.id}
-            onClick={() => { if (m.id !== mode) at.current = 0; setMode(m.id); if (playing) play(m.id); }}
+            onClick={() => { if (m.id !== mode) at.current = 0; pick(m.id); }}
             className={cn(
               'relative grid cursor-pointer content-start gap-1 border-ink p-4 text-left transition-colors max-md:[&:not(:first-child)]:border-t md:[&:not(:first-child)]:border-l',
               'focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[var(--accent)]',
@@ -132,7 +91,7 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
 
       <div className="grid gap-3 p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Btn tone="accent" onClick={() => (playing ? stop() : play(mode))}>
+          <Btn tone="accent" onClick={() => playOrStop()}>
             {playing ? <Square size={13} /> : <Play size={13} />} {playing ? 'Stop' : 'Play the demo'}
           </Btn>
           <span className="flex items-center gap-4 text-xs text-muted">
