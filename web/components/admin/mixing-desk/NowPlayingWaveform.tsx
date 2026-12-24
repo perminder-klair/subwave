@@ -781,7 +781,7 @@ export default function NowPlayingWaveform({ children }: {
           </div>}
         </div>
       </div>
-      <div ref={playhead} className={styles.playhead} data-syncing={syncing || undefined}>
+      <div ref={playhead} className={styles.playhead} data-playhead="" data-syncing={syncing || undefined}>
         <span className={styles.playheadNeedle} aria-hidden="true" />
         <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline">
           <PlayheadGrip syncing={syncing} />
