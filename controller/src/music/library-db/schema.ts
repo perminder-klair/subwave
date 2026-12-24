@@ -796,9 +796,11 @@ function ensureStemBeatsCues(d: Database.Database): void {
 
 // What an open owes the whole-track grid table, read without a write lock: the
 // table, its added columns, its status index, legacy JSON rows whose indexed
-// columns are unset (encoding_version stamps a row as done), and orphan rows. foreign_keys is off in library.db, so
-// ON DELETE CASCADE never fires, and older prune and adoption paths left grid
-// rows behind; the orphan check is an anti-join on tracks' primary key.
+// columns are unset (encoding_version stamps a row as done), and orphan rows.
+// The table's ON DELETE CASCADE fires only on a connection with foreign_keys
+// on (the controller's: better-sqlite3's default), not on one with it off (the
+// sqlite3 CLI, the maintenance rebuild around its copy), so a grid row can
+// outlive its track; the orphan check is an anti-join on tracks' primary key.
 function wholeBeatGridWork(d: Database.Database): boolean {
   const table = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_beat_grids'`).get();
   if (!table) return true;
