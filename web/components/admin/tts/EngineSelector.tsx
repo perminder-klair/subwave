@@ -32,7 +32,8 @@ export function EngineSelector({
         aria-label="Voice engine"
         className={cn(
           'grid grid-cols-2 gap-2.5',
-          wide ? 'md:grid-cols-4 xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none' : 'md:grid-cols-3',
+          wide && engineIds.length !== 6 ? 'md:grid-cols-4' : 'md:grid-cols-3',
+          wide && 'xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none',
         )}
       >
         {engineIds.map((id, i) => {

@@ -246,7 +246,7 @@ export function PersonaVoiceCard({
           the other. Keys and servers come from <strong>Settings → TTS voice</strong>.
         </p>
         {rescue && (
-          <div className="mt-4 max-w-[620px] border-l-2 border-vermilion pl-4">
+          <div className="mt-4 border-l-2 border-vermilion pl-4">
             <EngineVoiceFields
               value={rescue}
               onChange={patch => rescueField.onChange({ ...rescue, ...patch })}
@@ -270,6 +270,7 @@ export function PersonaVoiceCard({
                 </>
               )}
               previewHint={<>A short sample in the rescue voice.</>}
+              wide
             />
           </div>
         )}

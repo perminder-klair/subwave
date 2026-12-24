@@ -130,8 +130,11 @@ interface EngineVoiceFieldsProps {
   // piper/kokoro carry the persona's own voice id, so only they offer a voice
   // field while inheriting.
   inheritResolvesTo?: VoiceSlot | null;
+  // The caller gives this its whole width: the engine cards run in one row and
+  // the voice sits in two columns, its sample on the right unless `aside` is.
+  wide?: boolean;
   // More controls for the same voice, set beside the voice field on a wide
-  // screen and after it on a narrow one. The engine cards then run full width.
+  // screen and after it on a narrow one. Implies `wide`.
   aside?: ReactNode;
 }
 
@@ -150,7 +153,7 @@ export function EngineVoiceFields({
   value, onChange, data, adminFetch,
   previewSpeed, previewLanguage, previewVoiceStyle, previewPocketLang,
   unavailableNote, cloudIssue, engineHint, previewHint,
-  allowInherit = false, inheritNote, inheritResolvesTo, aside,
+  allowInherit = false, inheritNote, inheritResolvesTo, aside, wide = !!aside,
 }: EngineVoiceFieldsProps) {
   const { hosted } = useHosted();
   const inheriting = value.engine === INHERIT_ENGINE.id;
@@ -248,6 +251,23 @@ export function EngineVoiceFields({
     </div>
   );
 
+  const sampleAside = wide && !aside;
+  const sample = (
+    <div>
+      <VoicePreviewButton
+        engine={effective.engine}
+        voice={effective.voice}
+        cloudProvider={effective.cloudProvider}
+        speed={previewSpeed}
+        lang={effective.engine === 'pocket-tts' ? previewPocketLang : undefined}
+        language={previewLanguage}
+        voiceStyle={previewVoiceStyle}
+        adminFetch={adminFetch}
+      />
+      {previewHint && <div className="field-hint mt-1.5">{previewHint}</div>}
+    </div>
+  );
+
   return (
     <>
       <div className="field mb-4">
@@ -260,12 +280,12 @@ export function EngineVoiceFields({
           available={selectorAvailable}
           showStatusHint={!cloudAlerted}
           onChange={selectEngine}
-          wide={!!aside}
+          wide={wide}
         />
         {engineHint && <div className="field-hint max-w-[70ch]">{engineHint}</div>}
       </div>
 
-      <VoiceColumns aside={aside}>
+      <VoiceColumns aside={sampleAside ? <div className="field"><Label>Sample</Label>{sample}</div> : aside}>
         {inheriting && inheritNote && (
           <div className="field-hint mb-4 max-w-[70ch]">{inheritNote}</div>
         )}
@@ -585,19 +605,7 @@ export function EngineVoiceFields({
           );
         })()}
 
-        <div className="mt-4">
-          <VoicePreviewButton
-            engine={effective.engine}
-            voice={effective.voice}
-            cloudProvider={effective.cloudProvider}
-            speed={previewSpeed}
-            lang={effective.engine === 'pocket-tts' ? previewPocketLang : undefined}
-            language={previewLanguage}
-            voiceStyle={previewVoiceStyle}
-            adminFetch={adminFetch}
-          />
-          {previewHint && <div className="field-hint mt-1.5">{previewHint}</div>}
-        </div>
+        {!sampleAside && <div className="mt-4">{sample}</div>}
       </VoiceColumns>
     </>
   );
