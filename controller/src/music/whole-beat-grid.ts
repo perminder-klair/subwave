@@ -582,7 +582,7 @@ export async function prepareStemBeatsCues(
   if (!wholeBeatGridEnabled()) return { outcome: 'unavailable', reason: 'Beat This is off.' };
   const transitions = settings.get().transitions;
   if (transitions.stemsEnabled === false || transitions.stemsStyle !== 'new-style' || transitions.newStyleStemBeats !== true) {
-    return { outcome: 'unavailable', reason: 'New Style Stem Beats is off.' };
+    return { outcome: 'unavailable', reason: 'Stem Beats is off.' };
   }
   if (!getDb() || !stemBeatsCuesReady()) {
     return { outcome: 'unavailable', reason: 'The Stem Beats cue table is not ready yet; the next library open creates it.' };

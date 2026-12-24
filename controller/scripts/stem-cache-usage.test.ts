@@ -33,6 +33,10 @@ import { join } from 'node:path';
 import { listen } from './test-utils/http.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
+// Imported late: settings binds its paths to STATE_DIR when it loads.
+const updateReplacedStems: typeof import('./test-utils/legacy-stems.js').updateReplacedStems =
+  async patch => (await import('./test-utils/legacy-stems.js')).updateReplacedStems(patch);
+
 const stateDir = createTempDir(join(tmpdir(), 'subwave-stem-usage-'));
 after(async () => { await removeTempDir(stateDir); });
 process.env.STATE_DIR = stateDir;
@@ -114,7 +118,6 @@ test('GET /stem-cache/usage: the stored size and the budget in force', async () 
 });
 
 test('GET /stem-cache/usage: with pick-time stems on, how far over its budget the cache may run', async () => {
-  const settings = await import('../src/settings.js');
   const policy = await import('../src/broadcast/pick-stems-policy.js');
   writeSnap({ bytes: 16 * GB, dirs: 1000 });
   const app = express();
@@ -126,7 +129,7 @@ test('GET /stem-cache/usage: with pick-time stems on, how far over its budget th
   try {
     const off = await read();
     assert.equal('pickTimeOvershootBytes' in off, false, 'off: the answer is unchanged');
-    await settings.update({ transitions: { pickTimeStems: true } });
+    await updateReplacedStems({ transitions: { pickTimeStems: true } });
     const on = await read();
     assert.equal(on.pickTimeOvershootBytes,
       policy.designedOvershootBytes(on.budgetBytes, on.usage!.estTrackBytes),
@@ -135,7 +138,7 @@ test('GET /stem-cache/usage: with pick-time stems on, how far over its budget th
     rmSync(snapFile, { force: true });
     assert.equal('pickTimeOvershootBytes' in (await read()), false, 'nothing measured: nothing to size it by');
   } finally {
-    await settings.update({ transitions: { pickTimeStems: false } });
+    await updateReplacedStems({ transitions: { pickTimeStems: false } });
     rmSync(snapFile, { force: true });
     await s.close();
   }
