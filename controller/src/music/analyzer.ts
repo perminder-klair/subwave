@@ -1648,6 +1648,10 @@ export interface LibrosaTempos {
   windows?: { headEnd: number; tailStart: number; tailEnd: number };
 }
 
+// Optional BPM refinement must not hold ordinary analysis for minutes.
+const LIBROSA_COMPARE_TIMEOUT_MS = 30_000;
+const LIBROSA_PULSE_TIMEOUT_MS = 10_000;
+
 export async function compareLibrosaTempos(
   songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
   includeLegacyFallback = false,
@@ -1658,7 +1662,7 @@ export async function compareLibrosaTempos(
     ...(includePulseEvidence && { include_pulse_evidence: true }),
     ...(includeLegacyFallback && { include_legacy_fallback: true }),
     ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
-  }, { timeoutMs: 600_000 });
+  }, { deadlineMs: Date.now() + LIBROSA_COMPARE_TIMEOUT_MS });
   const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;
   if (!result) throw new Error('Analyzer does not support librosa tempo comparison');
   return result;
@@ -1682,7 +1686,7 @@ export async function scoreLibrosaPulse(
   const msg = await rawFacetRequest({
     url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
     pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
-  }, { timeoutMs: 600_000 });
+  }, { deadlineMs: Date.now() + LIBROSA_PULSE_TIMEOUT_MS });
   const score = (msg as unknown as { pulse_score?: PulseScore }).pulse_score;
   if (!score || score.version !== 'librosa-pulse-v1' || !Number.isFinite(score.bpm)
     || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)

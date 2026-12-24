@@ -1225,6 +1225,7 @@ export function markTrackUntaggable(id: string, key: string | null): void {
 }
 
 interface TrackAnalysisWrite {
+  preserveTempo?: boolean;
   trackBpm?: number | null;
   bpm?: number | null;
   musicalKey?: string | null;
@@ -1369,7 +1370,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
   d
     .prepare(
       `UPDATE tracks SET
-        bpm = COALESCE(?, ?, track_bpm, ?), track_bpm = COALESCE(?, track_bpm), head_bpm = ?,
+        ${a.preserveTempo ? '' : 'bpm = COALESCE(?, ?, track_bpm, ?), track_bpm = COALESCE(?, track_bpm), head_bpm = ?,'}
         musical_key         = ?,
         intro_ms            = ?,
         analysis_confidence = ?,
@@ -1419,7 +1420,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       WHERE id = ?`,
     )
     .run(
-      ...tempoBindings(id, a),
+      ...(a.preserveTempo ? [] : tempoBindings(id, a)),
       a.musicalKey ?? null,
       Number.isFinite(a.introMs as number) ? Math.round(a.introMs as number) : null,
       Number.isFinite(a.confidence as number) ? (a.confidence as number) : null,
@@ -1443,7 +1444,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       ANALYSIS_VERSION,
       id,
     );
-  if (outro) alignMeasuredEdges(id, a, outro, placed === 1);
+  if (outro && !a.preserveTempo) alignMeasuredEdges(id, a, outro, placed === 1);
   restoreReviewedEdges(id, true, !!outro);
   // Mirror into track_facet_status in the same transaction. Only what this
   // pass actually measured is "fresh"; a tail/vocal kept by COALESCE keeps the

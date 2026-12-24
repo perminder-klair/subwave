@@ -600,7 +600,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // Only ids pulled in solely by the CLAP widening may take the fast path;
   // vocal and stem work applies to every id, so those runs stay full.
-  const fullAnalysisIds = new Set(bpmIds);
+  const headIds = new Set(bpmIds);
+  const fullAnalysisIds = new Set(headIds);
   if (vocalBackfill || stemCache) {
     for (const id of ids) fullAnalysisIds.add(id);
   }
@@ -993,7 +994,11 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           tailStems: a.tailStemsLanded ?? null,
           priorTailMisses: db.trackStemTailMisses(id),
         });
-        await writeWithTempo(id, () => db.upsertTrackAnalysis(id, {
+        // Flat analyzers return a Head even for Tail or stems maintenance.
+        // Only the requested work can refresh the catalogue tempo.
+        const measureHead = plan ? plannedFacets.get(id)?.includes('head') : headIds.has(id);
+        const writeAnalysis = () => db.upsertTrackAnalysis(id, {
+          preserveTempo: !measureHead,
           bpm: a.bpm, trackBpm: a.trackBpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
@@ -1025,7 +1030,12 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           source: viaUrl
             ? 'url'
             : (localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown'),
-        }), localComplete && !viaUrl ? localPath ?? undefined : undefined);
+        });
+        if (measureHead) {
+          await writeWithTempo(id, writeAnalysis, localComplete && !viaUrl ? localPath ?? undefined : undefined);
+        } else {
+          writeAnalysis();
+        }
         storedVocal = vocalRanges != null;
         // Surface the tail-vocal stuck case rather than retargeting it forever.
         if (a.outro == null && (lyricVocal != null || (vocal && a.vocalRanges != null))) {
