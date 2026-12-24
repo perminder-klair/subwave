@@ -168,6 +168,7 @@ const STATS_INDEXES: Array<[name: string, sql: string]> = [
   // range implies, so SQLite still walks it as a covering index. It replaced
   // idx_tracks_mix (bpm only), which RETIRED_STATS_INDEXES drops.
   ['idx_tracks_mix_entry', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix_entry ON tracks(COALESCE(head_bpm, bpm), musical_key, id, head_bpm, bpm) WHERE COALESCE(head_bpm, bpm) IS NOT NULL AND musical_key IS NOT NULL'],
+  ['idx_tracks_mix_track', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix_track ON tracks(COALESCE(track_bpm, bpm), id, musical_key, track_bpm, bpm) WHERE COALESCE(track_bpm, bpm) IS NOT NULL AND musical_key IS NOT NULL'],
   ['idx_tracks_vocal_measured', 'CREATE INDEX IF NOT EXISTS idx_tracks_vocal_measured ON tracks((vocal_ranges_json IS NOT NULL))'],
   ['idx_tracks_fail_count', 'CREATE INDEX IF NOT EXISTS idx_tracks_fail_count ON tracks(analyze_fail_count) WHERE analyze_fail_count IS NOT NULL'],
   // damagedDecodeCount() and the Needs you CSV (few rows; partial, keyed on

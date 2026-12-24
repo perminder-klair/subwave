@@ -198,6 +198,12 @@ export function realBpm(v: any): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
+export function playbackBpm(track: any, side: 'track' | 'head' | 'tail'): number | null {
+  const tempos = loaded && track?.id ? db.getQueueTempos(track.id) : null;
+  if (!tempos) return realBpm(track?.bpm);
+  return (side === 'head' ? tempos.head_bpm : side === 'tail' ? tempos.tail : null) ?? tempos.bpm;
+}
+
 // {bpm, key} for a track: the analyzer's DB numbers first, then whatever the
 // track object carries. Single source of truth for the pick/transition paths —
 // a per-caller "carries analysis?" guard lets Navidrome's bpm 0 skip the DB
@@ -209,9 +215,7 @@ export function bpmKeyFor(track: any, side: 'track' | 'head' | 'tail' = 'track')
   const durSec = rec?.durationSec ?? (Number(track?.duration) || 0);
   const durMs = typeof durSec === 'number' && durSec > 0 ? durSec * 1000 : null;
   return {
-    bpm: (side === 'head' ? realBpm(rec?.headBpm ?? track?.headBpm)
-      : side === 'tail' ? realBpm(rec?.tailBpm ?? rec?.outro?.bpm ?? track?.outro?.bpm) : null)
-      ?? realBpm(rec?.bpm) ?? realBpm(track?.bpm),
+    bpm: playbackBpm(track, side),
     key,
     keyStart: openingKeyFrom(rec?.keyRanges, key),
     keyEnd: endingKeyFrom(rec?.keyRanges, durMs, key),

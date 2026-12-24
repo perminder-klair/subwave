@@ -73,21 +73,21 @@ export interface MixesAnswer {
 export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT): MixesAnswer | null {
   const record = db.getTrack(afterId);
   if (!record) return null;
-  const target: AdminRow = { ...library.adminRow(record), bpm: record.tailBpm ?? record.outro?.bpm ?? record.bpm, blockedBy: blocklist.hitOf(record) };
   const cur = library.bpmKeyFor({ id: afterId }, 'tail');
+  const target: AdminRow = { ...library.adminRow(record), bpm: cur.bpm, blockedBy: blocklist.hitOf(record) };
   const score = mixScorer(cur);
   if (!score) return { target, analysed: false, missing: mixMissing(cur), against: null, rows: [] };
   const against = { bpm: cur.bpm as number, key: outgoingKey(cur) as string };
 
   // One bucket per fit, so only the fits the page reaches are sorted.
-  const buckets = new Map<Fit, Array<{ id: string; score: MixScore }>>();
+  const buckets = new Map<Fit, Array<{ id: string; bpm: number; score: MixScore }>>();
   for (const [id, bpm, key] of db.mixPool(tempoWindows(against.bpm))) {
     if (id === afterId) continue;
     const s = score(bpm, key);
     if (!s || !tempoInReach(s)) continue;
     const bucket = buckets.get(s.fit);
-    if (bucket) bucket.push({ id, score: s });
-    else buckets.set(s.fit, [{ id, score: s }]);
+    if (bucket) bucket.push({ id, bpm, score: s });
+    else buckets.set(s.fit, [{ id, bpm, score: s }]);
   }
 
   const want = Math.min(Math.max(limit, 1), MIXES_MAX_LIMIT);
@@ -102,14 +102,15 @@ export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT)
       const page = ranked.slice(at, at + Math.min(want - rows.length, MAX_ROWS_READ - read));
       at += page.length;
       read += page.length;
-      const scores = new Map(page.map(p => [p.id, p.score]));
+      const scores = new Map(page.map(p => [p.id, p]));
       for (const rec of library.servableByIds(page.map(p => p.id))) {
         if (subsonic.isStationArchive(rec)) continue;
-        const s = scores.get(rec.id) as MixScore;
+        const entry = scores.get(rec.id)!;
+        const s = entry.score;
         scoreOf.set(rec.id, s);
         kept.offer({
           ...library.adminRow(rec),
-          bpm: rec.headBpm ?? rec.bpm,
+          bpm: entry.bpm,
           blockedBy: null,
           fit: s.fit,
           closeEnough: isCloseEnough(s.fit),

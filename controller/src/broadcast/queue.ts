@@ -1569,7 +1569,7 @@ class Queue {
     const durMs = durSec > 0 ? durSec * 1000 : null;
     return {
       ...base,
-      bpm: library.realBpm(side === 'tail' ? rec?.tailBpm ?? outro?.bpm : rec?.headBpm) ?? base.bpm,
+      bpm: library.playbackBpm(track, side),
       keyStart: mix.openingKeyFrom(keyRanges, base.key),
       keyEnd: mix.endingKeyFrom(keyRanges, durMs, base.key),
       ending,
@@ -2038,9 +2038,9 @@ class Queue {
         // applyLoudnessGain (track object first, else the library row).
         let bodyLufs = item.track.loudnessLufs;
         if (bodyLufs == null && item.track.id) bodyLufs = library.get(item.track.id)?.loudnessLufs ?? null;
-        // Bar-snap to the TAIL tempo when measured — outros drift/ritard.
+        // Only reviewed Tail measurements can override the Track tempo.
         const exitSecs = mix.endingCrossSecondsFor(
-          { bpm: exit.bpm ?? outro.bpm, key: next.key, ending: outro.ending },
+          { bpm: exit.bpm, key: next.key, ending: outro.ending },
           windDownSec,
           { maxSec, tailLufs: outro.lufs ?? null, bodyLufs, vocalTail: next.vocalTail, audibleEnd },
         );

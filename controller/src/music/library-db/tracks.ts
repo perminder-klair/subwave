@@ -1,6 +1,7 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
@@ -1990,10 +1991,15 @@ function tempoBindings(id: string, result: { bpm?: number | null; trackBpm?: num
   return [reviewedBpm(id), track, head, track, head];
 }
 
+const queueTemposSql = `SELECT ${trackTempoSql()} AS bpm, t.musical_key,
+  ${reviewedEdgeSql('head')} AS head_bpm, ${reviewedEdgeSql('tail')} AS tail
+  FROM tracks t WHERE t.id = ?`;
+let queueTemposStatement: ReturnType<ReturnType<typeof requireDb>['prepare']> | undefined;
+
 export function getQueueTempos(id: string) {
-  return requireDb().prepare(`SELECT bpm, head_bpm, musical_key,
-    COALESCE(tail_bpm, CASE WHEN json_valid(outro_json) THEN json_extract(outro_json, '$.bpm') END) AS tail
-    FROM tracks WHERE id = ?`).get(id) as {
-      bpm: number | null; head_bpm: number | null; musical_key: string | null; tail: unknown;
-    } | undefined;
+  const db = requireDb();
+  if (queueTemposStatement?.database !== db) queueTemposStatement = db.prepare(queueTemposSql);
+  return queueTemposStatement.get(id) as {
+    bpm: number | null; head_bpm: number | null; musical_key: string | null; tail: number | null;
+  } | undefined;
 }

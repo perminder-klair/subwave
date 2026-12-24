@@ -472,7 +472,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     audioWaypoint,
     // The predecessor's own tempo, never a mix run's target: the target sits
     // about 6 BPM away, which is already too far to blend.
-    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor, 'tail').bpm : null,
     genreLock,
     eraLock,
     moodLock,

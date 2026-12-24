@@ -486,15 +486,49 @@ test('the target and every row carry likeCount and likedByOperator', async () =>
 
 // ── The read ────────────────────────────────────────────────────────────────
 
-test('the candidate read walks idx_tracks_mix_entry and never a wide row', () => {
-  const plan = () => (d.prepare(`EXPLAIN QUERY PLAN ${db.MIX_POOL_SQL}`).all(100, 140) as Array<{ detail: string }>)
-    .map(r => r.detail).join('\n');
-  assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix_entry \(<expr>>\? AND <expr><\?\)/);
+test('the candidate read searches both tempo indexes', () => {
+  const checkPlan = () => {
+    const plan = (d.prepare(`EXPLAIN QUERY PLAN ${db.MIX_POOL_SQL}`).all(100, 140, 100, 140, 100, 140) as Array<{ detail: string }>)
+      .map(r => r.detail).join('\n');
+    assert.match(plan, /SEARCH tracks USING (?:COVERING )?INDEX idx_tracks_mix_entry/);
+    assert.match(plan, /SEARCH tracks USING (?:COVERING )?INDEX idx_tracks_mix_track/);
+  };
+  checkPlan();
   d.exec('ANALYZE');
   try {
-    assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix_entry \(<expr>>\? AND <expr><\?\)/, 'still chosen once ANALYZE has run');
+    checkPlan();
   } finally {
     d.exec('DELETE FROM sqlite_stat1');
+  }
+});
+
+test('playback and Mixes ignore unreviewed edges and honour individual evidence', () => {
+  track('edge-review', at(122, '8A', { head_bpm: 145, tail_bpm: 135, track_bpm: 122 }));
+  const read = () => ['head', 'tail'].map(side => library.bpmKeyFor({ id: 'edge-review' }, side as 'head' | 'tail').bpm);
+  try {
+    assert.deepEqual(read(), [122, 122]);
+    assert.ok(db.mixPool([{ min: 121, max: 123 }]).some(([id, bpm]) => id === 'edge-review' && bpm === 122));
+    const stamp = (d.prepare(`SELECT json_array(rowid,file_size,file_path,duration_sec) AS stamp FROM tracks WHERE id=?`).get('edge-review') as { stamp: string }).stamp;
+    const preview = JSON.stringify({ token: 'edge-token', individual: true, state: JSON.stringify([122, 145, 135, null, null, null]) });
+    d.prepare(`INSERT INTO bpm_review(track_id,stamp,original_bpm,proposed_bpm,origin,decision,chosen_bpm,preview_json)
+      VALUES (?,?,122,122,'librosa','keep',122,?)`).run('edge-review', stamp, preview);
+    d.prepare(`INSERT INTO bpm_listening_evidence(track_id,stamp,token,reading,category,incorrect,choice)
+      VALUES (?,?,?,'head','test',0,'proposed')`).run('edge-review', stamp, 'edge-token');
+    assert.deepEqual(read(), [145, 122]);
+    assert.ok(db.mixPool([{ min: 144, max: 146 }]).some(([id, bpm]) => id === 'edge-review' && bpm === 145));
+    d.prepare(`INSERT INTO bpm_listening_evidence(track_id,stamp,token,reading,category,incorrect,choice)
+      VALUES (?,?,?,'tail','test',0,'stored')`).run('edge-review', stamp, 'edge-token');
+    assert.deepEqual(read(), [145, 135]);
+    d.prepare('UPDATE tracks SET head_bpm=150 WHERE id=?').run('edge-review');
+    assert.deepEqual(read(), [122, 135], 'only the changed edge loses its review');
+    d.prepare("UPDATE tracks SET file_size=999, track_bpm_estimate='legacy-head' WHERE id=?").run('edge-review');
+    assert.deepEqual(read(), [122, 122], 'Basic Librosa survives stale edge reviews');
+    assert.ok(db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'));
+    d.prepare("UPDATE tracks SET track_bpm_estimate='head-raw' WHERE id=?").run('edge-review');
+    assert.deepEqual(read(), [null, null], 'a raw fallback cannot stand in for Track');
+    assert.ok(!db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'));
+  } finally {
+    d.prepare('DELETE FROM tracks WHERE id=?').run('edge-review');
   }
 });
 
