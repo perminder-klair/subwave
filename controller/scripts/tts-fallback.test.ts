@@ -131,6 +131,10 @@ assert.ok(
 
 const ENGINES = ['piper', 'kokoro', 'chatterbox', 'pocket-tts', 'cloud', 'remote'];
 const KOKORO_FB = { enabled: true, engine: 'kokoro', voice: 'bf_isabella', cloudProvider: 'openai' };
+const POCKET_FB = {
+  enabled: true, engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+  pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'hindi',
+};
 
 assert.equal(configuredSlot(undefined, ENGINES), null, 'absent block → no slot');
 assert.equal(configuredSlot({}, ENGINES), null, 'empty block → no slot');
@@ -148,6 +152,28 @@ assert.deepEqual(
   configuredSlot(KOKORO_FB, ENGINES),
   { engine: 'kokoro', personaTts: { engine: 'kokoro', voice: 'bf_isabella', cloudProvider: 'openai' } },
   'enabled block → slot carrying engine + voice',
+);
+assert.deepEqual(
+  configuredSlot(POCKET_FB, ENGINES),
+  {
+    engine: 'pocket-tts',
+    personaTts: {
+      engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+      pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'hindi',
+    },
+  },
+  'a configured PocketTTS rescue carries its profile and language to the renderer',
+);
+assert.deepEqual(
+  personaRescueSlot({
+    engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'marathi',
+  }, ENGINES)?.personaTts,
+  {
+    engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'marathi',
+  },
+  'a persona rescue carries the same PocketTTS model and language fields',
 );
 
 // ---- Fallback enabled ------------------------------------------------------

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { resolveActiveStationDir } from './stations/resolve.js';
 import { migrateNavidromeProfiles } from './stations/navidrome-migration.js';
-import { envBoolOrUnset, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
+import { envBool, envBoolOrUnset, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
 
 // Shared state ROOT. Compose passes STATE_DIR=/var/sub-wave; native dev falls
 // back to the repo-local state/ dir.
@@ -153,6 +153,8 @@ export const config = {
     workerScript: envStr('POCKET_TTS_WORKER', '/app/scripts/pocket_tts_worker.py'),
     // Built-in voice id; an unrecognised id falls back to the worker's default.
     defaultVoice: envStr('POCKET_TTS_VOICE', 'alba'),
+    // Opt-in community checkpoint (#2671). The worker reads the same variable.
+    multilingual: envBool('POCKET_TTS_MULTILINGUAL', false),
     // Shared with Chatterbox: a persona voice matching a .wav filename in here
     // switches the worker to reference-WAV cloning.
     voiceDir: VOICES_DIR,

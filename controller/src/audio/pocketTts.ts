@@ -18,6 +18,7 @@ const READY_TIMEOUT_MS = 60_000;
 // ~6x real-time on a modern CPU, so a DJ line finishes well under 10s. The 120s
 // ceiling is the first-call-after-cold-boot, slow-disk budget.
 const REQUEST_TIMEOUT_MS = parseInt(process.env.POCKET_TTS_REQUEST_TIMEOUT_MS || '120000', 10);
+const COMMUNITY_PROFILE = 'community-multilingual';
 
 type PendingRequest = {
   resolve: (msg: any) => void;
@@ -212,12 +213,17 @@ function resolveVoice(value?: string): { voice: string; referenceWav: string } {
 
 export async function speak(
   text: string,
-  { outPath: customPath, voice, modelLanguage }: {
+  { outPath: customPath, voice, modelLanguage, profile }: {
     outPath?: string;
     voice?: string;
     modelLanguage?: string;
+    profile?: string;
   } = {},
 ): Promise<string> {
+  const selectedProfile = profile || 'official';
+  if (selectedProfile === COMMUNITY_PROFILE && !config.pocketTts.multilingual) {
+    throw new Error('PocketTTS community multilingual model is off; set POCKET_TTS_MULTILINGUAL=1 and recreate the containers');
+  }
   const { id, outPath } = await resolveTtsOutPath(text, customPath);
 
   const { voice: resolvedVoice, referenceWav } = resolveVoice(voice);
@@ -230,6 +236,7 @@ export async function speak(
       voice: resolvedVoice,
       referenceWav,
       modelLanguage,
+      modelProfile: selectedProfile,
     });
   }
 
@@ -238,6 +245,7 @@ export async function speak(
     text: text.trim(),
     voice: resolvedVoice,
     model_language: modelLanguage || 'english',
+    model_profile: selectedProfile,
     reference_wav: referenceWav,
     out: outPath,
   });

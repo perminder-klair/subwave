@@ -2246,6 +2246,28 @@ export const TTS_KOKORO_VOICE_RE = /^[a-z]{2}_[a-z0-9]+$/;
 export const TTS_CHATTERBOX_VOICE_RE = /^[A-Za-z0-9_.-]{1,80}\.wav$/;
 // PocketTTS built-in voice ids (alba, anna, charles, …).
 export const TTS_POCKET_VOICE_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+export const TTS_POCKET_PROFILE_VALUES = ['official', 'community-multilingual'] as const;
+export const TTS_POCKET_COMMUNITY_PROFILE = 'community-multilingual' as const;
+export const TTS_POCKET_LANGUAGE_VALUES = [
+  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
+] as const;
+export const TTS_POCKET_COMMUNITY_LANGUAGE_VALUES = [
+  'english', 'hindi', 'marathi', 'kannada', 'tamil', 'malayalam', 'telugu',
+] as const;
+// The PocketTTS languages a slot may name: its model's, or either model's when it
+// follows the station's (the station decides which, and can change it later).
+function pocketSlotLanguages(profile: string): readonly string[] {
+  if (profile === TTS_POCKET_COMMUNITY_PROFILE) return TTS_POCKET_COMMUNITY_LANGUAGE_VALUES;
+  if (profile) return TTS_POCKET_LANGUAGE_VALUES;
+  return [...new Set<string>([...TTS_POCKET_LANGUAGE_VALUES, ...TTS_POCKET_COMMUNITY_LANGUAGE_VALUES])];
+}
+// A slot's own PocketTTS choice, stored only where there is one. An empty model
+// with an empty language is "follow the station", which is how a slot clears an
+// earlier choice; a model with an empty language keeps the '' ("automatic").
+function pocketSlotChoice(profile: string, lang: string): { pocketTtsProfile?: string; pocketTtsLang?: string } {
+  if (profile) return { pocketTtsProfile: profile, pocketTtsLang: lang };
+  return lang ? { pocketTtsLang: lang } : {};
+}
 // Piper voices are `.onnx` filenames in the shared voice folder.
 export const TTS_PIPER_VOICE_RE = /^[A-Za-z0-9_.-]{1,100}\.onnx$/;
 
@@ -2294,6 +2316,8 @@ export interface TtsVoiceSlot {
   engine: string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
   gainDb: number;
   speed: number;
 }
@@ -2396,10 +2420,21 @@ export function ttsVoiceSlotSchema(where: string, opts?: { allowInherit?: boolea
       }
     }
 
+    const pocketTtsProfile = String(t.pocketTtsProfile ?? '').trim();
+    if (pocketTtsProfile && !(TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(pocketTtsProfile)) {
+      return fail(`${where}.pocketTtsProfile must be empty or one of: ${TTS_POCKET_PROFILE_VALUES.join(', ')}`);
+    }
+    const pocketTtsLang = String(t.pocketTtsLang ?? '').trim().toLowerCase();
+    const pocketLanguages = pocketSlotLanguages(pocketTtsProfile);
+    if (pocketTtsLang && !pocketLanguages.includes(pocketTtsLang)) {
+      return fail(`${where}.pocketTtsLang must be empty or one of: ${pocketLanguages.join(', ')}`);
+    }
+
     return {
       engine,
       cloudProvider,
       voice,
+      ...pocketSlotChoice(pocketTtsProfile, pocketTtsLang),
       gainDb: clampTtsGain(t.gainDb),
       speed: clampTtsSpeed(t.speed),
     };
@@ -2436,6 +2471,11 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
   ) {
     voice = 'alba';
   }
+  const pocketTtsProfile = (TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(
+    r.pocketTtsProfile as string,
+  ) ? r.pocketTtsProfile as string : '';
+  const pocketTtsLangRaw = typeof r.pocketTtsLang === 'string' ? r.pocketTtsLang.trim().toLowerCase() : '';
+  const pocketTtsLang = pocketSlotLanguages(pocketTtsProfile).includes(pocketTtsLangRaw) ? pocketTtsLangRaw : '';
   // A Kokoro-shaped id under piper is PRESERVED, not wiped — see the schema.
   if (
     engine === 'piper' &&
@@ -2466,6 +2506,7 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
     engine,
     cloudProvider,
     voice,
+    ...pocketSlotChoice(pocketTtsProfile, pocketTtsLang),
     gainDb: clampTtsGain(r.gainDb),
     speed: clampTtsSpeed(r.speed),
   };
@@ -2485,6 +2526,8 @@ export interface PersonaFallbackVoice {
   engine: string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 /** Strict `fallbackVoice`: absent/null → null, else the shared voice-slot rules
@@ -2509,8 +2552,14 @@ const personaFallbackVoice = z
       }
       return z.NEVER;
     }
-    const { engine, cloudProvider, voice } = parsed.data;
-    return { engine, cloudProvider, voice };
+    const { engine, cloudProvider, voice, pocketTtsProfile, pocketTtsLang } = parsed.data;
+    return {
+      engine,
+      cloudProvider,
+      voice,
+      ...(pocketTtsProfile !== undefined ? { pocketTtsProfile } : {}),
+      ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
+    };
   });
 
 /** The lenient LOAD-path twin: anything the strict field refuses becomes null.

@@ -943,6 +943,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                             value={slot}
                             onChange={patch => field.onChange({ ...slot, ...patch })}
                             data={voiceData}
+                            pocketModel={false}
                             adminFetch={adminFetch}
                             unavailableNote={engine => (
                               <>{ENGINE_UNAVAILABLE[engine]} This skill would be read by the station&apos;s

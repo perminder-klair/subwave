@@ -681,6 +681,7 @@ export default function MoodsPanel() {
                   cloudModel={testVoice.preview.cloudModel}
                   speed={testVoice.preview.speed}
                   lang={testVoice.preview.lang}
+                  modelProfile={testVoice.preview.modelProfile}
                   language={testVoice.preview.language}
                   voiceStyle={testVoice.preview.voiceStyle}
                   text={testText}

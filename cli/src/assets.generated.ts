@@ -171,6 +171,10 @@ services:
       # Optional Chatterbox/PocketTTS sidecar (--profile tts-heavy). When the
       # profile is off the URL is unreachable and TTS falls back to Piper.
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
+      # Community PocketTTS checkpoint is an explicit opt-in. The same value
+      # reaches the admin UI/controller and the optional TTS worker sidecar.
+      - POCKET_TTS_MULTILINGUAL=\${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
@@ -344,6 +348,10 @@ services:
       - TTS_HEAVY_DEVICE=\${TTS_HEAVY_DEVICE:-cpu}
       # Default PocketTTS voice when a persona doesn't override it.
       - POCKET_TTS_VOICE=\${POCKET_TTS_VOICE:-alba}
+      # Community multilingual checkpoint, off by default. The first request for
+      # it starts the download in the background, into the state folder.
+      - POCKET_TTS_MULTILINGUAL=\${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated). Each costs RAM + a first-boot
       # weight download; set a single engine if you only use one.
       - TTS_HEAVY_ENGINES=\${TTS_HEAVY_ENGINES:-chatterbox,pocket-tts}
@@ -641,6 +649,8 @@ services:
       # Optional Chatterbox/PocketTTS sidecar (--profile tts-heavy);
       # unreachable URL → fall back to Piper.
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
+      - POCKET_TTS_MULTILINGUAL=\${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -807,6 +817,8 @@ services:
     environment:
       - TTS_HEAVY_DEVICE=\${TTS_HEAVY_DEVICE:-cpu}
       - POCKET_TTS_VOICE=\${POCKET_TTS_VOICE:-alba}
+      - POCKET_TTS_MULTILINGUAL=\${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated); each costs RAM + weights.
       - TTS_HEAVY_ENGINES=\${TTS_HEAVY_ENGINES:-chatterbox,pocket-tts}
       # Idle seconds before an engine's worker is stopped and its memory
@@ -1569,6 +1581,11 @@ SITE_URL=
 # workers alike.
 # CHATTERBOX_TARGET_RMS=0.135
 # POCKET_TTS_TARGET_RMS=0.245
+# Optional community multilingual PocketTTS profile. 0 = disabled (default);
+# set to 1 to offer the model in Settings → Voice, then recreate the controller
+# and tts-heavy containers. Its pinned snapshot (about 418 MB) downloads into the
+# state folder in the background the first time it is asked for.
+POCKET_TTS_MULTILINGUAL=0
 #
 # Own TTS server? There's nothing to set here — the *Remote* engine points the
 # DJ at any HTTP server that answers GET /health and returns rendered audio from

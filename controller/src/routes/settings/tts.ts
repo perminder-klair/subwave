@@ -47,6 +47,7 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
       geminiModel: typeof body.geminiModel === 'string' ? body.geminiModel : undefined,
       speed: typeof body.speed === 'number' ? body.speed : undefined,
       lang: typeof body.lang === 'string' ? body.lang : undefined,
+      modelProfile: typeof body.modelProfile === 'string' ? body.modelProfile : undefined,
       language: typeof body.language === 'string' ? body.language : undefined,
       voiceStyle: typeof body.voiceStyle === 'string' ? body.voiceStyle : undefined,
       text: typeof body.text === 'string' ? body.text : undefined,

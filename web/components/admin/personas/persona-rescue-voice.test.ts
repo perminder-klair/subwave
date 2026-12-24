@@ -17,6 +17,23 @@ test('a stored rescue voice round-trips into the form unchanged', () => {
   assert.deepEqual(read(kore), kore);
   const eleven = { engine: 'cloud', cloudProvider: 'elevenlabs', voice: 'Rachel' };
   assert.deepEqual(read(eleven), eleven);
+  const pocket = {
+    engine: 'pocket-tts', cloudProvider: 'openai', voice: 'alba',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'hindi',
+  };
+  assert.deepEqual(read(pocket), pocket);
+});
+
+test('a persona PocketTTS selection round-trips in its primary slot and rescue slot', () => {
+  const slot = {
+    engine: 'pocket-tts', cloudProvider: 'openai', voice: 'giovanni',
+    pocketTtsProfile: 'official', pocketTtsLang: '',
+  };
+  const persona = personaFromSettings({
+    id: 'p_emma', name: 'Emma', tts: slot, fallbackVoice: slot,
+  } as unknown as Partial<Persona>, []);
+  assert.deepEqual(persona.tts, { ...slot, gainDb: 0, speed: 1 });
+  assert.deepEqual(persona.fallbackVoice, slot);
 });
 
 test('absent, null and malformed values read as no rescue voice', () => {

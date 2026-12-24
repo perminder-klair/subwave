@@ -158,12 +158,19 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         engine: v.tts?.fallback?.engine ?? 'piper',
         voice: v.tts?.fallback?.voice ?? '',
         cloudProvider: v.tts?.fallback?.cloudProvider ?? 'openai',
+        ...(v.tts?.fallback?.pocketTtsProfile !== undefined
+          ? { pocketTtsProfile: v.tts.fallback.pocketTtsProfile }
+          : {}),
+        ...(v.tts?.fallback?.pocketTtsLang !== undefined
+          ? { pocketTtsLang: v.tts.fallback.pocketTtsLang }
+          : {}),
       },
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },
       pocketTts: {
         voice: v.tts?.pocketTts?.voice ?? 'alba',
         lang: v.tts?.pocketTts?.lang ?? '',
+        profile: v.tts?.pocketTts?.profile ?? 'official',
       },
       // Absent block = the engine's own defaults, matching the controller's
       // coercion: an empty model means "walk the fallback chain".

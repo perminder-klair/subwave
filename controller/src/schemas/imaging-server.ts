@@ -5,8 +5,8 @@ import { jingleCreateSchema } from './imaging.js';
 import { ttsVoiceSlotSchema } from './persona.js';
 
 // POST /jingles. `tts` is a persona-shaped voice slot; absent or 'inherit'
-// means the station default voice. Only engine, voice and cloudProvider are
-// used: a jingle has no persona pace or trim, so speed and gainDb are ignored.
+// means the station default voice. A jingle has no
+// persona pace or trim, so speed and gainDb are ignored.
 export const jingleCreateBodySchema = jingleCreateSchema.extend({
   tts: ttsVoiceSlotSchema('tts', { allowInherit: true }).optional(),
 });

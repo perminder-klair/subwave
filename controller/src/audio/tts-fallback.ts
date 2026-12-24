@@ -19,7 +19,13 @@ export function fallbackTextFor(requested: string, cloudCueFamily: string | null
 // station fallback — where it is an explicit instruction.
 export interface RescueSlot {
   engine: string;
-  personaTts: { engine: string; voice: string; cloudProvider: string } | null;
+  personaTts: {
+    engine: string;
+    voice: string;
+    cloudProvider: string;
+    pocketTtsProfile?: string;
+    pocketTtsLang?: string;
+  } | null;
   /**
    * The caller must NOT substitute the persona's own override for this slot's
    * `null`. Set by `stationSlot()` only — `plainSlot()` deliberately leaves it
@@ -66,6 +72,8 @@ export interface TtsFallbackConfig {
   engine?: string;
   voice?: string;
   cloudProvider?: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 // An explicit rescue voice ({engine, voice, cloudProvider}) as a slot, or null
@@ -73,7 +81,13 @@ export interface TtsFallbackConfig {
 // both explicit rungs, so their shape and the `openai` provider default (unused
 // by every engine but cloud) live in one place.
 function explicitSlot(
-  voice: { engine?: string; voice?: string; cloudProvider?: string } | null | undefined,
+  voice: {
+    engine?: string;
+    voice?: string;
+    cloudProvider?: string;
+    pocketTtsProfile?: string;
+    pocketTtsLang?: string;
+  } | null | undefined,
   engines: readonly string[],
 ): RescueSlot | null {
   if (!voice || typeof voice !== 'object') return null;
@@ -85,6 +99,8 @@ function explicitSlot(
       engine,
       voice: voice.voice || '',
       cloudProvider: voice.cloudProvider || 'openai',
+      ...(voice.pocketTtsProfile !== undefined ? { pocketTtsProfile: voice.pocketTtsProfile } : {}),
+      ...(voice.pocketTtsLang !== undefined ? { pocketTtsLang: voice.pocketTtsLang } : {}),
     },
   };
 }
@@ -103,6 +119,8 @@ export interface PersonaFallbackVoiceConfig {
   engine?: string;
   voice?: string;
   cloudProvider?: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 // A persona's own rescue voice (persona.fallbackVoice, #2029) as a slot, or null

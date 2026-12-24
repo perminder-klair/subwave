@@ -6,6 +6,8 @@ export interface PersonaTts {
   engine: 'piper' | 'kokoro' | 'chatterbox' | 'pocket-tts' | 'cloud' | 'remote' | string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
   // −12..+12, 0 = no change. Stacks on the per-engine gain (settings.ts:clampTtsGain).
   gainDb: number;
   // 0.5..2.0×, 1.0 = no change. Composes with the per-engine speed and, on
@@ -21,6 +23,8 @@ export interface PersonaFallbackVoice {
   engine: string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 export interface Persona {
@@ -135,7 +139,13 @@ export interface SettingsResponse {
       cloud?: { provider?: string; voice?: string } | null;
       // The station Fallback voice, read only to name the last link of the
       // persona editor's rescue chain. Absent from an older controller.
-      fallback?: { enabled?: boolean; engine?: string; voice?: string } | null;
+      fallback?: {
+        enabled?: boolean;
+        engine?: string;
+        voice?: string;
+        pocketTtsProfile?: string;
+        pocketTtsLang?: string;
+      } | null;
     };
   };
   defaults?: { djPrompt?: string };

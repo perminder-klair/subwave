@@ -161,6 +161,7 @@ export type RemoteSpeakRequest = {
   voice?: string;
   referenceWav?: string;
   modelLanguage?: string;
+  modelProfile?: string;
 };
 
 export async function speakRemote(req: RemoteSpeakRequest): Promise<string> {
@@ -177,7 +178,10 @@ export async function speakRemote(req: RemoteSpeakRequest): Promise<string> {
       voice: req.voice ?? '',
       reference_wav: req.referenceWav ?? '',
       ...(req.engine === 'pocket-tts'
-        ? { model_language: req.modelLanguage ?? 'english' }
+        ? {
+          model_language: req.modelLanguage ?? 'english',
+          model_profile: req.modelProfile ?? 'official',
+        }
         : {}),
       out: req.out,
     }),

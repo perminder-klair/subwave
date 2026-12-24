@@ -43,6 +43,7 @@ export interface VoicePickerPreviewParams {
   geminiModel?: string;
   speed?: number;
   lang?: string;
+  modelProfile?: string;
   // Persona's free-text on-air language — the server renders the sample
   // sentence in this language when it recognizes it.
   language?: string;
@@ -123,6 +124,7 @@ export function VoicePicker({
         cloudModel: preview.cloudModel,
         speed: preview.speed,
         lang: preview.lang,
+        modelProfile: preview.modelProfile,
         language: preview.language,
         voiceStyle: preview.voiceStyle,
         geminiModel: preview.geminiModel,

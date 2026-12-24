@@ -162,6 +162,10 @@ services:
       # Optional Chatterbox/PocketTTS sidecar (--profile tts-heavy). When the
       # profile is off the URL is unreachable and TTS falls back to Piper.
       - TTS_HEAVY_URL=${TTS_HEAVY_URL:-http://tts-heavy:8080}
+      # Community PocketTTS checkpoint is an explicit opt-in. The same value
+      # reaches the admin UI/controller and the optional TTS worker sidecar.
+      - POCKET_TTS_MULTILINGUAL=${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=${ANALYZE_URL:-http://analyzer:8080}
@@ -335,6 +339,10 @@ services:
       - TTS_HEAVY_DEVICE=${TTS_HEAVY_DEVICE:-cpu}
       # Default PocketTTS voice when a persona doesn't override it.
       - POCKET_TTS_VOICE=${POCKET_TTS_VOICE:-alba}
+      # Community multilingual checkpoint, off by default. The first request for
+      # it starts the download in the background, into the state folder.
+      - POCKET_TTS_MULTILINGUAL=${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated). Each costs RAM + a first-boot
       # weight download; set a single engine if you only use one.
       - TTS_HEAVY_ENGINES=${TTS_HEAVY_ENGINES:-chatterbox,pocket-tts}

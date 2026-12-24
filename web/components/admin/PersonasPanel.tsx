@@ -27,7 +27,7 @@ import type {
 import { DIAL_NEUTRAL, HOUSE_RULES_MAX, PERSONA_MAX, type WinkfoldPack } from './personas/constants';
 import {
   clientMintId, generateWinkfoldAvatar, fileToAvatarDataUrl,
-  voiceForSave, cloudIssue, formFromSettings, personaFromSettings, personasEqual,
+  personaForSave, cloudIssue, formFromSettings, personaFromSettings, personasEqual,
   promptLibraryFromSettings, personaRemovalImpact, activeAfterDelete,
 } from './personas/helpers';
 import { PersonaHero } from './personas/PersonaHero';
@@ -523,48 +523,7 @@ export default function PersonasPanel() {
     try {
       const values = getValues();
       const patch = {
-          personas: values.personas.map(p => ({
-            id: p.id,
-            name: p.name.trim(),
-            tagline: p.tagline.trim(),
-            frequency: p.frequency,
-            scriptLength: p.scriptLength,
-            identMode: p.identMode,
-            identLines: p.identLines.map(line => line.trim()).filter(Boolean),
-            djMode: p.djMode,
-            linkStyle: p.linkStyle,
-            humour: p.humour,
-            localColour: p.localColour,
-            warmth: p.warmth,
-            soul: p.soul.trim(),
-            musicLean: p.musicLean.trim(),
-            language: p.language.trim(),
-            voiceStyle: p.voiceStyle?.trim() || '',
-            alsoSpeaks: p.alsoSpeaks.trim(),
-            avatar: p.avatar || '',
-            tts: {
-              engine: p.tts.engine,
-              cloudProvider: p.tts.cloudProvider,
-              // `voice` is shared across engines; a leftover id from the
-              // previous engine fails the server's validator.
-              voice: voiceForSave(p.tts.engine, p.tts.voice.trim()),
-              // dB trim; server clamps to ±12.
-              gainDb: p.tts.gainDb ?? 0,
-              // Rate multiplier; server clamps to 0.5–2.0×.
-              speed: p.tts.speed ?? 1,
-            },
-            // Listed explicitly like every field here: leaving it out would
-            // erase the persona's rescue voice on every save.
-            fallbackVoice: p.fallbackVoice
-              ? {
-                  engine: p.fallbackVoice.engine,
-                  cloudProvider: p.fallbackVoice.cloudProvider,
-                  voice: voiceForSave(p.fallbackVoice.engine, p.fallbackVoice.voice.trim()),
-                }
-              : null,
-            skills: p.skills,
-            tags: p.tags || [],
-          })),
+          personas: values.personas.map(personaForSave),
           activePersonaId,
           djPrompts: values.djPrompts.map(p => ({ id: p.id, name: p.name.trim(), text: p.text.trim() })),
           activeDjPromptId,

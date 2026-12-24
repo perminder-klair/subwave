@@ -11,6 +11,7 @@
 import { composeTtsControlSpeeds, resolvePersonaVoiceSlot } from '../../../lib/schemas.generated';
 import { defaultEngineVoice, type DefaultVoiceSource } from './defaultVoice';
 import { ENGINE_META } from './engineMeta';
+import { pocketPreview } from './pocketVoices';
 
 export const STATION_DEFAULT_VOICE_ID = '__station__';
 
@@ -21,6 +22,7 @@ export interface CorrectionTestPreview {
   cloudModel?: string;
   speed?: number;
   lang?: string;
+  modelProfile?: string;
   language?: string;
   voiceStyle?: string;
 }
@@ -89,6 +91,8 @@ export function correctionTestVoices(data: CorrectionTestSettings | null | undef
         speed: composeTtsControlSpeeds(tts.speed?.[slot.engine], slot.speed),
         language: typeof p.language === 'string' && p.language ? p.language : undefined,
         voiceStyle: typeof p.voiceStyle === 'string' && p.voiceStyle ? p.voiceStyle : undefined,
+        // The persona's own PocketTTS model; following the station sends none.
+        ...(slot.engine === 'pocket-tts' ? pocketPreview(slot) : {}),
       },
     });
   }

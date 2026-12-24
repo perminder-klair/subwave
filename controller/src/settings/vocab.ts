@@ -37,6 +37,10 @@ import {
   TTS_GAIN_CLAMP_DB as TTS_GAIN_CLAMP_DB_VALUE,
   TTS_KOKORO_VOICE_RE,
   TTS_POCKET_VOICE_RE,
+  TTS_POCKET_PROFILE_VALUES,
+  TTS_POCKET_COMMUNITY_PROFILE,
+  TTS_POCKET_LANGUAGE_VALUES,
+  TTS_POCKET_COMMUNITY_LANGUAGE_VALUES,
   GEMINI_TTS_MODELS as GEMINI_TTS_MODEL_VALUES,
   GEMINI_TTS_VOICES as GEMINI_TTS_VOICE_VALUES,
   TTS_SPEED_DEFAULT as TTS_SPEED_DEFAULT_VALUE,
@@ -788,9 +792,22 @@ export function canonicalKokoroLang(lang: string): string {
 // PocketTTS 4.0.1 model configs. These are the language identifiers accepted
 // by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
 // aligned with the worker's validation in pocket_tts_runtime.py.
-export const POCKET_TTS_LANGUAGES = [
-  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
-] as const;
+export const POCKET_TTS_LANGUAGES = TTS_POCKET_LANGUAGE_VALUES;
+// The community checkpoint is one model that follows the script it is given, so
+// its languages are kept apart from Kyutai's per-language model ids.
+export const POCKET_TTS_PROFILES = TTS_POCKET_PROFILE_VALUES;
+export const POCKET_TTS_COMMUNITY_PROFILE = TTS_POCKET_COMMUNITY_PROFILE;
+export const POCKET_TTS_COMMUNITY_LANGUAGES = TTS_POCKET_COMMUNITY_LANGUAGE_VALUES;
+export const POCKET_TTS_COMMUNITY_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_COMMUNITY_LANGUAGES)[number], string> = {
+  english: 'English',
+  hindi: 'Hindi',
+  marathi: 'Marathi',
+  kannada: 'Kannada',
+  tamil: 'Tamil',
+  malayalam: 'Malayalam',
+  telugu: 'Telugu',
+};
+export const POCKET_TTS_COMMUNITY_LANGUAGE_RE = new RegExp(`^(${POCKET_TTS_COMMUNITY_LANGUAGES.join('|')})$`);
 export const POCKET_TTS_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_LANGUAGES)[number], string> = {
   english: 'English',
   french: 'French',
@@ -846,6 +863,11 @@ export const POCKET_TTS_VOICES = POCKET_TTS_VOICE_CATALOG.map(({ id, label }) =>
 export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
   POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
 ) as Record<string, PocketTtsLanguage>;
+// Voices whose source recording is in the gated kyutai/pocket-tts repo. The
+// official model ships ready-made states for them and needs no token; the
+// community model clones every built-in voice from its recording, so there these
+// need HF_TOKEN. The worker finds the same five from pocket-tts's own table.
+export const POCKET_TTS_GATED_SOURCE_VOICES = ['giovanni', 'lola', 'juergen', 'rafael', 'daan'] as const;
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
 // Empty is valid (use the built-in default voice). Used by chatterbox and

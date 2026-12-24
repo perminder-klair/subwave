@@ -140,6 +140,8 @@ OPERATOR_ENV_KNOBS = (
     "TTS_HEAVY_DEVICE",
     "TTS_HEAVY_ENGINES",
     "POCKET_TTS_VOICE",
+    "POCKET_TTS_MULTILINGUAL",
+    "POCKET_TTS_COMMUNITY_CACHE",
     "TTS_HEAVY_IDLE_UNLOAD_S",
     "CHATTERBOX_IDLE_UNLOAD_S",
     "POCKET_TTS_IDLE_UNLOAD_S",
@@ -579,6 +581,8 @@ pocket_worker = TtsWorker(
     script=POCKET_TTS_WORKER,
     env_extra={
         "POCKET_TTS_VOICE": POCKET_TTS_DEFAULT_VOICE,
+        "POCKET_TTS_MULTILINGUAL": os.environ.get("POCKET_TTS_MULTILINGUAL", "0"),
+        "POCKET_TTS_COMMUNITY_CACHE": os.environ.get("POCKET_TTS_COMMUNITY_CACHE", ""),
         "HF_HOME": POCKET_HF_HOME,
     },
     idle_unload_s=idle_unload_seconds("pocket-tts"),
@@ -630,6 +634,7 @@ class SpeakRequest(BaseModel):
     voice: str = ""
     reference_wav: str = ""
     model_language: str = "english"
+    model_profile: str = "official"
     out: str
 
 
@@ -731,6 +736,7 @@ async def speak(req: SpeakRequest):
             "text": text,
             "voice": req.voice or POCKET_TTS_DEFAULT_VOICE,
             "model_language": req.model_language or "english",
+            "model_profile": req.model_profile or "official",
             # Reference WAV for zero-shot cloning (#213); the worker treats an
             # empty value as "use the built-in voice".
             "reference_wav": req.reference_wav or "",

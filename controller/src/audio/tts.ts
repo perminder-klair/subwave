@@ -7,7 +7,7 @@ import { applyEdgeFades } from './wav-edges.js';
 import { measureClipLevel, voiceLevellingEnabled } from './clip-level.js';
 import * as chatterbox from './chatterbox.js';
 import * as pocketTts from './pocketTts.js';
-import { pocketTtsOverride, resolvePocketTtsLanguage } from './pocket-tts-language.js';
+import { resolvePocketTtsSelection } from './pocket-tts-language.js';
 import { heavyColdEngines, heavyEnabledEngines } from './ttsHeavyClient.js';
 import * as remoteTts from './remoteTts.js';
 import * as gemini from './gemini.js';
@@ -272,14 +272,19 @@ async function speakWith(engine: string, text: string, opts: any, personaTts: an
   }
   if (engine === 'pocket-tts') {
     // PocketTTS voice is a built-in id (alba, anna, …); persona override wins.
-    // The language model follows the station override, then the persona's
-    // language, never the voice (pocket-tts-language.ts).
+    // The model and its language follow the slot's or station's choice, then the
+    // persona's language, never the voice (pocket-tts-language.ts).
     const voice = (personaTts && personaTts.engine === 'pocket-tts' && personaTts.voice)
       ? personaTts.voice
       : settings.get().tts?.pocketTts?.voice;
-    const override = pocketTtsOverride(opts.lang, settings.get().tts?.pocketTts?.lang);
-    const modelLanguage = resolvePocketTtsLanguage(override, opts.language);
-    return pocketTts.speak(text, { ...opts, voice, modelLanguage });
+    const { profile, language: modelLanguage } = resolvePocketTtsSelection([
+      { profile: opts.modelProfile, lang: opts.lang },
+      personaTts?.engine === 'pocket-tts'
+        ? { profile: personaTts.pocketTtsProfile, lang: personaTts.pocketTtsLang }
+        : null,
+      settings.get().tts?.pocketTts,
+    ], opts.language);
+    return pocketTts.speak(text, { ...opts, voice, profile, modelLanguage });
   }
   if (engine === 'cloud') {
     // Persona picks provider + voice; the shared tts.cloud holds key + model.
@@ -325,7 +330,7 @@ const PREVIEW_TEXT_MAX = 200;
 const DEFAULT_PREVIEW_TEXT = "You're listening to SUB/WAVE. This is a voice preview.";
 
 export async function synthesizeSample(
-  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings: requestedFishSettings, signal }: {
+  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, modelProfile, language, voiceStyle, text, corrections, voiceSettings, fishSettings: requestedFishSettings, signal }: {
     engine: string;
     voice?: string;
     cloudProvider?: string;
@@ -336,6 +341,9 @@ export async function synthesizeSample(
     geminiModel?: string;
     speed?: number;
     lang?: string;
+    // Unsaved PocketTTS profile choice so Play sample uses the model shown in
+    // the settings form rather than the last saved profile.
+    modelProfile?: string;
     // Persona's free-text on-air language ("Turkish", "Türkçe"): picks the
     // sample sentence when no explicit `text` is given. Unknown → English.
     language?: string;
@@ -362,9 +370,13 @@ export async function synthesizeSample(
   },
 ): Promise<string> {
   if (!ENGINES.includes(engine)) throw new Error(`Unknown engine: ${engine}`);
+  // PocketTTS: the sentence has to be in the language the chosen model speaks.
+  const sampleLanguage = engine === 'pocket-tts'
+    ? resolvePocketTtsSelection([{ profile: modelProfile, lang }, settings.get().tts?.pocketTts], language).language
+    : language;
   const raw = (typeof text === 'string' && text.trim())
     ? text.trim()
-    : (localizedPreviewText(language) ?? DEFAULT_PREVIEW_TEXT);
+    : (localizedPreviewText(sampleLanguage) ?? DEFAULT_PREVIEW_TEXT);
   const activeCorrections = corrections !== undefined
     ? settings.normalizeTtsCorrections(corrections)
     : settings.get().tts?.corrections;
@@ -411,7 +423,7 @@ export async function synthesizeSample(
         : settings.get().tts?.cloud?.latency || 'normal',
     };
   }
-  return speakWith(engine, sample, { speedScale: scale, language: language || '', soul: '', voiceStyle, lang, cloudModel: previewCloudModel, geminiModel, cloudVoiceSettings, fishSettings, signal }, personaTts);
+  return speakWith(engine, sample, { speedScale: scale, language: language || '', soul: '', voiceStyle, lang, modelProfile, cloudModel: previewCloudModel, geminiModel, cloudVoiceSettings, fishSettings, signal }, personaTts);
 }
 
 // Every rendered clip, whichever engine made it: edge fades (WAV only), then

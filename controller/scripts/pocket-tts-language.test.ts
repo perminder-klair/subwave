@@ -32,7 +32,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 
 const settings = await import('../src/settings.js');
 const { setCache } = await import('../src/settings/store.js');
-const { resolvePocketTtsLanguage, pocketTtsOverride } = await import('../src/audio/pocket-tts-language.js');
+const { resolvePocketTtsSelection } = await import('../src/audio/pocket-tts-language.js');
 const { localizedPreviewText } = await import('../src/audio/preview-text.js');
 const pocketTts = await import('../src/audio/pocketTts.js');
 const tts = await import('../src/audio/tts.js');
@@ -110,8 +110,7 @@ test('free text is placed by name, native name, code and phrase', () => {
     // Two-letter codes are words too, so they never match inside a phrase.
     ['keep it natural', 'english'], ['de', 'german'], [undefined, 'english'], [null, 'english'],
   ];
-  for (const [text, want] of cases) assert.equal(resolvePocketTtsLanguage('', text), want, String(text));
-  assert.equal(pocketTtsOverride('', 'french'), null);
+  for (const [text, want] of cases) assert.equal(resolvePocketTtsSelection([{ lang: '' }], text).language, want, String(text));
 });
 
 test('the preview sentence is in the language of the model that reads it', () => {

@@ -9,6 +9,40 @@ export interface PocketVoiceSource {
   pocketTtsLanguages?: Array<{ id: string; label: string }>;
   pocketTtsVoiceLanguages?: Record<string, string>;
   pocketTtsCustomVoices?: string[];
+  // The opt-in community model (#2671): its languages, whether the station has it
+  // switched on, and the voices whose recording needs HF_TOKEN there.
+  pocketTtsCommunityLanguages?: Array<{ id: string; label: string }>;
+  pocketTtsMultilingualEnabled?: boolean;
+  pocketTtsGatedSourceVoices?: readonly string[];
+  // The station's saved model, which a slot with none of its own follows.
+  pocketTtsProfile?: string;
+}
+
+export const POCKET_COMMUNITY = 'community-multilingual';
+
+/** A model and the language chosen with it. They are always written together: a
+ *  language only means something to the model it was picked for. '' for both is
+ *  "follow the station", which also clears a stored choice. */
+export interface PocketModelChoice {
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
+}
+
+/** The model that will speak: the slot's own, else the station's. */
+export function pocketProfile(slot: PocketModelChoice, station?: PocketModelChoice | null): string {
+  return slot.pocketTtsProfile || station?.pocketTtsProfile || 'official';
+}
+
+/** What a sample has to send to sound like the controls on screen. Nothing where
+ *  the slot follows the station and the page holds no unsaved station choice:
+ *  the server then uses the saved one. */
+export function pocketPreview(
+  slot: PocketModelChoice,
+  station?: PocketModelChoice | null,
+): { modelProfile?: string; lang?: string } {
+  const from = slot.pocketTtsProfile ? slot : station;
+  if (!from) return { lang: slot.pocketTtsLang || undefined };
+  return { modelProfile: from.pocketTtsProfile || 'official', lang: slot.pocketTtsLang || from.pocketTtsLang || '' };
 }
 
 export const POCKET_DEFAULT_VOICE = 'alba';
@@ -23,16 +57,24 @@ export interface PocketVoiceChoices {
   groups: VoicePickerGroup[];
   // The selected voice is a cloned reference WAV.
   isClone: boolean;
+  // The selected voice can't play on the community model without HF_TOKEN.
+  needsToken: boolean;
 }
 
 export function pocketVoiceChoices(
   tts: PocketVoiceSource | null | undefined,
   selected: string,
-  { cloningUnavailable = false }: { cloningUnavailable?: boolean } = {},
+  { cloningUnavailable = false, community = false }: { cloningUnavailable?: boolean; community?: boolean } = {},
 ): PocketVoiceChoices {
   const voices = tts?.pocketTtsVoices || [];
   const custom = tts?.pocketTtsCustomVoices || [];
-  const byVoice = tts?.pocketTtsVoiceLanguages || {};
+  // The community model speaks its languages in every voice, so there is no
+  // language group to filter by.
+  const byVoice = community ? {} : tts?.pocketTtsVoiceLanguages || {};
+  // It clones each built-in voice from its recording, and some recordings sit in
+  // the gated repo whose access `cloningUnavailable` reports. The official model
+  // has ready-made states and needs no token for any of them.
+  const gated = community && cloningUnavailable ? tts?.pocketTtsGatedSourceVoices || [] : [];
   const labels = new Map((tts?.pocketTtsLanguages || []).map(l => [l.id, l.label]));
   const language = byVoice[selected] || '';
   const isBuiltIn = voices.some(v => v.id === selected);
@@ -43,11 +85,13 @@ export function pocketVoiceChoices(
     // With no group to filter by, list them all rather than guessing one.
     voices: voices
       .filter(v => !language || byVoice[v.id] === language)
-      .map(v => ({ id: v.id, label: v.label })),
+      .map(v => (gated.includes(v.id)
+        ? { id: v.id, label: v.label, hint: 'needs HF_TOKEN', previewVoice: null }
+        : { id: v.id, label: v.label })),
   }];
   if (custom.length) {
     groups.push({
-      label: `Custom (cloned)${cloningUnavailable ? ', cloning unavailable' : ''}`,
+      label: `Custom (cloned)${cloningUnavailable && !community ? ', cloning unavailable' : ''}`,
       voices: custom.map(v => ({ id: v, label: v })),
     });
   }
@@ -63,6 +107,7 @@ export function pocketVoiceChoices(
       .map(id => ({ id, label: labels.get(id) || id })),
     groups,
     isClone: isCustom || /\.wav$/i.test(selected),
+    needsToken: gated.includes(selected),
   };
 }
 

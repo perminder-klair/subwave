@@ -18,7 +18,7 @@ import { VoicePreviewButton } from './VoicePreviewButton';
 import { GeminiVoiceLibrary } from './GeminiVoiceLibrary';
 import { VoicePicker, type VoicePickerGroup } from './VoicePicker';
 import { PocketVoiceFields } from './PocketVoiceFields';
-import type { PocketVoiceSource } from './pocketVoices';
+import { pocketPreview, type PocketModelChoice, type PocketVoiceSource } from './pocketVoices';
 import { ENGINES, GEMINI_CLOUD_PROVIDER, INHERIT_ENGINE, PERSONA_ENGINES, type EngineAvailability } from './engineMeta';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
@@ -48,6 +48,8 @@ export interface VoiceSlot {
   engine: string;
   voice: string;
   cloudProvider: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 // Shared first half of the red notice; each call site appends its own
@@ -110,9 +112,11 @@ interface EngineVoiceFieldsProps {
   previewSpeed?: number;
   previewLanguage?: string;
   previewVoiceStyle?: string;
-  // The PocketTTS model-language override to audition with, where the page holds
-  // an unsaved one ('' = no override). Omitted, the server uses the saved one.
-  previewPocketLang?: string;
+  // The station's PocketTTS model and language where the page holds unsaved ones,
+  // so a slot following the station auditions them. Omitted: the saved ones.
+  pocketStation?: PocketModelChoice;
+  // Off where the slot can't carry a PocketTTS model of its own (a skill's voice).
+  pocketModel?: boolean;
   // Body of the red notice when `engine` can't speak; wording is caller-supplied.
   unavailableNote: (engine: string) => ReactNode;
   // Cloud-specific "this won't play" notice (missing key, disabled engine).
@@ -134,7 +138,7 @@ interface EngineVoiceFieldsProps {
 
 export function EngineVoiceFields({
   value, onChange, data, adminFetch,
-  previewSpeed, previewLanguage, previewVoiceStyle, previewPocketLang,
+  previewSpeed, previewLanguage, previewVoiceStyle, pocketStation, pocketModel = true,
   unavailableNote, cloudIssue, engineHint, previewHint,
   allowInherit = false, inheritNote, inheritResolvesTo,
 }: EngineVoiceFieldsProps) {
@@ -390,14 +394,18 @@ export function EngineVoiceFields({
             value={value.voice}
             onChange={voice => onChange({ voice })}
             tts={data?.tts}
-            preview={{ speed: previewSpeed, lang: previewPocketLang, language: previewLanguage, adminFetch }}
+            model={pocketModel ? value : {}}
+            onModelChange={pocketModel ? onChange : undefined}
+            station={pocketStation ?? { pocketTtsProfile: data?.tts?.pocketTtsProfile }}
+            stationUnsaved={!!pocketStation}
+            preview={{ speed: previewSpeed, language: previewLanguage, adminFetch }}
           />
           <div className="field-hint">
-            CPU-only, ~6× real-time. The language filters the list; any voice can speak
-            any PocketTTS language, in its own accent. The DJ’s own language decides which
-            one is spoken, unless Settings → Voice forces one. To clone a voice,{' '}
+            CPU-only, ~6× real-time. Any voice can speak any of the model’s languages, in its
+            own accent. {!pocketModel && <>The skill uses the DJ’s PocketTTS model, or the
+            station’s when the DJ speaks with another engine. </>}To clone a voice,{' '}
             <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
-            {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>).
+            {' '}and it’ll appear under <em>Custom</em> (on the official model, cloning needs <code>HF_TOKEN</code>).
           </div>
         </div>
       )}
@@ -575,7 +583,7 @@ export function EngineVoiceFields({
           voice={effective.voice}
           cloudProvider={effective.cloudProvider}
           speed={previewSpeed}
-          lang={effective.engine === 'pocket-tts' ? previewPocketLang : undefined}
+          {...(effective.engine === 'pocket-tts' ? pocketPreview(pocketModel ? effective : {}, pocketStation) : {})}
           language={previewLanguage}
           voiceStyle={previewVoiceStyle}
           adminFetch={adminFetch}
