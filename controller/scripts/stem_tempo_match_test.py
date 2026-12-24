@@ -9,7 +9,7 @@ What is pinned:
   * a map that does not fit its windows is refused, never rendered.
 
 Needs soundfile and the rubberband binary, which the analyzer images carry;
-the audio cases skip without them.
+the audio cases skip without them, and the map case without soundfile.
 """
 import importlib.util
 import os
@@ -26,7 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 SR = 44100
 STEMS = ("drums", "bass", "other", "vocals")
 BARS = 8
-HAVE_AUDIO = importlib.util.find_spec("soundfile") is not None and shutil.which("rubberband") is not None
+HAVE_SOUNDFILE = importlib.util.find_spec("soundfile") is not None
+HAVE_AUDIO = HAVE_SOUNDFILE and shutil.which("rubberband") is not None
 
 
 def stems(bpm, frames, root_hz):
@@ -105,6 +106,7 @@ class TempoMatchRenderTests(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(audio[span] - source))), .003)
 
 
+@unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
 class TempoMapTests(unittest.TestCase):
     def test_a_map_that_does_not_fit_is_refused(self):
         from stem_beats_audition import _stretch_points
