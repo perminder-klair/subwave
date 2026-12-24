@@ -158,6 +158,48 @@ test('the tempo match keeps the first bar of a track that opens on its beat', ()
   }
 });
 
+/** A framed 4/4 grid whose downbeats are the beats `mark` picks, by beat number. */
+const marked = (bpm: number, mark: (beat: number, beats: number) => boolean) => {
+  const g = framed(bpm);
+  return { ...g, downbeatsMs: g.beatsMs.filter((_, i) => mark(i, g.beatsMs.length)) };
+};
+
+test('the tempo match reads eight bars through extra marks in the middle of a bar', () => {
+  const clean = matched(framed(120), framed(122));
+  assert.ok(clean?.incomingGrid);
+  // Bars two to four of the intro, and three of the last eight, marked twice.
+  const out = marked(120, (i, n) => i % 4 === 0 || (i % 4 === 2 && i > n - 24 && i < n - 10));
+  const inn = marked(122, i => i % 4 === 0 || (i % 4 === 2 && i > 4 && i < 16));
+  const plan = matched(out, inn);
+  assert.ok(plan);
+  assert.deepEqual(plan.incoming, clean.incoming);
+  assert.deepEqual(plan.outgoing, clean.outgoing);
+  assert.deepEqual(plan.stretch, clean.stretch);
+  // The verifier is told the bars, never the extra marks.
+  assert.deepEqual(plan.incomingGrid, clean.incomingGrid);
+  assert.equal(plan.incomingGrid?.bars_sec.length, 9);
+  assert.equal(plan.incomingGrid?.beats_per_bar, 4);
+});
+
+test('the tempo match allows one unmarked bar line in eight, and no more', () => {
+  const inn = framed(122);
+  const lastLine = Math.floor((framed(120).beatsMs.length - 1) / 4) * 4;
+  // The marks sit half a bar off until `bars` before the last line.
+  const shifted = (bars: number) => marked(120, i => (i > lastLine - bars * 4 - 2 ? i % 4 === 0 : i % 4 === 2));
+  assert.deepEqual(matched(shifted(7), inn)?.outgoing, matched(framed(120), inn)?.outgoing);
+  // Shifting every four bars leaves no eight bars to read one way.
+  const split = marked(120, i => i % 4 === (Math.floor(i / 16) % 2) * 2);
+  assert.equal(matched(split, inn), null);
+});
+
+test('the tempo match does not guess where the bar starts when every other beat is marked', () => {
+  const halves = marked(120, i => i % 2 === 0);
+  assert.equal(matched(halves, framed(122)), null);
+  assert.equal(matched(framed(120), marked(122, i => i % 2 === 0)), null);
+  // Half the intro, too: a few good bars later in the song do not settle it.
+  assert.equal(matched(framed(120), marked(122, i => (i < 120 ? i % 2 === 0 : i % 4 === 0))), null);
+});
+
 test('with the tempo match off a plan says nothing about one', () => {
   const plan = planRegularStemBlend(evidence, { ...evidence, id: 'in' }, grid(), grid());
   assert.deepEqual(Object.keys(plan!).sort(), ['incoming', 'outgoing', 'sampleRate', 'style']);

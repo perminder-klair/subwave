@@ -17,7 +17,6 @@ import * as loudness from '../music/loudness.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
 import { gridBpm, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
-import { BEAT_LINE_MAX_OFF_MS } from './stem-tempo-match.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { separationInFlight } from './pick-stems.js';
@@ -140,12 +139,9 @@ async function renderRegularBlend(
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const renderStarted = performance.now();
-      // A tempo-matched window starts on a fitted line, so its first and last
-      // downbeat may sit a few ms outside it.
-      const slackMs = stretch ? BEAT_LINE_MAX_OFF_MS : 0;
-      const incomingGrid = verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
-        plan.incoming.startSample / plan.sampleRate * 1000 - slackMs,
-        plan.incoming.endSample / plan.sampleRate * 1000 + slackMs);
+      const incomingGrid = plan.incomingGrid ?? verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
+        plan.incoming.startSample / plan.sampleRate * 1000,
+        plan.incoming.endSample / plan.sampleRate * 1000);
       const answer = await analyzer.requestStemBeatsAudition({
         ...windows, regular_style: plan.style, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,

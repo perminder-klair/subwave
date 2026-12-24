@@ -4,7 +4,6 @@ import type { TrackRecord } from '../music/library-db/types.js';
 import { musicEndMs } from '../music/curve-ending.js';
 import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
 import { tempoMatch, TEMPO_LOCKED_SHARE } from '../music/mix.js';
-import { gridBeatsPerBar } from '../music/bar-metre.js';
 import { fitBeatLine, tempoMatchMap, TEMPO_MATCH_MAX_SHARE, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
 
 const SAMPLE_RATE = 44_100;
@@ -28,6 +27,9 @@ export interface RegularStemPlan {
   /** The outgoing window's time map onto the clip. Absent: no tempo match, and
    *  the clip is the outgoing window's length. */
   stretch?: StretchPoint[];
+  /** With it, the incoming bar lines the plan was made on, for the clip
+   *  verifier: the grid's own may hold extra marks inside a bar. */
+  incomingGrid?: { bars_sec: number[]; beats_per_bar: number };
 }
 
 function barWindow(bars: readonly number[], startMs: number, endMs: number, side: 'head' | 'tail', count = BLEND_BARS) {
@@ -140,16 +142,38 @@ const MIN_METRE = 3;
 const noSteady = (where: 'start' | 'end', side: 'outgoing' | 'incoming') =>
   `no steady beat near the ${where} of the ${side} track`;
 
-interface SteadyWindow { line: BeatLine; metre: number; bars: number }
+interface SteadyWindow { line: BeatLine; metre: number; bars: number; barsMs: number[] }
 
-function steadyWindow(grid: WholeTrackBeatGrid, first: number, bars: number): SteadyWindow | null {
-  const startMs = grid.downbeatsMs[first];
-  const endMs = grid.downbeatsMs[first + bars];
-  if (startMs === undefined || endMs === undefined) return null;
-  const metre = gridBeatsPerBar(grid.beatsMs, grid.downbeatsMs, startMs, endMs);
-  if (metre == null || metre < MIN_METRE) return null;
-  const line = fitBeatLine(grid.beatsMs, startMs, endMs, bars * metre);
-  return line && { line, metre, bars };
+/** The bar length, in beats, a grid reads most often, misread bars left out. */
+function usualMetre(grid: WholeTrackBeatGrid): number | null {
+  const beatAt = new Map(grid.beatsMs.map((at, i) => [at, i]));
+  const counts = new Map<number, number>();
+  for (let i = 0; i + 1 < grid.downbeatsMs.length; i++) {
+    const beats = (beatAt.get(grid.downbeatsMs[i + 1]) ?? NaN) - (beatAt.get(grid.downbeatsMs[i]) ?? NaN);
+    if (beats >= MIN_METRE) counts.set(beats, (counts.get(beats) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+// `bars` steady bars of `metre` beats that start (or end) on the downbeat `edgeMs`.
+// Beat This often marks the middle of a 4/4 bar as a downbeat too, or shifts its
+// marks by half a bar, over beats that never waver. So the bars are counted in
+// beats, and the marks only have to agree: at most one bar line in eight without
+// a mark, and at most half the bars holding an extra one. A longer misread
+// stretch is not bridged: the good bars either side of it agree on where the bar
+// starts no more often than chance.
+function steadyWindow(
+  grid: WholeTrackBeatGrid, edgeMs: number, bars: number, edge: 'start' | 'end', metre: number,
+): SteadyWindow | null {
+  const firstBeat = grid.beatsMs.indexOf(edgeMs) - (edge === 'start' ? 0 : bars * metre);
+  if (firstBeat < 0 || firstBeat + bars * metre >= grid.beatsMs.length) return null;
+  const barsMs = Array.from({ length: bars + 1 }, (_, bar) => grid.beatsMs[firstBeat + bar * metre]);
+  const marks = grid.downbeatsMs.filter(ms => ms >= barsMs[0] && ms <= barsMs[bars]);
+  const unmarked = barsMs.filter(ms => !marks.includes(ms)).length;
+  const split = barsMs.slice(1).filter((end, bar) => marks.some(ms => ms > barsMs[bar] && ms < end)).length;
+  if (unmarked > bars / 8 || split > bars / 2) return null;
+  const line = fitBeatLine(grid.beatsMs, barsMs[0], barsMs[bars], bars * metre);
+  return line && { line, metre, bars, barsMs };
 }
 
 // The tempo-matched form of the same blend: eight outgoing bars, the incoming
@@ -164,11 +188,16 @@ function planTempoMatched(
   tail: { startMs: number; endMs: number }, earliestMs: number, style: RegularStemBlendStyle,
   no: (why: string) => null,
 ): RegularStemPlan | null {
+  const outMetre = usualMetre(outGrid);
+  if (!outMetre) return no(noSteady('end', 'outgoing'));
+  const inMetre = usualMetre(inGrid);
+  if (!inMetre) return no(noSteady('start', 'incoming'));
   let out: SteadyWindow | null = null;
-  for (let first = outGrid.downbeatsMs.indexOf(tail.startMs); first >= 0 && !out; first--) {
-    if (tail.endMs - outGrid.downbeatsMs[first + BLEND_BARS] > STEADY_SEARCH_MS) break;
-    if (outGrid.downbeatsMs[first] <= earliestMs) break;
-    out = steadyWindow(outGrid, first, BLEND_BARS);
+  for (let last = outGrid.downbeatsMs.indexOf(tail.endMs); last >= 0 && !out; last--) {
+    if (tail.endMs - outGrid.downbeatsMs[last] > STEADY_SEARCH_MS) break;
+    const found = steadyWindow(outGrid, outGrid.downbeatsMs[last], BLEND_BARS, 'end', outMetre);
+    if (found && found.barsMs[0] <= earliestMs) break;
+    out = found;
   }
   if (!out) return no(noSteady('end', 'outgoing'));
 
@@ -182,7 +211,7 @@ function planTempoMatched(
     if (!probeBpm) continue;
     // Which octave the incoming beat sits in; its exact tempo is the fit's below.
     octave = tempoMatch(60_000 / out.line.beatMs, probeBpm)!.factor;
-    inn = steadyWindow(inGrid, first, BLEND_BARS / octave);
+    inn = steadyWindow(inGrid, inGrid.downbeatsMs[first], BLEND_BARS / octave, 'start', inMetre);
   }
   if (!inn) return no(noSteady('start', 'incoming'));
   if (inn.metre !== out.metre) return no(`the tracks have different metres (${out.metre} beats a bar into ${inn.metre})`);
@@ -213,5 +242,6 @@ function planTempoMatched(
     style,
     sampleRate: SAMPLE_RATE,
     stretch,
+    incomingGrid: { bars_sec: inn.barsMs.map(ms => ms / 1000), beats_per_bar: inn.metre },
   };
 }
