@@ -70,6 +70,20 @@ export function ensureBpmReviewTable(db: Database.Database) {
 // delete/reinsert of a library entry during an in-flight scan.
 export const BPM_STAMP_SQL = "json_array(t.rowid, t.file_size, t.file_path, t.duration_sec)";
 
+// Keep the original override separate from the outro's own BPM. Undo can
+// then remove an override without rewriting any of the other outro fields.
+export const outroTempo = "CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.bpm') END";
+export const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.edge_tail_ms, t.decoded_duration_ms)`;
+// A version belongs to the recording and the actual saved readings. A new
+// file, changed grid or later acoustic write invalidates it without a reset.
+export const BPM_VERSION = 6;
+// A valid saved state can still be undone after a policy version changes.
+export const currentUpgrade = `u.version IN (3, 4, 5, ${BPM_VERSION}) AND u.stamp = ${BPM_STAMP_SQL}
+  AND u.revision IS g.revision AND u.bpm = coalesce(t.bpm, 0) AND u.state = ${state}
+  AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
+// Only completed attempts under the Basic fallback policy qualify.
+export const noSuitableBeat = `(u.version = ${BPM_VERSION} AND u.outcome = 'unavailable' AND t.track_bpm IS NULL)`;
+
 export function reviewedBpm(id: string): number | null {
   const row = requireDb().prepare(`SELECT r.chosen_bpm FROM bpm_review r JOIN tracks t ON t.id = r.track_id
     WHERE t.id = ? AND r.decision IN ('accept', 'keep') AND r.stamp = ${BPM_STAMP_SQL}`).get(id) as

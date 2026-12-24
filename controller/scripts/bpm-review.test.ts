@@ -939,3 +939,74 @@ test('a rotated ID carries the listening decision, evidence and upgrade stamp', 
     for (const key of [old, id]) sql.prepare('DELETE FROM tracks WHERE id=?').run(key);
   }
 });
+
+test('analysed zero BPMs upgrade once, while untouched placeholders wait for analysis', async () => {
+  const ids = ['zero-analysed', 'zero-placeholder'];
+  for (const id of ids) {
+    db.upsertTrackMeta(id, { title: id, duration: 200 });
+    sql.prepare('UPDATE tracks SET bpm=0, analysis_version=? WHERE id=?').run(id === ids[0] ? 7 : null, id);
+  }
+  try {
+    assert.ok(review.startBpmReview('upgrade', 0, ids, () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.total, 1);
+    assert.equal(db.getQueueTempos(ids[0])?.bpm, measured);
+    assert.equal(db.getQueueTempos(ids[1])?.bpm, null);
+    const batch = review.bpmReviewJob()!.batch;
+    assert.ok(review.startBpmReview('upgrade', 0, ids, () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.total, 0);
+    assert.equal(review.undoBpmScan(batch), 1);
+    assert.equal(sql.prepare('SELECT bpm FROM tracks WHERE id=?').pluck().get(ids[0]), 0);
+  } finally {
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('No Suitable Beat suppresses a retained catalogue tempo only for the matching recording', async () => {
+  const id = 'silent-catalogue';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare("UPDATE tracks SET bpm=18, musical_key='8A' WHERE id=?").run(id);
+  comparisonOverride = { track: { bpm: null }, head: { candidate: null }, tail: { candidate: null } };
+  const inPool = () => db.mixPool([{ min: 17, max: 19 }]).some(([key]) => key === id);
+  try {
+    assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(db.getTrack(id)?.bpm, 18);
+    assert.equal(db.getQueueTempos(id)?.bpm, null);
+    assert.equal(inPool(), false);
+    assert.ok(review.listBpmReviews(0, 100, false, 'no-beat').noBeat?.some(row => row.id === id));
+    sql.prepare('UPDATE tracks SET file_size=999 WHERE id=?').run(id);
+    assert.equal(db.getQueueTempos(id)?.bpm, 18);
+    assert.equal(inPool(), true);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('unchanged retry retires an orphaned review token and edge agreement preserves Track', async () => {
+  const id = 'retry-orphan';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=100 WHERE id=?').run(id);
+  const scan = async (mode: 'upgrade' | 'remeasure') => {
+    assert.ok(review.startBpmReview(mode, 0, [id], () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.failed, 0);
+    return review.bpmReviewJob()?.total;
+  };
+  try {
+    assert.equal(await scan('upgrade'), 1);
+    sql.prepare("UPDATE bpm_upgrade SET outcome='review',token='gone',prior=NULL WHERE track_id=?").run(id);
+    assert.equal(await scan('upgrade'), 1);
+    assert.equal(await scan('upgrade'), 0);
+    comparisonOverride = { track: { bpm: null }, head: { candidate: 161.4 }, tail: { candidate: 161.5 } };
+    assert.equal(await scan('remeasure'), 1);
+    assert.deepEqual(sql.prepare('SELECT bpm,track_bpm FROM tracks WHERE id=?').get(id),
+      { bpm: measured, track_bpm: measured });
+    assert.equal(await scan('upgrade'), 0);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});

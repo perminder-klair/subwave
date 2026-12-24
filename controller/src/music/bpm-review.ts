@@ -6,7 +6,7 @@ import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos, type TailWindo
 import { assessFreshLibrosa, freshTrackEstimate } from './new-track-bpm.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
-import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
+import { BPM_STAMP_SQL, BPM_VERSION, currentUpgrade, noSuitableBeat, outroTempo, state } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
 import { isHeld, servedFilter } from './held-rows.js';
@@ -22,10 +22,6 @@ import { BPM_READINGS, edgeCorrection, SUSPICIOUS_BPM, categoryFor, trustLevel, 
 // saved before a grid was applied. Legacy manual choices also take precedence.
 const protectedGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
 
-// Keep the original override separate from the outro's own BPM. Undo can
-// then remove an override without rewriting any of the other outro fields.
-const outroTempo = "CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.bpm') END";
-const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.edge_tail_ms, t.decoded_duration_ms)`;
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 // Basic measurements and retained baselines have no Full pulse score.
 const readyPreview = `(json_extract(r.preview_json, '$.freshAssessment') = 1 AND (
@@ -330,15 +326,6 @@ type Job = {
 };
 let job: Job | null = null;
 
-// A version belongs to the recording and the actual saved readings. A new
-// file, changed grid or later acoustic write invalidates it without a reset.
-const BPM_VERSION = 6;
-// A valid saved state can still be undone after a policy version changes.
-const currentUpgrade = `u.version IN (3, 4, 5, ${BPM_VERSION}) AND u.stamp = ${BPM_STAMP_SQL}
-  AND u.revision IS g.revision AND u.bpm = coalesce(t.bpm, 0) AND u.state = ${state}
-  AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
-// Only completed attempts under the Basic fallback policy qualify.
-const noSuitableBeat = `(u.version = ${BPM_VERSION} AND u.outcome = 'unavailable' AND t.track_bpm IS NULL)`;
 // Revisit unresolved outcomes and any saved state without a Track reading.
 const currentPolicy = `(${currentUpgrade}) AND (u.version = ${BPM_VERSION}
   OR (u.version = 5 AND u.outcome NOT IN ('deferred', 'unavailable'))
@@ -353,7 +340,7 @@ function upgradeScope(limit: number, ids: string[] | null, force: boolean) {
     LEFT JOIN bpm_upgrade u ON u.track_id = t.id
     LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-    WHERE (t.bpm > 0 OR (t.bpm IS NULL AND t.analysis_version IS NOT NULL)) AND r.decision IS NULL AND NOT ${protectedGrid()}
+    WHERE (t.bpm > 0 OR (coalesce(t.bpm, 0) = 0 AND t.analysis_version IS NOT NULL)) AND r.decision IS NULL AND NOT ${protectedGrid()}
       ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''}
       ${force ? '' : `AND NOT coalesce((${currentPolicy}), 0)`}
     ORDER BY t.rowid`).all(...(ids ? [JSON.stringify(ids)] : [])) as { id: string }[];
@@ -469,7 +456,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
     }
     if (!changed && !pending && !priorReview && !rejected && !fallback) {
       const retained = db.prepare(`UPDATE bpm_upgrade SET version = ?
-        WHERE track_id = ? AND stamp = ? AND revision IS ? AND state = ? AND bpm = ?`)
+        WHERE outcome = 'current' AND token IS NULL AND track_id = ? AND stamp = ? AND revision IS ? AND state = ? AND bpm = ?`)
         .run(BPM_VERSION, s.id, s.stamp, s.revision, now.state, now.bpm);
       if (retained.changes) return { changed: false, manual: false };
     }
@@ -693,8 +680,10 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const { values, score, reason } = assessment;
   if (score.switched) run.pulseRefined++;
   const before = { track: s.trackBpm, head: s.head, tail: s.tail };
-  const after = { track: values.track, head: values.head ?? s.head, tail: values.tail ?? s.tail };
-  const bpm = assessment.catalogue;
+  // Agreement between edges cannot replace a qualified Track on a retry.
+  const track = values.track ?? valid(s.trackBpm);
+  const after = { track, head: values.head ?? s.head, tail: values.tail ?? s.tail };
+  const bpm = track ?? assessment.catalogue;
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,

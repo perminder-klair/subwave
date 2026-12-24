@@ -1,12 +1,20 @@
 // Playback uses an edge only when that individual reading was reviewed.
 // Grid coordinates remain independent of these tempo labels.
-import { BPM_STAMP_SQL } from './bpm-review.js';
+import { BPM_STAMP_SQL, currentUpgrade, noSuitableBeat } from './bpm-review.js';
 
 const positive = (value: string) => `CASE WHEN typeof(${value}) IN ('integer','real') AND ${value} > 0 THEN ${value} END`;
 
 export function trackTempoSql() {
   // Basic Librosa is the original measurement, stored as legacy-head.
-  return `CASE WHEN t.track_bpm_estimate IS NULL OR t.track_bpm_estimate = 'legacy-head' THEN COALESCE(${positive('t.track_bpm')}, ${positive('t.bpm')}) END`;
+  // An unavailable scan keeps the old catalogue value for undo and display.
+  // Only suppress it while the recording, grid and saved readings still match.
+  return `CASE WHEN t.track_bpm_estimate IS NULL OR t.track_bpm_estimate = 'legacy-head'
+    THEN COALESCE(${positive('t.track_bpm')}, CASE WHEN NOT EXISTS (
+      SELECT 1 FROM bpm_upgrade u
+      LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+      LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
+      WHERE u.track_id = t.id AND ${noSuitableBeat} AND ${currentUpgrade} AND r.track_id IS NULL
+    ) THEN ${positive('t.bpm')} END) END`;
 }
 
 export function reviewedEdgeSql(side: 'head' | 'tail') {
