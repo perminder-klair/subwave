@@ -8,6 +8,19 @@ export const DRAIN_DEADLINE_SEC = 120;
 // A stem mix's successor needs time for missing evidence, extraction and
 // tempo-stretch rendering before the same mixer commitment cutoff.
 export const STEM_BEATS_PICK_LEAD_SEC = 480;
+// A DJ Hot Mix show loses the seam, not a garnish, when the successor lands
+// after the hard deadline: the held track is sent with no plan and leaves by a
+// plain crossfade. The ordinary window leaves 75 s for the pick, its Leanings
+// review and the link's words; on slow providers those took 81-93 s, and every
+// seam they overran aired unmixed.
+export const HOT_MIX_PICK_LEAD_SEC = 240;
+
+// How long before the seam the held track's successor is picked. The longest
+// need wins; undefined is the ordinary window.
+export function successorPickLeadSec(on: { stemMixes: boolean; hotMix: boolean }): number | undefined {
+  if (on.stemMixes) return STEM_BEATS_PICK_LEAD_SEC;
+  return on.hotMix ? HOT_MIX_PICK_LEAD_SEC : undefined;
+}
 
 // Past this the held item is sent with track-intrinsic stamps only: Liquidsoap
 // needs the next track resolved well before the crossfade. Never risk dead air

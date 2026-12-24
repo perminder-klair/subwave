@@ -141,7 +141,7 @@ import {
   unknownLandingAction,
   type LandingSeam,
   DEADLINE_PICK_COOLDOWN_SEC,
-  STEM_BEATS_PICK_LEAD_SEC,
+  successorPickLeadSec,
 } from './drain-policy.js';
 import {
   abandonedRenderWaitable,
@@ -6978,7 +6978,12 @@ class Queue {
     // gets the same window before that hold ends out of a Hot Mix seam as out
     // of a plain one.
     const rem = seamWindowSec(this.remainingSecOnAir(), seamOverlapSec(this.current));
-    const leadSec = this.upcoming.length > 0 && stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC : undefined;
+    const leadSec = this.upcoming.length > 0
+      ? successorPickLeadSec({
+          stemMixes: stemBeatsEnabled(),
+          hotMix: hotMixOf(settings.resolveActiveShow()) != null,
+        })
+      : undefined;
     if (!shouldDeadlinePick(rem, leadSec)) return;
     // Attempt cooldown: the watcher tick re-enters every 1.5s for the whole
     // window, so a FAST-failing pick (LLM host down) would otherwise re-fire
