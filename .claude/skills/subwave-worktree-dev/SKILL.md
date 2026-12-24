@@ -110,6 +110,7 @@ bash "<skill base directory>/scripts/running-stacks.sh" <worktree-path>
 | `3` | a stack from **another, live checkout** (often main's) | stop it with the command the script prints (`cd <that checkout> && docker compose -p <project> -f … down`) |
 | `4` | an **orphaned** stack: its checkout or compose file is gone | **stop here and tell the user.** No compose file is left to stop it with, and its controller may hold the only copy of that station's library (the file can be deleted under it). Follow the script's numbered steps: download a backup while it still runs (the admin user and password are that station's), and check with `unzip -l` that it lists `library.db`. Only then **ask the user before stopping or removing anything**. If it is not listed, an older controller left the library out because no file is at its path: the script's step 3 puts an empty file there, downloads again and takes the empty file away. If that backup still lacks it, **do not stop the stack**; leave it running and ask the user |
 | `5` | docker could not be asked | nothing is known: say so and stop. Do not assume nothing runs |
+| `6` | a `sub-wave-*` container **docker compose did not start** (no compose labels, so no checkout) | **stop here and ask the user** what it is. It blocks the names a stack needs, and nothing tells what it holds; never stop or remove it unasked |
 
 Then free `:7700`, but only if `node` holds it, never macOS ControlCenter/AirPlay:
 
@@ -145,9 +146,9 @@ What it does with `STATE_DIR`:
   that older prep scaffolded is left in place, unused (its stack ran on the main
   station). A main `STEMS_DIR` copied the same way is dropped. Prep refuses outright
   if the result would still be the main station's data.
-- **Read the way Compose reads it**: a leading `~`, `$HOME` or `${HOME}` is the home
-  folder (in main's `.env` and the worktree's), and a relative path is from the
-  checkout. Any other `$` in `STATE_DIR` or `STEMS_DIR` stops prep: it could not
+- **Read the way Compose reads it**: any leading `~` (`~name` is `$HOME/name`, as
+  `docker compose config` shows), `$HOME` or `${HOME}` is the home folder (in main's
+  `.env` and the worktree's), and a relative path is from the checkout. Any other `$` in `STATE_DIR` or `STEMS_DIR` stops prep: it could not
   tell where Compose would put that.
 - **A worktree staged the old way**, with its station inside it (a `./state` and no
   `STATE_DIR`, or a `STATE_DIR` naming a folder in the worktree): left where it is,
@@ -157,15 +158,24 @@ What it does with `STATE_DIR`:
   on another disk (the containers' files are root-owned, so only a same-disk move
   works; set `SUBWAVE_WORKTREE_STATE_ROOT` to a folder on the worktree's disk).
 
-`--reset-state` removes only a folder prep made for this worktree: prep marks each one
-it creates (`.prep-worktree-station`, naming the worktree), and a folder without that
-mark (one the user chose, one an older prep made) is refused. It also refuses while
-any stack uses the folder, whichever checkout started it, and when docker cannot be
-asked.
+`--reset-state` empties only a real folder prep made for this worktree. Prep marks each
+one it creates (`.prep-worktree-station`, naming the worktree and the folder's own
+path), so a folder without a matching mark is refused: one the user chose, one an older
+prep made, or a copy (`cp -a` carries the mark, but not the path). A `STATE_DIR` that
+is a symlink is refused too. It also refuses while any stack uses the folder, whichever
+checkout started it, and when docker cannot be asked.
+
+A station that has run a stack usually holds folders root made: Docker creates
+`router/` as root, and the controller writes others. When something can't be removed
+as the user, reset says so **before removing anything** and prints `sudo rm -rf <folder>`
+for the user, then prep again (which makes and marks a new folder). Reset keeps the folder
+and its mark, emptying around them, so a reset cut short anyway can simply be run again.
 
 Files in main's station that only root can read (the stack writes `settings.json`,
 `setup-config.json` and `secrets.env` as 0600) are skipped, never read. Prep prints a
-`sudo cp -p …` line for each, and a note of what the station lacks without them.
+`sudo cp -p …` line for each (for a folder, `sudo mkdir -p <dst> && sudo cp -pR <src>/.
+<dst>/`, which fills the folder prep already made, dotfiles included), and a note of
+what the station lacks without them.
 Give those lines to the user to run: they need sudo, which this skill never runs.
 Copies of those three files stay readable by their owner only.
 

@@ -19,13 +19,42 @@ SCRIPT = Path(__file__).with_name("prep-worktree.sh")
 STACKS = Path(__file__).with_name("running-stacks.sh")
 REPO = SCRIPT.parents[4]
 FAKE_DOCKER = """#!/bin/sh
-# ps -q -> FAKE_DOCKER_IDS; ps (rows) -> FAKE_DOCKER_ROWS; inspect -> the
-# /var/sub-wave source (FAKE_DOCKER_STATION) or name<TAB>source lines (FAKE_DOCKER_MOUNTS).
+# ps -q -> FAKE_DOCKER_IDS; ps (rows) -> FAKE_DOCKER_ROWS, whose fields are written
+# with | and joined here with the separator the --format asks for (a unit separator
+# or a tab), as docker would; inspect -> the /var/sub-wave source
+# (FAKE_DOCKER_STATION) or name<TAB>source lines (FAKE_DOCKER_MOUNTS).
 [ -n "$FAKE_DOCKER_FAIL" ] && exit 1
+us=$(printf '\\037')
 case "$1" in
-  ps) if [ "$2" = "-q" ]; then cat "$FAKE_DOCKER_IDS"; else cat "$FAKE_DOCKER_ROWS"; fi ;;
+  ps) if [ "$2" = "-q" ]; then cat "$FAKE_DOCKER_IDS"
+      else case "$*" in *"$us"*) tr '|' "$us" < "$FAKE_DOCKER_ROWS" ;; *) tr '|' '\\t' < "$FAKE_DOCKER_ROWS" ;; esac; fi ;;
   inspect) case "$*" in *Destination*) cat "$FAKE_DOCKER_STATION" ;; *) cat "$FAKE_DOCKER_MOUNTS" ;; esac ;;
 esac
+"""
+
+# An rm that removes everything it is given except entries named `stubborn`, then
+# fails: a delete cut short partway, as files the containers own cut a real one.
+STUBBORN_RM = """#!/usr/bin/env python3
+import os, sys
+failed = False
+def remove(p):
+    global failed
+    if os.path.basename(p) == "stubborn":
+        failed = True
+        return
+    if os.path.isdir(p) and not os.path.islink(p):
+        for e in os.listdir(p):
+            remove(os.path.join(p, e))
+        try:
+            os.rmdir(p)
+        except OSError:
+            failed = True
+    elif os.path.lexists(p):
+        os.unlink(p)
+for a in sys.argv[1:]:
+    if a != "--" and not a.startswith("-"):
+        remove(a)
+sys.exit(1 if failed else 0)
 """
 
 
@@ -536,7 +565,7 @@ class PrepWorktreeTests(unittest.TestCase):
         self.assertNotIn("sentinel-never-printed", out)
         state = Path(self.own_state())
         self.assertIn(f'sudo cp -p "{secret}" "{state / "setup-config.json"}"', out)
-        self.assertIn(f'sudo cp -pR "{voices}" "{state / "voice"}"', out)
+        self.assertIn(f'sudo mkdir -p "{state / "voice"}" && sudo cp -pR "{voices}/." "{state / "voice"}/"', out)
         self.assertIn("not copied, because only root can read them: setup-config.json voice", out)
         self.assertFalse((state / "setup-config.json").exists())
         self.assertEqual([p.name for p in (state / "voice").iterdir()], [], "a folder is copied whole or not at all")
@@ -553,6 +582,147 @@ class PrepWorktreeTests(unittest.TestCase):
         for name in ("settings.json", "setup-config.json", "secrets.env"):
             self.assertEqual(stat.S_IMODE((state / name).stat().st_mode), 0o600, name)
             self.assertEqual(stat.S_IMODE((station / name).stat().st_mode), 0o644, f"main's {name} unchanged")
+
+    # ── recheck: the printed copy line, resets, markers, ~name, symlinks ──
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_the_printed_folder_copy_line_fills_the_scaffold_whether_or_not_it_exists(self):
+        station = self.main_station()
+        voices = station / "voice"
+        voices.mkdir()
+        (voices / "a.wav").write_text("a")
+        (voices / ".hidden").write_text("dot")
+        locked = voices / "locked.wav"
+        locked.write_text("locked")
+        locked.chmod(0o000)
+        self.addCleanup(locked.chmod, 0o600)
+        result = self.run_prep()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        line = next(l.strip() for l in result.stdout.splitlines() if "sudo" in l and "voice" in l)
+        state = Path(self.own_state())
+        self.assertTrue((state / "voice").is_dir(), "prep scaffolded it before the copy was skipped")
+        locked.chmod(0o644)   # stand in for root: the same line, without sudo
+        command = line.replace("sudo ", "")
+        for exists in (True, False):
+            with self.subTest(dst_exists=exists):
+                shutil.rmtree(state / "voice")
+                if exists:
+                    (state / "voice").mkdir()
+                run = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(sorted(p.name for p in (state / "voice").iterdir()), [".hidden", "a.wav", "locked.wav"])
+                self.assertFalse((state / "voice" / "voice").exists(), "no folder nested inside the scaffold")
+
+    def own_reset_ready(self):
+        state = self.prepped_station()
+        self.assertTrue((state / ".prep-worktree-station").is_file())
+        return state
+
+    @unittest.skipIf(os.geteuid() == 0, "root can delete anything")
+    def test_a_reset_root_owned_parts_would_stop_is_refused_up_front(self):
+        state = self.own_reset_ready()
+        router = state / "router"          # Docker makes this as root; read-only to us stands in
+        router.mkdir()
+        (router / "config.json").write_text("{}")
+        router.chmod(0o555)
+        self.addCleanup(lambda: router.exists() and router.chmod(0o755))
+        result = self.run_prep("--reset-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Nothing was removed", result.stderr)
+        self.assertIn(f'sudo rm -rf "{state}"', result.stderr)
+        self.assertTrue((state / "queue.json").exists())
+        self.assertTrue((state / ".prep-worktree-station").is_file())
+        self.assertEqual(self.run_prep().returncode, 0, "a plain prep still runs")
+        router.chmod(0o755)
+        result = self.run_prep("--reset-state")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((state / "queue.json").exists())
+        self.assertFalse(router.exists())
+
+    def test_a_reset_cut_short_keeps_its_marker_so_it_can_be_retried(self):
+        state = self.own_reset_ready()
+        (state / "stubborn").write_text("cannot be removed")
+        tools = self.base / "stubborn-bin"
+        tools.mkdir()
+        (tools / "rm").write_text(STUBBORN_RM)
+        (tools / "rm").chmod(0o755)
+        result = self.run_prep("--reset-state", env={"PATH": f"{tools}:{self.env['PATH']}"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((state / ".prep-worktree-station").is_file(), "the marker outlives a failed reset")
+        self.assertFalse((state / "queue.json").exists())
+        self.assertEqual(self.run_prep().returncode, 0, "a plain prep reruns on the part-reset folder")
+        result = self.run_prep("--reset-state")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((state / "stubborn").exists())
+        self.assertTrue((state / ".prep-worktree-station").is_file())
+
+    def test_a_copied_station_is_not_reset(self):
+        state = self.prepped_station()
+        copy = self.base / "copied-station"
+        subprocess.run(["cp", "-a", str(state), str(copy)], check=True)
+        (self.target / ".env").write_text(self.root + f"\nSTATE_DIR={copy}\n")
+        result = self.run_prep("--reset-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("was not made by prep for this worktree", result.stderr)
+        self.assertTrue((copy / "queue.json").exists())
+
+    def test_a_marker_without_its_folders_path_is_not_accepted(self):
+        state = self.prepped_station()
+        (state / ".prep-worktree-station").write_text(f"worktree={self.target}\n")   # the previous format
+        self.assertNotEqual(self.run_prep("--reset-state").returncode, 0)
+        self.assertTrue((state / "queue.json").exists())
+
+    def test_a_moved_station_is_marked_with_its_new_path(self):
+        old = self.old_layout()
+        self.assertEqual(self.run_prep("--move-state").returncode, 0)
+        state = Path(self.own_state())
+        self.assertIn(f"path={state.resolve()}", (state / ".prep-worktree-station").read_text())
+        (state / "queue.json").write_text("{}")
+        self.assertEqual(self.run_prep("--reset-state").returncode, 0)
+        self.assertFalse((state / "queue.json").exists())
+
+    def compose_source(self, checkout):
+        out = self.run_command([
+            "docker", "compose", "--project-name", "tilde-check", "--project-directory", str(checkout),
+            "--env-file", str(checkout / ".env"), "-f", str(self.target / "docker-compose.dev.yml"),
+            "config", "--format", "json",
+        ])
+        for volume in json.loads(out)["services"]["controller"]["volumes"]:
+            if volume["target"] == "/var/sub-wave":
+                return volume["source"]
+
+    def test_any_leading_tilde_is_home_as_compose_reads_it(self):
+        station = self.base / "home" / "mainstation"
+        station.mkdir()
+        (station / "settings.json").write_text('{"from": "~mainstation"}')
+        (self.main / ".env").write_text(self.root + "\nSTATE_DIR=~mainstation\n")
+        self.assertEqual(self.compose_source(self.main), str(station), "what Compose itself mounts")
+        shutil.copyfile(self.main / ".env", self.target / ".env")   # an older prep's copy
+        result = self.run_prep()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("named the main checkout's station", result.stdout)
+        state = Path(self.own_state())
+        self.assertNotEqual(state.resolve(), station.resolve())
+        self.assertEqual((state / "settings.json").read_text(), '{"from": "~mainstation"}', "mirrored from it")
+        self.assertFalse((self.target / "~mainstation").exists())
+
+    def test_a_symlinked_state_dir_is_not_reset(self):
+        state = self.prepped_station()
+        link = self.base / "station-link"
+        link.symlink_to(state)
+        (self.target / ".env").write_text(self.root + f"\nSTATE_DIR={link}\n")
+        result = self.run_prep("--reset-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is a symlink", result.stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((state / "queue.json").exists())
+
+    def test_a_sibling_state_dir_is_not_called_inside_the_worktree(self):
+        (self.target / ".env").write_text(self.root + "\nSTATE_DIR=../sibling-station\n")
+        result = self.run_prep()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("keeps its station inside it", result.stdout)
+        self.assertEqual(Path(self.own_state()).resolve(), (self.base / "sibling-station").resolve())
 
     def test_web_config_is_scaffolded_only_when_absent(self):
         self.prep(host="100.1.2.3")
@@ -588,14 +758,14 @@ class RunningStacksTests(unittest.TestCase):
         files = files or [Path(directory) / "docker-compose.dev.yml"]
         with self.docker["ROWS"].open("a") as f:
             for name in names:
-                f.write(f"{name}\t{project}\t{directory}\t{','.join(map(str, files))}\n")
+                f.write(f"{name}|{project}|{directory}|{','.join(map(str, files))}\n")
 
     def run_stacks(self, target, **env):
         return subprocess.run(["bash", str(STACKS), str(target)], env={**self.env, **env},
                               capture_output=True, text=True)
 
     def test_nothing_running(self):
-        self.docker["ROWS"].write_text("glance\t\t\t\n")   # another project's container is not ours
+        self.docker["ROWS"].write_text("glance|||\n")   # another project's container is not ours
         result = self.run_stacks(self.base)
         self.assertEqual(result.returncode, 0)
         self.assertIn("no SUB/WAVE containers are running", result.stdout)
@@ -661,6 +831,29 @@ class RunningStacksTests(unittest.TestCase):
         self.stack("main", main, names=("sub-wave-web",))
         self.stack("gone", self.base / "deleted", names=("sub-wave-controller",))
         self.assertEqual(self.run_stacks(here).returncode, 4)
+
+    def test_a_container_compose_did_not_start_is_its_own_case(self):
+        here = self.checkout("worktree")
+        self.docker["ROWS"].write_text("sub-wave-controller|||\n")   # started by hand: no compose labels
+        result = self.run_stacks(here)
+        self.assertEqual(result.returncode, 6, result.stdout + result.stderr)
+        self.assertIn("sub-wave-controller", result.stdout)
+        self.assertIn("not started by docker compose", result.stdout)
+        self.assertNotIn("ORPHANED", result.stdout)
+        self.assertNotIn("docker stop", result.stdout)
+        self.assertNotIn("docker rm", result.stdout)
+        # Beside another checkout's stack it is still the case to ask about.
+        self.stack("main", self.checkout("main"), names=("sub-wave-web",))
+        self.assertEqual(self.run_stacks(here).returncode, 6)
+
+    def test_a_symlinked_path_to_this_worktree_is_still_this_worktree(self):
+        here = self.checkout("worktree")
+        link = self.base / "worktree-link"
+        link.symlink_to(here)
+        self.stack("worktree", link, files=[link / "docker-compose.dev.yml"])
+        result = self.run_stacks(here)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("this worktree's stack is running", result.stdout)
 
     def test_a_docker_that_cannot_answer_is_not_nothing_running(self):
         for env, words in (({"FAKE_DOCKER_FAIL": "1"}, "docker ps failed"),

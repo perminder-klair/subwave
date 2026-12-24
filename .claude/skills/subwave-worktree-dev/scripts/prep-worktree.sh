@@ -170,15 +170,38 @@ MARKER=".prep-worktree-station"
 
 # A path as a compose file in $2 reads it: relative paths are from that checkout.
 abs_in() { case "$1" in /*) printf '%s' "$1" ;; "") ;; *) printf '%s/%s' "$2" "${1#./}" ;; esac; }
-# Physical path (symlinks resolved) of a dir; as given when it does not exist yet.
-phys() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else printf '%s' "$1"; fi; }
+# Physical path of $1, symlinks resolved. A path that does not exist yet keeps its
+# missing tail on its nearest existing folder, with . and .. taken out of it, so
+# ../sibling is the sibling and not a folder inside this checkout. A folder this
+# user cannot enter is left as written, quietly.
+phys() {
+  local p="$1" rest="" out part
+  local -a parts=()
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  while [ ! -d "$p" ] && [ "$p" != "/" ] && [ -n "$p" ]; do
+    rest="${p##*/}${rest:+/$rest}"
+    p="${p%/*}"
+    [ -n "$p" ] || p="/"
+  done
+  out="$(cd "$p" 2>/dev/null && pwd -P)" || out="$p"
+  IFS=/ read -r -a parts <<< "$rest"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    case "$part" in
+      ""|.) ;;
+      ..) out="${out%/*}"; [ -n "$out" ] || out="/" ;;
+      *) out="${out%/}/$part" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
 dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1"; }
 # $1 is $2 or sits inside it (physical paths; "/" holds everything).
 inside() { local a b; a="$(phys "$1")"; b="$(phys "$2")"; case "${a%/}/" in "${b%/}/"*) return 0 ;; esac; return 1; }
 overlaps() { inside "$1" "$2" || inside "$2" "$1"; }
 
-# The folder KEY in a dotenv FILE names, as Compose would mount it: a leading ~
-# (any quoting) or $HOME / ${HOME} (unquoted or double-quoted) is the home folder,
+# The folder KEY in a dotenv FILE names, as Compose would mount it: any leading ~
+# (any quoting; ~name is $HOME/name, as `docker compose config` shows) or $HOME /
+# ${HOME} (unquoted or double-quoted) is the home folder,
 # and a relative path is from BASE, the checkout. Any other $ stops prep: it
 # cannot tell what Compose would make of it, so it cannot tell whether it is the
 # main station.
@@ -190,8 +213,7 @@ env_path() {
   v="${got#*$'\t'}"
   [ -n "$v" ] || return 0
   case "$v" in
-    "~") v="$HOME" ;;
-    "~/"*) v="$HOME/${v#\~/}" ;;
+    "~"*) v="${v#\~}"; v="$HOME${v:+/${v#/}}" ;;
   esac
   if [ "$q" != "'" ]; then
     case "$v" in
@@ -230,13 +252,42 @@ append_state_dir() {
 }
 
 # How prep knows a station folder is its own: it writes this marker when it creates
-# the folder, naming the worktree it is for. A folder without it (one a user chose,
-# one an older prep made, one Compose created as root) is never reset.
+# the folder (or moves one into place), naming the worktree it is for and the
+# folder's own physical path. Both must match, so a copy of the folder (cp -a
+# carries the marker along) is not prep's. A folder without a matching marker (one
+# a user chose, one an older prep made, a marker from before it held the path, one
+# Compose created as root) is never reset.
 mark_own() {
   printf '%s\n' "This folder is the station data prep-worktree.sh made for one worktree." \
-    "worktree=$WORKTREE" > "$1/$MARKER"
+    "worktree=$WORKTREE" "path=$(phys "$1")" > "$1/$MARKER"
 }
-is_own() { [ -f "$1/$MARKER" ] && grep -qxF "worktree=$WORKTREE" "$1/$MARKER"; }
+is_own() {
+  [ -f "$1/$MARKER" ] && grep -qxF "worktree=$WORKTREE" "$1/$MARKER" \
+    && grep -qxF "path=$(phys "$1")" "$1/$MARKER"
+}
+
+# Can this user remove everything inside $1? Every folder in it must be readable,
+# and one with anything in it also writable and searchable (a sticky one this
+# user's own); an empty folder goes with its parent. Docker makes a missing
+# bind-mount folder as root (router/), and the root controller writes into it and
+# makes others (skills/, tmp/, …), so a station that has run a stack usually fails
+# this: a reset then refuses before removing anything.
+removable_dir() {
+  [ -r "$1" ] || return 1
+  [ -z "$(ls -A "$1" 2>/dev/null)" ] && return 0
+  { [ -w "$1" ] && [ -x "$1" ]; } || return 1
+  if [ -k "$1" ] && [ ! -O "$1" ]; then return 1; fi
+  return 0
+}
+all_removable() {
+  local d
+  { [ -r "$1" ] && [ -w "$1" ] && [ -x "$1" ]; } || return 1
+  if [ -k "$1" ] && [ ! -O "$1" ]; then return 1; fi
+  while IFS= read -r -d '' d; do
+    removable_dir "$d" || return 1
+  done < <(find "$1" -mindepth 1 -type d -print0 2>/dev/null)
+  return 0
+}
 
 # Names of running containers with a bind mount at or inside $1, from any checkout.
 # Status 2 when docker cannot be asked: callers refuse then, never assume nothing runs.
@@ -276,6 +327,10 @@ refuse_if_in_use() {
 # Move a station kept inside the worktree ($1) to its own folder outside it.
 move_in_tree_state() {
   local src="$1"
+  if [ -L "$src" ]; then
+    echo "[prep] --move-state: $src is a symlink; move the folder it points to by hand." >&2
+    exit 1
+  fi
   if [ "$(phys "$src")" = "$(phys "$WORKTREE")" ]; then
     echo "[prep] --move-state: STATE_DIR names the worktree itself; move its station by hand." >&2
     exit 1
@@ -360,21 +415,36 @@ if names_main "$STATE"; then
 fi
 
 # ── fresh station scaffold ──────────────────────────────────────────────────
-# --reset-state removes the station folder, so only one prep made for this
-# worktree (its marker), only while no stack uses it, and never on a guess.
-if [ "$RESET_STATE" = 1 ] && [ -d "$STATE" ]; then
+# --reset-state empties the station folder, so only a real folder prep made for
+# this worktree (its marker), only while no stack uses it, and never on a guess.
+# It refuses before removing anything when it can tell it would stop partway, and
+# it keeps the folder and its marker, so a reset cut short anyway can be run again.
+if [ "$RESET_STATE" = 1 ] && { [ -e "$STATE" ] || [ -L "$STATE" ]; }; then
+  if [ -L "$STATE" ]; then
+    echo "[prep] --reset-state: $STATE is a symlink. Prep resets only a real folder, so nothing was" >&2
+    echo "       removed; reset the folder it points to yourself, or name that folder in STATE_DIR." >&2
+    exit 1
+  fi
   if ! is_own "$STATE"; then
     echo "[prep] --reset-state: $STATE was not made by prep for this worktree (it has no $MARKER" >&2
-    echo "       naming it), so it is not removed. Delete it yourself if you mean to start over." >&2
+    echo "       naming this worktree and this folder), so it is not removed. Delete it yourself if" >&2
+    echo "       you mean to start over." >&2
     exit 1
   fi
   refuse_if_in_use --reset-state "$STATE"
-  echo "[prep] --reset-state: removing $STATE"
-  rm -rf "$STATE" || {
-    echo "[prep] --reset-state: some files in $STATE belong to root (the containers wrote them);" >&2
-    echo "       remove the rest with: sudo rm -rf \"$STATE\"" >&2
+  if ! all_removable "$STATE"; then
+    echo "[prep] --reset-state: parts of $STATE belong to root (the containers made them), so prep" >&2
+    echo "       cannot remove them. Nothing was removed. To reset it, run" >&2
+    echo "         sudo rm -rf \"$STATE\"" >&2
+    echo "       then prep again: it makes and marks a new folder." >&2
     exit 1
-  }
+  fi
+  echo "[prep] --reset-state: emptying $STATE (its marker stays)"
+  if ! find "$STATE" -mindepth 1 -maxdepth 1 ! -name "$MARKER" -exec rm -rf {} +; then
+    echo "[prep] --reset-state: not everything in $STATE could be removed. Its marker is kept, so" >&2
+    echo "       --reset-state can run again once that is fixed (or: sudo rm -rf \"$STATE\", then prep)." >&2
+    exit 1
+  fi
 fi
 
 if [ ! -e "$STATE" ]; then
@@ -382,6 +452,11 @@ if [ ! -e "$STATE" ]; then
   mark_own "$STATE"
 fi
 mkdir -p "$STATE"/logs "$STATE"/voice "$STATE"/jingles "$STATE"/sessions "$STATE"/archive "$STATE"/sfx
+# router/ is deliberately not made here, though Docker then makes it as root: it
+# holds the router's plugins/, and the router runs plugin code as ROUTER_UID
+# (1000 by default), on most dev boxes this user's own uid. A router/ this user
+# owned would let that process swap plugins/ out, which the router's rules forbid
+# (router/CLAUDE.md). stems/ needs nothing: the broadcast entrypoint opens it 777.
 
 # Liquidsoap inside the container runs as a non-host uid and writes
 # state/logs/radio.log on boot. A fresh mkdir gives 755, which makes that write
@@ -464,11 +539,16 @@ copy_state_file() {
 
 SKIPPED=""
 unreadable_skip() {
-  local rel="$1" src="$2" dst="$3" flag=""
-  [ -d "$src" ] && flag="R"
+  local rel="$1" src="$2" dst="$3"
   echo "[prep] skip   state/$rel — main's copy is readable only by its owner (root: the stack writes it"
   echo "       that way). Prep does not use sudo and did not read it. To copy it yourself, kept private:"
-  echo "         sudo cp -p$flag \"$src\" \"$dst\""
+  if [ -d "$src" ]; then
+    # Its contents, dotfiles included, into the folder the scaffold already made,
+    # or a new one: never the folder nested inside it.
+    echo "         sudo mkdir -p \"$dst\" && sudo cp -pR \"$src/.\" \"$dst/\""
+  else
+    echo "         sudo cp -p \"$src\" \"$dst\""
+  fi
   SKIPPED="$SKIPPED $rel"
 }
 

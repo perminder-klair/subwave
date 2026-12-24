@@ -21,6 +21,10 @@
 #   4  an ORPHANED stack is running (its checkout or compose file is gone):
 #      back up, check the backup holds the library, then ask before removing anything
 #   5  docker could not be asked: nothing is known, so do not assume nothing runs
+#   6  a sub-wave-* container docker compose did not start (no compose labels):
+#      nothing here knows what it is, so ask the user; never stop it unasked
+#
+# Precedence when several apply: 4, then 6, then 3.
 #
 # SUBWAVE_CONTAINER_PREFIX (default sub-wave-) and SUBWAVE_DOCKER (default docker)
 # are for tests.
@@ -39,19 +43,24 @@ if ! command -v "$DOCKER" >/dev/null 2>&1; then
   exit 5
 fi
 
-rows="$("$DOCKER" ps --format '{{.Names}}	{{.Label "com.docker.compose.project"}}	{{.Label "com.docker.compose.project.working_dir"}}	{{.Label "com.docker.compose.project.config_files"}}' 2>/dev/null)" || {
+# Fields are split on a unit separator, never a tab: read splits on tabs as
+# whitespace and folds empty fields together, which shifted a container with no
+# compose labels into the project column.
+US=$'\x1f'
+FORMAT="{{.Names}}$US{{.Label \"com.docker.compose.project\"}}$US{{.Label \"com.docker.compose.project.working_dir\"}}$US{{.Label \"com.docker.compose.project.config_files\"}}"
+rows="$("$DOCKER" ps --format "$FORMAT" 2>/dev/null)" || {
   echo "[stacks] docker ps failed (is the daemon up, and may this user reach it?). Nothing was" >&2
   echo "         checked, so do not assume nothing is running." >&2
   exit 5
 }
 
-# One line per project: project<TAB>working_dir<TAB>config_files<TAB>names
-projects="$(printf '%s\n' "$rows" | awk -F'\t' -v prefix="$PREFIX" '
+# One line per project: project, working_dir, config_files, names (US-separated).
+projects="$(printf '%s\n' "$rows" | awk -F "$US" -v prefix="$PREFIX" -v us="$US" '
   index($1, prefix) == 1 {
-    k = $2 "\t" $3 "\t" $4
+    k = $2 us $3 us $4
     if (k in names) names[k] = names[k] " " $1; else names[k] = $1
   }
-  END { for (k in names) print k "\t" names[k] }' | sort)"
+  END { for (k in names) print k us names[k] }' | sort)"
 
 if [ -z "$projects" ]; then
   echo "[stacks] no SUB/WAVE containers are running"
@@ -74,9 +83,23 @@ library_of() {
   printf '%s/library.db' "$station"
 }
 
+# The same folder, through whatever symlinks either path takes.
+same_dir() {
+  local a b
+  a="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+  b="$(cd "$2" 2>/dev/null && pwd -P)" || return 1
+  [ "$a" = "$b" ]
+}
+
 status=0
-while IFS=$'\t' read -r project dir files names; do
-  [ -n "$project" ] || continue
+unlabelled=""
+while IFS="$US" read -r project dir files names; do
+  [ -n "$names" ] || continue
+  if [ -z "$project" ]; then
+    # Started by hand (docker run), not by compose: no checkout to name.
+    unlabelled="${unlabelled:+$unlabelled }$names"
+    continue
+  fi
   missing=""
   IFS=',' read -r -a list <<< "$files"
   if [ ! -d "$dir" ]; then
@@ -113,7 +136,7 @@ while IFS=$'\t' read -r project dir files names; do
             ask the user: that controller is still the only copy of the library.
 EOM
     status=4
-  elif [ -n "$TARGET" ] && [ "$dir" = "$TARGET" ]; then
+  elif [ -n "$TARGET" ] && { [ "$dir" = "$TARGET" ] || same_dir "$dir" "$TARGET"; }; then
     echo "[stacks] this worktree's stack is running ($names)"
   else
     stop="cd \"$dir\" && docker compose -p \"$project\""
@@ -124,8 +147,19 @@ EOM
          Stop it with its own project and compose files:
            $stop down
 EOM
-    [ "$status" = 4 ] || status=3
+    [ "$status" = 4 ] || [ "$status" = 6 ] || status=3
   fi
 done <<< "$projects"
+
+if [ -n "$unlabelled" ]; then
+  cat <<EOM
+[stacks] running containers with SUB/WAVE names that were not started by docker compose:
+         $unlabelled
+         They hold the names a SUB/WAVE stack needs, so no stack can start beside them. Nothing
+         here knows what they are or what they hold (one could be a station's only copy of its
+         library), so ask the user about them; do not stop or remove them unasked.
+EOM
+  [ "$status" = 4 ] || status=6
+fi
 
 exit "$status"
