@@ -144,7 +144,7 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
 
         <div className="grid grid-cols-1 items-center gap-x-6 gap-y-4 lg:grid-cols-[auto_minmax(0,1fr)]">
           <div className="grid justify-items-center gap-2">
-            <StemDial ref={dial} className="[--dial:min(17rem,72vw)]" songs={['SONG A', 'SONG B']}
+            <StemDial ref={dial} loose className="[--dial:min(17rem,72vw)]" songs={['SONG A', 'SONG B']}
               tilted={playing && mode !== 'crossfade'} hot={hot} onHover={setHot} onPress={toggle} />
             <p className="text-xs font-semibold text-ink">{line}</p>
           </div>

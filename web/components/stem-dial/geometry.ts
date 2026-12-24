@@ -62,16 +62,19 @@ export const kick = (sinceBeat: number): number =>
 type Volumes = (stem: StemName, seconds: number) => { outgoing: number; incoming: number };
 const SWAP_ORDER: readonly StemName[] = ['drums', 'other', 'bass', 'vocals'];
 
-/** When the next song's fader reaches this one's. Where both start level (Stem
- *  Beats opens the next singer's fader before anyone sings), when this song's
- *  falls away. */
+/** When the next song's fader climbs to this one's. A fader opened straight to
+ *  this one's level is not a change: Stem Beats does that with the next singer,
+ *  long before anyone sings. There it is when this song's falls away. */
 function crossing(volumes: Volumes, stem: StemName, duration: number): number {
-  let behind = false;
+  let climbing = false;
+  let before = 0;
   for (let i = 0; i < duration * 100; i++) {
     const { outgoing, incoming } = volumes(stem, i / 100);
     const lead = incoming - outgoing;
-    if (lead < -0.001) behind = true;
-    if (incoming > 0 && (behind ? lead >= -1e-6 : lead > 0.001)) return i / 100;
+    if (lead < -0.001) climbing = incoming > 0;
+    else if (before === 0) climbing = false;
+    if (incoming > 0 && (climbing ? lead >= -1e-6 : lead > 0.001)) return i / 100;
+    before = incoming;
   }
   return duration;
 }
@@ -80,14 +83,16 @@ function crossing(volumes: Volumes, stem: StemName, duration: number): number {
  *  together: on a tie they take neighbouring beats, or half a second apart when
  *  the songs share no beat (`beat` null). So a ring can go a beat or so from its
  *  fader; the meter line is the exact one. */
-export function swapTimes(volumes: Volumes, { duration, handover = 0, beat = null }: {
+export function swapTimes(volumes: Volumes, { duration, handover = 0, beat = null, vocalsFirst = false }: {
   duration: number; handover?: number; beat?: number | null;
+  /** The singers swap at a planned moment, so on a tie the other parts move. */
+  vocalsFirst?: boolean;
 }): Record<StemName, number> {
   const gap = beat ?? 0.5;
   const taken: number[] = [];
   const free = (at: number) => at >= 0 && at <= duration && !taken.some(t => Math.abs(t - at) < gap - 0.001);
   const out = {} as Record<StemName, number>;
-  for (const stem of SWAP_ORDER) {
+  for (const stem of vocalsFirst ? ['vocals', 'drums', 'other', 'bass'] as const : SWAP_ORDER) {
     const at = crossing(volumes, stem, duration);
     const near = beat ? handover + Math.round((at - handover) / beat) * beat : at;
     const step = [0, -1, 1, -2, 2, -3, 3].find(n => free(near + n * gap)) ?? 0;

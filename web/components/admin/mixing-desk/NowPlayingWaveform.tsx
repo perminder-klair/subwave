@@ -12,9 +12,11 @@ import { PlayheadGrip } from './PlayheadGrip';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
+import { DeskRecord } from './DeskRecord';
+import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
-import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
+import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemName, type StemTransition } from './stem-preview';
 
 const HISTORY_SECONDS = 30;
 const PLAYHEAD_START_SECONDS = 15;
@@ -316,6 +318,7 @@ export default function NowPlayingWaveform({ children }: {
   const [message, setMessage] = useState('');
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
   const [syncReady, setSyncReady] = useState(false);
+  const [hotStem, setHotStem] = useState<StemName | null>(null);
   const currentId = nowPlaying?.subsonic_id;
   const visualEvents = useAdminQuery<VisualEvents>({
     key: [...waveformKeys.events(currentId), leadMs],
@@ -660,6 +663,9 @@ export default function NowPlayingWaveform({ children }: {
     return track ? [track.title,track.artist].filter(Boolean).join(' — ') : 'Track';
   };
   const outgoingRole = currentId === stemTransition?.incomingId ? nextRole : currentRole;
+  // The record's stem change: this song going out, or coming in until its clip ends.
+  const recordStem = stemTransition && (stemTransition.outgoingId === currentId
+    || (stemTransition.incomingId === currentId && (!stemWindow || clockMs < stemWindow.endAt + 1000))) ? stemTransition : null;
   const stemColors = outgoingRole === 'accent' ? colors : {current:colors.next,next:colors.current};
   const stemBar = stemWindow && stemTransition && currentStartedAt > 0
     && (currentId === stemTransition.outgoingId || currentId === stemTransition.incomingId)
@@ -728,7 +734,13 @@ export default function NowPlayingWaveform({ children }: {
     </div>];
   });
 
-  const onAir = <section className="space-y-2" aria-label="On Air waveform and timeline">
+  const onAir = <section className={desk.frame} aria-label="On Air waveform and timeline"><div className={desk.row}>
+    <DeskRecord onAirId={currentId} warm={(recordStem ? outgoingRole : currentRole) === 'accent'}
+      crossSec={visibleHistoryTracks.at(-1)?.overlapAfterSec ?? 0}
+      stem={recordStem} startAt={currentStartedAt > 0 ? stemWindow?.startAt ?? null : null} sure={stemStartConfirmed}
+      incoming={pairTracks.find(track => track?.subsonic_id === recordStem?.incomingId)?.title || 'the next song'}
+      syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />
+    <div className="min-w-0 space-y-2">
     <div className="flex min-w-0 items-baseline gap-2">
       <span className="shrink-0 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">On Air</span>
       <span className="min-w-0 truncate text-[12px] text-ink">
@@ -813,7 +825,8 @@ export default function NowPlayingWaveform({ children }: {
       </div>
     </div>
     {message && <p className="text-xs text-muted" role="status">{message}</p>}
-  </section>;
+    </div>
+  </div></section>;
 
   const renderStemPreview = (open: boolean) => {
     if (!open || !detailVisible || !stemTransition || !pairKey) return null;
@@ -825,7 +838,8 @@ export default function NowPlayingWaveform({ children }: {
       </div>
       <LiveStemPreview key={pairKey}
         transition={stemTransition} startAt={confirmedStemStartAt} nowMs={clockMs} syncOffsetMs={syncOffsetMs} adminFetch={adminFetch} colors={stemColors}
-        outgoing={trackLabel(stemTransition.outgoingId)} incoming={trackLabel(stemTransition.incomingId)} />
+        outgoing={trackLabel(stemTransition.outgoingId)} incoming={trackLabel(stemTransition.incomingId)}
+        hot={hotStem} onHot={setHotStem} />
     </div>;
   };
 

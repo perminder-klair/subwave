@@ -68,7 +68,7 @@ function Cut({ stem }: { stem: StemName }) {
   return null;
 }
 
-function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | 'to'; material: DialRing['warm']; song: string }) {
+function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | 'to'; material: DialRing['warm']; song: string | undefined }) {
   const id = useId();
   // Read from below: along the bottom arc, tops toward the middle.
   const r = ring.name + ring.size * 0.36;
@@ -79,7 +79,7 @@ function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | '
       <svg viewBox={VIEW} data-turns="">
         <defs><path id={id} d={`M${-r} 0A${r} ${r} 0 0 0 ${r} 0`} /></defs>
         <Cut stem={ring.stem} />
-        {Array.from({ length: ring.copies }, (_, i) =>
+        {song && Array.from({ length: ring.copies }, (_, i) =>
           <text key={i} className={styles.name} fontSize={ring.size} letterSpacing=".6" textAnchor="middle" transform={`rotate(${(360 / ring.copies) * i})`}>
             <textPath href={`#${id}`} startOffset="50%">{`${song} · ${ring.label}`}</textPath>
           </text>)}
@@ -88,16 +88,19 @@ function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | '
   </div>;
 }
 
-export function StemDial({ ref, className, songs = ['SONG A', 'SONG B'], warm = 'to', tilted = false, hot = null, onHover, onPress }: {
+export function StemDial({ ref, className, songs, warm = 'to', tilted = false, loose = false, hot = null, onHover, onPress }: {
   ref?: Ref<StemDialHandle>;
   /** Give it a size with `--dial`. */
   className?: string;
+  /** The words on the rings. Leave them out below about 200 px, where they are only fuzz. */
   songs?: readonly [string, string];
   /** Which song has the steel, brass and red glass. The next one by default,
    *  since the accent means "coming in" on every desk. */
   warm?: 'from' | 'to';
   /** Leans it back, which shows a swap best. */
   tilted?: boolean;
+  /** Can be tipped about with a mouse; it springs back when let go. */
+  loose?: boolean;
   /** The ring to pick out from the others. */
   hot?: StemName | null;
   onHover?: (stem: StemName | null) => void;
@@ -159,11 +162,42 @@ export function StemDial({ ref, className, songs = ['SONG A', 'SONG B'], warm = 
     return ringAt((e.clientX - box.left) * unit - REACH, (e.clientY - box.top) * unit - REACH, tilted ? TILT : 0);
   };
   const rim = RINGS.at(-1)!;
+  const held = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const letGo = () => {
+    held.current = null;
+    root.current?.removeAttribute('data-held');
+    for (const name of ['--rx', '--ry']) root.current?.style.removeProperty(name);
+  };
+  const hold = (e: PointerEvent<HTMLDivElement>) => {
+    if (!loose || e.pointerType === 'touch' || e.button !== 0) return;
+    held.current = { x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const from = held.current;
+    if (!from) {
+      if (e.pointerType === 'mouse') onHover?.(under(e));
+      return;
+    }
+    const dx = e.clientX - from.x;
+    const dy = e.clientY - from.y;
+    if (!from.moved && Math.hypot(dx, dy) < 5) return;
+    from.moved = true;
+    const { style } = e.currentTarget;
+    e.currentTarget.setAttribute('data-held', '');
+    style.setProperty('--rx', `${Math.max(-60, Math.min(70, (tilted ? TILT : 0) - dy * 0.5)).toFixed(1)}deg`);
+    style.setProperty('--ry', `${Math.max(-60, Math.min(60, dx * 0.5)).toFixed(1)}deg`);
+  };
+  const release = (e: PointerEvent<HTMLDivElement>) => {
+    const moved = held.current?.moved;
+    if (held.current) letGo();
+    const stem = moved ? null : under(e);
+    if (stem) onPress?.(stem);
+  };
   return <div ref={root} aria-hidden="true" className={cn(styles.dial, className)}
-    data-tilted={tilted || undefined} data-hot={hot ?? undefined} data-still={still || undefined} data-pressable={onPress ? '' : undefined}
-    onPointerMove={onHover && (e => { if (e.pointerType === 'mouse') onHover(under(e)); })}
-    onPointerLeave={onHover && (() => onHover(null))}
-    onPointerUp={onPress && (e => { const stem = under(e); if (stem) onPress(stem); })}>
+    data-tilted={tilted || undefined} data-hot={hot ?? undefined} data-still={still || undefined} data-pressable={onPress ? '' : undefined} data-loose={loose || undefined}
+    onPointerDown={hold} onPointerMove={move} onPointerUp={release} onPointerCancel={letGo}
+    onPointerLeave={() => { if (!held.current) onHover?.(null); }}>
     <div className={styles.deck}>
       <div data-under="" className={cn(styles.under, styles[warm === 'to' ? rim.warm : rim.cool])} />
       <svg viewBox={VIEW} className={styles.meters}>
@@ -174,7 +208,7 @@ export function StemDial({ ref, className, songs = ['SONG A', 'SONG B'], warm = 
         </g>)}
       </svg>
       {[...RINGS].reverse().flatMap(ring => (['from', 'to'] as const).map(side =>
-        <Ring key={`${ring.stem}-${side}`} ring={ring} side={side} song={songs[side === 'from' ? 0 : 1]}
+        <Ring key={`${ring.stem}-${side}`} ring={ring} side={side} song={songs?.[side === 'from' ? 0 : 1]}
           material={side === warm ? ring.warm : ring.cool} />))}
       <div className={cn(styles.ring, styles.hub)}>
         <svg viewBox={VIEW} data-turns="">

@@ -27,10 +27,17 @@
   border-radius: 50%;
 }
 .deck {
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transform-style: preserve-3d;
 }
-.dial[data-tilted] .deck {
-  transform: rotateX(50deg);
+.dial[data-tilted] {
+  --rx: 50deg;
+}
+.dial[data-loose] {
+  cursor: grab;
+}
+.dial[data-held] {
+  cursor: grabbing;
 }
 /* The platter, seen through the gaps between the rings. */
 .deck::before {
@@ -66,7 +73,8 @@
   display: none;
   background: var(--edge);
 }
-.dial[data-tilted] .edge {
+.dial[data-tilted] .edge,
+.dial[data-held] .edge {
   display: block;
 }
 .edge[data-layer='1'] {
@@ -173,6 +181,10 @@
   .ghost {
     transition: opacity 200ms;
   }
+}
+/* In the hand it follows the hand. */
+.dial[data-held] .deck {
+  transition: none;
 }
 /* Holding still, a ring gives way with a short fade instead of a throw. */
 .dial[data-still] .ring {
