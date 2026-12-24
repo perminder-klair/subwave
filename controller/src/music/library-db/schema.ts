@@ -477,6 +477,26 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
         updated_at TEXT NOT NULL
       );
     `);
+
+    // Independent language evidence. Unknown results retain their checked
+    // timestamp for provenance and the unresolved UI state, but remain in the
+    // normal pending scope so later runs can retry them. Manual language tags
+    // are protected at the write boundary.
+    // musicbrainz_id is walked from Navidrome and is only used for exact
+    // MusicBrainz lookups, never fuzzy language guesses.
+    const have = new Set((d.prepare('PRAGMA table_info(tracks)').all() as Array<{ name: string }>).map(c => c.name));
+    const add: Array<[string, string]> = [
+      ['musicbrainz_id', 'TEXT'],
+      ['language_primary', 'TEXT'],
+      ['languages', 'TEXT'],
+      ['language_mode', 'TEXT'],
+      ['language_source', 'TEXT'],
+      ['language_confidence', 'TEXT'],
+      ['language_checked_at', 'TEXT'],
+      ['language_model', 'TEXT'],
+      ['language_contract_version', 'INTEGER'],
+    ].filter((entry): entry is [string, string] => !have.has(entry[0]));
+    if (add.length) runDdl(d, add.map(([name, type]) => `ALTER TABLE tracks ADD COLUMN ${name} ${type};`).join('\n'));
     d.pragma('user_version = 30');
   }
 
@@ -496,6 +516,12 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
         checked_at   TEXT NOT NULL
       );
     `);
+
+    // Preserve the language metadata returned by the lyrics provider during
+    // enrichment. The independent language phase can then reuse it without
+    // making a second provider call or discarding exact provider evidence.
+    const have = new Set((d.prepare('PRAGMA table_info(tracks)').all() as Array<{ name: string }>).map(c => c.name));
+    if (!have.has('lyrics_language')) runDdl(d, 'ALTER TABLE tracks ADD COLUMN lyrics_language TEXT;');
     d.pragma('user_version = 31');
   }
 
@@ -635,6 +661,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   ensureSearchIndex(d);
 
   ensureNamedColumns(d);
+  ensureVerifiedLyricsColumn(d);
 
   // Reconcile the requested embedding dim against what physically exists. The
   // vec0 table's FLOAT[N] schema is the authority for what inserts accept, not
@@ -1058,6 +1085,17 @@ function ensureNamedColumns(d: Database.Database): void {
     // so a prepared artist episode reads the same set from the mirror as from
     // the artist's albums (#2333). NULL = not walked since this column arrived.
     ['album_artist_id', 'TEXT'],
+    // These were originally added by numbered language/lyrics migrations.
+    // Older request branches also used those version numbers, so a database
+    // can already be at the current user_version while missing these columns.
+    // Keep them in the by-name repair so every writer and language index sees
+    // the complete schema before the first walk after an upgrade.
+    ['musicbrainz_id', 'TEXT'],
+    ['language_primary', 'TEXT'], ['languages', 'TEXT'], ['language_mode', 'TEXT'],
+    ['language_source', 'TEXT'], ['language_confidence', 'TEXT'], ['language_checked_at', 'TEXT'],
+    ['language_model', 'TEXT'], ['language_contract_version', 'INTEGER'],
+    // The language returned by the lyrics enrichment provider (#2080).
+    ['lyrics_language', 'TEXT'],
     // Discogs crowd tags (music/discogs-tags.ts, opt-in): the album's styles
     // then genres as a JSON array, the record that answered, and when Discogs
     // last answered for the album, match or miss (NULL = owed while the
@@ -1087,6 +1125,28 @@ function ensureNamedColumns(d: Database.Database): void {
   if (missing().length === 0) return;
   d.transaction(() => {
     for (const [name, type] of missing()) runDdl(d, `ALTER TABLE tracks ADD COLUMN ${name} ${type}`);
+  }).immediate();
+}
+
+// Add by name so tagging can keep strict evidence beside the player's answer
+// without claiming another migration number.
+function ensureVerifiedLyricsColumn(d: Database.Database): void {
+  const columns = () => d.pragma('table_info(lyrics_external)') as Array<{ name: string }>;
+  if (columns().some(column => column.name === 'verified_recording_json')) return;
+  d.transaction(() => {
+    const present = columns();
+    if (present.some(column => column.name === 'verified_recording_json')) return;
+    if (present.length) {
+      runDdl(d, 'ALTER TABLE lyrics_external ADD COLUMN verified_recording_json TEXT');
+      return;
+    }
+    // A database upgraded from a branch that skipped the player table can
+    // still receive both caches without losing its existing migration number.
+    runDdl(d, `CREATE TABLE lyrics_external (
+      track_id TEXT PRIMARY KEY, source TEXT NOT NULL, synced_lrc TEXT, plain_text TEXT,
+      instrumental INTEGER NOT NULL DEFAULT 0, external_id TEXT, checked_at TEXT NOT NULL,
+      verified_recording_json TEXT
+    )`);
   }).immediate();
 }
 

@@ -222,6 +222,7 @@ export interface EmbeddingEnrichmentForm {
   /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
   discogsTags: boolean;
   lyrics: boolean;
+  lrclibLanguage: boolean;
   /** Days before a not-found original year is asked again; '0' = never. */
   originalYearRetryDays: string;
 }

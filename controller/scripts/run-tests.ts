@@ -15,7 +15,7 @@
 // only once its process exits, so a file that never exits used to hang the run
 // with no output at all (#2576). Two bounds now end it:
 //
-//   - --test-timeout fails a test still running after 180 s, by name, and the
+//   - --test-timeout fails a test still running after 300 s, by name, and the
 //     file's later tests still run. That is enough when nothing else keeps the
 //     process alive.
 //   - The file watchdog (test-utils/file-watchdog.ts) kills a file's whole
@@ -124,9 +124,10 @@ delete testEnv.MUSICBRAINZ_URL;
 // settles used to stall the run silently (#2576); now it fails, named, and the
 // file's later tests still run. It can't end a process kept alive by a handle
 // the test left open (a ref'd timer or socket): the file watchdog below does.
-// The bound is three times the slowest test (stem-usage-orderings' two-process
-// walks, ~60 s on a dev box), so a busy host doesn't trip it.
-const TEST_TIMEOUT_MS = 180_000;
+// The exhaustive stem-usage-orderings file takes close to three minutes when
+// other test files run alongside it. Keep the timeout above that load while
+// the separate file watchdog still bounds a genuinely stuck process.
+const TEST_TIMEOUT_MS = 300_000;
 const paths = files.map((f) => join(scriptsDir, f));
 const child = spawn(
   process.execPath,

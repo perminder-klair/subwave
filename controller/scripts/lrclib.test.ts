@@ -86,6 +86,40 @@ test('an exact synced hit is the answer, asked with the whole signature and a na
   assert.match(seen[0].ua ?? '', /subwave/);
 });
 
+test('a verified plain hit is sufficient for language tagging', async () => {
+  answer = (path) => path === '/api/get'
+    ? { status: 200, body: record({ syncedLyrics: null }) }
+    : { status: 500 };
+  assert.equal((await client.find(TRACK, { verifyRecording: true }))?.id, 7);
+  assert.equal(seen.length, 1);
+});
+
+test('tagging rejects a different version, partial identity, and ambiguous search results', async () => {
+  answer = (path) => path === '/api/get'
+    ? { status: 200, body: record({ trackName: 'On Top (Live)' }) }
+    : { status: 200, body: [record({ id: 8 }), record({ id: 9 }), record({ artistName: 'Karan' })] };
+  assert.equal(await client.find(TRACK, { verifyRecording: true }), null);
+  assert.equal(seen.length, 2);
+});
+
+test('tagging searches past incompatible artists and albums for a single synced cut', async () => {
+  answer = (path) => path === '/api/get'
+    ? { status: 404 }
+    : { status: 200, body: [record({ id: 8, albumName: 'Another Album' }), record({ id: 9, artistName: 'Other Artist' }), record({ id: 10, plainLyrics: null })] };
+  assert.equal((await client.find(TRACK, { verifyRecording: true }))?.id, 10);
+});
+
+test('the strict lookup keeps vocal versions and album-only edition markers distinct', async () => {
+  answer = path => path === '/api/get'
+    ? { status: 200, body: record({ plainLyrics: null, syncedLyrics: null, instrumental: true }) }
+    : { status: 200, body: [] };
+  assert.equal(await client.find({ ...TRACK, title: 'On Top (With Vocals)' }, { verifyRecording: true }), null);
+  answer = path => path === '/api/get'
+    ? { status: 200, body: record({ albumName: 'Making Memories (Instrumental)', plainLyrics: null, syncedLyrics: null, instrumental: true }) }
+    : { status: 200, body: [] };
+  assert.equal(await client.find({ ...TRACK, album: null }, { verifyRecording: true }), null);
+});
+
 test('no exact hit falls back to a search on the lead artist and the uncredited title', async () => {
   answer = (path) => (path === '/api/get'
     ? { status: 404 }
@@ -176,13 +210,19 @@ test('no duration, artist or title means no request at all', async () => {
   assert.equal(seen.length, 0);
 });
 
-test('requests start at least the minimum gap apart, even when fired together', async () => {
-  answer = () => ({ status: 404 });
+test('requests start at least the minimum gap apart, even when fired together', async (t) => {
+  // Measure at dispatch. Loopback arrival includes variable socket setup time.
+  const starts: number[] = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    starts.push(Date.now());
+    return new Response(null, { status: 404 });
+  });
   const spaced = createLrclibClient({ baseUrl, minGapMs: 120 });
   // Each find is a get then a search (both 404/empty), so three finds are six requests.
   await Promise.all([spaced.find(TRACK), spaced.find(TRACK), spaced.find(TRACK)]);
-  assert.equal(seen.length, 6);
-  for (let i = 1; i < seen.length; i++) {
-    assert.ok(seen[i].at - seen[i - 1].at >= 110, `request ${i} came ${seen[i].at - seen[i - 1].at}ms after the last`);
+  assert.equal(starts.length, 6);
+  for (let i = 1; i < starts.length; i++) {
+    const gap = starts[i] - starts[i - 1];
+    assert.ok(gap >= 110, `request ${i} started ${gap}ms after the last`);
   }
 });

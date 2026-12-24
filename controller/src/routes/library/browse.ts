@@ -37,6 +37,7 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
       moods,
       energy: typeof q.energy === 'string' && q.energy ? q.energy : null,
       genre: typeof q.genre === 'string' && q.genre ? q.genre : null,
+      language: typeof q.language === 'string' && q.language ? q.language : null,
       vocal,
       yearFrom,
       yearTo,
@@ -76,6 +77,10 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
         // `anyTempo`), so the histogram behind a BPM range shows what the range
         // narrows.
         ...(wantsTempos && { byBpm: library.bpmHistogram({ ...filters, query: search?.anyTempo ?? null }) }),
+        byLanguage: stats.byLanguage,
+        languageUnknown: stats.languageUnknown,
+        languageMixed: stats.languageMixed,
+        languageInstrumental: stats.languageInstrumental,
         updatedAt: stats.updatedAt,
       },
     });
@@ -124,6 +129,8 @@ router.get('/library/liked', requireAdmin, async (req, res) => {
         isCompilation: rec?.isCompilation ?? null,
         eraUntrusted: rec?.eraUntrusted ?? null,
         genre: rec?.genre ?? snap.genre ?? null,
+        language: rec?.language ?? null,
+        languages: rec?.language?.languages ?? [],
         duration: snap.duration ?? rec?.durationSec ?? null,
         moods: rec?.moods ?? [],
         energy: rec?.energy ?? null,
@@ -186,6 +193,8 @@ router.get('/library/search-sound', requireAdmin, async (req, res) => {
       .filter((t) => !subsonic.isStationArchive(t))
       .slice(0, limit)
       .map((t) => ({
+        language: t.language ?? null,
+        languages: t.languages ?? [],
         id: t.id,
         title: t.title ?? null,
         artist: t.artist ?? null,
