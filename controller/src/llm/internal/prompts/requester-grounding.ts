@@ -36,10 +36,14 @@ export function noRequestBriefLine(context: { activeShow?: unknown } | null | un
 }
 
 // For a listener request with no name (the ledger stand-in 'anon', or none at
-// all): the scripted request intro gets no requester line and no greeting rule,
-// and on a show whose brief asks to credit requesters by name it had nothing
-// telling it there was no name to credit. Worded as the request agent is told
-// the same thing ("an unnamed listener asks", dj-agent.ts). A named request
+// all). The scripted request intro gets no requester line and no greeting
+// rule, so on a show whose brief asks to credit requesters by name nothing told
+// it there was no name to credit: it gets this after its context lines, and so
+// after the show line. The request agent was only told "an unnamed listener
+// asks", beside a system prompt that says to greet a requester by name and a
+// window holding other listeners' named requests: it gets this at the end of
+// its per-request text (dj-agent.ts), never in the shared request system
+// prompt. Worded as the agent already words the listener. A named request
 // never carries it.
 export const UNNAMED_REQUESTER_CLAUSE = 'This request comes from an unnamed listener: they gave no name,'
   + ' so call them a listener and never invent one.';

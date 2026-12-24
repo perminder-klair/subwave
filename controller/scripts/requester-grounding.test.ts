@@ -10,8 +10,9 @@
 //    handoff greetings carry only the ban on inventing, since their recap or
 //    data can hold a real request;
 //  - the request writers carry neither, and still greet the real requester;
-//    an unsigned request's intro is told the listener gave no name, and a
-//    named one's rules are unchanged;
+//    an unsigned request's intro is told the listener gave no name, after the
+//    show line and its brief, and a named one is unchanged (the request
+//    agent's half is in request-agent-unnamed.test.ts);
 //  - an operator's styled announcement carries neither: they may be crediting a
 //    real person.
 // Run: npm test -- requester-grounding
@@ -160,28 +161,35 @@ test('a request intro carries neither ban and still greets the real requester', 
   assert.equal(all.includes(UNNAMED_REQUESTER_CLAUSE), false);
 });
 
-test('an unsigned request intro says the listener gave no name, under a brief that asks for one', async () => {
+test('an unsigned request intro says the listener gave no name, after a brief that asks for one', async () => {
   for (const requestedBy of ['anon', null]) {
-    const { all } = await promptOf(() => generateIntro({
+    const { user, all } = await promptOf(() => generateIntro({
       track: TRACK, context: { ...context, activeShow: REQUEST_SHOW }, persona: HOST,
       requestedBy, requestText: 'something to dance to',
     }));
-    assert.ok(all.includes(`- ${UNNAMED_REQUESTER_CLAUSE}`), String(requestedBy));
+    const showLine = user.indexOf('On now:');
+    const brief = user.indexOf(REQUEST_SHOW.topic);
+    const rule = user.indexOf(UNNAMED_REQUESTER_CLAUSE);
+    assert.ok(showLine > -1 && brief > showLine, `${requestedBy}: the brief is on the show line`);
+    assert.ok(rule > brief, `${requestedBy}: the rule comes after the brief`);
+    assert.ok(user.includes(`Now starting: "${TRACK.title}" by ${TRACK.artist}\n${UNNAMED_REQUESTER_CLAUSE}`), `${requestedBy}: the last context line`);
+    assert.equal(user.indexOf(UNNAMED_REQUESTER_CLAUSE, rule + 1), -1, `${requestedBy}: said once`);
     assert.equal(all.includes('Requested by:'), false, String(requestedBy));
     assert.equal(all.includes(REQUESTER_GREETING_CLAUSE.trim()), false, String(requestedBy));
   }
 });
 
-test("a named request intro's rules are unchanged: the unnamed clause stands only where the greeting would", async () => {
-  const rulesOf = (user: string) => {
-    const start = user.indexOf('Rules:\n');
-    return user.slice(start, user.indexOf('\n\n', start));
-  };
-  const args = { track: TRACK, context, persona: HOST, requestText: 'something for the drive home' };
-  const named = rulesOf((await promptOf(() => generateIntro({ ...args, requestedBy: 'Platter Pete' }))).user);
-  const unnamed = rulesOf((await promptOf(() => generateIntro({ ...args, requestedBy: 'anon' }))).user);
+test("a named request intro is unchanged: it differs from an unsigned one only in who asked", async () => {
+  // Up to the tone line, which rotates.
+  const untoned = (user: string) => user.slice(0, user.indexOf('\n\nTone for this segment'));
+  const args = { track: TRACK, context: { ...context, activeShow: REQUEST_SHOW }, persona: HOST, requestText: 'something for the drive home' };
+  const named = untoned((await promptOf(() => generateIntro({ ...args, requestedBy: 'Platter Pete' }))).user);
+  const unnamed = untoned((await promptOf(() => generateIntro({ ...args, requestedBy: 'anon' }))).user);
   assert.equal(
-    unnamed.replace(`- ${UNNAMED_REQUESTER_CLAUSE}`, `- ${REQUESTER_GREETING_CLAUSE.trim()}${REQUESTER_NAME_CLAUSE}`),
+    unnamed
+      .replace(`\n${UNNAMED_REQUESTER_CLAUSE}`, '')
+      .replace('\n- This is a listener request', `\n- ${REQUESTER_GREETING_CLAUSE.trim()}${REQUESTER_NAME_CLAUSE}\n- This is a listener request`)
+      .replace('\nListener asked:', '\nRequested by: Platter Pete\nListener asked:'),
     named,
   );
 });
