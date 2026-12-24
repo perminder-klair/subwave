@@ -62,11 +62,11 @@ export default function HowTheDjWorks() {
           admin console.
         </p>
         <ManualFigure
-          src="/screenshots/admin-personas.webp"
-          alt="The persona editor: avatar, on-air name, tagline and language on the left, the soul text on the right, and below them the talk-frequency and script-length sliders, a DJ mode switch, and three tone dials"
-          caption="One persona, opened up. Identity on top — name, tagline, the soul every line is written from — and the behaviour dials below: talk frequency, script length, DJ mode, and the tone knobs."
+          src="/screenshots/admin-persona-editor.webp"
+          alt="The persona editor: avatar, on-air name, tagline and language on the left, the soul text on the right, and below them the DJ mode section, with a drawing of two decks and a mixer, its switch, and seven ways to change songs to listen to"
+          caption="One persona, opened up. Identity on top: name, tagline, and the soul every line is written from. DJ mode below it, with a demo of each way it can mix two songs. The talk, script-length and tone dials are further down."
           width={2732}
-          height={2048}
+          height={3380}
         />
       </section>
 
