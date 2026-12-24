@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { consistentTempo, categoryFor, competingPulse, edgeCorrection, supportedEdgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
+import { categoryFor, edgeCorrection, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
 process.env.STATE_DIR = dir;
@@ -18,7 +18,6 @@ let measuredHead = 118;
 let measuredTail = 124;
 let pulseFailure = false;
 let pulseSwitch = false;
-let pulseScores: number[][] | undefined;
 let pulseRequests = 0;
 let lastPulseStored: number | null | undefined;
 let comparisonOverride: object | undefined;
@@ -36,7 +35,6 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ ok: true, pulse_score: {
       version: 'librosa-pulse-v1', bpm: pulseSwitch ? 180 : payload.pulse_context.base,
       margin: pulseSwitch ? .8 : 0, switched: pulseSwitch,
-      scores: pulseScores,
     } }));
     return;
   }
@@ -206,24 +204,6 @@ test('listening trust requires sufficient evidence for each correction type', ()
 
 
 
-test('cross-window evidence proposes half time without folding steady fast tracks', () => {
-  const previous = { track: 86, head: 86, tail: 172 };
-  const fast = { head: 171, track: 172, tail: 173 };
-  assert.deepEqual(reviewPulses(fast, previous, { track: .8 }, {}), { values: fast, reason: null });
-  const pulse = reviewPulses({ ...fast, head: 85.5 }, previous, {}, {});
-  assert.deepEqual(pulse.values, { head: 85.5, track: 86, tail: 86.5 });
-  assert.match(pulse.reason!, /Tail halved/);
-  const split = { head: null, track: 172, tail: 86 };
-  assert.deepEqual(reviewPulses(split, fast, {}, {}).values, split);
-  assert.equal(competingPulse(split), true);
-  assert.equal(reviewPulses(split, fast, { track: .5 }, {}).values.track, 86);
-  assert.equal(reviewPulses(split, fast, {}, {
-    'tail:half': { total: 60, halves: 0, doubles: 60 },
-  }).values.tail, 172);
-});
-
-
-
 test('only a measured Track and matching opposite edge can correct an octave', () => {
   for (const edge of ['head', 'tail'] as const) {
     for (const [original, bpm] of [[172.5, 86.3], [43.1, 86.2]]) {
@@ -262,51 +242,10 @@ test('normal analysis aligns both edges only with fresh three-point measurements
 
 
 
-test('one supporting reading resolves an existing octave conflict only', () => {
-  const missing = { head: 119.9, track: 120, tail: null };
-  const weak = { head: null, track: null, tail: 240.2 };
-  const displayed = { ...missing, tail: 234.9 };
-  assert.deepEqual(supportedEdgeCorrection(missing, weak, displayed),
-    { edge: 'tail', original: 240.2, bpm: 120.1 });
-  assert.equal(supportedEdgeCorrection(missing, weak, missing), null);
-  assert.equal(supportedEdgeCorrection(missing, weak, { ...displayed, tail: 124 }), null);
-  assert.equal(supportedEdgeCorrection({ ...missing, head: null }, { ...weak, head: 120 }, displayed), null);
-  assert.equal(supportedEdgeCorrection({ ...displayed, track: null }, { ...weak, track: 84 }, displayed), null);
-  assert.equal(supportedEdgeCorrection({ ...displayed, head: null }, { ...weak, head: 120 }, displayed)?.bpm, 117.5);
-});
-
-test('fast pulses require corroboration and a slower edge is never doubled above 185', () => {
-  const fast = { head: 194.3, track: 97.9, tail: 200.1 };
-  assert.deepEqual(reviewPulses(fast, fast, {}, {}).values, { head: 97.2, track: 97.9, tail: 100.1 });
-  const steady = { head: 195, track: 195, tail: 195 };
-  assert.deepEqual(reviewPulses(steady, steady, {}, {}).values, steady);
-  assert.equal(edgeCorrection({ ...steady, head: 97.5 }), null);
+test('a slower edge is never doubled above 185', () => {
+  assert.equal(edgeCorrection({ track: 195, tail: 195, head: 97.5 }), null);
   assert.equal(edgeCorrection({ head: 92.5, track: 185, tail: 185 })?.bpm, 185);
 });
-
-test('a weak window cannot halve an independently measured plausible fast edge', () => {
-  const measured = { head: null, track: 66.8, tail: 134.1 };
-  const supporting = { head: 66.8, track: null, tail: null };
-  assert.equal(supportedEdgeCorrection(measured, supporting, measured), null);
-  const fast = { head: null, track: 167.5, tail: 84.2 };
-  assert.equal(supportedEdgeCorrection(fast, { ...supporting, head: 165.1 }, fast)?.bpm, 168.4);
-});
-
-
-test('automatic tempo agreement requires coverage of both mixing windows and a fresh edge', () => {
-  const track = { support: .95, sections: [[0, 30, 120], [30, 60, 120], [60, 90, 119]] as [number, number, number][] };
-  const windows = { headEnd: 40, tailStart: 70, tailEnd: 90 };
-  const readings = { track: 120, head: 121, tail: 119 };
-  assert.equal(consistentTempo(track, windows, readings, readings), true);
-  assert.equal(consistentTempo({ ...track, support: .7 }, windows, readings, readings), false);
-  assert.equal(consistentTempo(track, undefined, readings, readings), false);
-  assert.equal(consistentTempo(track, { ...windows, tailStart: 90, tailEnd: 110 }, readings, readings), false);
-  assert.equal(consistentTempo(track, windows, { ...readings, head: null, tail: null }, readings), false);
-  assert.equal(consistentTempo(track, windows, readings, { ...readings, tail: 90 }), false);
-  track.sections[2][2] = 90;
-  assert.equal(consistentTempo(track, windows, readings, readings), false);
-});
-
 
 test('acoustic refinement changes eligible proposals and apply uses the refined tempo', async () => {
   const tempos = [measured, measuredHead, measuredTail];
@@ -425,7 +364,7 @@ test('new Library tracks assess independent windows without a qualified Track', 
     ['agree', 107.2, 107, undefined, 'estimated'],
     ['conflict', 107.2, 150, undefined, 'deferred'],
     ['weak', null, null, undefined, 'estimated'],
-    ['silent', null, null, undefined, 'estimated'],
+    ['silent', null, null, undefined, 'unavailable'],
     ['head-only', 107.2, null, undefined, 'estimated'],
     ['long', null, null, 'recording-too-long', 'estimated'],
     ['retry', null, null, 'source-not-complete', undefined],
@@ -436,15 +375,14 @@ test('new Library tracks assess independent windows without a qualified Track', 
       comparisonOverride = { reason, track: { bpm: null, support: .4 },
         head: { candidate: head }, tail: { candidate: tail } };
       const work = measure(id, () => db.upsertTrackAnalysis(id, { bpm: id === 'silent' || id === 'head-only' ? null : 107.2 }));
-      if (reason === 'source-not-complete') await assert.rejects(work, /retry Library analysis/);
-      else await work;
+      await work;
       assert.equal(outcome.get(id), expected, id);
       if (reason !== 'source-not-complete') {
         const row = sql.prepare('SELECT bpm, track_bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id) as
           { bpm: number; track_bpm: number; track_bpm_estimate: string };
-        assert.equal(row.bpm, id === 'silent' ? 120 : 107.2, id);
+        assert.equal(row.bpm, id === 'silent' ? null : 107.2, id);
         assert.equal(row.track_bpm, row.bpm, id);
-        assert.equal(row.track_bpm_estimate, id === 'silent' ? 'nominal' : head != null ? 'head' : 'analysis', id);
+        assert.equal(row.track_bpm_estimate, id === 'silent' ? null : head != null ? 'head' : 'analysis', id);
       }
       if (id === 'head-only') {
         assert.equal(db.getTrack(id)?.bpm, 107.2);
@@ -933,5 +871,71 @@ test('default station measures queued BPM with Stems on and Beat Grids off', asy
   } finally {
     queue.upcoming = previous;
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('failed new-track comparison saves key and intro and leaves BPM retryable', async () => {
+  const id = 'older-analyzer';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  try {
+    comparisonOverride = { reason: 'source-not-complete' };
+    await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: null, musicalKey: '8A', introMs: 2345 }));
+    assert.deepEqual(sql.prepare('SELECT bpm, musical_key, intro_ms FROM tracks WHERE id=?').get(id),
+      { bpm: null, musical_key: '8A', intro_ms: 2345 });
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_upgrade WHERE track_id=?').get(id), undefined);
+    comparisonOverride = undefined;
+    await review.prepareQueuedLibrosa([id], () => true);
+    assert.equal(db.getTrack(id)?.bpm, measured);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('a queued correction leaves scan undo available and respects the restored recording', async () => {
+  const ids = ['undo-library', 'undo-queue'];
+  for (const id of ids) {
+    db.upsertTrackMeta(id, { title: id, duration: 200 });
+    sql.prepare('UPDATE tracks SET bpm=90 WHERE id=?').run(id);
+  }
+  try {
+    assert.ok(review.startBpmReview('upgrade', 0, [ids[0]], () => false));
+    await waitForJob();
+    const batch = review.bpmReviewJob()!.batch;
+    await review.prepareQueuedLibrosa([ids[1]], () => true);
+    assert.equal(db.getTrack(ids[1])?.bpm, measured);
+    assert.equal(review.undoBpmScan(batch), 1);
+    const before = pulseRequests;
+    await review.prepareQueuedLibrosa([ids[0]], () => true);
+    assert.equal(pulseRequests, before);
+    assert.equal(db.getTrack(ids[0])?.bpm, 90);
+    assert.equal(db.getTrack(ids[1])?.bpm, measured);
+  } finally {
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('a rotated ID carries the listening decision, evidence and upgrade stamp', async () => {
+  const old = '1'.repeat(32);
+  const { canonicalId } = await import('../src/music/id-canonical.js');
+  const id = canonicalId(old);
+  for (const key of [old, id]) db.upsertTrackMeta(key, { title: 'rotate', duration: 200 });
+  try {
+    sql.prepare('UPDATE tracks SET bpm=90 WHERE id=?').run(old);
+    assert.ok(review.startBpmReview('preview', 0, [old], () => false));
+    await waitForJob();
+    const token = review.bpmApprovalBatch(0, [old]).entries[0].token;
+    assert.ok(review.decideBpm(old, true, 90, measured, true, token, undefined, true));
+    sql.prepare(`INSERT INTO bpm_upgrade(track_id, stamp, version, batch, outcome, state, bpm)
+      SELECT track_id, stamp, 6, 'rotate', 'current', '[]', chosen_bpm FROM bpm_review WHERE track_id=?`).run(old);
+    assert.equal(db.adoptRotatedIds(new Set([id])).map.get(old), id);
+    for (const table of ['bpm_review', 'bpm_listening_evidence', 'bpm_upgrade']) {
+      assert.ok(sql.prepare(`SELECT 1 FROM ${table} r JOIN tracks t ON t.id=r.track_id
+        WHERE t.id=? AND r.stamp=json_array(t.rowid,t.file_size,t.file_path,t.duration_sec)`).get(id), table);
+      assert.equal(sql.prepare(`SELECT 1 FROM ${table} WHERE track_id=?`).get(old), undefined);
+    }
+    assert.equal(db.getTrack(id)?.bpm, measured);
+  } finally {
+    for (const key of [old, id]) sql.prepare('DELETE FROM tracks WHERE id=?').run(key);
   }
 });

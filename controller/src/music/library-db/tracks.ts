@@ -500,7 +500,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     const size = positiveInt(fileSize);
     if (size != null) d.prepare('UPDATE tracks SET file_size = ? WHERE id = ?').run(size, id);
     d.prepare(
-      `UPDATE tracks SET bpm = NULL, head_bpm = NULL, track_bpm = NULL, musical_key = NULL, intro_ms = NULL, analysis_confidence = NULL,
+      `UPDATE tracks SET bpm = NULL, head_bpm = NULL, track_bpm = NULL, track_bpm_estimate = NULL, musical_key = NULL, intro_ms = NULL, analysis_confidence = NULL,
          analysis_version = NULL, loudness_lufs = NULL, peak_db = NULL, ${CLEAR_WHOLE_FILE_EXTRAS},
          structure_json = NULL, vocal_ranges_json = NULL, pace_json = NULL, beats_json = NULL,
          bars_json = NULL, grid_provenance_json = NULL, key_ranges_json = NULL, audio_moods = NULL, audio_mood_scores_json = NULL,
@@ -1860,7 +1860,7 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean;
   const tailCols = opts.keepVocal || opts.preserveBpm ? '' : ['tail_bpm', 'outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
   const stemsCol = opts.clearStems ? ' stems_at = NULL, stems_tail_misses = NULL,' : '';
   d.transaction(() => {
-  const bpmCols = opts.preserveBpm ? '' : ' bpm = NULL, head_bpm = NULL, track_bpm = NULL,';
+  const bpmCols = opts.preserveBpm ? '' : ' bpm = NULL, head_bpm = NULL, track_bpm = NULL, track_bpm_estimate = NULL,';
   d.prepare(
     `UPDATE tracks SET${bpmCols} musical_key = NULL, intro_ms = NULL,
       analysis_confidence = NULL,

@@ -22,7 +22,7 @@ export function freshTrackEstimate(result: LibrosaTempos, analysisBpm: number | 
     const bpm = valid(value);
     if (bpm != null) return { bpm, source };
   }
-  return { bpm: 120, source: 'nominal' as const };
+  return null;
 }
 
 // New recordings have no catalogue baseline. Adjust an independently measured

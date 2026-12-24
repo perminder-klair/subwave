@@ -2,6 +2,7 @@
 // confirms that ID exists. Deleted tracks and unchanged canonical IDs still prune normally.
 // #5824.
 
+import { BPM_STAMP_SQL } from './bpm-review.js';
 import { requireDb } from './handle.js';
 import { stemBeatsCuesReady } from './schema.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
@@ -57,7 +58,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   },
   {
     anchor: 'analysis_version',
-    cols: ['bpm', 'head_bpm', 'track_bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
+    cols: ['bpm', 'head_bpm', 'track_bpm', 'track_bpm_estimate', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
       'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'grid_provenance_json', 'key_ranges_json',
       'lead_silence_ms', 'analyze_error', 'analyze_failed_at', 'analyze_fail_count',
       // loudness_lufs/peak_db mean whatever loudness_version says, so the
@@ -250,6 +251,17 @@ export function adoptRotatedIds(
   const getAudioVec = d.prepare('SELECT embedding FROM track_audio_vectors WHERE id = ?');
   const putAudioVec = d.prepare('INSERT INTO track_audio_vectors (id, embedding) VALUES (?, ?)');
   const delAudioVec = d.prepare('DELETE FROM track_audio_vectors WHERE id = ?');
+  // Only carry evidence that still describes the old recording. The new
+  // row owns its own rowid, file metadata and any existing decision.
+  const stamp = d.prepare(`SELECT ${BPM_STAMP_SQL} FROM tracks t WHERE t.id = ?`).pluck();
+  const decided = d.prepare('SELECT 1 FROM bpm_review WHERE track_id=? AND stamp=? AND chosen_bpm IS NOT NULL');
+  const moveReview = d.prepare('UPDATE OR IGNORE bpm_review SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
+  const moveEvidence = d.prepare('UPDATE OR IGNORE bpm_listening_evidence SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
+  const moveUpgrade = d.prepare(`UPDATE OR IGNORE bpm_upgrade SET track_id=?, stamp=?,
+    prior=CASE WHEN json_type(prior, '$.review')='object'
+      THEN json_set(prior, '$.review.track_id', ?, '$.review.stamp', ?) ELSE prior END
+    WHERE track_id=? AND stamp=?`);
+  const dropUpgrade = d.prepare('DELETE FROM bpm_upgrade WHERE track_id=?');
   const movePlays = d.prepare('UPDATE plays SET track_id = ? WHERE track_id = ?');
   // The operator's lyric timing fix follows the track. The new id's own row
   // wins when it already has one (the `new ?? old` rule the columns follow).
@@ -308,8 +320,18 @@ export function adoptRotatedIds(
       }
 
       const merged = mergeRow(plan, oldRow, newRow, movedTextVector);
+      const oldStamp = stamp.get(old);
+      const newStamp = stamp.get(neu);
+      if (decided.get(neu, newStamp) || decided.get(old, oldStamp)) {
+        const chosen = decided.get(neu, newStamp) ? newRow : oldRow;
+        for (const key of ['bpm', 'track_bpm', 'track_bpm_estimate', 'head_bpm', 'tail_bpm']) merged[key] = chosen[key];
+      }
       carry.run(...cols.map((c) => merged[c] ?? null), neu);
 
+      moveReview.run(neu, newStamp, old, oldStamp);
+      moveEvidence.run(neu, newStamp, old, oldStamp);
+      moveUpgrade.run(neu, newStamp, neu, newStamp, old, oldStamp);
+      dropUpgrade.run(old);
       movePlays.run(neu, old);
       moveLyricOffset.run(neu, old);
       dropLyricOffset.run(old);

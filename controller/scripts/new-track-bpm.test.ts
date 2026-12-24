@@ -11,7 +11,7 @@ const result: LibrosaTempos = {
 };
 const score: PulseScore = { version: 'librosa-pulse-v1', bpm: 60, margin: .9, switched: true };
 
-test('fresh estimates prefer available audio evidence and label the nominal fallback', () => {
+test('fresh estimates prefer available audio evidence and leave silence unmeasured', () => {
   assert.deepEqual(freshTrackEstimate({ ...result, legacy_head: 112 }, 99),
     { bpm: 112, source: 'legacy-head' });
   assert.deepEqual(freshTrackEstimate({ ...result, legacy_head: 0 }, 99),
@@ -22,7 +22,7 @@ test('fresh estimates prefer available audio evidence and label the nominal fall
   assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined, stale_tail_window: true }, 99),
     { bpm: 99, source: 'analysis' });
   assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined, tail: undefined }, NaN),
-    { bpm: 120, source: 'nominal' });
+    null);
 });
 
 test('new Track scoring leaves independently measured edges intact', () => {
