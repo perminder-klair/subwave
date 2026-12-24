@@ -2,37 +2,67 @@
 // #1827 review). It used to open on Navidrome whatever the station played
 // from, and its save sent only Navidrome credentials — which a router station
 // keeps on file without switching back — while Review said "Navidrome".
-// Pure, so the rules are tested without a browser.
+//
+// The save sends only what changed. A re-run that re-sent the rest switched a
+// combined station to Navidrome alone, because the wizard has no form for a
+// combination. Pure, so the rules are tested without a browser.
 
-import type { MusicMode } from '@/lib/schemas.generated';
-import { selectionPayload, type DraftSource, type SavedSelectionView } from '../admin/music/sourceDraft';
+import type { MusicMode, MusicPluginInfo } from '@/lib/schemas.generated';
+import {
+  ADVANCED, DIRECT_NAVIDROME, choiceOf, draftDirty, selectionLabel, selectionPayload, type DraftSource, type SavedSelectionView,
+} from '../admin/music/sourceDraft';
 
 export interface WizardMusic {
   mode: MusicMode;
+  /** Several router sources served as one station. */
+  merge: boolean;
   sources: DraftSource[];
   label: string;
   /** What the station plays from now; null until known (or if it could not be read). */
-  saved: MusicMode | null;
+  saved: (SavedSelectionView & { label: string }) | null;
+}
+
+export interface NavidromeLogin {
+  url: string;
+  user: string;
+  pass: string;
+}
+
+/** The wizard opens on what the station plays from. */
+export function musicFromSaved(saved: SavedSelectionView, plugins: readonly MusicPluginInfo[] | null): WizardMusic {
+  const label = saved.mode === 'router' ? selectionLabel(saved, plugins) : '';
+  return { mode: saved.mode, merge: saved.merge, sources: saved.sources, label, saved: { ...saved, label } };
 }
 
 /**
- * Fold the saved selection into an untouched wizard. A station on one router
- * source opens on it, so clicking through keeps it; a merged station opens on
- * the default, since the wizard edits one source and must not collapse a merge
- * the operator did not touch.
+ * The station plays from something no card here stands for: several sources
+ * combined, or Navidrome through the router (the Navidrome card is the direct
+ * connection). It gets a card of its own, so Next can keep it.
  */
-export function musicFromSaved(current: WizardMusic, saved: SavedSelectionView, label: string): WizardMusic {
-  const untouched = current.mode === 'navidrome' && current.sources.length === 0;
-  if (untouched && saved.mode === 'router' && !saved.merge && saved.sources.length === 1) {
-    return { mode: 'router', sources: saved.sources, label, saved: 'router' };
-  }
-  return { ...current, saved: saved.mode };
+export function hasOwnCard(saved: WizardMusic['saved']): boolean {
+  if (saved?.mode !== 'router' || saved.sources.length === 0) return false;
+  const choice = choiceOf(saved);
+  return choice === ADVANCED || choice === DIRECT_NAVIDROME;
 }
 
-/** The music half of POST /onboarding/save. */
-export function musicSaveBody(music: WizardMusic, navidrome: { url: string; user: string; pass: string }) {
-  if (music.mode === 'router') return { music: selectionPayload('router', false, music.sources) };
-  // Credentials alone are stored without switching a router station back;
-  // choosing Navidrome here has to say so.
-  return { navidrome, ...(music.saved === 'router' ? { music: { mode: 'navidrome' as const } } : {}) };
+/** Whether the station will have a library to play once this is saved. A blank
+ * password counts when the station has one on file. */
+export function hasMusic(music: WizardMusic, navidrome: NavidromeLogin, onFile: Omit<NavidromeLogin, 'pass'> | null): boolean {
+  if (music.mode === 'router') return music.sources.length > 0;
+  return !!navidrome.url.trim() && !!navidrome.user.trim() && (!!navidrome.pass || !!onFile);
+}
+
+/** The music half of POST /onboarding/save: nothing for what did not change. */
+export function musicSaveBody(music: WizardMusic, navidrome: NavidromeLogin, onFile: Omit<NavidromeLogin, 'pass'> | null) {
+  if (music.mode === 'router') {
+    if (music.saved && !draftDirty(music.saved, 'router', music.merge, music.sources)) return {};
+    return { music: selectionPayload('router', music.merge, music.sources) };
+  }
+  const sameLogin = !!onFile && !navidrome.pass && navidrome.url === onFile.url && navidrome.user === onFile.user;
+  return {
+    ...(sameLogin ? {} : { navidrome }),
+    // Credentials alone are stored without switching a router station back;
+    // choosing Navidrome here has to say so.
+    ...(music.saved?.mode === 'router' ? { music: { mode: 'navidrome' as const } } : {}),
+  };
 }

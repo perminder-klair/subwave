@@ -42,8 +42,12 @@ function SetupPageInner() {
   }
   if (!status) return <div role="status" className="p-8 text-sm text-ink/60">Loading…</div>;
   if (status.needsSetup || rerun) {
-    // Never finished before: the wizard may offer guesses over its defaults.
-    return <WizardShell hosted={status.hosted === true} fresh={!status.setupCompletedAt} startAt={startAt} />;
+    // Being set up for the first time: the wizard may offer guesses over its
+    // defaults. `setupCompletedAt` alone can't say so, because a station set up
+    // by the CLI or its environment never gets one; it has its music, though.
+    // A named stage means setup was begun elsewhere and is still under way.
+    const fresh = !status.setupCompletedAt && (status.needsSetup || startAt !== null);
+    return <WizardShell hosted={status.hosted === true} fresh={fresh} startAt={startAt} />;
   }
 
   // Setup already complete.

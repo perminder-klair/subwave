@@ -6,7 +6,7 @@ import { fishAudioIssue, type MusicPluginInfo } from '@/lib/schemas.generated';
 import { LLM_ENV_VARS } from '../admin/llm/providerMeta';
 import type { SavedSelectionView } from '../admin/music/sourceDraft';
 import { musicFromSaved, musicSaveBody, type WizardMusic } from './wizardMusic';
-import { djBrainSettingsPatch, isDjBrainUrl, type DjBrainCheckResult } from '@/lib/djBrain';
+import { djBrainSettingsPatch, isBrainRoute, isBrainVoice, isDjBrainUrl, type DjBrainCheckResult } from '@/lib/djBrain';
 
 // Every step reads and writes through the `set` updater rather than its own
 // state, so the Review step can show the whole picture without prop-drilling.
@@ -30,6 +30,8 @@ export interface WizardData {
   // read when the LLM step moves on). While true and the LLM is the brain,
   // save wires the voice from the same key and the TTS step shows it as done.
   djBrainVoice: boolean;
+  // Whether the key's plan includes that voice, once the brain was asked.
+  djBrainPlanVoice: boolean | null;
 
   tts: {
     defaultEngine: 'piper' | 'kokoro' | 'cloud' | 'chatterbox' | 'pocket-tts' | 'remote' | 'gemini';
@@ -69,10 +71,21 @@ export interface WizardData {
   // Destined for state/secrets.env, keyed by env-var name to match the
   // controller's allow list.
   apiKeys: Record<string, string>;
+
+  // What the station already runs on, as the wizard opened with it. A block
+  // still equal to this is left out of the save, so a re-run changes only what
+  // was changed in it. Null: nothing chosen yet, or it could not be read.
+  saved: {
+    navidrome: { url: string; user: string } | null;
+    llm: WizardData['llm'] | null;
+    tts: WizardData['tts'] | null;
+    // The voice is the DJ Brain's, on the same key as the brain.
+    brainVoice: boolean;
+  };
 }
 
 export const DEFAULT_DATA: WizardData = {
-  music: { mode: 'navidrome', sources: [], label: '', saved: null },
+  music: { mode: 'navidrome', merge: false, sources: [], label: '', saved: null },
   navidrome: { url: '', user: '', pass: '' },
   navidromeTest: { ok: null },
   llm: {
@@ -86,6 +99,7 @@ export const DEFAULT_DATA: WizardData = {
   },
   llmTest: { ok: null },
   djBrainVoice: false,
+  djBrainPlanVoice: null,
   tts: {
     defaultEngine: 'piper',
     heavyEnabled: false,
@@ -106,6 +120,7 @@ export const DEFAULT_DATA: WizardData = {
   personaVoices: {},
   djLine: '',
   apiKeys: {},
+  saved: { navidrome: null, llm: null, tts: null, brainVoice: false },
 };
 
 export type StepId = 'navidrome' | 'llm' | 'tts' | 'dj' | 'review';
@@ -145,14 +160,25 @@ function fetchErrorMsg(err: unknown): string {
   return `could not reach the controller${m ? ` (${m})` : ''}`;
 }
 
-// The station's saved name, place and persona, as GET /settings answers.
+// The part of GET /settings the wizard opens on.
+interface SettingsAnswer {
+  values?: SavedStation;
+  // The Ollama server and model in use when no model was ever chosen.
+  ollama?: { url?: string; model?: string };
+  navidrome?: { url?: string; user?: string; passSet?: boolean };
+}
+
 interface SavedStation {
   station?: string;
   timezone?: string;
   activePersonaId?: string;
   weather?: { locationName?: string; lat?: number | string; lng?: number | string };
   llm?: { provider?: string; model?: string; baseUrl?: string; ollamaUrl?: string };
-  tts?: { defaultEngine?: string; heavyEnabled?: boolean };
+  tts?: {
+    defaultEngine?: string;
+    heavyEnabled?: boolean;
+    cloud?: { enabled?: boolean; provider?: string; model?: string; voice?: string; baseUrl?: string };
+  };
   personas?: { id?: string; tts?: { engine?: string; voice?: string } }[];
 }
 
@@ -166,6 +192,59 @@ export function kokoroVoiceOf(slot: { engine: string; voice: string } | undefine
 }
 
 const WIZARD_ENGINES: readonly WizardData['tts']['defaultEngine'][] = ['piper', 'kokoro', 'cloud', 'chatterbox', 'pocket-tts', 'remote', 'gemini'];
+
+/** The brain a station runs on, as the step's values. Null while it has never
+ * chosen a model and setup is not finished: the wizard's own opens then. The
+ * key is never read back, so a blank one means the key on file. */
+export function savedLlm(answer: SettingsAnswer, fresh: boolean): WizardData['llm'] | null {
+  const llm = answer.values?.llm;
+  if (!llm?.provider) return null;
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  // No model chosen: the station runs on the Ollama model of its environment.
+  const model = text(llm.model) || (fresh || llm.provider !== 'ollama' ? '' : text(answer.ollama?.model));
+  if (!model) return null;
+  return {
+    provider: llm.provider,
+    model,
+    apiKey: '',
+    baseUrl: text(llm.baseUrl),
+    ollamaUrl: text(llm.ollamaUrl) || text(answer.ollama?.url) || DEFAULT_DATA.llm.ollamaUrl,
+  };
+}
+
+/** The voice a station speaks with, as the step's values. */
+export function savedTts(answer: SettingsAnswer): WizardData['tts'] | null {
+  const tts = answer.values?.tts;
+  const engine = WIZARD_ENGINES.find((e) => e === tts?.defaultEngine);
+  if (!tts || !engine) return null;
+  const cloud = tts.cloud ?? {};
+  const base = DEFAULT_DATA.tts.cloud;
+  return {
+    defaultEngine: engine,
+    heavyEnabled: tts.heavyEnabled === true,
+    cloud: {
+      enabled: cloud.enabled === true,
+      provider: cloud.provider || base.provider,
+      apiKey: '',
+      // Only Fish Audio's two ids are the wizard's to edit.
+      model: cloud.provider === 'fish-audio' && cloud.model ? cloud.model : base.model,
+      voice: cloud.provider === 'fish-audio' && cloud.voice ? cloud.voice : base.voice,
+    },
+  };
+}
+
+/** The step's brain is the one the station runs on already, key included. */
+export function sameLlm(a: WizardData['llm'], saved: WizardData['llm'] | null): boolean {
+  return !!saved && a.provider === saved.provider && a.model === saved.model && a.apiKey === saved.apiKey
+    && a.baseUrl === saved.baseUrl && a.ollamaUrl === saved.ollamaUrl;
+}
+
+/** The same for the voice. */
+export function sameTts(a: WizardData['tts'], saved: WizardData['tts'] | null): boolean {
+  if (!saved || a.defaultEngine !== saved.defaultEngine || a.heavyEnabled !== saved.heavyEnabled) return false;
+  const [x, y] = [a.cloud, saved.cloud];
+  return x.enabled === y.enabled && x.provider === y.provider && x.apiKey === y.apiKey && x.model === y.model && x.voice === y.voice;
+}
 
 /** A passed Navidrome test in a line: the server, and how much music is
  * behind it when the server said. */
@@ -195,7 +274,7 @@ export function openingStep(steps: readonly StepId[], startAt: string | null | u
   return i > 0 ? i : 0;
 }
 
-/** `fresh`: setup has never been finished on this station, so the wizard may
+/** `fresh`: this station is being set up for the first time, so the wizard may
  * offer guesses (the location from the browser's time zone) over defaults.
  * `startAt`: a stage to open on (`/onboarding?rerun=1&step=llm`), for a
  * station whose earlier stages were answered somewhere else: the desktop app
@@ -217,6 +296,9 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
   const [stationRead, setStationRead] = useState(false);
   // Read once: signing in again part-way keeps the answers given so far.
   const stationReadRef = useRef(false);
+  // The same for what it plays from: the Music step waits for this.
+  const [musicRead, setMusicRead] = useState(false);
+  const musicReadRef = useRef(false);
 
   // A re-run opens on what the station is called and where it is now; before
   // this the wizard opened on its own defaults and a save renamed the station.
@@ -232,12 +314,16 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
         refused = r.status === 401;
         if (!r.ok) return;
         // GET /settings answers the stored settings under `values`.
-        const saved = ((await r.json()) as { values?: SavedStation }).values ?? {};
+        const answer = (await r.json()) as SettingsAnswer;
+        const saved = answer.values ?? {};
         if (!live) return;
-        // A station never set up holds the controller's defaults, not a
-        // choice: the wizard opens on its own there (the stock Ollama model).
-        const llm = fresh ? undefined : saved.llm;
-        const engine = fresh ? undefined : WIZARD_ENGINES.find((e) => e === saved.tts?.defaultEngine);
+        const llm = savedLlm(answer, fresh);
+        const tts = savedTts(answer);
+        const nv = answer.navidrome;
+        const navidrome = nv?.url && nv.user && nv.passSet ? { url: nv.url, user: nv.user } : null;
+        const brain = saved.llm ?? {};
+        const brainVoice = isBrainRoute(brain) && saved.tts?.defaultEngine === 'cloud' && saved.tts.cloud?.enabled === true
+          && isBrainVoice(saved.tts.cloud, brain.baseUrl ?? '');
         const personaVoices: WizardData['personaVoices'] = {};
         for (const p of Array.isArray(saved.personas) ? saved.personas : []) {
           if (typeof p?.id !== 'string' || !p.id) continue;
@@ -249,23 +335,13 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
         setData((d) => ({
           ...d,
           personaVoices,
-          // The model and the voice the station runs on now, so going through
-          // a re-run to change one thing leaves the others as they are. Keys
-          // are never read back: a blank key field saves nothing.
-          ...(llm && typeof llm.provider === 'string' && llm.provider && typeof llm.model === 'string' && llm.model
-            ? {
-              llm: {
-                ...d.llm,
-                provider: llm.provider,
-                model: llm.model,
-                baseUrl: typeof llm.baseUrl === 'string' ? llm.baseUrl : '',
-                ollamaUrl: typeof llm.ollamaUrl === 'string' && llm.ollamaUrl ? llm.ollamaUrl : d.llm.ollamaUrl,
-              },
-            }
-            : {}),
-          ...(engine
-            ? { tts: { ...d.tts, defaultEngine: engine, heavyEnabled: saved.tts?.heavyEnabled === true || d.tts.heavyEnabled } }
-            : {}),
+          // What the station runs on now, so going through a re-run to
+          // change one thing leaves the others as they are.
+          saved: { navidrome, llm, tts, brainVoice },
+          ...(navidrome ? { navidrome: { ...navidrome, pass: '' } } : {}),
+          ...(llm ? { llm } : {}),
+          ...(tts ? { tts } : {}),
+          djBrainVoice: brainVoice,
           dj: {
             ...d.dj,
             stationName: typeof saved.station === 'string' && saved.station ? saved.station : d.dj.stationName,
@@ -297,19 +373,24 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
   // What the station plays from now, so the music step opens on it and a
   // Navidrome choice on a router station actually switches it back.
   useEffect(() => {
-    if (!token) return;
+    if (!token || musicReadRef.current) return;
     let live = true;
     (async () => {
+      let refused = false;
       try {
         const r = await adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        refused = r.status === 401;
         if (!r.ok) return;
         const saved = (await r.json()) as SavedSelectionView & { router?: { plugins: MusicPluginInfo[] } | null };
         if (!live) return;
-        const first = saved.sources[0]?.plugin ?? '';
-        const label = saved.router?.plugins.find((p) => p.name === first)?.label ?? first;
-        setData((d) => ({ ...d, music: musicFromSaved(d.music, saved, label) }));
+        setData((d) => ({ ...d, music: musicFromSaved(saved, saved.router?.plugins ?? null) }));
       } catch {
         // The wizard still works; it just cannot tell what the station plays from.
+      } finally {
+        if (live && !refused) {
+          musicReadRef.current = true;
+          setMusicRead(true);
+        }
       }
     })();
     return () => {
@@ -428,14 +509,18 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
         data.tts.cloud.provider === 'fish-audio' ? 'FISH_API_KEY' : '';
       if (k) apiKeys[k] = data.tts.cloud.apiKey;
     }
+    // Left out when they are what the station runs on already: the wizard shows
+    // only part of either, so sending the rest back would reset it.
+    const llmKept = sameLlm(data.llm, data.saved.llm);
+    const ttsKept = sameTts(data.tts, data.saved.tts);
     // The key may come from the root environment, so fishAudioIssue judges only
     // the fields the wizard must persist. Same helper the controller's save runs.
-    const fishIssue = fishAudioIssue(data.tts.cloud);
+    const fishIssue = ttsKept ? null : fishAudioIssue(data.tts.cloud);
     if (fishIssue) return { ok: false, error: fishIssue };
 
     // A DJ Brain key with the studio voice wires the LLM and the voice from
     // one key, the same patch Settings → DJ Brain saves.
-    const brainVoice = data.djBrainVoice
+    const brainVoice = !llmKept && data.djBrainVoice
       && data.llm.provider === 'openai-compatible'
       && isDjBrainUrl(data.llm.baseUrl);
     const brainTts = brainVoice
@@ -451,8 +536,8 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     const body = {
       // One music source or the other: a router station sends its selection and
       // leaves any stored Navidrome connection alone for switching back.
-      ...musicSaveBody(data.music, data.navidrome),
-      llm: {
+      ...musicSaveBody(data.music, data.navidrome, data.saved.navidrome),
+      ...(llmKept ? {} : { llm: {
         provider: data.llm.provider,
         model: data.llm.model,
         // Deliberately NO apiKey field: cloud keys go to apiKeys
@@ -467,8 +552,8 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
         ...(data.llm.provider === 'openai-compatible' && data.llm.apiKey
           ? { apiKey: data.llm.apiKey }
           : {}),
-      },
-      tts: brainTts ? { ...brainTts, heavyEnabled: data.tts.heavyEnabled } : {
+      } }),
+      ...(ttsKept && !brainTts ? {} : { tts: brainTts ? { ...brainTts, heavyEnabled: data.tts.heavyEnabled } : {
         defaultEngine: data.tts.defaultEngine,
         heavyEnabled: data.tts.heavyEnabled,
         cloud: data.tts.cloud.enabled
@@ -480,7 +565,7 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
               : {}),
           }
           : { enabled: false },
-      },
+      } }),
       weather: { locationName: data.dj.locationName, lat: data.dj.lat, lng: data.dj.lng },
       station: data.dj.stationName,
       // '' = Auto; sent so a picked city's zone reaches settings.update().
@@ -491,13 +576,19 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     // Hosted: never send the LLM, the voice engine or provider keys. The box
     // agent owns them, and the controller drops them anyway.
     const { llm: _llm, tts: _tts, apiKeys: _keys, ...hostedBody } = body;
-    const r = await auth.adminFetch('/onboarding/save', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(hosted ? hostedBody : body),
-    });
-    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    return { ok: !!j.ok, error: j.error };
+    try {
+      // Long: a new music source is applied to the router before this answers.
+      const r = await auth.adminFetch('/onboarding/save', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(hosted ? hostedBody : body),
+        signal: AbortSignal.timeout(120000),
+      });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      return { ok: !!j.ok, error: j.error || (r.ok ? undefined : `controller returned HTTP ${r.status}`) };
+    } catch (err: unknown) {
+      return { ok: false, error: `The save didn't finish: ${fetchErrorMsg(err)}. Try again.` };
+    }
   }, [auth, data, hosted]);
 
   return {
@@ -507,6 +598,7 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     hosted,
     fresh,
     stationRead,
+    musicRead,
     reached,
     steps,
     step,
