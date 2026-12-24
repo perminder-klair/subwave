@@ -1368,6 +1368,7 @@ export async function load() {
       stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
       cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
       newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
+      newStyleTempoMatch: stored.transitions?.newStyleTempoMatch === true,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
       newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
@@ -2703,7 +2704,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'newStyleTempoMatch', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),

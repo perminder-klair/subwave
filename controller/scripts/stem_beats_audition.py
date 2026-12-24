@@ -126,6 +126,46 @@ def _levels(req):
     return 10 ** (out_gain / 20), 10 ** (in_gain / 20)
 
 
+def _stretch_points(req, frames, clip_frames):
+    """The tempo match's time map (`stretch`, broadcast/stem-tempo-match.ts):
+    (outgoing frame, clip frame) pairs from the window's start, the first the
+    end of the native-speed opening, the last the end of both windows. None
+    when the request asks for no stretch."""
+    points = req.get("stretch")
+    if points is None:
+        return None
+    if (not isinstance(points, list) or len(points) < 2
+            or any(not isinstance(p, list) or len(p) != 2 or any(type(v) is not int for v in p) for p in points)):
+        raise ValueError("Invalid Regular Stem Blend tempo map")
+    if points[0][0] != points[0][1] or points[0][0] < round(.3 * SR) or points[-1] != [frames, clip_frames]:
+        raise ValueError("Regular Stem Blend tempo map does not match its windows")
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        # The gate is 3%; making up the native opening adds under 1% more.
+        if x2 <= x1 or y2 <= y1 or abs((x2 - x1) / (y2 - y1) - 1) > .06:
+            raise ValueError("Regular Stem Blend tempo map is outside supported bounds")
+    return points
+
+
+def _tempo_matched(outgoing, points, clip_frames, req, started):
+    """The outgoing stems on the incoming tempo, clip_frames long. The opening
+    is the source itself, because the mixer overlaps it with the same audio off
+    the outgoing track and a resynthesised copy would comb against it."""
+    limit = req.get("answer_within_ms")
+    budget = min(90, limit / 1000 - 1) if isinstance(limit, (int, float)) and np.isfinite(limit) else 90
+    with tempfile.TemporaryDirectory(prefix="stemblend-stretch-") as temp:
+        anchors = [tuple(p) for p in points[:-1]] + [(points[-1][0] - 1, points[-1][1] - 1)]
+        warped = _stretch(outgoing, clip_frames, anchors, Path(temp), started + budget)
+    native = points[0][0]
+    splice = round(.05 * SR)
+    ramp = np.linspace(0, 1, splice, dtype=np.float32)
+    for name in STEMS:
+        source, target = outgoing[name], warped[name]
+        target[:, :native - splice] = source[:, :native - splice]
+        target[:, native - splice:native] = (source[:, native - splice:native] * (1 - ramp)
+                                             + target[:, native - splice:native] * ramp)
+    return warped
+
+
 def _render_regular(req):
     """Use the admitted sample-exact windows and the former Regular Blend mix."""
     delays = {
@@ -149,11 +189,15 @@ def _render_regular(req):
 
     started = time.monotonic()
     frames, in_frames = frame_count(out_spec), frame_count(in_spec)
-    if not 2 * SR < frames <= in_frames <= 120 * SR:
+    stretch = _stretch_points(req, frames, in_frames)
+    if not 2 * SR < (in_frames if stretch else frames) <= in_frames <= 120 * SR:
         raise ValueError("Regular Stem Blend windows have insufficient coverage")
     outgoing = _read(out_spec["directory"], "tail", frames)
     incoming = _read(in_spec["directory"], "head", in_frames)
     out_level, in_level = _levels(req)
+    if stretch:
+        outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started)
+        frames = in_frames
 
     position = np.linspace(0.0, 1.0, frames, endpoint=True, dtype=np.float32)
     out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)

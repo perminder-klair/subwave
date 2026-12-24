@@ -20,7 +20,7 @@ import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
 import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
+import { newStyleTempoMatchEnabled, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
 import * as mix from '../music/mix.js';
@@ -152,7 +152,8 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
   if (regularStemBlendsEnabled() && incomingTrack
       && settings.getEffectivePersona()?.djMode) {
     regularSuitable = newStyle
-      ? !!(currentGrid && incomingGrid && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid))
+      ? !!(currentGrid && incomingGrid && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid,
+        null, newStyleTempoMatchEnabled()))
       : !!(outro?.bars?.length && incomingTrack.bars?.length
         && mix.bpmCompat(outro.bpm ?? currentTrack.bpm, incomingTrack.bpm) >= 0.7);
   }

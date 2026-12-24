@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
-import { regularStemBlendsEnabled } from './regular-stem-mode.js';
+import { newStyleTempoMatchEnabled, regularStemBlendsEnabled } from './regular-stem-mode.js';
 import * as analyzer from '../music/analyzer.js';
 import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
@@ -17,6 +17,7 @@ import * as loudness from '../music/loudness.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
 import { planRegularStemBlend, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { BEAT_LINE_MAX_OFF_MS } from './stem-tempo-match.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { separationInFlight } from './pick-stems.js';
@@ -43,6 +44,9 @@ export type RegularStemPlayback = {
   gainsDb: [number, number];
   outgoingStartSec: number;
   incomingStartSec: number;
+  /** The outgoing window's time map, in seconds from its start (source, clip).
+   *  Absent: it plays at its own tempo. */
+  stretch?: [number, number][];
 };
 
 export type LegacyStemPlayback = NonNullable<analyzer.RenderTransitionResult['legacyTiming']>;
@@ -96,7 +100,8 @@ async function renderRegularBlend(
     const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
     const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
     const plan = sides && outGrid && inGrid
-      ? planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec)
+      ? planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec,
+        newStyleTempoMatchEnabled())
       : null;
     return plan && {
       ...plan,
@@ -106,9 +111,12 @@ async function renderRegularBlend(
   };
   const plan = readPlan();
   if (!plan) {
-    opts.log?.('Regular Stem Blend fallback: no compatible eight-bar windows in the current whole grids and acoustic evidence');
+    opts.log?.(newStyleTempoMatchEnabled()
+      ? 'Regular Stem Blend fallback: no steady eight-bar windows the tempo match can lock in the current whole grids and acoustic evidence'
+      : 'Regular Stem Blend fallback: no compatible eight-bar windows in the current whole grids and acoustic evidence');
     return null;
   }
+  const { stretch } = plan;
   const evidence = JSON.stringify(plan);
   const stillCurrent = () => opts.pairStillAdjacent?.() !== false
     && regularStemBlendsEnabled() && settings.get().transitions.stemsStyle === 'new-style'
@@ -129,16 +137,25 @@ async function renderRegularBlend(
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const renderStarted = performance.now();
+      // A tempo-matched window starts on a fitted line, so its first and last
+      // downbeat may sit a few ms outside it.
+      const slackMs = stretch ? BEAT_LINE_MAX_OFF_MS : 0;
       const incomingGrid = verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
-        plan.incoming.startSample / plan.sampleRate * 1000, plan.incoming.endSample / plan.sampleRate * 1000);
+        plan.incoming.startSample / plan.sampleRate * 1000 - slackMs,
+        plan.incoming.endSample / plan.sampleRate * 1000 + slackMs);
       const answer = await analyzer.requestStemBeatsAudition({
         ...windows, regular_style: plan.style, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,
         ...(incomingGrid ? { incoming_grid: incomingGrid } : {}),
+        ...(stretch ? { stretch } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
       const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown } | undefined;
-      const frames = plan.outgoing.endSample - plan.outgoing.startSample;
+      // A stretched clip lasts as long as its incoming bars. An analyzer older
+      // than the stretch renders the outgoing length instead, and the length
+      // check below turns that into the normal transition.
+      const span = stretch ? plan.incoming : plan.outgoing;
+      const frames = span.endSample - span.startSample;
       const clipSec = frames / plan.sampleRate;
       if (answer?.status !== 'ok' || clip?.path !== output || clip.clip_sec !== clipSec) {
         throw new Error(answer?.reason ?? 'the analyzer returned an invalid regular blend');
@@ -152,13 +169,14 @@ async function renderRegularBlend(
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed during preparation');
       await rename(stagedPath, clipPath);
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed before arming');
-      opts.log?.(`Regular Stem Blend ready (${plan.style}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
         ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
         regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
           outgoingStartSec: plan.outgoing.startSample / plan.sampleRate,
-          incomingStartSec: plan.incoming.startSample / plan.sampleRate },
+          incomingStartSec: plan.incoming.startSample / plan.sampleRate,
+          ...(stretch ? { stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]) } : {}) },
         preview: { ...windows, directory: path.dirname(windows.outgoing.directory),
           outgoingTrackId: outId, incomingTrackId: inId },
       };
