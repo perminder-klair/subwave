@@ -1,6 +1,8 @@
 .deck {
+  --grip-height: 19px;
   position: relative;
   isolation: isolate;
+  padding-bottom: var(--grip-height);
 }
 
 .viewport,
@@ -394,79 +396,27 @@
   text-shadow: 0 1px 2px var(--ink);
 }
 
+/* The playhead: a thin line over the waveform, and its grip in a strip of its
+   own below. Nothing but the line covers the waveform, because the operator
+   reads what is under "now" to sync it by ear. */
 .playhead {
   position: absolute;
   z-index: 3;
   inset-block: 0;
   left: 25%;
-  width: 5px;
-  transform: translateX(-50%);
-  pointer-events: none;
-  background: var(--bg);
-}
-
-.playhead::before {
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
   width: 2px;
-  transform: translateX(-50%);
-  background: var(--ink);
-  content: '';
-}
-
-.playhead::after {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: 10px;
-  height: 10px;
-  transform: translateX(-50%);
-  border: 2px solid var(--bg);
-  border-radius: 50%;
-  background: var(--accent);
-  content: '';
-}
-
-/* The playhead where Liquid Glass may draw (PlayheadLens.tsx). */
-.playheadGlass {
-  position: absolute;
-  z-index: 3;
-  inset-block: -4px;
-  left: 25%;
-  width: 40px;
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-.lens,
-.lensGlass,
-.lensPicture {
+.playheadNeedle {
   position: absolute;
-  inset: 0;
-  display: block;
-}
-
-.lensPicture {
-  width: 100%;
-  height: 100%;
-}
-
-.lensGlass { border-radius: 20px; }
-
-.lensNeedle {
-  position: absolute;
-  z-index: 2;
-  inset-block: 5px;
-  left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
+  inset: 0 0 16px;
   background: var(--ink);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg) 70%, transparent);
 }
 
-/* The hand on the playhead: a full touch target over the lens or the bare
-   line, whichever is drawn. */
+/* The hand on the playhead: a full touch target over the line and the grip. */
 .playheadHandle {
   position: absolute;
   z-index: 3;
@@ -474,7 +424,6 @@
   left: 50%;
   width: 44px;
   transform: translateX(-50%);
-  border-radius: 20px;
   pointer-events: auto;
   cursor: ew-resize;
   touch-action: none;
@@ -482,15 +431,47 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* The grip: a bead of tinted Liquid Glass where glass may draw, a solid pill
+   where not. It keeps a gap below the waveform, so the glass has room to swell. */
+.playheadGrip {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 16px;
+  margin-left: -17px;
+  border-radius: 8px;
+  pointer-events: none;
+  background: var(--ink);
+}
 
-.playheadHandle:focus-visible {
+/* Three ridges, to say it slides sideways. */
+.playheadGrip i {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, var(--bg) 0 1px, transparent 1px 4px);
+}
+
+.playhead[data-syncing] .playheadGrip { background: var(--accent); }
+
+/* A touch screen keeps :hover after the finger lifts. */
+@media (hover: hover) {
+  .playheadHandle:hover .playheadGrip { background: var(--accent); }
+}
+
+.playheadHandle:focus { outline: none; }
+
+.playheadHandle:focus-visible .playheadGrip {
   outline: 2px solid var(--ink);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 /* A press focuses it from script, which browsers can read as a key's focus. */
-.playheadHandle:focus:not(:focus-visible),
-.playheadHandle:active { outline: none; }
+.playheadHandle:active .playheadGrip { outline: none; }
 
 .playheadReadout {
   position: absolute;
