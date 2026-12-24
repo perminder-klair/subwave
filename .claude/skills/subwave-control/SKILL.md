@@ -44,7 +44,12 @@ WEB_DEV_PID=$(lsof -nP -iTCP:7700 -sTCP:LISTEN -t 2>/dev/null | head -1)
 
 The compose files share one project name, so `ps -q` can list the same containers
 under each. The last command prints the file they were really launched from; trust
-that one.
+that one. If that file is not in this checkout, the stack is another checkout's
+project, and `down` from here cannot stop it. If the file no longer exists, the stack
+is orphaned (its checkout was removed while it ran). Either way, run
+`subwave-worktree-dev`'s `scripts/running-stacks.sh` and follow its Step 1: stop a
+live one from its own checkout; for an orphan, download a backup first and ask the
+user before stopping or removing anything.
 
 | State | RUNNING_DEV | RUNNING_PROD | WEB_DEV_PID |
 |---|---|---|---|

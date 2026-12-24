@@ -19,7 +19,8 @@
 #   - state/recent-plays.json    (24h play log — used by library-deep-cut + picker dedup)
 #   - state/sessions/, voice/    (archived sessions + persona TTS reference voices)
 #   - web/node_modules           (needed by `npm run dev`)
-#   - state/                     (bind-mounted into the containers)
+#   - the station's data dir     (bind-mounted into the containers): OUTSIDE the worktree,
+#                                 named by STATE_DIR in the worktree's .env
 #
 # This copies the env files from the main working tree, runs npm install, and
 # mirrors the operator's DECLARATIVE state — settings, mood-tagging, sfx,
@@ -35,6 +36,9 @@
 #   prep-worktree.sh [worktree-path]   # worktree-path defaults to $PWD
 #   prep-worktree.sh --reset-state     # wipe + re-scaffold state/ first
 #   prep-worktree.sh --skip-npm        # skip the npm install step
+#   prep-worktree.sh --move-state      # move a worktree's old ./state out (only when asked)
+#   SUBWAVE_WORKTREE_STATE_ROOT=/dir prep-worktree.sh   # where worktree stations live
+#                                     # (default ~/.local/state/subwave/worktree-stations)
 #   SUBWAVE_DEV_HOST=100.x.y.z prep-worktree.sh   # host baked into a scaffolded web/.env.local
 #                                                 # (e.g. a Tailscale IP for viewing from another device)
 
@@ -43,10 +47,12 @@ set -euo pipefail
 WORKTREE=""
 RESET_STATE=0
 SKIP_NPM=0
+MOVE_STATE=0
 for arg in "$@"; do
   case "$arg" in
     --reset-state) RESET_STATE=1 ;;
     --skip-npm)    SKIP_NPM=1 ;;
+    --move-state)  MOVE_STATE=1 ;;
     -h|--help)     grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)            echo "unknown flag: $arg" >&2; exit 2 ;;
     *)             WORKTREE="$arg" ;;
@@ -56,6 +62,7 @@ done
 WORKTREE="${WORKTREE:-$PWD}"
 [ -d "$WORKTREE" ] || { echo "error: no such directory: $WORKTREE" >&2; exit 1; }
 WORKTREE="$(cd "$WORKTREE" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The main working tree is the parent of the shared (common) .git directory.
 # For a linked worktree, --git-common-dir points back at the main repo's .git.
@@ -88,7 +95,25 @@ copy_env() {
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
   echo "[prep] copied $rel"
+  # STATE_DIR and STEMS_DIR in main's .env name the MAIN station's data: a copy
+  # that kept them would run this branch against it. Never carried over.
+  if [ "$rel" = .env ] && grep -q -E '^[[:space:]]*(export[[:space:]]+)?(STATE_DIR|STEMS_DIR)[[:space:]]*=' "$dst"; then
+    drop_env_keys "$dst" STATE_DIR,STEMS_DIR
+    echo "[prep]        left out main's STATE_DIR/STEMS_DIR: they name the main station's data"
+  fi
 }
+
+# Rewrite a dotenv file without these keys' records (env-keys.awk), in place, so
+# its mode stays as it was.
+drop_env_keys() {
+  local file="$1" keys="$2" tmp
+  tmp="$(mktemp "$file.XXXXXX")"
+  awk -v mode=drop -v keys="$keys" -f "$SCRIPT_DIR/env-keys.awk" "$file" > "$tmp"
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
+env_get() { [ -f "$2" ] && awk -v mode=get -v keys="$1" -f "$SCRIPT_DIR/env-keys.awk" "$2" || true; }
 
 copy_env .env
 copy_env docker/.env
@@ -105,14 +130,13 @@ LEGACY_ENV="$MAIN/controller/.env"
 ROOT_ENV="$WORKTREE/.env"
 if [ -f "$LEGACY_ENV" ]; then
   touch "$ROOT_ENV"
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   # Compare against the ORIGINAL root keys, not the growing destination.
   # Keep every eligible legacy assignment in order so Compose still resolves
   # duplicate keys and interpolation itself. Never source or re-quote values.
   merged="$(awk -f "$SCRIPT_DIR/merge-env.awk" "$ROOT_ENV" "$LEGACY_ENV")"
   if [ -n "$merged" ]; then
     printf '\n# Folded in from the main checkout'"'"'s legacy controller/.env by prep-worktree.sh\n%s\n' "$merged" >> "$ROOT_ENV"
-    echo "[prep] folded legacy controller/.env into .env (root wins, ICECAST_* skipped)"
+    echo "[prep] folded legacy controller/.env into .env (root wins, ICECAST_*, STATE_DIR and STEMS_DIR skipped)"
   else
     echo "[prep] keep   .env — already has every key from legacy controller/.env"
   fi
@@ -131,8 +155,120 @@ else
   echo "[prep] wrote  web/.env.local (host $DEV_HOST — set SUBWAVE_DEV_HOST to view from another device)"
 fi
 
-# ── fresh state/ scaffold ───────────────────────────────────────────────────
-STATE="$WORKTREE/state"
+# ── where this worktree's station data lives ────────────────────────────────
+# Outside the worktree, named by STATE_DIR in its .env (the dev compose mounts
+# ${STATE_DIR:-./state}). A worktree is removed when its work is done, sometimes
+# while its stack still runs, and that delete walks the tree and stops at the
+# first file the containers own: a ./state inside it loses whatever came first,
+# the library the running controller has open included. Outside, removing the
+# worktree never touches the station. One folder per worktree path, so two
+# worktrees never share one, and never the main checkout's.
+ROOT_ENV="$WORKTREE/.env"
+touch "$ROOT_ENV"
+# A path as a compose file in $2 reads it: relative paths are from that checkout.
+abs_in() { case "$1" in /*) printf '%s' "$1" ;; "") ;; *) printf '%s/%s' "$2" "${1#./}" ;; esac; }
+# Physical path (symlinks resolved) of a dir; as given when it does not exist yet.
+phys() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else printf '%s' "$1"; fi; }
+dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1"; }
+
+MAIN_STATE="$(abs_in "$(env_get STATE_DIR "$MAIN/.env")" "$MAIN")"
+MAIN_STATE="${MAIN_STATE:-$MAIN/state}"
+MAIN_STEMS="$(abs_in "$(env_get STEMS_DIR "$MAIN/.env")" "$MAIN")"
+STATE_ROOT="${SUBWAVE_WORKTREE_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/subwave/worktree-stations}"
+OWN_STATE="$STATE_ROOT/$(basename "$WORKTREE")-$(printf '%s' "$WORKTREE" | git hash-object --stdin | cut -c1-8)"
+LEGACY_STATE="$WORKTREE/state"
+
+# True when $1 is, holds or sits inside the main checkout's station data.
+names_main() {
+  local p m
+  p="$(phys "$1")"
+  for m in "$(phys "$MAIN_STATE")" "$(phys "$MAIN/state")"; do
+    case "$p/" in "$m/"*) return 0 ;; esac
+    case "$m/" in "$p/"*) return 0 ;; esac
+  done
+  return 1
+}
+
+append_state_dir() {
+  if [ -s "$ROOT_ENV" ] && [ -n "$(tail -c1 "$ROOT_ENV")" ]; then printf '\n' >> "$ROOT_ENV"; fi
+  printf '%s\n' \
+    "# This worktree's station data, kept outside it by prep-worktree.sh. Removing the" \
+    "# worktree leaves it: delete the folder yourself when you are done with it." \
+    "STATE_DIR=$1" >> "$ROOT_ENV"
+}
+
+move_legacy_state() {
+  if command -v docker >/dev/null 2>&1 \
+    && [ -n "$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$WORKTREE" 2>/dev/null)" ]; then
+    echo "[prep] --move-state: this worktree's stack is running. Stop it first (docker compose -f docker-compose.dev.yml down)." >&2
+    exit 1
+  fi
+  if [ -e "$OWN_STATE" ]; then
+    echo "[prep] --move-state: $OWN_STATE already exists; nothing was moved into it." >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$OWN_STATE")"
+  if [ "$(dev_of "$LEGACY_STATE")" != "$(dev_of "$(dirname "$OWN_STATE")")" ]; then
+    echo "[prep] --move-state: $STATE_ROOT is on another disk, and a move there would copy files the" >&2
+    echo "       containers own, which only root can read. Nothing was moved. Set" >&2
+    echo "       SUBWAVE_WORKTREE_STATE_ROOT to a folder on the worktree's disk, or move it yourself." >&2
+    exit 1
+  fi
+  mv "$LEGACY_STATE" "$OWN_STATE"
+  append_state_dir "$OWN_STATE"
+  echo "[prep] moved  ./state to $OWN_STATE (STATE_DIR set in .env)"
+}
+
+if [ -n "${STATE_DIR:-}${STEMS_DIR:-}" ]; then
+  echo "[prep] note: this shell exports STATE_DIR or STEMS_DIR, which outrank the worktree's .env in"
+  echo "       docker compose. Run this worktree's stack with: env -u STATE_DIR -u STEMS_DIR docker compose ..."
+fi
+
+CUR_RAW="$(env_get STATE_DIR "$ROOT_ENV")"
+CUR="$(abs_in "$CUR_RAW" "$WORKTREE")"
+# Staged by an older prep that copied main's .env whole: it names the main station.
+if [ -n "$CUR" ] && names_main "$CUR"; then
+  drop_env_keys "$ROOT_ENV" STATE_DIR
+  echo "[prep] STATE_DIR in this worktree's .env named the main checkout's station ($CUR_RAW)."
+  echo "       A stack started here would have run this branch against it. Pointed at its own folder instead."
+  CUR=""
+  CUR_RAW=""
+fi
+CUR_STEMS="$(abs_in "$(env_get STEMS_DIR "$ROOT_ENV")" "$WORKTREE")"
+if [ -n "$CUR_STEMS" ] && { [ "$(phys "$CUR_STEMS")" = "$(phys "${MAIN_STEMS:-/nonexistent}")" ] || names_main "$CUR_STEMS"; }; then
+  drop_env_keys "$ROOT_ENV" STEMS_DIR
+  echo "[prep] left out STEMS_DIR: it named the main station's stem cache"
+fi
+
+if [ -n "$CUR" ]; then
+  STATE="$CUR"
+  echo "[prep] keep   STATE_DIR=$CUR_RAW — already set in the worktree's .env"
+elif [ -d "$LEGACY_STATE" ] && [ -n "$(ls -A "$LEGACY_STATE" 2>/dev/null)" ]; then
+  if [ "$MOVE_STATE" = 1 ]; then
+    move_legacy_state
+    STATE="$OWN_STATE"
+  else
+    # Staged before station data moved out of worktrees. Its station stays where
+    # it is: nothing is moved unless asked.
+    STATE="$LEGACY_STATE"
+    echo "[prep] keep   ./state — this worktree keeps its station inside it (staged the old way); nothing is moved."
+    echo "       Removing the worktree while its stack runs can delete part of that station. To move it"
+    echo "       out: stop the stack, then rerun with --move-state."
+  fi
+else
+  STATE="$OWN_STATE"
+  append_state_dir "$OWN_STATE"
+  echo "[prep] STATE_DIR=$OWN_STATE — this worktree's station data, outside it"
+fi
+if [ "$MOVE_STATE" = 1 ] && [ "$STATE" != "$OWN_STATE" ]; then
+  echo "[prep] --move-state: nothing to move (the station is not in ./state)"
+fi
+if names_main "$STATE"; then
+  echo "error: $STATE is the main checkout's station data; refusing to stage a worktree on it." >&2
+  exit 1
+fi
+
+# ── fresh station scaffold ──────────────────────────────────────────────────
 if [ "$RESET_STATE" = 1 ] && [ -d "$STATE" ]; then
   echo "[prep] --reset-state: removing $STATE"
   rm -rf "$STATE"
@@ -178,7 +314,7 @@ chmod -R a+rwX "$STATE" 2>/dev/null || true
 # own containers produce on first boot.
 copy_state_file() {
   local rel="$1"
-  local src="$MAIN/state/$rel"
+  local src="$MAIN_STATE/$rel"
   local dst="$STATE/$rel"
   if [ ! -e "$src" ]; then
     echo "[prep] skip   state/$rel — not present in main"
@@ -252,11 +388,15 @@ fi
 
 cat <<EOM
 
-[prep] done. Start the dev stack from the worktree:
-  cd "$WORKTREE" && docker compose -f docker-compose.dev.yml up -d --build   # --build bakes worktree controller changes into the image
+[prep] done. Station data: $STATE
+Start the dev stack from the worktree (env -u: only the worktree's .env names its data):
+  cd "$WORKTREE" && env -u STATE_DIR -u STEMS_DIR docker compose -f docker-compose.dev.yml up -d --build
   cd "$WORKTREE/web" && npm run dev                                           # web hot-reloads — run this in the background
 
 Verify on-air (give Liquidsoap ~5s to connect):
   curl -sf http://localhost:7701/health    # expect {"status":"on-air"}
   curl -sf -o /dev/null -w '%{http_code}\\n' http://localhost:7700   # expect 200
+
+Before this worktree or its herdr workspace is closed, stop its stack first:
+  cd "$WORKTREE" && env -u STATE_DIR -u STEMS_DIR docker compose -f docker-compose.dev.yml down
 EOM
