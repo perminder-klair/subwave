@@ -2438,6 +2438,77 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     backdrop-filter: var(--booth-blur);
 }
 
+/* ADMIN PAGE TURNS (components/admin/PageTransition.tsx). Only the page's content
+   moves. The browser paints it above the rest of the window, so whatever must
+   stay on top of it is lifted out by name. The root's old picture is dropped:
+   nothing out there changes but live parts, which carry on by themselves.
+   The phone's nav drawer has no name, and takes the bar's while it is open:
+   a named element that unmounts mid-turn makes the browser drop the turn. */
+html:not(:has([data-sidebar="sidebar"][data-mobile="true"])) .admin-root .admin-booth-bar {
+    view-transition-name: admin-bar;
+}
+html:has(.admin-booth) [data-sonner-toaster] {
+    view-transition-name: admin-toasts;
+    min-height: 1px; /* its toasts are out of flow, and a 0px box draws nothing */
+}
+html:has(.admin-booth)::view-transition {
+    pointer-events: none;
+}
+html:has(.admin-booth)::view-transition-group(admin-bar),
+html:has(.admin-booth)::view-transition-group(admin-toasts) {
+    z-index: 100;
+    animation: none;
+}
+/* A photograph loses its backdrop blur, and the group can't draw one, so the
+   bar is backed with the page's colour for the length of a turn. */
+html:has(.admin-booth)::view-transition-group(admin-bar) {
+    background: var(--page-bg);
+}
+html:has(.admin-booth)::view-transition-old(root),
+html:has(.admin-booth)::view-transition-old(admin-bar),
+html:has(.admin-booth)::view-transition-old(admin-toasts) {
+    display: none;
+}
+html:has(.admin-booth)::view-transition-new(root),
+html:has(.admin-booth)::view-transition-new(admin-bar),
+html:has(.admin-booth)::view-transition-new(admin-toasts) {
+    animation: none;
+}
+::view-transition-old(.admin-out),
+::view-transition-old(.admin-out-up),
+::view-transition-old(.admin-out-down) {
+    animation: 90ms ease-in both admin-page-out;
+}
+::view-transition-new(.admin-in),
+::view-transition-new(.admin-in-up),
+::view-transition-new(.admin-in-down) {
+    animation: 200ms cubic-bezier(0.2, 0.7, 0.2, 1) 50ms both admin-page-in;
+}
+::view-transition-old(.admin-out-up) {
+    --turn-to: 0 -20px;
+}
+::view-transition-old(.admin-out-down) {
+    --turn-to: 0 20px;
+}
+::view-transition-new(.admin-in-up) {
+    --turn-from: 0 56px;
+}
+::view-transition-new(.admin-in-down) {
+    --turn-from: 0 -56px;
+}
+@keyframes admin-page-out {
+    to {
+        opacity: 0;
+        translate: var(--turn-to, 0 0);
+    }
+}
+@keyframes admin-page-in {
+    from {
+        opacity: 0;
+        translate: var(--turn-from, 0 0);
+    }
+}
+
 /* PHONE EDGES. iOS Safari draws the page past both ends of the viewport, behind
    the clock and behind its floating address bar, and `top: 0` / `inset: 0` stop
    short of that. So anything meant to cover the screen has to run on past it:
