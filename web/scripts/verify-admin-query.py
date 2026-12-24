@@ -774,9 +774,8 @@ def page_query_401_tears_down_shell_cache(page):
     page.get_by_label("Username").fill("test")
     page.get_by_label("Password").fill("test")
     page.get_by_role("button", name="sign in").click()
-    page.wait_for_url("**/admin/dash")
-    click_admin_link(page, "Debug", "/admin/debug")
     page.get_by_text("cold-marker", exact=True).wait_for(state="visible")
+    assert urllib.parse.urlparse(page.url).path == "/admin/debug", page.url
     assert root_hits >= 3, root_hits
     assert request_count(page, "/stations", authenticated=True) == 2, page.request_log
 
