@@ -130,6 +130,12 @@ const ENVELOPES = Object.fromEntries((['a', 'b'] as const).map(song => [song,
   Object.fromEntries(STEM_NAMES.map(stem => [stem, envelope(DEMO_SCORE[song][stem], stem === 'drums')]))])) as
   Record<DemoSong, Record<StemName, number[]>>;
 
+/** How loud one part of one song is at a moment, 0 to 1. */
+export function demoLoudness(mode: DemoMode, song: DemoSong, stem: StemName, at: number): number {
+  const bin = Math.min(DEMO_BINS - 1, Math.max(0, Math.floor(at / DEMO_SEC * DEMO_BINS)));
+  return ENVELOPES[song][stem][bin]! * demoLevel(mode, song, stem, at);
+}
+
 /** What a listener hears of one part, per bin: its shape under its fader. */
 export function demoWave(mode: DemoMode, song: DemoSong, stem: StemName): number[] {
   return ENVELOPES[song][stem].map((value, bin) =>

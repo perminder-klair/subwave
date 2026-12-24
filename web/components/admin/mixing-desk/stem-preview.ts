@@ -116,6 +116,24 @@ export function stemPhase(transition: StemTransition, seconds: number | null): s
   return stemStages(transition).reduce((label, stage) => seconds >= stage.at ? stage.label : label, 'Outgoing lead');
 }
 
+/** Seconds between the beats of a mix whose songs were locked together. */
+function beatPeriod(timing: NonNullable<StemTransition['timing']>, version: StemTransition['version']): number {
+  // V1 has an eight-beat release; V2 uses sixteen beats. At native tempo,
+  // a four-beat bar remains. Saved cues are 60–190 BPM, so its one-second minimum
+  // never clips that native bar. This recovers the renderer's beat period
+  // to sample-rounding precision without inventing a generic crossfade.
+  const release = timing.releaseEndFrame-timing.releaseStartFrame;
+  const releaseBeats = version === 2 ? 16 : 8;
+  return timing.tempoPeriodSeconds
+    ?? (release > 0 ? release/timing.sampleRate/releaseBeats : (timing.clipFrames-timing.releaseEndFrame)/timing.sampleRate/4);
+}
+
+/** The beat both songs share in a change, or null when they share none. */
+export function stemBeatPeriod(transition: StemTransition): number | null {
+  const period = transition.kind === 'stem-beats' && transition.timing ? beatPeriod(transition.timing,transition.version) : 0;
+  return period > 0 ? period : null;
+}
+
 /** Predict the renderer's stem faders, then apply the saved station gains. */
 export function stemVolumes(transition: StemTransition, stem: StemName, seconds: number) {
   const clamp = (value: number) => Math.max(0,Math.min(1,value));
@@ -137,13 +155,7 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
     } else if (timing) {
       const sr = timing.sampleRate;
       const arrival = timing.handoverFrame/sr;
-      // V1 has an eight-beat release; V2 uses sixteen beats. At native tempo,
-      // a four-beat bar remains. Saved cues are 60–190 BPM, so its one-second minimum
-      // never clips that native bar. This recovers the renderer's beat period
-      // to sample-rounding precision without inventing a generic crossfade.
-      const release = timing.releaseEndFrame-timing.releaseStartFrame;
-      const releaseBeats = transition.version === 2 ? 16 : 8;
-      const period = timing.tempoPeriodSeconds ?? (release > 0 ? release/sr/releaseBeats : (timing.clipFrames-timing.releaseEndFrame)/sr/4);
+      const period = beatPeriod(timing,transition.version);
       const drumRamp = transition.mixStyle === 'drums-first' ? 32 : 4;
       let rhythmStart = Math.max(transition.incomingAtSec,arrival-drumRamp*period);
       if (timing.loop) rhythmStart = Math.min(rhythmStart,

@@ -1,0 +1,154 @@
+/* The landing page's song-change section (PartSwap.tsx): words on the left, the
+   record leaning back on the right, the four parts along the foot. */
+.swap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(24px, 3vw, 48px) clamp(16px, 3vw, 56px);
+}
+.words {
+  align-self: center;
+}
+.play {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.play > button {
+  min-width: 156px;
+}
+/* A play triangle, or a stop square. */
+.key {
+  width: 14px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.key[data-stop] {
+  height: 14px;
+  clip-path: none;
+}
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+}
+.modes button {
+  min-height: 56px;
+  margin: 0 -2px -2px 0;
+  padding: 0 16px;
+  border: 2px solid var(--ink);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.modes button:hover {
+  background: color-mix(in oklab, var(--ink) 12%, transparent);
+}
+.modes button[aria-pressed='true'] {
+  background: var(--bg);
+}
+.listen {
+  max-width: 34em;
+  /* Room for the longest of the three, so choosing one moves nothing. */
+  min-height: 4.2em;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.stage {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+/* Leaning back it is two thirds as tall as it is wide, so the box around it
+   gives the empty top and bottom back. */
+.dial {
+  /* The section is the accent already, so the incoming song's line is paper. */
+  --accent: var(--bg);
+  --dial: clamp(300px, 46vw, 680px);
+  margin-block: calc(var(--dial) * -0.1);
+}
+.foot {
+  grid-column: 1 / -1;
+}
+.parts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 20px;
+  border-top: 2px solid var(--ink);
+}
+.parts button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px 8px;
+  padding: 16px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.parts b {
+  font-size: clamp(17px, 1.7vw, 24px);
+  font-weight: 800;
+}
+.parts small {
+  font-size: 15px;
+  font-weight: 700;
+}
+/* Song B's share of the part. */
+.parts span {
+  grid-column: 1 / -1;
+  height: 6px;
+  background: color-mix(in oklab, var(--ink) 35%, transparent);
+  overflow: hidden;
+}
+.parts i {
+  display: block;
+  height: 100%;
+  background: var(--bg);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+.parts button[aria-pressed='false'] span {
+  opacity: 0.4;
+}
+.parts button[aria-pressed='false'] b {
+  text-decoration: line-through;
+}
+.parts button[data-hot] b,
+.parts button:hover b {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.swap button:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.fine {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+@media (max-width: 860px) {
+  .swap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dial {
+    --dial: min(88vw, 560px);
+  }
+}
+@media (max-width: 560px) {
+  .parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .modes {
+    width: 100%;
+  }
+  .modes button {
+    flex: 1 1 40%;
+  }
+}
