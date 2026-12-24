@@ -16,11 +16,13 @@ interface EngineSelectorProps {
   // fault, so the generic line doesn't stack under it.
   showStatusHint?: boolean;
   onChange: (id: string) => void;
+  // The card has its whole width to give: one row on a wide screen.
+  wide?: boolean;
   className?: string;
 }
 
 export function EngineSelector({
-  value, engineIds, available, statusOpts, showStatusHint = true, onChange, className,
+  value, engineIds, available, statusOpts, showStatusHint = true, onChange, wide, className,
 }: EngineSelectorProps) {
   const hint = showStatusHint ? engineStatus(value, available, statusOpts).hint : null;
   return (
@@ -28,9 +30,12 @@ export function EngineSelector({
       <div
         role="radiogroup"
         aria-label="Voice engine"
-        className="grid grid-cols-2 gap-2.5 md:grid-cols-3"
+        className={cn(
+          'grid grid-cols-2 gap-2.5',
+          wide ? 'md:grid-cols-4 xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none' : 'md:grid-cols-3',
+        )}
       >
-        {engineIds.map(id => {
+        {engineIds.map((id, i) => {
           const meta = ENGINE_META[id];
           const status = engineStatus(id, available);
           const active = value === id;
@@ -44,6 +49,8 @@ export function EngineSelector({
               onClick={() => onChange(id)}
               className={cn(
                 'grid cursor-pointer content-start gap-1.5 border p-3 text-left font-[inherit]',
+                // An odd count takes the spare cell, so the grid closes.
+                wide && i === 0 && engineIds.length % 2 === 1 && 'col-span-2 xl:col-span-1',
                 muted && !active && 'opacity-60',
                 active
                   ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
