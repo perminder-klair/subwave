@@ -3,11 +3,15 @@
 // Pinned on the prompts the model is actually sent, because a constant nothing
 // appends is the regression:
 //  - the hourly check and the station ident carry the full ban, on a station
-//    whose operator replaced the DJ template too;
+//    whose operator replaced the DJ template too, and under a show say it
+//    again in the user message, after the show line, because a brief there
+//    asked to "credit whoever asked by name";
 //  - links, solo segments, the solo programme open and close, sign-offs and
 //    handoff greetings carry only the ban on inventing, since their recap or
 //    data can hold a real request;
 //  - the request writers carry neither, and still greet the real requester;
+//    an unsigned request's intro is told the listener gave no name, and a
+//    named one's rules are unchanged;
 //  - an operator's styled announcement carries neither: they may be crediting a
 //    real person.
 // Run: npm test -- requester-grounding
@@ -25,7 +29,8 @@ const settings = await import('../src/settings.js');
 const {
   generateAdLib, generateHandoffGreeting, generateHourlyTime, generateIntro, generateLink, generateProgrammeIntro,
   generateProgrammeOutro, generateSignoff, generateStationId,
-  NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE, REQUESTER_GREETING_CLAUSE, REQUESTER_NAME_CLAUSE,
+  NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_BRIEF_CLAUSE, NO_REQUEST_CLAUSE, REQUESTER_GREETING_CLAUSE,
+  REQUESTER_NAME_CLAUSE, UNNAMED_REQUESTER_CLAUSE,
 } = await import('../src/llm/dj.js');
 const { ANGLES } = await import('../src/llm/internal/prompts/context.js');
 const { requestSystem } = await import('../src/broadcast/dj-agent/schemas.js');
@@ -35,6 +40,11 @@ const HOST = { id: 'p_host', name: 'Iris Vale', soul: 'dry and warm' };
 const NEXT_HOST = { id: 'p_next', name: 'Odo Marsh', soul: 'slow and low' };
 const TRACK = { id: 't1', title: 'Harbour Lights', artist: 'The Invented Band' };
 const SHOW = { id: 's1', name: 'Harbour Nights', topic: 'night music' };
+// The brief behind "a request from Elena", in the reporter's words.
+const REQUEST_SHOW = {
+  id: 's2', name: 'Request Radio',
+  topic: 'a listener-driven show. Keep inviting requests and credit whoever asked by name',
+};
 const context = {
   date: { iso: '2026-11-30', dayLabel: 'Monday', dayOfMonth: 30, monthLabel: 'November', season: 'autumn' },
   clock: { hhmm: '18:00', display: '18:00', spokenDaypart: 'in the evening', spokenTime: 'six in the evening' },
@@ -71,11 +81,12 @@ async function promptOf(run: () => Promise<unknown>) {
   return { ...prompts[0], all: `${prompts[0].system}\n${prompts[0].user}` };
 }
 
-const NO_REQUEST_WRITERS: Record<string, () => Promise<unknown>> = {
-  'hourly check': () => generateHourlyTime({ context, persona: HOST }),
-  'hourly check with a show welcome': () => generateHourlyTime({ context, persona: HOST, showWelcome: true }),
-  'station ident': () => generateStationId({ context, persona: HOST }),
-};
+const noRequestWritersFor = (ctx: object): Record<string, () => Promise<unknown>> => ({
+  'hourly check': () => generateHourlyTime({ context: ctx, persona: HOST }),
+  'hourly check with a show welcome': () => generateHourlyTime({ context: ctx, persona: HOST, showWelcome: true }),
+  'station ident': () => generateStationId({ context: ctx, persona: HOST }),
+});
+const NO_REQUEST_WRITERS = noRequestWritersFor(context);
 
 test('the clause says no request is attached, bans implying one, and bans naming a listener', () => {
   assert.match(NO_REQUEST_CLAUSE, /No listener request is attached to this line/);
@@ -88,6 +99,33 @@ test('the hourly check and the station ident carry the full ban', async () => {
     const { system, all } = await promptOf(run);
     assert.ok(system.includes(NO_REQUEST_CLAUSE), name);
     assert.equal(all.includes(REQUESTER_GREETING_CLAUSE.trim()), false, name);
+  }
+});
+
+test('the user-message clause says the ban holds whatever the show brief asks', () => {
+  assert.match(NO_REQUEST_BRIEF_CLAUSE, /No listener request is attached to this line/);
+  assert.match(NO_REQUEST_BRIEF_CLAUSE, /whatever the show brief says about requests/);
+  assert.match(NO_REQUEST_BRIEF_CLAUSE, /credit nobody and name no listener/);
+});
+
+test('under a brief that asks to credit requesters, the user message repeats the ban after the show line', async () => {
+  for (const [name, run] of Object.entries(noRequestWritersFor({ ...context, activeShow: REQUEST_SHOW }))) {
+    const { system, user } = await promptOf(run);
+    const showLine = user.indexOf('On now: the show "Request Radio"');
+    assert.ok(showLine >= 0, `${name}: the show line is in the user message`);
+    assert.ok(user.indexOf('credit whoever asked by name') > showLine, `${name}: and so is the brief`);
+    assert.ok(user.indexOf(NO_REQUEST_BRIEF_CLAUSE) > showLine, `${name}: the ban follows the show line`);
+    assert.ok(system.includes(NO_REQUEST_CLAUSE), `${name}: the system clause stays`);
+    assert.equal(system.includes(NO_REQUEST_BRIEF_CLAUSE), false, name);
+  }
+});
+
+test('with no show on there is no brief to answer, and no user-message clause', async () => {
+  for (const [name, run] of Object.entries(noRequestWritersFor({ ...context, activeShow: null }))) {
+    const { system, user } = await promptOf(run);
+    assert.equal(user.includes('On now:'), false, name);
+    assert.equal(user.includes(NO_REQUEST_BRIEF_CLAUSE), false, name);
+    assert.ok(system.includes(NO_REQUEST_CLAUSE), name);
   }
 });
 
@@ -119,6 +157,33 @@ test('a request intro carries neither ban and still greets the real requester', 
   assert.equal(all.includes(NO_INVENTED_REQUESTER_CLAUSE), false);
   assert.ok(all.includes('Requested by: Platter Pete'));
   assert.ok(all.includes(REQUESTER_GREETING_CLAUSE.trim() + REQUESTER_NAME_CLAUSE));
+  assert.equal(all.includes(UNNAMED_REQUESTER_CLAUSE), false);
+});
+
+test('an unsigned request intro says the listener gave no name, under a brief that asks for one', async () => {
+  for (const requestedBy of ['anon', null]) {
+    const { all } = await promptOf(() => generateIntro({
+      track: TRACK, context: { ...context, activeShow: REQUEST_SHOW }, persona: HOST,
+      requestedBy, requestText: 'something to dance to',
+    }));
+    assert.ok(all.includes(`- ${UNNAMED_REQUESTER_CLAUSE}`), String(requestedBy));
+    assert.equal(all.includes('Requested by:'), false, String(requestedBy));
+    assert.equal(all.includes(REQUESTER_GREETING_CLAUSE.trim()), false, String(requestedBy));
+  }
+});
+
+test("a named request intro's rules are unchanged: the unnamed clause stands only where the greeting would", async () => {
+  const rulesOf = (user: string) => {
+    const start = user.indexOf('Rules:\n');
+    return user.slice(start, user.indexOf('\n\n', start));
+  };
+  const args = { track: TRACK, context, persona: HOST, requestText: 'something for the drive home' };
+  const named = rulesOf((await promptOf(() => generateIntro({ ...args, requestedBy: 'Platter Pete' }))).user);
+  const unnamed = rulesOf((await promptOf(() => generateIntro({ ...args, requestedBy: 'anon' }))).user);
+  assert.equal(
+    unnamed.replace(`- ${UNNAMED_REQUESTER_CLAUSE}`, `- ${REQUESTER_GREETING_CLAUSE.trim()}${REQUESTER_NAME_CLAUSE}`),
+    named,
+  );
 });
 
 test('the request agent carries neither ban and keeps its greeting rule', () => {
@@ -152,5 +217,6 @@ test('links, solo segments, the solo programme open and close and handoffs ban o
   for (const [name, text] of Object.entries(rendered)) {
     assert.ok(text.includes(NO_INVENTED_REQUESTER_CLAUSE), name);
     assert.equal(text.includes(NO_REQUEST_CLAUSE), false, name);
+    assert.equal(text.includes(NO_REQUEST_BRIEF_CLAUSE), false, name);
   }
 });
