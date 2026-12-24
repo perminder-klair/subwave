@@ -6,7 +6,7 @@ import { getTrack } from './tracks.js';
 import { creditsArtist } from '../artist-credit.js';
 // Mood- and tag-keyed reads, plus the per-genre embedding centroids.
 
-import { SQL_HAS_MOODS, SQL_NO_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
+import { SQL_HAS_MOODS, SQL_NO_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb, wideTrackColumns } from './handle.js';
 import type { EnergyValue, ExplicitStatus, MoodPoolRecord, MoodPoolRow, EnergyPoolRecord, EnergyPoolRow, TrackRecord, TrackRow } from './types.js';
 import { rowToMoodPool, rowToEnergyPool, rowToTrack, safeParseArray } from './rows.js';
 import { eraSuspectSql, storedYearUntrusted } from '../era-suspect.js';
@@ -52,11 +52,12 @@ const MOOD_POOL_COLUMNS = `t.id, t.title, t.artist, t.album, t.album_id, t.artis
 export function songsByLanguage(language: string): TrackRecord[] {
   if (!language.trim()) return [];
   try {
-    const rows = requireDb().prepare(`SELECT t.*
-      FROM tracks t
-      WHERE t.language_primary = ?
-         OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.languages) THEN t.languages ELSE '[]' END) WHERE value = ?)
-      ORDER BY t.rowid`).all(language, language) as TrackRow[];
+    const d = requireDb();
+    const rows = d.prepare(`SELECT ${wideTrackColumns(d)}
+      FROM tracks
+      WHERE language_primary = ?
+         OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(languages) THEN languages ELSE '[]' END) WHERE value = ?)
+      ORDER BY rowid`).all(language, language) as TrackRow[];
     return rows.map(rowToTrack);
   } catch {
     return [];
