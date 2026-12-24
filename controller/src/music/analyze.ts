@@ -113,10 +113,15 @@ interface QuietConfig {
   minutes: number;
 }
 
-// The settings as saved now, for a run in its own process.
+// The settings as saved now, for a run in its own process. The shows live in
+// schedule.json and win over any left in settings.json, as settings.load() reads
+// them; settings.json alone never says that a show has Hot Mix on.
 export async function savedSettings(): Promise<any> {
+  const read = async (name: string) => JSON.parse(await readFile(`${config.stateDir}/${name}`, 'utf8'));
   try {
-    return JSON.parse(await readFile(`${config.stateDir}/settings.json`, 'utf8'));
+    const saved = await read('settings.json');
+    const schedule = await read('schedule.json').catch(() => null);
+    return schedule && typeof schedule === 'object' ? { ...saved, shows: schedule.shows } : saved;
   } catch {
     try {
       return settings.get();

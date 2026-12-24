@@ -98,8 +98,9 @@ await db.open({ embeddingDim: 8 });
 
 const file = join(state, 'settings.json');
 const saved = () => JSON.parse(readFileSync(file, 'utf8'));
-// The show as the file holds it: the step reads the settings as saved.
-const hotMix = (enabled: boolean) => writeFileSync(file, JSON.stringify({ ...saved(), shows: [{ id: 's_mix', name: 'Mix', hotMix: { enabled } }] }));
+// The show as the station saves it, in schedule.json: the step reads the files as saved.
+const showsFile = join(state, 'schedule.json');
+const hotMix = (enabled: boolean) => writeFileSync(showsFile, JSON.stringify({ shows: [{ id: 's_mix', name: 'Mix', hotMix: { enabled } }], schedule: {}, override: null }));
 async function audio(patch: object, mix = true) {
   await settings.update({ audio: patch } as never);
   hotMix(mix);
@@ -149,6 +150,18 @@ test('only new tracks are measured, each with its grid, bars and phase; the olde
   assert.equal(again.result, null);
   assert.deepEqual(asked, []);
   assert.match(again.log, /2 older tracks have no beat grid/, 'said again while it is true');
+});
+
+test('a show saved by the station itself is seen, and one left in settings.json is not', async () => {
+  await audio({ wholeTrackBeatGrids: true }, false);
+  writeFileSync(file, JSON.stringify({ ...saved(), shows: [{ id: 's_old', name: 'Old', hotMix: { enabled: true } }] }));
+  await walkIn('old-1');
+  assert.deepEqual(db.newTrackIds(), []);
+  await settings.update({ shows: [{ id: 's_mix', name: 'Mix', personaId: settings.get().personas[0].id, hotMix: { enabled: true } }] } as never);
+  assert.equal(saved().shows, undefined, 'the station keeps shows out of settings.json');
+  await walkIn('new-1');
+  assert.deepEqual(db.newTrackIds(), ['new-1']);
+  assert.equal((await measureForHotMix())?.measured, 1);
 });
 
 test('turning Hot Mix on makes no existing track new', async () => {

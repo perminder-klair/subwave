@@ -25,7 +25,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -421,8 +421,7 @@ test('with a Hot Mix show the run ends by measuring the track it added, never th
   assert.deepEqual(facetsAsked, []);
 
   await settings.update({ audio: { wholeTrackBeatGrids: true } } as never);
-  const file = join(state, 'settings.json');
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), shows: [{ id: 's_mix', name: 'Mix', hotMix: { enabled: true } }] }));
+  await settings.update({ shows: [{ id: 's_mix', name: 'Mix', personaId: settings.get().personas[0].id, hotMix: { enabled: true } }] } as never);
   songs.push('zz-newer');
   const out = await tagRun();
   assert.match(out, /\d+ older tracks have no beat grid.*“Prepare beat grids” on the Library page/, out);
