@@ -53,16 +53,6 @@ export type Refused = (why: string) => void;
 
 const bpmText = (bpm: number) => bpm.toFixed(1);
 
-/** A grid's overall tempo, for the log: the mean of its ordinary beats, since
- *  one 20 ms-rounded interval is up to 4% off. Never used to plan. */
-export function gridBpm(grid: Pick<WholeTrackBeatGrid, 'beatsMs'>): number | null {
-  const gaps = grid.beatsMs.slice(1).map((at, i) => at - grid.beatsMs[i]);
-  if (gaps.length < 4) return null;
-  const median = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
-  const usual = gaps.filter(gap => Math.abs(gap / median - 1) <= .1);
-  return 60_000 / (usual.reduce((sum, gap) => sum + gap, 0) / usual.length);
-}
-
 /** Two tempos and how far apart they are, half and double time folded. */
 export function tempoGapText(out: number | null, inn: number | null): string {
   const match = tempoMatch(out, inn);
@@ -132,10 +122,11 @@ const OUTSIDE = 'the eight-bar windows run outside the recordings or the rendere
 
 // How much music a tempo-matched blend may step over to find a steady window:
 // off the outgoing track's end, and off the incoming track's start. Intros and
-// outros often have no drums, and a grid is least sure of itself there. Of the
-// 1,056 pairs 33 measured songs make, 165 locked on the outermost bars alone and
-// 421 with this. Further in finds a few more, at the cost of the song.
-const STEADY_SEARCH_MS = 15_000;
+// outros often have no drums, and a grid is least sure of itself there. Over
+// 6,000 pairs of one station's songs with close tempos, 58% locked within 15 s,
+// 65% within 20 s and 75% within 30 s. Every second further in is a second of
+// the song that may not air.
+const STEADY_SEARCH_MS = 30_000;
 // Two beats to a bar or fewer is a misread bar line, not a metre.
 const MIN_METRE = 3;
 

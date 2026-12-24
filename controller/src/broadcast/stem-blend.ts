@@ -16,7 +16,7 @@ import * as mix from '../music/mix.js';
 import * as loudness from '../music/loudness.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
-import { gridBpm, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { separationInFlight } from './pick-stems.js';
@@ -24,7 +24,7 @@ import { renderStandsDown } from './pick-stems-policy.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { CLIP_SEAM_CROSS_SEC, clipSeamCues, type ClipSeamCues } from './stem-seam.js';
 import { claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
-import { gridBeatsPerBar, verifierGrid } from '../music/bar-metre.js';
+import { gridBeatsPerBar, gridBpm, verifierGrid } from '../music/bar-metre.js';
 import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // Cross length at the two clip seams (X→clip, clip→Y); the overlap arithmetic

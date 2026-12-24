@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridBpm, planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
+import { planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
+import { gridBpm } from '../src/music/bar-metre.js';
 import { beatThisModelSha256, type WholeTrackBeatGrid } from '../src/schemas/beat-grid.js';
 
 function grid(beatMs = 500): WholeTrackBeatGrid {
@@ -138,10 +139,10 @@ test('the tempo match steps in past an unsteady intro or outro, and no further t
   assert.deepEqual(intro.outgoing, usual.outgoing);
 });
 
-test('the tempo match gives up rather than step over more than 15 seconds of a song', () => {
+test('the tempo match gives up rather than step over more than 30 seconds of a song', () => {
   const steady = framed(120);
-  // 2 s bars: a stumble in every one of the outermost ten leaves nothing within 15 s.
-  const rough = (side: 'head' | 'tail') => Array.from({ length: 10 }, (_, i) => i + (side === 'tail' ? 1 : 0))
+  // 2 s bars: a stumble in every one of the outermost eighteen leaves nothing within 30 s.
+  const rough = (side: 'head' | 'tail') => Array.from({ length: 18 }, (_, i) => i + (side === 'tail' ? 1 : 0))
     .reduce((grid, at) => stumble(grid, side, at), steady);
   assert.equal(matched(rough('tail'), steady), null);
   assert.equal(matched(steady, rough('head')), null);

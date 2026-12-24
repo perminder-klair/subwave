@@ -25,6 +25,7 @@ import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
+import { leanBpmOf } from '../music/tempo-lean.js';
 import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
@@ -485,7 +486,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     audioWaypoint,
     // The predecessor's own tempo, never a mix run's target: the target sits
     // about 6 BPM away, which is already too far to blend.
-    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? leanBpmOf(pickAnchor) : null,
     genreLock,
     eraLock,
     moodLock,

@@ -73,3 +73,13 @@ export function verifierGrid(
     beats_per_bar: beatsPerBar,
   };
 }
+
+/** A grid's overall tempo: the mean of its ordinary beats, since one 20 ms-rounded
+ *  interval is up to 4% off. For the log and the DJ's tempo lean, never to plan. */
+export function gridBpm(grid: { beatsMs: readonly number[] }): number | null {
+  const gaps = grid.beatsMs.slice(1).map((at, i) => at - grid.beatsMs[i]);
+  if (gaps.length < 4) return null;
+  const median = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+  const usual = gaps.filter(gap => Math.abs(gap / median - 1) <= .1);
+  return 60_000 / (usual.reduce((sum, gap) => sum + gap, 0) / usual.length);
+}
