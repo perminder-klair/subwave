@@ -57,6 +57,7 @@ import * as jingleShowSync from './jingle-show-sync.js';
 import { allowedForShow } from './show-allowlist.js';
 import { recentKindFrames, setKindOpenersSource } from './kind-openers.js';
 import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
+import { trackLineOutOfPlace, type TrackRef } from './segment-position-policy.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
@@ -420,6 +421,10 @@ interface PendingVoice {
   notBefore?: number | null;
   /** Present only for ordinary automatic speech owned by the active show's host. */
   hostSpeech?: HostSpeechStamp | null;
+  /** The track a track-tied segment was written about (#2756), or null for
+   *  any other. It airs only at the change out of that track
+   *  (segment-position-policy.ts trackLineOutOfPlace). */
+  about?: TrackRef | null;
 }
 
 // Only a show handoff needs its rendered clips to survive queue recovery: every
@@ -3636,8 +3641,8 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [], clip = null }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[]; clip?: string | null } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [], clip = null, about = null }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[]; clip?: string | null; about?: TrackRef | null } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -3714,6 +3719,7 @@ class Queue {
           notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null,
           hostSpeech,
           noClockClaim,
+          about,
         });
         if (!accepted) settle(false);
         if (accepted && placement === 'pause-talk') void this.drainToLiquidsoap();
@@ -3994,7 +4000,7 @@ class Queue {
   async deliverExchange(
     lines: { persona: Persona; text: string }[],
     kind = 'banter',
-    { castNames = [], pauseTalkEligible = false }: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {},
+    { castNames = [], pauseTalkEligible = false, about = null }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; about?: TrackRef | null } = {},
   ): Promise<ExchangeOutcome> {
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff has already claimed this boundary`);
@@ -4046,7 +4052,7 @@ class Queue {
       const held = this.holdForNextTrack(
         kind,
         rendered.map(l => ({ text: l.text, wavPath: l.wavPath, persona: l.persona, meta: {} })),
-        { exchange: true, pauseTalk: true },
+        { exchange: true, pauseTalk: true, about },
       );
       if (!held) return { accepted: false, reason: 'boundary-taken' };
       void this.drainToLiquidsoap();
@@ -4064,7 +4070,7 @@ class Queue {
           meta: {},
           settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
         })),
-        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null },
+        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null, about },
       );
       // rendered is non-empty, so a refusal here is the boundary: a clip
       // already waiting, or a committed pause-and-talk break.
@@ -4251,6 +4257,7 @@ class Queue {
       onCompleted,
       notBefore = null,
       hostSpeech = null,
+      about = null,
     }: {
       exchange?: boolean;
       daypart?: string | null;
@@ -4260,6 +4267,7 @@ class Queue {
       onCompleted?: (aired: boolean) => void;
       notBefore?: number | null;
       hostSpeech?: HostSpeechStamp | null;
+      about?: TrackRef | null;
     } = {},
   ): boolean {
     if (!clips.length) return false;
@@ -4303,6 +4311,7 @@ class Queue {
       onCompleted,
       notBefore,
       hostSpeech,
+      about,
     };
     if (kind === 'handoff' && notBefore != null) {
       this.armHandoffBoundaryFallback(this._pendingVoice);
@@ -4328,6 +4337,18 @@ class Queue {
       if (p.pauseTrackKey !== pauseTrackKey(item)) return false;
       item.pauseDelaySec = p.pauseDelaySec ?? 0;
       return true;
+    }
+    // The break airs after whichever track plays ahead of `item`. A segment
+    // about another track can't take it (#2756): it keeps ducked boundary
+    // delivery, where airPendingVoice airs it at the change out of its own
+    // track or drops it there. Decided before the silence is committed, which
+    // nothing can take back.
+    const index = this.upcoming.indexOf(item);
+    const ahead = index > 0 ? this.upcoming[index - 1]!.track : this.current?.track ?? null;
+    if (trackLineOutOfPlace(p.about, ahead)) {
+      p.pauseTalk = false;
+      this.log('scheduler', `Pause-and-talk ${p.kind} falling back to ducked boundary speech — the break would follow a later track than the one it is about`);
+      return false;
     }
     // Its silence can't be taken back, so none is armed for a change that may
     // come under an open talk-over: the segment waits for the next push.
@@ -4528,6 +4549,17 @@ class Queue {
       this.dropPendingVoice('the active show host changed before air');
       return;
     }
+    // A segment about one track airs only at the change out of it (#2756):
+    // having waited past it, it would back-announce an older song, and it only
+    // gets older, so it is dropped rather than held. `current` is still the
+    // track that just ended, since onTrackStarted rolls history after this
+    // call's synchronous part. Asked before the holds below, which would carry
+    // it on to a later change.
+    const outOfPlace = trackLineOutOfPlace(p.about, this.current?.track ?? null);
+    if (outOfPlace) {
+      this.dropPendingVoice(outOfPlace);
+      return;
+    }
     if (p.notBefore != null && Date.now() < p.notBefore) {
       this.log('scheduler', `Holding ${p.kind} — the show boundary has not arrived`);
       return;
@@ -4561,9 +4593,11 @@ class Queue {
     // would put the whole segment ducked over the song's head. Keep the slot
     // for the next push to arm, and nudge the drain in case a pick is waiting.
     // Bounded (pause-talk.ts): past it the break is given up out loud and the
-    // clip falls through to ordinary boundary delivery below.
+    // clip falls through to ordinary boundary delivery below. A segment about
+    // a track never holds (#2756): the check above has just shown that track
+    // is the one ending, so this change is the only one it may air at.
     if (p.pauseTalk && !p.pauseId) {
-      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries) === 'hold') {
+      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries, { aboutEndingTrack: !!p.about }) === 'hold') {
         p.pauseUnarmedBoundaries = (p.pauseUnarmedBoundaries ?? 0) + 1;
         this.log('scheduler',
           `Holding ${p.kind} — its pause-and-talk break has no silence ahead of this track yet; the next pushed track can arm it`);
@@ -4571,8 +4605,9 @@ class Queue {
         return;
       }
       p.pauseTalk = false;
-      this.log('scheduler',
-        `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
+      this.log('scheduler', p.about
+        ? `Pause-and-talk ${p.kind} falling back to ducked boundary speech — it is about the track that just ended, and a later break would follow a later one`
+        : `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
     }
     // This boundary already speaks. The track's own line is tied to THIS song
     // and can't be moved; the ident is generic, so it keeps its slot and takes
