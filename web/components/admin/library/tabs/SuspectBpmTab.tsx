@@ -33,14 +33,14 @@ type Job = {
 type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
   minConfirmations: number; maxErrorBound: number };
 type Scan = { id: string; summary: Job; started: string; undone: number | null; canUndo: boolean };
-type Response = { history: Scan[]; total: number; rows: Suggestion[]; job: Job | null; trust: Trust };
+type Response = { history: Scan[]; total: number; rows: Suggestion[]; noBeat?: Track[]; job: Job | null; trust: Trust };
 const PAGE = 50;
 
 export default function SuspectBpmTab() {
   const { adminFetch } = useLibrary();
   const { snap, player, linkFor } = usePreviewControls();
   const [page, setPage] = useState(0);
-  const [view, setView] = useState<'review' | 'eligible' | 'reviewed'>('review');
+  const [view, setView] = useState<'review' | 'eligible' | 'reviewed' | 'no-beat'>('review');
   const reviewed = view === 'reviewed';
   const [scope, setScope] = useState('all');
   const [confirmUndo, setConfirmUndo] = useState('');
@@ -199,23 +199,34 @@ export default function SuspectBpmTab() {
           {(error || query.isError) && <p role="alert" className="text-destructive">{error || 'Could not load BPM suggestions.'}</p>}
         </div>
       </Card>
-      <Card title="Suspect BPM" sub="Stored → proposed BPM · All scan scopes" bodyClass="!p-0"
+      <Card title="Suspect BPM" sub={view === 'no-beat' ? 'No reliable Track BPM found' : 'Stored → proposed BPM · All scan scopes'} bodyClass="!p-0"
         right={<div className="flex flex-wrap gap-2">
-          {(['review', 'eligible', 'reviewed'] as const).map(tab =>
+          {(['review', 'eligible', 'reviewed', 'no-beat'] as const).map(tab =>
             <Btn key={tab} sm disabled={view === tab} onClick={() => { setView(tab); setPage(0); }}>
-              {{ review: 'Manual review', eligible: 'Eligible previews', reviewed: 'Reviewed' }[tab]}
+              {{ review: 'Manual review', eligible: 'Eligible previews', reviewed: 'Reviewed', 'no-beat': 'No Suitable Beat' }[tab]}
             </Btn>)}
           <Btn sm onClick={() => void query.refetch()}>Refresh</Btn>
         </div>}>
         {query.isLoading && <p className="p-3 text-sm text-muted">Loading suggestions…</p>}
         {query.data?.total === 0 && <p className="p-3 text-sm text-muted">
-          {reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need manual review.' : 'No pending previews are eligible to apply.'}
+          {view === 'no-beat' ? 'No tracks without a suitable beat.' : reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need manual review.' : 'No pending previews are eligible to apply.'}
         </p>}
         {view === 'eligible' && !!query.data?.total && <p className="p-3 text-sm text-muted">
           These previews span all scans. To save changes in bulk, select the tracks above and choose Apply eligible changes under Advanced scan options.
         </p>}
         <ul className="divide-y divide-dashed divide-[var(--separator-strong)]">
-          {query.data?.rows.map(row => {
+          {view === 'no-beat' && query.data?.noBeat?.map(row =>
+            <li key={row.id} className="px-3 py-2">
+              <div className="flex items-center gap-3">
+                <PreviewButton track={row} snap={snap} onPress={() => player?.toggle(row.id, linkFor(row.id))} />
+                <div className="min-w-0">
+                  <div className="text-sm text-ink">{row.title} <span className="text-muted">· {row.artist}</span></div>
+                  <div className="text-xs text-muted">{row.album}</div>
+                </div>
+              </div>
+              {snap.id === row.id && player && <PreviewBar track={row} snap={snap} player={player} />}
+            </li>)}
+          {view !== 'no-beat' && query.data?.rows.map(row => {
             const choices = adjustments[row.token ?? ''] ?? defaultBpmChoices(row);
             const duration = snap.id === row.id ? snap.duration || row.duration || 0 : 0;
             const timeline: BpmTimeline = row.timeline ? JSON.parse(row.timeline) as BpmTimeline : {
@@ -263,7 +274,7 @@ export default function SuspectBpmTab() {
         </ul>
         {!!query.data && query.data.total > PAGE && <div className="flex items-center gap-2 p-3 text-xs text-muted">
           <Btn sm disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Btn>
-          <span>Page {page + 1} · {query.data.total} suggestions</span>
+          <span>Page {page + 1} · {query.data.total} {view === 'no-beat' ? 'tracks' : 'suggestions'}</span>
           <Btn sm disabled={(page + 1) * PAGE >= query.data.total} onClick={() => setPage(p => p + 1)}>Next</Btn>
         </div>}
       </Card>

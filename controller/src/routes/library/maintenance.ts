@@ -80,7 +80,7 @@ router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
   const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
   const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
   return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
-    req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
+    req.query.view === 'no-beat' ? 'no-beat' : req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
 });
 
 router.post('/library/suspect-bpm/undo-scan', requireAdmin, validateBody(bpmUndoScanSchema), (req, res) => {

@@ -160,8 +160,18 @@ function checkedPreview(r: Review, s: Snapshot, token?: string): Preview | null 
   return preview.token === token && preview.state === s.state && r.grid_revision === s.revision ? preview : false;
 }
 
-export function listBpmReviews(offset: number, limit: number, decided = false, view: 'all' | 'review' | 'eligible' = 'all') {
+export function listBpmReviews(offset: number, limit: number, decided = false, view: 'all' | 'review' | 'eligible' | 'no-beat' = 'all') {
   const db = requireDb();
+  if (view === 'no-beat') {
+    const where = `FROM bpm_upgrade u JOIN tracks t ON t.id = u.track_id
+      LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+      LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
+      WHERE ${currentUpgrade} AND ${noSuitableBeat} AND NOT ${protectedGrid()} AND r.track_id IS NULL`;
+    const total = db.prepare('SELECT count(*) ' + where).pluck().get() as number;
+    const noBeat = db.prepare(`SELECT t.id, t.title, t.artist, t.album ${where}
+      ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?`).all(limit, offset);
+    return { total, noBeat, rows: [], trust: { categories: bpmTrustStats(), minConfirmations: MIN_CONFIRMATIONS, maxErrorBound: MAX_ERROR_BOUND } };
+  }
   const fresh = freshPreview;
   const where = `FROM bpm_review r JOIN tracks t ON t.id = r.track_id
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
@@ -325,13 +335,15 @@ const BPM_VERSION = 6;
 const currentUpgrade = `u.version IN (3, 4, 5, ${BPM_VERSION}) AND u.stamp = ${BPM_STAMP_SQL}
   AND u.revision IS g.revision AND u.bpm = t.bpm AND u.state = ${state}
   AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
+// Only completed attempts under the Basic fallback policy qualify.
+const noSuitableBeat = `(u.version = ${BPM_VERSION} AND u.outcome = 'unavailable' AND t.track_bpm IS NULL)`;
 // Revisit unresolved outcomes and any saved state without a Track reading.
 const currentPolicy = `(${currentUpgrade}) AND (u.version = ${BPM_VERSION}
   OR (u.version = 5 AND u.outcome NOT IN ('deferred', 'unavailable'))
   OR (u.version = 4 AND (u.outcome != 'review' OR coalesce(json_extract(r.preview_json, '$.reason'), '') != 'Head and Tail disagree without a qualified Track'))
   OR (u.version = 3 AND u.outcome NOT IN ('review', 'unavailable') AND (t.track_bpm IS NOT NULL OR u.outcome != 'current')))
   AND NOT (u.version < 5 AND u.outcome IN ('deferred', 'unavailable'))
-  AND (t.track_bpm IS NOT NULL OR u.outcome = 'review')`;
+  AND (t.track_bpm IS NOT NULL OR u.outcome = 'review' OR ${noSuitableBeat})`;
 
 function upgradeScope(limit: number, ids: string[] | null, force: boolean) {
   const served = servedFilter();
