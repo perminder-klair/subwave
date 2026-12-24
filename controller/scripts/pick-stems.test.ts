@@ -1014,6 +1014,37 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
   }
 });
 
+test('a Stem Blend that falls back names the pair, the cause and both tempos in the booth log', async () => {
+  const putGrid = db.requireDb().prepare(
+    'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
+  );
+  for (const [id, beatMs] of [['slow-song', 600], ['fast-song', 480], ['no-grid-song', 0]] as const) {
+    addTrack(id);
+    if (!beatMs) continue;
+    const grid: WholeTrackBeatGrid = {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+      modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+      beatsMs: Array.from({ length: 330 }, (_, i) => i * beatMs),
+      downbeatsMs: Array.from({ length: 82 }, (_, i) => i * 4 * beatMs),
+      source: { complete: true, sha256: 'a'.repeat(64), bytes: 2048 },
+    };
+    putGrid.run(id, 'current', JSON.stringify(grid));
+  }
+  const song = (id: string, title: string) => ({ id, title, gainDb: 0, replayGain: null });
+  const said: string[] = [];
+  const log = (line: string) => said.push(line);
+  await settings.update({ transitions: { newStyleTempoMatch: true } });
+  try {
+    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
+    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
+  } finally {
+    await settings.update({ transitions: { newStyleTempoMatch: false } });
+  }
+  assert.equal(said.length, 2);
+  assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
+  assert.match(said[1], /fallback: "Slow" → "New": the incoming track has no usable beat grid$/);
+});
+
 test('both New Style paths use temporary windows when off and publish reusable keys when on', async () => {
   const { withVerifiedStemWindows } = await import('../src/music/stem-beats-extraction.js');
   const source = { complete: true as const, sha256: 'a'.repeat(64), bytes: 2048 };
