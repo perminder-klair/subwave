@@ -111,9 +111,40 @@ test('the tempo match blends nothing it cannot lock', () => {
   assert.equal(matched(framed(120, { wander: 60 }), framed(120)), null, 'an outgoing tempo that wanders');
   assert.equal(matched(framed(120), framed(120, { wander: 60 })), null, 'an incoming tempo that wanders');
   assert.equal(matched(framed(120), framed(120, { metre: 3 })), null, 'another metre');
-  const dropped = framed(120);
-  const gap = dropped.beatsMs.length - 12;
-  assert.equal(matched({ ...dropped, beatsMs: dropped.beatsMs.filter((_, i) => i !== gap + 1) }, framed(120)), null, 'a missing beat');
+  assert.equal(matched(framed(120, { metre: 2 }), framed(120, { metre: 2 })), null, 'half bars, which name no downbeat');
+});
+
+/** `grid` with one beat (never a downbeat) missing `fromEdge` bars in from the start or the end. */
+function stumble(grid: WholeTrackBeatGrid, side: 'head' | 'tail', fromEdge: number): WholeTrackBeatGrid {
+  const bar = side === 'head' ? fromEdge : grid.downbeatsMs.length - 1 - fromEdge;
+  const gone = grid.beatsMs.indexOf(grid.downbeatsMs[bar]) + 1;
+  return { ...grid, beatsMs: grid.beatsMs.filter((_, i) => i !== gone) };
+}
+
+test('the tempo match steps in past an unsteady intro or outro, and no further than it must', () => {
+  const steady = framed(120);
+  const usual = matched(steady, steady)!;
+  const bar = 2 * 44_100;
+  // The last window loses a beat in its second bar from the end: two bars in is clear of it.
+  const outro = matched(stumble(steady, 'tail', 2), steady);
+  assert.ok(outro);
+  assert.ok(Math.abs(usual.outgoing.startSample - outro.outgoing.startSample - 2 * bar) < 0.02 * 44_100);
+  assert.deepEqual(outro.incoming, usual.incoming);
+  const intro = matched(steady, stumble(steady, 'head', 2));
+  assert.ok(intro);
+  assert.ok(Math.abs(intro.incoming.startSample - usual.incoming.startSample - 3 * bar) < 0.02 * 44_100);
+  assert.deepEqual(intro.outgoing, usual.outgoing);
+});
+
+test('the tempo match gives up rather than step over more than 15 seconds of a song', () => {
+  const steady = framed(120);
+  // 2 s bars: a stumble in every one of the outermost ten leaves nothing within 15 s.
+  const rough = (side: 'head' | 'tail') => Array.from({ length: 10 }, (_, i) => i + (side === 'tail' ? 1 : 0))
+    .reduce((grid, at) => stumble(grid, side, at), steady);
+  assert.equal(matched(rough('tail'), steady), null);
+  assert.equal(matched(steady, rough('head')), null);
+  // Without the match, the same songs blend as they always did.
+  assert.ok(planRegularStemBlend(evidence, { ...evidence, id: 'in' }, rough('tail'), steady));
 });
 
 test('the tempo match keeps the first bar of a track that opens on its beat', () => {
