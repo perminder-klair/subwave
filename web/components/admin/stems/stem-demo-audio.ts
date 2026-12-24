@@ -15,11 +15,13 @@ export interface StemDemo {
   dispose(): void;
 }
 
-const PART_LEVEL: Record<StemName, number> = { drums: 0.55, bass: 0.34, other: 0.085, vocals: 0.2 };
+/** How loud each part sits in the mix. */
+export const PART_LEVEL: Record<StemName, number> = { drums: 0.55, bass: 0.34, other: 0.085, vocals: 0.2 };
 const FADER_STEP_SEC = 0.025;
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
-function noise(ctx: AudioContext): AudioBuffer {
+/** The hiss the drums are cut from. One per context. */
+export function demoNoise(ctx: AudioContext): AudioBuffer {
   const buffer = ctx.createBuffer(1, ctx.sampleRate * 0.3, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -92,6 +94,13 @@ function tone(ctx: AudioContext, stem: StemName, n: DemoNote, at: number, out: A
   osc.stop(end);
 }
 
+/** One note of the demo's songs, on the part that plays it. The persona desk
+ *  demo (personas/desk-demo-audio.ts) plays the same two songs through this. */
+export function playDemoNote(ctx: AudioContext, hiss: AudioBuffer, stem: StemName, n: DemoNote, at: number, out: AudioNode) {
+  if (stem === 'drums') drum(ctx, hiss, n, at, out);
+  else tone(ctx, stem, n, at, out);
+}
+
 /** Null when the browser has no Web Audio. */
 export function playStemDemo(mode: DemoMode, heard: ReadonlySet<StemName>, onEnd: () => void): StemDemo | null {
   if (typeof window === 'undefined' || !('AudioContext' in window)) return null;
@@ -104,7 +113,7 @@ export function playStemDemo(mode: DemoMode, heard: ReadonlySet<StemName>, onEnd
   out.connect(master).connect(ctx.destination);
 
   const start = ctx.currentTime + 0.08;
-  const hiss = noise(ctx);
+  const hiss = demoNoise(ctx);
   const switches = {} as Record<StemName, GainNode>;
   for (const stem of STEM_NAMES) {
     const part = ctx.createGain();
@@ -120,10 +129,7 @@ export function playStemDemo(mode: DemoMode, heard: ReadonlySet<StemName>, onEnd
       fader.gain.value = curve[0]!;
       fader.gain.setValueCurveAtTime(curve, start, DEMO_SEC);
       fader.connect(part);
-      for (const n of DEMO_SCORE[song][stem]) {
-        if (stem === 'drums') drum(ctx, hiss, n, start + n.at, fader);
-        else tone(ctx, stem, n, start + n.at, fader);
-      }
+      for (const n of DEMO_SCORE[song][stem]) playDemoNote(ctx, hiss, stem, n, start + n.at, fader);
     }
   }
 

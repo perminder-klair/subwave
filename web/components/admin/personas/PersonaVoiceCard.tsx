@@ -72,125 +72,125 @@ export function PersonaVoiceCard({
   // The last link of the chain: the station's own fallback voice, as saved.
   const stationFallback = data?.values?.tts?.fallback ?? null;
 
+  const delivery = (
+    <div className="field">
+      {resolvedEngine === 'gemini' && (
+        <TextareaField
+          control={control}
+          name={`personas.${index}.voiceStyle`}
+          label="Delivery style"
+          description="How Gemini should sound, e.g. warm and unhurried, or dry and understated. The sample uses it."
+          maxLength={PERSONA_VOICE_STYLE_MAX}
+          rows={3}
+          placeholder="Warm and unhurried"
+        />
+      )}
+      <div className="flex items-baseline justify-between gap-3">
+        <Label>Voice level (dB)</Label>
+        <span className="font-mono text-[15px] font-extrabold text-[var(--accent)] tabular-nums">{gainLabel}</span>
+      </div>
+      <VoiceMeter
+        value={gain}
+        onChange={v => field.onChange({ ...tts, gainDb: v })}
+      />
+      <div className="mt-1.5 flex justify-between text-[8px] font-bold tracking-[0.1em] text-muted tabular-nums">
+        <span>−12 dB</span>
+        <span className="-translate-x-1/2">0</span>
+        <span>+12 dB</span>
+      </div>
+      <div className="field-hint leading-snug">
+        Loudness on top of the engine level. Drag, or use the arrow keys.
+      </div>
+
+      <div className="field !mt-5">
+        <div className="flex items-baseline justify-between gap-3">
+          <Label>Speech speed</Label>
+          <span className="font-mono text-[15px] font-extrabold text-[var(--accent)] tabular-nums">{speed.toFixed(2)}×</span>
+        </div>
+        <input
+          type="range"
+          min={0.5}
+          max={2}
+          step={0.05}
+          value={speed}
+          disabled={!speedSupported}
+          onChange={e => field.onChange({ ...tts, speed: Number(e.target.value) })}
+          aria-label="Speech speed multiplier"
+          className={cn(
+            'mt-1.5 w-full accent-[var(--accent)]',
+            !speedSupported && 'opacity-40',
+          )}
+        />
+        <div className="mt-1.5 flex justify-between text-[8px] font-bold tracking-[0.1em] text-muted tabular-nums">
+          <span>0.5× slower</span>
+          <span className="-translate-x-1/2">1.0×</span>
+          <span>2.0× faster</span>
+        </div>
+        <div className="field-hint leading-snug">
+          {speedSupported
+            ? resolvedEngine === 'remote'
+              ? <>Pace on top of the engine&apos;s own. Remote applies it locally with ffmpeg; without ffmpeg the audio keeps its original speed. The programme may shape it further on air.</>
+              : <>Pace on top of the engine&apos;s own.</>
+            : <>This engine ignores speed. Piper, Kokoro, cloud and Remote honour it.</>}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <>
     <Card flat title="Voice" sub="text-to-speech engine">
-      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8">
-        <Field data-invalid={aria.invalid || undefined} {...aria.groupProps} className="min-w-0">
-          {/* Use a labelled group because engine and voice are separate controls. */}
-          <FieldLabel asChild className="caption" {...aria.labelledByProps}>
-            <span>Engine &amp; voice</span>
-          </FieldLabel>
-          <EngineVoiceFields
-            value={tts}
-            onChange={patch => field.onChange({ ...tts, ...patch })}
-            data={data}
-            adminFetch={adminFetch}
-            previewSpeed={previewSpeed}
-            previewLanguage={persona.language}
-            previewVoiceStyle={persona.voiceStyle}
-            cloudIssue={cloudIssueText && (
-              <>
-                <strong>This cloud voice won’t play.</strong> {cloudIssueText}{' '}
-                Until that’s fixed, this persona falls back to <strong>{defaultEngine}</strong>.
-              </>
-            )}
-            allowInherit
-            inheritResolvesTo={resolved ?? null}
-            engineHint={<>
-              Follow the station, or give this persona its own engine and voice.
-              The badge shows whether an engine is ready in this build.
-            </>}
-            inheritNote={<>
-              Follows <strong>Settings → TTS voice</strong>, now <strong>{defaultEngine}</strong>.{' '}
-              {resolvedEngine === 'piper' || resolvedEngine === 'kokoro'
-                ? <>Piper and Kokoro share voice ids, so the voice below is the one
-                    that speaks, and it carries over if the station switches
-                    between the two.</>
-                : <>{defaultEngine} takes its voice from the station, so there is
-                    none to set here. For a voice of its own, pin an engine above
-                    or switch the station to Piper or Kokoro.</>}
-            </>}
-            unavailableNote={engine => (
-              <>{ENGINE_UNAVAILABLE[engine]} This persona falls back to{' '}
-                <strong>{defaultEngine}</strong> until it&apos;s up.</>
-            )}
-            previewHint={<>
-              A short sample in this persona&apos;s voice and language, at the saved
-              station and persona speeds. Programme pacing and the dB trim are
-              applied on air.
-            </>}
-          />
-          <FieldError
-            {...aria.errorProps}
-            errors={fieldState.error ? [fieldState.error] : undefined}
-          />
-        </Field>
-
-        <div className="field mt-3.5 max-w-[360px] lg:mt-0 lg:max-w-[460px]">
-          {resolvedEngine === 'gemini' && (
-            <TextareaField
-              control={control}
-              name={`personas.${index}.voiceStyle`}
-              label="Delivery style"
-              description="How Gemini should sound, e.g. warm and unhurried, or dry and understated. The sample uses it."
-              maxLength={PERSONA_VOICE_STYLE_MAX}
-              rows={3}
-              placeholder="Warm and unhurried"
-            />
+      <Field data-invalid={aria.invalid || undefined} {...aria.groupProps} className="min-w-0">
+        {/* Use a labelled group because engine and voice are separate controls. */}
+        <FieldLabel asChild className="sr-only" {...aria.labelledByProps}>
+          <span>Engine &amp; voice</span>
+        </FieldLabel>
+        <EngineVoiceFields
+          value={tts}
+          onChange={patch => field.onChange({ ...tts, ...patch })}
+          data={data}
+          adminFetch={adminFetch}
+          previewSpeed={previewSpeed}
+          previewLanguage={persona.language}
+          previewVoiceStyle={persona.voiceStyle}
+          cloudIssue={cloudIssueText && (
+            <>
+              <strong>This cloud voice won’t play.</strong> {cloudIssueText}{' '}
+              Until that’s fixed, this persona falls back to <strong>{defaultEngine}</strong>.
+            </>
           )}
-          <div className="flex items-baseline justify-between gap-3">
-            <Label>Voice level (dB)</Label>
-            <span className="font-mono text-[15px] font-extrabold text-[var(--accent)] tabular-nums">{gainLabel}</span>
-          </div>
-          <VoiceMeter
-            value={gain}
-            onChange={v => field.onChange({ ...tts, gainDb: v })}
-          />
-          <div className="mt-1.5 flex justify-between text-[8px] font-bold tracking-[0.1em] text-muted tabular-nums">
-            <span>−12 dB</span>
-            <span className="-translate-x-1/2">0</span>
-            <span>+12 dB</span>
-          </div>
-          <div className="field-hint leading-snug">
-            Loudness on top of the engine level. Drag, or use the arrow keys.
-          </div>
-
-          <div className="field mt-4">
-            <div className="flex items-baseline justify-between gap-3">
-              <Label>Speech speed</Label>
-              <span className="font-mono text-[15px] font-extrabold text-[var(--accent)] tabular-nums">{speed.toFixed(2)}×</span>
-            </div>
-            <input
-              type="range"
-              min={0.5}
-              max={2}
-              step={0.05}
-              value={speed}
-              disabled={!speedSupported}
-              onChange={e => field.onChange({ ...tts, speed: Number(e.target.value) })}
-              aria-label="Speech speed multiplier"
-              className={cn(
-                'mt-1.5 w-full accent-[var(--accent)]',
-                !speedSupported && 'opacity-40',
-              )}
-            />
-            <div className="mt-1.5 flex justify-between text-[8px] font-bold tracking-[0.1em] text-muted tabular-nums">
-              <span>0.5× slower</span>
-              <span className="-translate-x-1/2">1.0×</span>
-              <span>2.0× faster</span>
-            </div>
-            <div className="field-hint leading-snug">
-              {speedSupported
-                ? resolvedEngine === 'remote'
-                  ? <>Pace on top of the engine&apos;s own. Remote applies it locally with ffmpeg; without ffmpeg the audio keeps its original speed. The programme may shape it further on air.</>
-                  : <>Pace on top of the engine&apos;s own.</>
-                : <>This engine ignores speed. Piper, Kokoro, cloud and Remote honour it.</>}
-            </div>
-          </div>
-        </div>
-      </div>
-
+          allowInherit
+          aside={delivery}
+          inheritResolvesTo={resolved ?? null}
+          engineHint={<>
+            Follow the station, or give this persona its own engine and voice.
+            The badge shows whether an engine is ready in this build.
+          </>}
+          inheritNote={<>
+            Follows <strong>Settings → TTS voice</strong>, now <strong>{defaultEngine}</strong>.{' '}
+            {resolvedEngine === 'piper' || resolvedEngine === 'kokoro'
+              ? <>Piper and Kokoro share voice ids, so the voice below is the one
+                  that speaks, and it carries over if the station switches
+                  between the two.</>
+              : <>{defaultEngine} takes its voice from the station, so there is
+                  none to set here. For a voice of its own, pin an engine above
+                  or switch the station to Piper or Kokoro.</>}
+          </>}
+          unavailableNote={engine => (
+            <>{ENGINE_UNAVAILABLE[engine]} This persona falls back to{' '}
+              <strong>{defaultEngine}</strong> until it&apos;s up.</>
+          )}
+          previewHint={<>
+            A short sample in this persona&apos;s voice and language, at the saved
+            station and persona speeds. Programme pacing and the dB trim are
+            applied on air.
+          </>}
+        />
+        <FieldError
+          {...aria.errorProps}
+          errors={fieldState.error ? [fieldState.error] : undefined}
+        />
+      </Field>
     </Card>
 
     {/* Its own section, drawn as the chain a line falls down when a voice
@@ -246,7 +246,7 @@ export function PersonaVoiceCard({
           the other. Keys and servers come from <strong>Settings → TTS voice</strong>.
         </p>
         {rescue && (
-          <div className="mt-4 max-w-[620px] border-l-2 border-vermilion pl-4">
+          <div className="mt-4 border-l-2 border-vermilion pl-4">
             <EngineVoiceFields
               value={rescue}
               onChange={patch => rescueField.onChange({ ...rescue, ...patch })}
@@ -270,6 +270,7 @@ export function PersonaVoiceCard({
                 </>
               )}
               previewHint={<>A short sample in the rescue voice.</>}
+              wide
             />
           </div>
         )}
