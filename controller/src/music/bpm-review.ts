@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
 import { assessFreshLibrosa, freshTrackEstimate } from './new-track-bpm.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
+import { claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
@@ -569,7 +570,7 @@ function newRun(mode: Job['mode']): Job {
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
 }
 
-async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath?: string, measuredResult?: LibrosaTempos) {
+async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath?: string, measuredResult?: LibrosaTempos, stillAllowed?: () => boolean) {
   const id = s.id;
   const db = requireDb();
   const nonce = getDbNonce();
@@ -584,7 +585,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     }
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
-  if (run.status !== 'running') { run.skipped++; return; }
+  if (run.status !== 'running' || (stillAllowed && !stillAllowed())) { run.skipped++; return; }
   if (result.reason === 'stale-tail-window') result = { ...result, reason: undefined, tail: undefined, stale_tail_window: true };
   if (result.tail?.rejection) {
     const reason = result.tail.rejection;
@@ -650,7 +651,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     return;
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
-  if (run.status !== 'running') { run.skipped++; return; }
+  if (run.status !== 'running' || (stillAllowed && !stillAllowed())) { run.skipped++; return; }
   if (assessment?.reason) {
     if (upgrade && !commitDeferred(s, result, assessment, run)) { run.skipped++; return; }
     run.pulseScored++;
@@ -719,9 +720,40 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
 
 }
 
+// One speculative measurement per watcher tick. Bound retries to the two
+// queue positions so a failed request cannot monopolise the analyzer.
+const nextBpmAttempt = new Map<string, number>();
+export async function prepareQueuedLibrosa(ids: string[], allowed: () => boolean) {
+  const db = getDb();
+  if (!db || !ids.length || bpmReviewBusy() || !allowed()) return;
+  for (const id of nextBpmAttempt.keys()) if (!ids.includes(id)) nextBpmAttempt.delete(id);
+  const served = servedFilter();
+  for (const id of ids) {
+    if ((nextBpmAttempt.get(id) ?? 0) > Date.now() || (served && !served(id)) || isHeld(id)) continue;
+    const due = db.prepare(`SELECT 1 FROM tracks t
+      LEFT JOIN bpm_upgrade u ON u.track_id = t.id
+      LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
+      LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+      WHERE t.id = ? AND t.duration_sec > 0 AND t.duration_sec <= 900
+        AND coalesce(t.file_size, 0) <= 134217728 AND r.track_id IS NULL
+        AND NOT ${protectedGrid()} AND NOT coalesce((${currentPolicy}), 0)`).get(id);
+    if (!due) continue;
+    if (!claimAnalyzerJob('pick-time-grid')) return;
+    try {
+      const guard = () => allowed() && !bpmReviewBusy() && !review(id) && !isHeld(id);
+      await libraryBpmPass(guard)(id, () => {});
+      clearBpmCaches();
+    } finally {
+      nextBpmAttempt.set(id, Date.now() + 15 * 60_000);
+      releaseAnalyzerJob('pick-time-grid');
+    }
+    return;
+  }
+}
+
 // Measure before the Library writes its other facets. Keep the previous
 // catalogue values until the same proposal engine has assessed this result.
-export function libraryBpmPass() {
+export function libraryBpmPass(pickAllowed?: () => boolean) {
   const stats = bpmTrustStats();
   const run = newRun('upgrade');
   run.library = true;
@@ -747,6 +779,7 @@ export function libraryBpmPass() {
         throw new Error('New-track BPM measurement unavailable; retry Library analysis.');
       }
       if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+      if (pickAllowed && !pickAllowed()) return;
       const values = assessment?.values ?? { track: null, head: null, tail: null };
       const saved = db.transaction(() => {
         const current = snapshot(id);
@@ -786,7 +819,7 @@ export function libraryBpmPass() {
         return;
       }
       if (now && !now.protectedGrid && result && !valid(result.track?.bpm) && now.bpm && !result.reason) {
-        await measureBpm(now, run, stats, completePath, result);
+        await measureBpm(now, run, stats, completePath, result, pickAllowed);
         return;
       }
       if (now && !now.protectedGrid && result && !result.reason && result.source_sha256 && (assessment || !valid(result.track?.bpm))) {
@@ -805,9 +838,10 @@ export function libraryBpmPass() {
       }
     }
     if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+    if (pickAllowed && (!pickAllowed() || !before || !matches(before, snapshot(id)))) return;
     // The normal writer also updates outro metadata. Preserve its BPM and
     // any explicit tail override until the measured proposal is accepted.
-    const stillCurrent = db.transaction(() => {
+    const stillCurrent = !!pickAllowed || db.transaction(() => {
       const current = snapshot(id);
       const fresh = !!before && matches(before, current);
       writeAnalysis();
@@ -851,7 +885,7 @@ export function libraryBpmPass() {
     // in the same undo history as an explicit upgrade scan.
     run.total++;
     try {
-      await measureBpm(s, run, stats, completePath, result);
+      await measureBpm(s, run, stats, completePath, result, pickAllowed);
     } finally {
       run.processed++;
       if (db === getDb() && nonce === getDbNonce()) {

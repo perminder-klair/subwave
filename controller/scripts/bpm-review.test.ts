@@ -894,3 +894,24 @@ test('previously unavailable, deferred and Track-less current records re-enter u
     }
   }
 });
+
+test('queued Librosa respects the station gate and only measures one due track per tick', async () => {
+  const ids = ['queued-existing', 'queued-new'];
+  for (const id of ids) db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90 WHERE id=?').run(ids[0]);
+  const track = (id: string) => sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id);
+  try {
+    await review.prepareQueuedLibrosa(ids, () => false);
+    assert.equal(track(ids[0]), null);
+    await review.prepareQueuedLibrosa(ids, () => true);
+    assert.equal(track(ids[0]), measured);
+    assert.equal(track(ids[1]), null);
+    comparisonOverride = { track: { bpm: null }, legacy_head: 112 };
+    await review.prepareQueuedLibrosa(ids, () => true);
+    assert.equal(track(ids[1]), 112);
+    assert.equal(track(ids[0]), measured);
+  } finally {
+    comparisonOverride = undefined;
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});

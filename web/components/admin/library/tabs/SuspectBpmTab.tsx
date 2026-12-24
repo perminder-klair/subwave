@@ -40,7 +40,9 @@ export default function SuspectBpmTab() {
   const { adminFetch } = useLibrary();
   const { snap, player, linkFor } = usePreviewControls();
   const [page, setPage] = useState(0);
-  const [view, setView] = useState<'review' | 'eligible' | 'reviewed' | 'no-beat'>('review');
+  const [view, setView] = useState<'review' | 'eligible' | 'reviewed' | 'no-beat' | 'history'>('review');
+  const [previewFirst, setPreviewFirst] = useState(false);
+  const history = view === 'history';
   const reviewed = view === 'reviewed';
   const [scope, setScope] = useState('all');
   const [confirmUndo, setConfirmUndo] = useState('');
@@ -52,7 +54,7 @@ export default function SuspectBpmTab() {
   const [adjustments, setAdjustments] = useState<Record<string, BpmChoices>>({});
   const query = useAdminQuery<Response>({
     key: ['library', 'suspect-bpm', view, page],
-    path: `/library/suspect-bpm?offset=${page * PAGE}&limit=${PAGE}&view=${view}&reviewed=${reviewed ? 1 : 0}`,
+    path: `/library/suspect-bpm?offset=${page * PAGE}&limit=${PAGE}&view=${history ? 'review' : view}&reviewed=${reviewed ? 1 : 0}`,
     refetchInterval: q => ['running', 'cancelling'].includes(q.state.data?.job?.status ?? '') ? 1500 : 15000,
     toastOnError: false,
   });
@@ -92,7 +94,7 @@ export default function SuspectBpmTab() {
     if (!validScope) { setError('Enter between 1 and 10,000 track IDs.'); return; }
     if (mode === 'apply' && !canApply) return;
     setConfirmUndo('');
-    setView('review');
+    setView(mode === 'preview' ? 'eligible' : 'review');
     void post('/scan', { mode, limit, ids, ...(mode === 'apply' && { approvalToken: confirmApply?.token }) });
   }
 
@@ -105,9 +107,8 @@ export default function SuspectBpmTab() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <Card title="BPM upgrades" sub="Scan once to save confident changes automatically.">
+      <Card title="BPM Analysis">
         <div className="grid gap-3 text-sm">
-          <p className="text-muted">Scan &amp; upgrade checks tracks due for an update. It measures the whole track (Track), opening (Head) and ending (Tail). Uncertain changes go to Manual review. Your decisions and protected values stay in place.</p>
           <label className="flex flex-wrap items-center gap-2">
             <span>Tracks to scan</span>
             <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(null); }} disabled={running || pending}
@@ -121,29 +122,19 @@ export default function SuspectBpmTab() {
           {scope === 'ids' && <textarea aria-label="Track IDs" value={idsText} onChange={e => { setIdsText(e.target.value); setConfirmApply(null); }}
             placeholder="Track IDs separated by commas or spaces" className="border border-[var(--separator-strong)] bg-bg p-2" />}
           <div className="flex flex-wrap gap-2">
-            <Btn sm disabled={pending || running || !validScope} onClick={() => scan('upgrade')}>Scan &amp; upgrade</Btn>
+            <Btn sm disabled={pending || running || !validScope} onClick={() => scan(previewFirst ? 'preview' : 'upgrade')}>{previewFirst ? 'Preview BPM' : 'Scan & Upgrade BPM'}</Btn>
             {running && <Btn sm disabled={pending || job?.status === 'cancelling'} onClick={() => void post('/cancel')}>Cancel job</Btn>}
-            {undoable && !running &&
-              <Btn sm disabled={pending} onClick={() => setConfirmUndo(undoable.id)}>Undo last scan</Btn>}
           </div>
-          {undoable && confirmUndo === undoable.id && !running && <div role="alert" className="flex flex-wrap items-center gap-2">
-            Restore BPMs from before this scan? Later changes and listening decisions are protected.
-            <Btn sm disabled={pending} onClick={() => { setConfirmUndo(''); void post('/undo-scan', { batch: undoable.id }); }}>Confirm undo</Btn>
-            <Btn sm onClick={() => setConfirmUndo('')}>Cancel</Btn>
-          </div>}
-          {latest && <details className="text-xs text-muted">
-            <summary className="cursor-pointer">Recent scans</summary>
-            {query.data?.history.map(({ id, summary, started, undone }) => <p key={id} className="py-1">
-              {started} UTC · {summary.applied} updated · {summary.manual} need review · {summary.unchanged} unchanged · {summary.rejected} unavailable · {summary.failed} failed
-              {undone != null && ` · ${undone} restored`}
-            </p>)}
-          </details>}
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={previewFirst} disabled={pending || running}
+              onChange={e => setPreviewFirst(e.target.checked)} />
+            Preview first
+          </label>
           <details onToggle={e => { setAdvanced(e.currentTarget.open); setConfirmApply(null); }}>
-            <summary className="cursor-pointer">Advanced scan options</summary>
-            <p className="my-2 text-xs text-muted">Re-measure retries current and unavailable tracks in the selected scope. Conflicting readings need review. Unavailable tracks keep their existing BPM. Preview measures the selected scope without saving BPMs. Apply saves eligible previews only.</p>
+            <summary className="cursor-pointer">Advanced Tools</summary>
+            <p className="my-2 text-xs text-muted">Re-scan includes previously analysed and unavailable tracks. It saves changes immediately.</p>
             <div className="flex flex-wrap gap-2">
-              <Btn sm disabled={pending || running || !validScope} onClick={() => scan('remeasure')}>Re-measure &amp; upgrade</Btn>
-              <Btn sm disabled={pending || running || !validScope} onClick={() => scan('preview')}>Preview only</Btn>
+              <Btn sm disabled={pending || running || !validScope} onClick={() => scan('remeasure')}>Re-scan &amp; Upgrade</Btn>
               <Btn sm disabled={pending || running || !canApply} onClick={() => setConfirmApply(availability.data ? { token: availability.data.token, count: availability.data.count } : null)}>Apply eligible changes</Btn>
             </div>
           {confirmApply && <div role="alert" className="flex flex-wrap items-center gap-2 border border-[var(--separator-strong)] p-2">
@@ -199,20 +190,34 @@ export default function SuspectBpmTab() {
           {(error || query.isError) && <p role="alert" className="text-destructive">{error || 'Could not load BPM suggestions.'}</p>}
         </div>
       </Card>
-      <Card title="Suspect BPM" sub={view === 'no-beat' ? 'No reliable Track BPM found' : 'Stored → proposed BPM · All scan scopes'} bodyClass="!p-0"
+      <Card title="Measurement Results" sub={history ? undefined : view === 'no-beat' ? 'No reliable Track BPM found' : 'Stored → proposed BPM · All scan scopes'} bodyClass="!p-0"
         right={<div className="flex flex-wrap gap-2">
-          {(['review', 'eligible', 'reviewed', 'no-beat'] as const).map(tab =>
+          {(['review', 'eligible', 'no-beat', 'reviewed', 'history'] as const).map(tab =>
             <Btn key={tab} sm disabled={view === tab} onClick={() => { setView(tab); setPage(0); }}>
-              {{ review: 'Manual review', eligible: 'Eligible previews', reviewed: 'Reviewed', 'no-beat': 'No Suitable Beat' }[tab]}
+              {{ review: 'Manual Review', eligible: 'Eligible Previews', history: 'Scan History', reviewed: 'Reviewed', 'no-beat': 'No Suitable Beat' }[tab]}
             </Btn>)}
           <Btn sm onClick={() => void query.refetch()}>Refresh</Btn>
         </div>}>
         {query.isLoading && <p className="p-3 text-sm text-muted">Loading suggestions…</p>}
-        {query.data?.total === 0 && <p className="p-3 text-sm text-muted">
+        {history && <div className="grid justify-items-start gap-2 p-3 text-sm">
+          {!latest && !query.isLoading && <p>No scans recorded.</p>}
+            {undoable && !running &&
+              <Btn sm disabled={pending} onClick={() => setConfirmUndo(undoable.id)}>Undo last scan</Btn>}
+          {undoable && confirmUndo === undoable.id && !running && <div role="alert" className="flex flex-wrap items-center gap-2">
+            Restore BPMs from before this scan? Later changes and listening decisions are protected.
+            <Btn sm disabled={pending} onClick={() => { setConfirmUndo(''); void post('/undo-scan', { batch: undoable.id }); }}>Confirm undo</Btn>
+            <Btn sm onClick={() => setConfirmUndo('')}>Cancel</Btn>
+          </div>}
+            {query.data?.history.map(({ id, summary, started, undone }) => <p key={id} className="py-1">
+              {started} UTC · {summary.applied} updated · {summary.manual} need review · {summary.unchanged} unchanged · {summary.rejected} unavailable · {summary.failed} failed
+              {undone != null && ` · ${undone} restored`}
+            </p>)}
+        </div>}
+        {!history && query.data?.total === 0 && <p className="p-3 text-sm text-muted">
           {view === 'no-beat' ? 'No tracks without a suitable beat.' : reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need manual review.' : 'No pending previews are eligible to apply.'}
         </p>}
         {view === 'eligible' && !!query.data?.total && <p className="p-3 text-sm text-muted">
-          These previews span all scans. To save changes in bulk, select the tracks above and choose Apply eligible changes under Advanced scan options.
+          These previews span all scans. To save changes in bulk, select the tracks above and choose Apply eligible changes under Advanced Tools.
         </p>}
         <ul className="divide-y divide-dashed divide-[var(--separator-strong)]">
           {view === 'no-beat' && query.data?.noBeat?.map(row =>
@@ -226,7 +231,7 @@ export default function SuspectBpmTab() {
               </div>
               {snap.id === row.id && player && <PreviewBar track={row} snap={snap} player={player} />}
             </li>)}
-          {view !== 'no-beat' && query.data?.rows.map(row => {
+          {!history && view !== 'no-beat' && query.data?.rows.map(row => {
             const choices = adjustments[row.token ?? ''] ?? defaultBpmChoices(row);
             const duration = snap.id === row.id ? snap.duration || row.duration || 0 : 0;
             const timeline: BpmTimeline = row.timeline ? JSON.parse(row.timeline) as BpmTimeline : {
@@ -272,7 +277,7 @@ export default function SuspectBpmTab() {
           </li>;
           })}
         </ul>
-        {!!query.data && query.data.total > PAGE && <div className="flex items-center gap-2 p-3 text-xs text-muted">
+        {!history && !!query.data && query.data.total > PAGE && <div className="flex items-center gap-2 p-3 text-xs text-muted">
           <Btn sm disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Btn>
           <span>Page {page + 1} · {query.data.total} {view === 'no-beat' ? 'tracks' : 'suggestions'}</span>
           <Btn sm disabled={(page + 1) * PAGE >= query.data.total} onClick={() => setPage(p => p + 1)}>Next</Btn>
