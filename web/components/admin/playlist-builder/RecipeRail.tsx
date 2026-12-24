@@ -22,6 +22,7 @@ import { ScrollArea } from '../../ui/scroll-area';
 import { cn } from '../../../lib/cn';
 import { TextField, TextareaField, SwitchField, ToggleGroupField } from '../../../lib/form-fields';
 import { Eyebrow } from '../ui';
+import FoldChips from '../FoldChips';
 import { Chip, DualRange, Eyeb, Tog } from './bits';
 import { usePlaylistGenresQuery, usePlaylistMatchQuery, usePlaylistSearchQuery } from './queries';
 import type { RecipeFormValues, RecipePreset } from './recipe';
@@ -356,7 +357,7 @@ export function RecipeRail({
               render={({ field: moodsField }) => (
                 <div className="mb-5">
                   <div className="mb-[9px]"><Eyeb muted>Moods</Eyeb></div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <FoldChips limit={8} noun="moods" className="gap-1.5" keep={i => moodsField.value.includes(moodOptions[i] ?? '')}>
                     {moodOptions.map(m => (
                       <Tog
                         key={m}
@@ -368,7 +369,7 @@ export function RecipeRail({
                         {m}
                       </Tog>
                     ))}
-                  </div>
+                  </FoldChips>
                 </div>
               )}
             />

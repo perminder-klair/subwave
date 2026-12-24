@@ -84,6 +84,8 @@ export default defineConfig([
             // .seg-* — the /admin/dash DJ-segment cart-machine fire pads
             // (.admin-root .seg-*). Bespoke LED/sweep CSS in app/globals.css.
             '^seg-',
+            // .screen-edges / .screen-sheet — phone edge plates (app/globals.css).
+            '^screen-(edges|sheet)$',
             '^is-firing$',
             // admin-scoped descendant classes from globals.css
             '^eyebrow$',

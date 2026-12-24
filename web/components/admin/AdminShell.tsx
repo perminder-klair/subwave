@@ -324,7 +324,7 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
   return (
     <AdminQueryProvider key={auth}>
       <div className="admin-root paper admin-booth">
-        <SidebarProvider defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
+        <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
           <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
           <SidebarInset className="min-w-0 bg-transparent">
             <TopBar
@@ -718,7 +718,7 @@ function TopBar({
     (typeof listeners === 'number' ? listeners : null);
 
   return (
-    <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
+    <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-[calc(env(safe-area-inset-top)_+_0.625rem)] pb-2.5 sm:px-6">
       <SidebarTrigger className="-ml-1 size-9 shrink-0 sm:size-7" />
       <Separator orientation="vertical" className="hidden h-5 sm:block" />
       <Breadcrumb className="hidden sm:block">

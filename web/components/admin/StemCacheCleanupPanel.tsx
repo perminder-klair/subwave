@@ -54,10 +54,10 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
         space you could recover.
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-sm">
+        <label className="grid min-w-0 gap-1 text-sm">
           Cleanup option
           <select
-            className="v3-focus border border-input bg-field px-2 py-1.5"
+            className="v3-focus w-full min-w-0 border border-input bg-field px-2 py-1.5"
             value={choice}
             onChange={event => {
               setChoice(event.target.value as Choice);

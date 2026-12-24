@@ -2438,6 +2438,74 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     backdrop-filter: var(--booth-blur);
 }
 
+/* PHONE EDGES. iOS Safari draws the page past both ends of the viewport, behind
+   the clock and behind its floating address bar, and `top: 0` / `inset: 0` stop
+   short of that. So anything meant to cover the screen has to run on past it:
+   the plates below do, out of flow, and are never seen where the browser has no
+   such strip. The landing header does the same (landing.module.css, .plate).
+   Not visible in desktop Chromium's phone emulation. */
+@media (max-width: 700px), (hover: none) {
+    /* The bar is opaque here: a plate above it can't match glass, and a blur
+       re-done on every frame of a scroll is the dearest thing on a phone. */
+    .admin-root .admin-booth-bar {
+        --screen-edge: color-mix(in oklab, var(--page-bg) 94%, var(--ink));
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before,
+    .screen-edges::after {
+        content: "";
+        position: absolute;
+        right: 0;
+        left: 0;
+        height: 160px;
+        /* A scrim has no edge colour of its own and continues its own tint. */
+        background: var(--screen-edge, inherit);
+        pointer-events: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before {
+        bottom: 100%;
+    }
+    .screen-edges::after {
+        top: 100%;
+    }
+    /* A full-screen editor: its header and footer colour run on, and the page
+       under it is not painted at all while it is open. `visibility` keeps the
+       layout, so the scroll position is there on close, and the delay lets the
+       editor finish fading in first. */
+    .screen-sheet {
+        --screen-edge: var(--bar-bg);
+    }
+    .admin-root:has(> .screen-sheet[data-state="open"]) > .admin-shell {
+        visibility: hidden;
+        transition: visibility 0s 0.22s;
+    }
+    html:has(.admin-root > .screen-sheet[data-state="open"]),
+    .admin-root.paper:has(> .screen-sheet[data-state="open"]) {
+        background: var(--bar-bg);
+    }
+    /* The nav drawer: opaque for the same reason, and clear of the clock. */
+    html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"] {
+        --screen-edge: var(--sidebar);
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+/* iOS zooms the page in when a focused field's text is under 16px, and leaves it
+   zoomed. Touch screens only; the desktop console keeps its dense fields. */
+@media (hover: none) and (pointer: coarse) {
+    .admin-root :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+        font-size: 16px;
+    }
+}
+
 /* Type */
 .admin-root .eyebrow {
     font-size: 11px;
@@ -2785,7 +2853,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 /* Key/value table */
 .admin-root .kv {
     display: grid;
-    grid-template-columns: 110px 1fr;
+    grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
     gap: 6px 14px;
     font-size: 12px;
     align-items: baseline;

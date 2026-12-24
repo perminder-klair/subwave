@@ -56,7 +56,7 @@ export function EditorDialog({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="fixed inset-0 z-40 bg-overlay [backdrop-filter:blur(8px)_saturate(1.1)] [-webkit-backdrop-filter:blur(8px)_saturate(1.1)]"
+                className="screen-edges fixed inset-0 z-40 bg-overlay [backdrop-filter:blur(8px)_saturate(1.1)] [-webkit-backdrop-filter:blur(8px)_saturate(1.1)]"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount aria-describedby={undefined}>
@@ -66,9 +66,9 @@ export function EditorDialog({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 12 }}
                 transition={{ duration: 0.22, ease: [0.2, 0.7, 0.2, 1] }}
-                className={cn('fixed inset-0 z-50 flex flex-col bg-bg text-ink outline-none', className)}
+                className={cn('screen-sheet screen-edges fixed inset-0 z-50 flex flex-col bg-bg text-ink outline-none', className)}
               >
-                <div className="flex-none border-b border-ink bg-bar">
+                <div className="flex-none border-b border-ink bg-bar pt-[env(safe-area-inset-top)]">
                   <div className={cn(column, 'flex items-center justify-between gap-3 py-3.5')}>
                     <div className="flex min-w-0 flex-1 items-baseline gap-3">
                       <Dialog.Title asChild>
@@ -78,7 +78,7 @@ export function EditorDialog({
                     </div>
                     <Dialog.Close
                       disabled={busy}
-                      className="v3-focus flex-none cursor-pointer border-0 bg-transparent p-0 text-[22px] leading-none text-muted"
+                      className="v3-focus -m-2.5 flex-none cursor-pointer border-0 bg-transparent p-2.5 text-[22px] leading-none text-muted"
                       aria-label="Close"
                     >
                       ×
@@ -93,7 +93,7 @@ export function EditorDialog({
                 </div>
 
                 {footer && (
-                  <div className="flex-none border-t border-ink bg-bar">
+                  <div className="flex-none border-t border-ink bg-bar pb-[env(safe-area-inset-bottom)]">
                     <div className={cn(column, 'py-2 sm:py-3')}>
                       {footer}
                     </div>

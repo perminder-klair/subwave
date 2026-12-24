@@ -137,14 +137,16 @@ export function MetaChip({ children, accent, className }: MetaChipProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
+        'inline-flex max-w-full items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
         accent
           ? 'border-[var(--accent)] text-vermilion'
           : 'border-separator-strong text-muted',
         className,
       )}
     >
-      {children}
+      {/* `truncate` needs a block of its own: on the flex box itself the text is
+          cut mid-letter with no ellipsis. */}
+      <span className="min-w-0 truncate">{children}</span>
     </span>
   );
 }
@@ -258,12 +260,12 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
       className={cn(
         fill
           ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
-          : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink',
+          : 'inline-flex w-fit max-w-full flex-wrap items-stretch justify-start gap-0 border-t border-l border-ink',
         glass && 'relative isolate',
       )}
     >
       {glass && <GlassLens value={value} />}
-      {options.map((o, i) => {
+      {options.map(o => {
         const selected = o.id === value;
         return (
           <ToggleGroupItem
@@ -273,7 +275,10 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
             className={cn(
               'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
               'hover:bg-[var(--ink-soft)] hover:text-ink',
-              fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
+              // Each cell draws its right and bottom rule and the group its top and
+              // left, so options that wrap on a phone still close as full rows.
+              'border-r border-b border-ink',
+              fill ? 'h-full w-full bg-transparent' : 'grow',
               glass
                 ? cn(
                     'relative transition-none data-[state=on]:bg-transparent',
