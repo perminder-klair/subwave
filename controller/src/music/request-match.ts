@@ -1019,20 +1019,6 @@ export function isForcedNamedTitle(text: string, literal: RequestMatch): boolean
     && !/["'“‘]/u.test(text);
 }
 
-export function isLyricOrFilmDescription(text: string): boolean {
-  const eraRequest = /\b(?:from|during|in)\s+(?:the\s+)?(?:19|20)\d0s\b/iu.test(text);
-  return looksLikeLyricRequest(text)
-    // A listener may name the film without saying "movie" or "film":
-    // "a song from The Devil Wears Prada 2". Keep that relation on the
-    // evidence path so the configured identification tool can resolve it
-    // against the local library instead of letting the interpreter mark it
-    // unsupported and short-circuiting before web evidence is available.
-    // Do not include the generic "in" form here: "play pop music in Punjabi"
-    // is a structured language-plus-genre request and must stay on the
-    // deterministic language resolver. Explicit movie wording still remains
-    // evidence-oriented through the lyric/film cues above.
-    || (!eraRequest && /\b(?:song|track|music)\s+from\s+\S/iu.test(text));
-}
 export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): boolean {
   const lyricLike = looksLikeLyricRequest(text);
   return lyricLike

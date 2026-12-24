@@ -204,7 +204,14 @@ export const LOSSY_READING_SIMILARITY = 0.9;
 // file.
 const ISO6393_BY_NAME = new Map<string, string>();
 for (const language of iso6393) {
-  for (const value of [language.name, language.iso6393, language.iso6391, language.iso6392B, language.iso6392T]) {
+  for (const value of [
+    language.name,
+    displayNames.of(language.iso6393),
+    language.iso6393,
+    language.iso6391,
+    language.iso6392B,
+    language.iso6392T,
+  ]) {
     if (value) ISO6393_BY_NAME.set(requestName(value), language.iso6393);
   }
 }
