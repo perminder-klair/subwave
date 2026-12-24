@@ -91,10 +91,12 @@ export function serverTrackStartMs(
   npTitle: string | null | undefined,
   cur: { title?: string; startedAt?: string; heardAt?: string } | null | undefined,
   nowMs: number,
+  outputStartedAt?: number,
 ): number {
   if (!npTitle || !cur || cur.title !== npTitle || !cur.startedAt) return NaN;
   const started = Date.parse(cur.startedAt);
   if (!Number.isFinite(started) || started > nowMs) return NaN;
+  if (typeof outputStartedAt === 'number' && outputStartedAt > 0 && outputStartedAt <= nowMs) return outputStartedAt;
   if (cur.heardAt) {
     const heard = Date.parse(cur.heardAt);
     if (Number.isFinite(heard) && heard >= started && heard <= nowMs + HEARD_MAX_AHEAD_MS) return heard;
@@ -195,7 +197,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         // the matching track and to plausible values; a server clock skewed into
         // the future falls back to first-seen.
         const cur = (stRes as StationState & { current?: { title?: string; startedAt?: string; heardAt?: string } }).current;
-        const serverStart = serverTrackStartMs(np?.title, cur, Date.now());
+        const serverStart = serverTrackStartMs(np?.title, cur, Date.now(), np?.outputStartedAt);
         // Shift into listener-time: serverStart is the live edge, and the audio
         // reaches this listener leadMs later (issue #1114).
         const leadMs = leadMsRef.current;
@@ -223,10 +225,10 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
           }
         } else {
           if (Number.isFinite(serverStart)) {
-            // Same track: converge on the server stamp without re-render noise
-            // inside ±2.5s.
+            // Accept measured corrections even inside the queue estimate tolerance.
+            const measured = serverStart === np?.outputStartedAt;
             setTrackStartedAt(prev =>
-              prev != null && Math.abs(audibleAt - prev) <= 2500 ? prev : audibleAt,
+              !measured && prev != null && Math.abs(audibleAt - prev) <= 2500 ? prev : audibleAt,
             );
           }
           // Metadata enrichment (genres, bpm, cover) lands on later polls for a

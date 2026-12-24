@@ -208,8 +208,8 @@ export function baselineOnSuccess(baseline: number | null, startCount: number | 
 
 export type HoldReason = 'busy' | 'scanning' | 'quiet';
 
-export const HOLD_BUSY_TEXT = 'another tagger, analysis or reconcile run is going';
-export const HOLD_SCANNING_TEXT = 'The music source is scanning its library';
+const HOLD_BUSY_TEXT = 'another tagger, analysis or reconcile run is going';
+const HOLD_SCANNING_TEXT = 'The music source is scanning its library';
 
 export interface GateInput {
   auto: TaggerAutoSettings;
@@ -249,6 +249,19 @@ export type Gate =
 
 const NO_QUIET: QuietState = { quietSince: null };
 
+/** Quiet times' answer to a start, in words, or null to go ahead. Shared with
+ *  the daily original-year run (year-job-policy.ts). */
+export function quietHold(
+  minutes: number, listeners: number | null, quietState: QuietState, nowMs: number,
+): { text: string; quietState: QuietState } | null {
+  const d = quietGateDecision(quietState, {
+    enabled: true, count: listeners, now: nowMs, quietAfterMs: minutes * 60_000,
+  });
+  if (d.proceed) return null;
+  const why = listeners && listeners > 0 ? `${listeners} listening` : `the ${minutes}-minute quiet window`;
+  return { text: `quiet times (${why})`, quietState: d.state };
+}
+
 /** The one decision: whether the scheduled run starts now, and if not, why. */
 export function scheduleGate(i: GateInput): Gate {
   const due = scheduleDue({
@@ -276,13 +289,8 @@ export function scheduleGate(i: GateInput): Gate {
   // scanning hold resets it, so the window is quiet time with the run owed.
   if (i.quiet.enabled) {
     if (i.listeners === undefined) return { kind: 'need-listeners' };
-    const d = quietGateDecision(i.quietState, {
-      enabled: true, count: i.listeners, now: i.nowMs, quietAfterMs: i.quiet.minutes * 60_000,
-    });
-    if (!d.proceed) {
-      const why = i.listeners && i.listeners > 0 ? `${i.listeners} listening` : `the ${i.quiet.minutes}-minute quiet window`;
-      return { kind: 'hold', reason: 'quiet', text: `quiet times (${why})`, quietState: d.state };
-    }
+    const held = quietHold(i.quiet.minutes, i.listeners, i.quietState, i.nowMs);
+    if (held) return { kind: 'hold', reason: 'quiet', ...held };
   }
 
   const limitText = i.auto.limit > 0 ? `limit ${i.auto.limit}` : 'all untagged';
@@ -440,7 +448,7 @@ export function scheduledRunEnded(
 // The job is its only writer, and it survives a restart so the admin card can
 // say what the last scheduled run did and the day is never run twice.
 
-export const TAG_SCHEDULE_OUTCOMES = [
+const TAG_SCHEDULE_OUTCOMES = [
   'running', 'ok', 'failed', 'stopped', 'held', 'skipped', 'missed', 'interrupted',
 ] as const;
 export type TagScheduleOutcome = (typeof TAG_SCHEDULE_OUTCOMES)[number];

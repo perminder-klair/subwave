@@ -24,8 +24,10 @@ export interface PromptMemoryTurn {
 // session.windowMessages(), both ask withheldFromPrompts().
 export const VERBATIM_META = { verbatim: true } as const;
 
-export function withheldFromPrompts(turn: { meta?: { verbatim?: unknown } | null } | null | undefined): boolean {
-  return turn?.meta?.verbatim === true;
+// A line the operator stopped mid-way (#2759, session.cutSpokenTurn) is withheld
+// the same way: listeners heard only its start, so no later line may lean on it.
+export function withheldFromPrompts(turn: { meta?: { verbatim?: unknown; cut?: unknown } | null } | null | undefined): boolean {
+  return turn?.meta?.verbatim === true || turn?.meta?.cut === true;
 }
 
 // A mid-show host change (session.refreshHost: the operator moved the live

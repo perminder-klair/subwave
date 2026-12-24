@@ -1,10 +1,11 @@
-// Plate list for the landing page's "Press Run" interlude: one source of truth
-// for the gallery strip, captions, lightbox and scripts/capture-gallery.mjs.
+// The "Press Run" plates: one screenshot of each skin, each in its own theme.
+// One source of truth for the landing page's faces picker (landing/Sections.tsx)
+// and scripts/capture-gallery.mjs.
 // Eight skins, eight themes: each appears exactly once.
 // Plain data, no React, because the capture script imports it from node.
 
 export type PressRunSkinId =
-  | 'classic' | 'unit' | 'drift' | 'subamp' | 'tty' | 'platter' | 'axo' | 'cipher';
+  | 'classic' | 'unit' | 'drift' | 'glass' | 'tty' | 'platter' | 'axo' | 'cipher';
 
 export type PressRunThemeId =
   | 'classic-light' | 'classic-dark' | 'blueprint' | 'cyberpunk'
@@ -64,8 +65,8 @@ export const PRESS_RUN_PLATES: readonly PressRunPlate[] = [
   plate(5, 'drift', 'Drift',
     'Ninety percent weather, ten percent type — the cover art becomes the room; unfocus lets it trip.',
     'classic-dark', 'Classic Dark'),
-  plate(6, 'subamp', 'Subamp',
-    "A compact modular player — deck, booth and log stacked like it's 1998.",
+  plate(6, 'glass', 'Glass',
+    'A wall of type drifts through fog over the cover, and one big glass lens clears and bends it.',
     'blueprint', 'Blueprint'),
   plate(7, 'cipher', 'Cipher-3',
     'A rotor cipher machine — the lampboard spells the song, and your request is typed on its keys.',
@@ -73,10 +74,4 @@ export const PRESS_RUN_PLATES: readonly PressRunPlate[] = [
   plate(8, 'axo', 'AXO-1',
     'A hi-fi stack drawn at 30° — the switch, knob and keys in the drawing are the controls.',
     'riso', 'Riso'),
-];
-
-/** Row split for the two marquee bands: plates 1–4 drift left, 5–8 drift right. */
-export const PRESS_RUN_ROWS: readonly [PressRunPlate[], PressRunPlate[]] = [
-  PRESS_RUN_PLATES.slice(0, 4),
-  PRESS_RUN_PLATES.slice(4, 8),
 ];

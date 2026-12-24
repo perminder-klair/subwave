@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import SetupPage from './SetupPage';
 import CodeBlock from "@/components/CodeBlock";
+import { CloudCallout } from './CloudNote';
 
 const PLATFORMS = [
   {
@@ -30,6 +31,11 @@ const PATHS = [
     href: '/setup/quick-start',
     label: 'Quick Start',
     blurb: 'The standalone CLI. Install once, then init / setup / start.',
+  },
+  {
+    href: '/setup/desktop',
+    label: 'Desktop App',
+    blurb: 'No terminal: the desktop app installs the station for you, on macOS or Linux.',
   },
   {
     href: '/setup/manual',
@@ -94,7 +100,13 @@ export default function SetupOverview() {
             <Link href="/setup/manual" className="bs-link">Manual Install</Link>{' '}
             covers that path.
           </p>
+          <p>
+            Rather not use a terminal?{' '}
+            <Link href="/setup/desktop" className="bs-link">The desktop app</Link>{' '}
+            can install the station for you, on macOS or Linux.
+          </p>
         </div>
+        <CloudCallout />
       </section>
 
       <section className="bs-section">

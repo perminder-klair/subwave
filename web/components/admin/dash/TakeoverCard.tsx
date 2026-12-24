@@ -215,6 +215,9 @@ export function TakeoverCard({ tz, locale }: { tz?: string; locale?: StationLoca
   return (
     <Card
       title="Takeover"
+      foldKey="dash-takeover"
+      foldShut
+      foldHold={onAir}
       // No sub while one is live -- a third line of the same news wraps the header.
       sub={onAir ? undefined : 'jump a show to the front'}
       // Box-shadow, not a border: `.admin-root .card` owns the border at a

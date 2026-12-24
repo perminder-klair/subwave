@@ -174,6 +174,12 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
             it tags your tracks. Everything under the{' '}
             <strong className="text-ink">Scrobbling</strong> line is only for sending your
             plays to Last.fm.
+            <span className="mt-1.5 block">
+              Since 1 December 2026 tag lookups need Last.fm Pro on the account that owns the
+              key; scrobbling does not. Without Pro, Library tagger&apos;s{' '}
+              <strong className="text-ink">Tags from Discogs</strong> gives genres and styles
+              from a free Discogs token.
+            </span>
             {!lfTagsOff && (
               <span className="mt-1.5 block">
                 Library tagger&apos;s{' '}

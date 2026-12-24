@@ -33,7 +33,7 @@
 
 export type SettingPath = readonly [string, ...string[]];
 
-export const DEFAULTS_UPGRADES: ReadonlyArray<{ revision: number; turnOn: readonly SettingPath[] }> = [
+const DEFAULTS_UPGRADES: ReadonlyArray<{ revision: number; turnOn: readonly SettingPath[] }> = [
   {
     revision: 1,
     turnOn: [
@@ -56,7 +56,7 @@ export function storedDefaultsRevision(stored: unknown): number {
 /** A settings.json written by a save: every save writes each section whole,
  * so a section object is the mark. A seed file (a new station's name, #1960)
  * or no file at all has none. */
-export function savedStation(stored: unknown): boolean {
+function savedStation(stored: unknown): boolean {
   const s = (stored ?? {}) as Record<string, unknown>;
   return ['tts', 'transitions', 'silenceTrim'].some(k => s[k] != null && typeof s[k] === 'object');
 }

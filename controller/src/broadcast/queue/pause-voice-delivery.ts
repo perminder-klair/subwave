@@ -92,16 +92,23 @@ export async function waitForPauseVoiceClaim(
   return state;
 }
 
+interface PauseStartWait {
+  pollMs?: number;
+  /** The clip will never start (the operator stopped it, #2759), so stop
+   *  looking instead of polling out a deadline as long as the break. */
+  givenUp?: () => boolean;
+}
+
 export async function waitForPauseVoiceStarted(
   deliveryId: string,
   timeoutMs: number,
-  pollMs = 100,
+  { pollMs = 100, givenUp = () => false }: PauseStartWait = {},
 ): Promise<number | null> {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   while (Date.now() <= deadline) {
     const state = inspectPauseVoiceDelivery(deliveryId);
     if (state.phase === 'started') return state.startedAt;
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline || givenUp()) break;
     await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
   }
   return null;
@@ -113,7 +120,7 @@ export async function waitForPauseVoiceStarted(
 // break, and a commit an older controller wrote, publish exactly what they
 // always did. radio.liq reads the id with `[^"]+`, so the suffix needs no
 // mixer change.
-export function pauseLineDeliveryId(pauseId: string, index: number): string {
+function pauseLineDeliveryId(pauseId: string, index: number): string {
   return index === 0 ? pauseId : `${pauseId}-${index}`;
 }
 
@@ -169,13 +176,13 @@ export async function waitForPauseLineStarted(
   ids: readonly string[],
   index: number,
   timeoutMs: number,
-  pollMs = 100,
+  { pollMs = 100, givenUp = () => false }: PauseStartWait = {},
 ): Promise<number | null> {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   while (Date.now() <= deadline) {
     const startedAt = pauseLineStartedAt(ids, index);
     if (startedAt != null) return startedAt;
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline || givenUp()) break;
     await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
   }
   return null;

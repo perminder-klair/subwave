@@ -20,22 +20,23 @@ import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import { dedicationSpeech } from '../alexa/dedications.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowLibraryPoolSliced } from '../music/show-recency.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
-import { ARTIST_VARIETY_WINDOW, artistGuardCause, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
+import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
 import { ownsPickDirection } from '../music/discovery-policy.js';
 import { genreKeysFor } from '../music/genre-facts.js';
 import { albumKeyFor } from '../music/album-facts.js';
-import { hasEraBound, genreResolutionWarningOnce, type VocalMode } from '../music/show-filter.js';
+import { hasEraBound, genreResolutionWarningOnce } from '../music/show-filter.js';
 import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
+import { pickTempoLeanEnabled } from './regular-stem-mode.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
 import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
@@ -58,7 +59,8 @@ import { pickSchemaBase, pickSystem, requestSchema, requestSystem, resolveEditor
 import { agenticDiscoverySelectionReason, agenticSelectionReason, agenticTrackRef, plainAgenticSelectionReason, resolveAgenticLeaningsUsage, verifiedAgenticReason, type AgenticPickResolution } from './dj-agent/leanings-review.js';
 import { runLeaningsReview } from './dj-agent/leanings-pass.js';
 import { guardIntro, screenAck, isNamedRequester } from '../util/request-guard.js';
-import { claimEarnsRepick, claimLookupQuery, misnamedRequestLines, plainRequestAck, plainRequestIntro, requestLookups, requestStandIn, type MisnamedLine } from '../util/request-claim.js';
+import { claimEarnsRepick, claimLookupQuery, lookedUpListenerWords, misnamedRequestLines, plainRequestAck, plainRequestIntro, requestLookups, requestStandIn, type MisnamedLine } from '../util/request-claim.js';
+import { admitsNamedMiss, standInForNamedAsk } from './dj-agent/named-miss-policy.js';
 import * as likes from './likes.js';
 import { classifyPickFailure, SEED_NOT_A_PICK_CLAUSE, type PickFailure } from '../util/pick-seed.js';
 import { buildShortlist, journeyCompanions } from '../music/shortlist.js';
@@ -79,7 +81,7 @@ import { soleCandidatePick, type SoleCandidateRule } from './dj-agent/sole-candi
 // wouldn't have surfaced here as a type error.
 export { runActive } from './dj-agent/runs.js';
 export {
-  PICK_SCHEMA, PICK_SCHEMA_NO_FX, pickSchema, pickSystem, requestSchema, requestSystem,
+  pickSchema, pickSystem, requestSchema, requestSystem,
 } from './dj-agent/schemas.js';
 export { pickerAgent, requestAgent } from './dj-agent/agents.js';
 
@@ -220,7 +222,7 @@ async function repickRequestFromSeen({ seen, badId, requester, text, persona, re
     const outcome: any = await djObject({
       system: requestSystem(persona),
       prompt: JSON.stringify({ candidates: [...seen.values()] }, null, 2)
-        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
+        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
       schema,
       temperature: 0.3,
       kind: 'djAgentRequestRepick',
@@ -329,7 +331,8 @@ async function steerAwayCandidates<T>(
 // Build the exact discovery scope used by a live next-track pick. Diagnostics
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
-export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any } = {}) {
+// `pickAnchor` is the track the pick will follow.
+export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
   const preparedContext = context ? await prepareEpisodeContext(context) : null;
   // A steered playlist sets the prepared episode aside, with its brief.
   const { episodeSource, context: pickContext } = preparedContext
@@ -378,7 +381,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // Genre: resolve free text → the library's exact tags, dropping any that
   // don't resolve (a misspelled / library-absent genre → no genre lock, not a
   // starved-to-empty tool). This mirrors the pool path (music/picker.ts) so the
-  // two paths agree; the removed per-tool never-starve used to mask this.
+  // two paths agree.
   let genreLock: string[] | null = null;
   if (strict && activeShow?.genres?.length) {
     const resolved: string[] = [];
@@ -393,26 +396,6 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     genreLock = resolved.length ? resolved : null;
   }
   const eraLock = strict && hasEraBound(activeShow?.eras) ? activeShow!.eras : null;
-  // Mood / energy locks only bite when the tagger / analyzer has actually run:
-  // an un-tagged / un-analysed library carries no mood / energy on ANY track,
-  // so a hard lock would empty every tool for the whole show and trip the
-  // breaker with a misleading "model can't handle tools" diagnosis. Gate on
-  // library coverage (byMood / byEnergy vocab) — the same spirit as the genre
-  // drop-out. With coverage, a specific thin value still filters hard; the pool
-  // fallback (never-starve per dimension) is the dead-air backstop behind it.
-  const hasMoodCoverage = stats.hasMoodCoverage;
-  const hasEnergyCoverage = stats.hasEnergyCoverage;
-  const moodLock = strict && activeShow?.moods?.length && hasMoodCoverage ? activeShow.moods : null;
-  const energyLock = strict && activeShow?.energies?.length && hasEnergyCoverage ? activeShow.energies : null;
-  // Same coverage gate, one dimension further out: vocal ranges come from the
-  // OPT-IN heavy analyzer, so "no track has been measured" is the norm rather
-  // than the exception, and a hard lock would empty every tool for the whole
-  // show. Counted lazily — only a show that actually pins vocal steering pays
-  // for the query.
-  const vocalLock = strict && activeShow?.vocals && timePhase('pick.vocalAnalyzedCount', () => library.vocalAnalyzedCount()) > 0
-    ? (activeShow.vocals as VocalMode)
-    : null;
-
   // The show's own minimum track length (#1573) — resolved here rather than at
   // the pickerScope call below because the guard counts the rotation this floor
   // has already thinned; the scope reads the same value further down.
@@ -425,15 +408,27 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // clamp to its real identity count using the same resolved genre lock as the
   // tools; 0 leaves the relaxable window in charge.
   // A strict-filter show's own catalogue, read once: it sizes the hard window
-  // below and, when small, becomes the showPoolTracks source.
-  const showLibraryPool = await timePhase('pick.showLibraryPool', () => strictShowLibraryPoolSliced(library.candidateFilterTrackBatches(), {
-    show: activeShow, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
+  // below, decides the locks and, when small, becomes the showPoolTracks source.
+  const showCatalogue = await timePhase('pick.showLibraryPool', () => strictShowCatalogueSliced(library.candidateFilterTrackBatches(), {
+    show: activeShow, playlistTracks, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
   }, library.candidateFilterTracks));
+  const showLibraryPool = showCatalogue?.pool ?? null;
+  // Mood, energy and vocal locks bite only when enough of the tracks the show can
+  // draw from carry the data (music/filter-coverage-policy.ts, #2701):
+  // otherwise a hard lock empties every tool for the whole show and trips the
+  // breaker with a misleading "model can't handle tools" diagnosis. A covered
+  // show whose moods match nothing still filters hard; the pool fallback
+  // (never-starve per dimension) is the dead-air backstop behind it. While a
+  // prepared episode steers, its own decision is the pick's (#2709).
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  const moodLock = enforced?.moods.length ? enforced.moods : null;
+  const energyLock = enforced?.energies.length ? enforced.energies : null;
+  const vocalLock = enforced?.vocals || null;
   const noRepeat = timePhase('pick.noRepeatGuard', () => showNoRepeatGuard(
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow,
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,
@@ -475,6 +470,9 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     // over the run's current waypoint, so the agent path drifts the sound the
     // same way the pool path does. The event text tells the agent to use it.
     audioWaypoint,
+    // The predecessor's own tempo, never a mix run's target: the target sits
+    // about 6 BPM away, which is already too far to blend.
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
     genreLock,
     eraLock,
     moodLock,
@@ -629,7 +627,7 @@ export function shouldExplore({ inRun, audioWaypoint, strictPlaylist }: {
 // the caller counts a breaker failure even though a track was queued.
 async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = null, pickAnchor = null, predecessor, showAt = null, rankTarget = null, editorialLeanings, explore = false, health = { modelFailed: false } }: { wantLink: boolean; audioWaypoint?: number[] | null; pickAnchor?: any; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; rankTarget?: { bpm: number | null; key: string | null } | null; editorialLeanings: EditorialLeaningsContext; explore?: boolean; health?: { modelFailed: boolean } }): Promise<boolean> {
   const pickStarted = performance.now();
-  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx });
+  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx, pickAnchor });
   // livePickerScope prepared the episode context (#1802). Every later use in
   // this pick, the link writer and the pool rescue included, must see that
   // prepared copy, not the raw one this function was handed.
@@ -953,8 +951,9 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // narrowed the re-pick pool, so the guard never fired on a pick three slots
   // after the same artist and the window was never consulted — every occurrence
   // legal, and the same artist across a whole morning show. The two causes are
-  // escalated differently on purpose (see below): an anchor match is worth a
-  // pool rescue, while spacing is a preference that yields to the run.
+  // escalated differently on purpose: an anchor match takes whatever the pool
+  // rescue finds, while spacing asks the pool only for an artist outside the
+  // window (#2688) and otherwise yields to the run.
   const varietyWindow = settings.get().llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW;
   let shortlistCorrected = false;
   // Both guards decide WHICH candidates are eligible and hand that set to this
@@ -1006,6 +1005,20 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
       { avoidArtist, avoidAnchorArtist },
     ),
+    freshRescue: {
+      // Asked when the rescue would run, after the pick has spent its share of
+      // the track on air. A failed Leanings review is a model failure `health`
+      // does not carry.
+      standDown: () => freshRescueStandDown({
+        modelFailed: health.modelFailed
+          || (agentPickResolution ?? shortlistPickResolution)?.leaningsReview?.outcome === 'failed',
+        remainingSec: queue.remainingSecOnAir?.() ?? null,
+      }),
+      pick: (avoidArtist, avoidAnchorArtist) => pickViaPool(
+        queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
+        { avoidArtist, avoidAnchorArtist, requireFreshArtist: true },
+      ),
+    },
     log: (line) => queue.log('picker', line),
     logEvent,
   });
@@ -1404,8 +1417,9 @@ function boundarySpeechContext(ctx: any, boundaryAt: unknown) {
 // the artist-guard rescue in pickViaSelectionRoute needs the distinction: any non-queued
 // answer sends the guard back to its own same-artist pick, and only 'empty'
 // means the pool truly held no other artist — the relaxation event says which
-// (#1187).
-async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null } = {}): Promise<'queued' | 'empty' | 'collision'> {
+// (#1187). Under `requireFreshArtist` (#2688) it means no artist outside the
+// spacing window.
+async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null; requireFreshArtist?: boolean } = {}): Promise<'queued' | 'empty' | 'collision'> {
   // A DJ-mode mini-run (feature 4) anchors the pool re-rank to the run's
   // tempo/key target instead of the pick-cycle anchor. null → today's behaviour.
   // A sonic journey (Phase 2) additionally anchors the audio-KNN source to the
@@ -1871,11 +1885,15 @@ interface RequestAgentInput {
   // reserve, which the intro's budget doesn't, because a track is already safe
   // by the time an intro runs.
   repickBudgetMs?: () => number;
+  // What the request agent may still spend, read as each failover leg starts:
+  // the time left before the catalogue fallback's reserve. A backup rerun gets
+  // no more than this, and none at all when too little is left.
+  agentBudgetMs?: () => number;
   // Called when the run really used identifyRequestedTrack, whatever it answers.
   onEvidenceRun?: () => void;
   // Called in the tick that hands the track to queue.push(), after the last
   // deadline check: the route's deadline never reports a queued track as a
-  // timeout (routes/request.ts resolveRequest).
+  // timeout (routes/request.ts resolveListenerRequest).
   onQueueCommit?: () => void;
 }
 
@@ -1951,7 +1969,7 @@ async function exactRequestSpeechWithinDeadline(args: Omit<Parameters<typeof exa
   })).catch(() => null);
 }
 
-async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
+async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
   return withTrace({ kind: 'request', requester }, async () => {
     const throwIfAborted = () => {
       if (!signal?.aborted) return;
@@ -1965,7 +1983,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     for (const id of queue.queuedIds()) recentIds.add(id);
 
     // Pin THIS run to THIS request with an explicit tail message instead of
-    // trusting the session's last event turn. resolveRequest posts request
+    // trusting the session's last event turn. routes/request.ts posts request
     // events into the SHARED session, so with two requests in flight the other
     // listener's event can be the more recent one (agent runs take tens of
     // seconds), and the session append is best-effort — if it failed, the
@@ -1974,6 +1992,14 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // trailing user message because some providers require strict alternation;
     // windowMessages() returns fresh copies, so appending in place is safe.
     const cur = queue.current?.track || null;
+    // What is ahead of this request, as this prompt sees it: the row it will
+    // queue behind, and the rows behind that it is shown (the track on air,
+    // named in the tail below, and each queued AI pick and listener request,
+    // whose note or words the window carries). Read now, not at push(): a pick
+    // queued during the run would otherwise be what the stale-link guard
+    // checks the line against (#2607), and a line naming the track on air must
+    // be judged against it too (#2610).
+    const introAhead = queue.requestIntroAhead();
     // Name the listener in the tail ONLY when there is a real name. The
     // system prompt now tells the agent to greet whoever the tail names
     // (REQUESTER_GREETING_CLAUSE), so handing it the ledger stand-in 'anon'
@@ -2004,6 +2030,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       scope,
       persona: requestSpeech.persona,
       ...(signal ? { abortSignal: signal } : {}),
+      ...(agentBudgetMs ? { timeLeftMs: agentBudgetMs } : {}),
     });
     throwIfAborted();
     const { toolCalls, extras } = run;
@@ -2139,6 +2166,19 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // identifyRequestedTrack: there a null id is the agent saying none of its
     // verified candidates is the song, and a re-pick would turn that into a
     // stand-in the route records as a match.
+    //
+    // Nor is a null id overruled when the agent looked the listener's words up
+    // by name and surfaced nothing they name (named-miss-policy.ts, #2552,
+    // #2614): the re-pick has no "none", so it turned "PJ Harvey is not here"
+    // into Van Morrison's "Whatever Happened to P.J. Proby". The route hands
+    // the miss to the direct lane, whose rule for a named miss is the one rule.
+    if (!song && !confirmed && admitsNamedMiss({
+      id: object?.id, toolCalls, requestText: text, lookups, candidates: verifiedPool(extras.seen).values(), onAir: cur,
+    })) {
+      logEvent('request.namedMiss', { agent: 'request', reason: 'no-id', candidates: extras.seen.size });
+      queue.log('request', `agent found nothing the listener named among ${extras.seen.size} candidate(s) — no stand-in re-pick`);
+      throw new RequestIdentificationMiss('request agent found no track the listener named');
+    }
     if (!song && (object?.id || !evidenceToolCalls.length) && extras.seen.size) {
       throwIfAborted();
       corrected = true;
@@ -2246,6 +2286,20 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
         : `request re-picked "${song.title}" by ${song.artist} with lines that name it`);
     }
 
+    // A stand-in for a name the listener asked for outright is the direct
+    // lane's to judge (named-miss-policy.ts, #2552): the agent's own lines
+    // decline the name, or it looked the name up and chose a track nothing it
+    // looked up names, so nothing is queued here and the route's cascade
+    // answers `no-match` or takes its honest alternative. An open ask keeps
+    // its stand-in, and the result below says it is one.
+    if (!confirmed && standInForNamedAsk({
+      standIn: standIn(song, extras.seen), track: song, toolCalls, requestText: text, lookups, onAir: cur,
+    })) {
+      logEvent('request.namedMiss', { agent: 'request', reason: 'stand-in', id: song.id, candidates: extras.seen.size });
+      queue.log('request', `agent offered "${song.title}" by ${song.artist} as a stand-in for a name the listener asked for — not queued`);
+      throw new RequestIdentificationMiss('request agent offered a stand-in for a named ask');
+    }
+
     // Stand-in spacing (#1979), on the track the claim guard left standing.
     // With the corrective call unspent, a stand-in by a recently-heard artist
     // goes through the normal artist guard: spacing only (no pick anchor, so
@@ -2272,7 +2326,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
               reason: `${reason} If no candidate is what they asked for, own the substitution — never present a stand-in as their ask.`,
             }, introBudgetMs, signal);
           },
-          // Unreachable: with no anchor the only cause is spacing.
+          // Unreachable: with no anchor the only cause is spacing, whose own
+          // rescue (freshRescue) is left out on purpose.
           poolRescue: async () => 'empty',
           log: (line) => queue.log('request-guard', `stand-in by ${line}`),
           logEvent: (name, payload) => logEvent(name, { agent: 'request', ...payload }),
@@ -2386,6 +2441,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       // Voice the intro as whoever wrote it (see the pool-pick push above).
       introPersona: currentSpeech.persona,
       introHostSpeech: currentSpeech.hostSpeech,
+      linkPrev: introAhead.linkPrev,
+      linkSeen: introAhead.linkSeen,
       onIntroDropped: () => { introDropped = true; },
     });
     // Never-play blocklist refused the pick — throw so the route's stateless
@@ -2418,6 +2475,11 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       meta: { trackId: song.id, requester, toolCalls },
     });
 
+    // What the route records (#2614): a stand-in is `substituted`, never the
+    // default `matched`, and the artist the run looked up in the listener's
+    // words is the one it could not meet. Read from every line the run wrote,
+    // on the track that was queued.
+    const substituted = !confirmed && standIn(song, extras.seen);
     return {
       ack,
       track: { title: song.title, artist: song.artist, id: song.id },
@@ -2425,6 +2487,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       guard: guardVerdict,
       candidateCount: extras.seen.size,
       confidence: 1,
+      standIn: substituted,
+      askedArtist: substituted ? lookedUpListenerWords(toolCalls, text, 'artist')[0] ?? null : null,
     };
   });
 }

@@ -216,15 +216,14 @@ export function BrowseFilters(p: BrowseFiltersProps) {
       <div className="flex flex-wrap items-end gap-x-4 gap-y-4 border-b border-dashed border-separator-strong p-4">
         <div className="flex flex-col gap-2">
           <div className="caption">energy</div>
-          <div className="flex flex-wrap border border-ink">
-            {energyOpts.map((o, i) => (
+          <div className="flex flex-wrap border-t border-l border-ink">
+            {energyOpts.map(o => (
               <button
                 key={o.id}
                 type="button"
                 onClick={() => p.setEnergy(o.id)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-2 text-[10px] font-bold tracking-[0.12em] uppercase',
-                  i > 0 && 'border-l border-ink',
+                  'inline-flex grow items-center justify-center gap-1.5 border-r border-b border-ink px-3 py-2 text-[10px] font-bold tracking-[0.12em] uppercase',
                   p.energy === o.id ? 'bg-ink text-bg' : 'text-ink hover:bg-[var(--ink-soft)]',
                 )}
               >
@@ -236,15 +235,14 @@ export function BrowseFilters(p: BrowseFiltersProps) {
 
         <div className="flex flex-col gap-2">
           <div className="caption">vocal</div>
-          <div className="flex flex-wrap border border-ink">
-            {vocalOpts.map((o, i) => (
+          <div className="flex flex-wrap border-t border-l border-ink">
+            {vocalOpts.map(o => (
               <button
                 key={o.id}
                 type="button"
                 onClick={() => p.setVocal(o.id)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-2 text-[10px] font-bold tracking-[0.12em] uppercase',
-                  i > 0 && 'border-l border-ink',
+                  'inline-flex grow items-center justify-center gap-1.5 border-r border-b border-ink px-3 py-2 text-[10px] font-bold tracking-[0.12em] uppercase',
                   p.vocal === o.id ? 'bg-ink text-bg' : 'text-ink hover:bg-[var(--ink-soft)]',
                 )}
               >

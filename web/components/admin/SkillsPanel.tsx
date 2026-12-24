@@ -11,6 +11,7 @@ import { adminJson, adminResponse, useAdminMutation } from '../../lib/admin-quer
 import { useRosterView } from '../../lib/adminView';
 import { RefreshCw, Plus, Users, Upload, Search, X } from 'lucide-react';
 import { Card, Btn, Pill, Eyebrow, MetaChip, Toggle } from './ui';
+import FoldChips from './FoldChips';
 import RosterViewToggle from './RosterViewToggle';
 import { V3Alert } from '../ui/alert';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -26,6 +27,7 @@ import SkillKeyAlert from './skills/SkillKeyAlert';
 import type { PersonaLite } from './skills/SkillEditModal';
 import SkillsTable from './skills/SkillsTable';
 import { cooldownLabel, iconFor } from './skills/shared';
+import { skillRunToast, type SkillRunAnswer } from './skills/skill-run';
 import type { Skill, SortMode, StatusFilter } from './skills/shared';
 import { useSettingsQuery } from './settings/queries';
 import {
@@ -51,17 +53,6 @@ function personaHasSkill(p: PersonaLite, name: string): boolean {
 
 interface SkillToggleResponse {
   skills?: Skill[];
-  error?: string;
-}
-
-interface SkillRunResponse {
-  spoken?: string | null;
-  // false when the skill ran but had nothing usable to speak from: a normal
-  // outcome, so it arrives as a 200 with a reason attached.
-  aired?: boolean;
-  queued?: boolean;
-  deferred?: boolean;
-  reason?: string | null;
   error?: string;
 }
 
@@ -213,16 +204,11 @@ export default function SkillsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
-      const j = (await r.json().catch(() => ({}))) as SkillRunResponse;
-      // A stand-down is reported as-is rather than as a success: the operator
-      // pressed Run now and nothing went to air (#1412).
-      if (j.queued && j.deferred) {
-        notify.ok(j.spoken ? `Queued for the next break: “${j.spoken}”` : `${name} queued for the next break`);
-      } else if (j.aired === false) {
-        notify.info(`${name} stayed silent — ${j.reason || 'nothing usable to speak from'}`);
-      } else {
-        notify.ok(j.spoken ? `On air: “${j.spoken}”` : `${name} fired`);
-      }
+      const j = (await r.json().catch(() => ({}))) as SkillRunAnswer;
+      // A held line and a stand-down are reported as they are, never as a
+      // line on air (#1412): the one reading of the answer, shared with the Dash.
+      const t = skillRunToast(name, j);
+      notify[t.tone](t.message);
     } catch (e) {
       notify.err(`Run failed: ${errorMessage(e)}`);
     } finally { setBusy(null); }
@@ -371,14 +357,14 @@ export default function SkillsPanel() {
             Read this in the manual ↗
           </a>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-bar p-3.5">
           <span className="caption">
             {filtered ? `${visible.length} of ${skills.length}` : skills.length} skill{skills.length === 1 ? '' : 's'}
           </span>
           <span className="caption text-vermilion">{enabledCount} enabled</span>
           <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap">
             <Btn
-              className="min-h-9 sm:min-h-0"
+              className="min-h-9 max-sm:flex-1 max-sm:px-2 sm:min-h-0"
               onClick={() => setCommunityOpen(true)}
               disabled={!community}
               title="Browse and install skills shared by other stations"
@@ -388,7 +374,7 @@ export default function SkillsPanel() {
                 <span className="ml-1 text-vermilion">{community.length}</span>
               )}
             </Btn>
-            <Btn className="min-h-9 sm:min-h-0" tone="accent" onClick={() => setModal({ mode: 'create' })}>
+            <Btn className="min-h-9 max-sm:flex-1 max-sm:px-2 sm:min-h-0" tone="accent" onClick={() => setModal({ mode: 'create' })}>
               <Plus size={14} /> New skill
             </Btn>
             <Btn
@@ -474,8 +460,12 @@ export default function SkillsPanel() {
           </div>
         </div>
         {allTags.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1">
-            <span className="caption mr-1">tags</span>
+          <FoldChips
+            className="mt-2.5"
+            noun="tags"
+            lead={<span className="caption mr-1">tags</span>}
+            keep={i => tagSel.includes(allTags[i] ?? '')}
+          >
             {allTags.map(t => {
               const on = tagSel.includes(t);
               return (
@@ -493,7 +483,7 @@ export default function SkillsPanel() {
                 </button>
               );
             })}
-          </div>
+          </FoldChips>
         )}
       </section>
 
@@ -564,7 +554,7 @@ export default function SkillsPanel() {
               </span>
 
               <div className="flex min-w-0 flex-1 items-start gap-3">
-                <div className="grid min-w-0 flex-1 gap-2.5">
+                <div className="grid min-w-0 flex-1 grid-cols-1 gap-2.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[17px] font-extrabold tracking-[-0.01em] text-ink">
                       {s.label || s.name}
@@ -586,14 +576,14 @@ export default function SkillsPanel() {
                     <SkillDescription text={s.description} keyUrl={s.keyUrl} />
                   </p>
 
-                  <div className="flex flex-wrap gap-1">
+                  <FoldChips small limit={4} noun="details">
                     <MetaChip>{cooldownLabel(s.cooldownMs)}</MetaChip>
                     {assign && <MetaChip>{assign}</MetaChip>}
                     {pinned && <MetaChip accent>pinned feature</MetaChip>}
                     {(s.tags || []).map(t => (
                       <MetaChip key={t}>#{t}</MetaChip>
                     ))}
-                  </div>
+                  </FoldChips>
 
                   <div className="flex items-center justify-between gap-3">
                     <button

@@ -255,12 +255,32 @@ test('Broadcast & mixer and Stems split transitions at the leaf: each page sees 
   assert.equal(ownsErrorPath(broadcast, 'audio.stemCacheGb'), false);
 });
 
+test('New Style stem retention is off by default and saves from the Stems page', () => {
+  assert.equal(settingsForm({}).transitions.cacheNewStyleStems, false);
+  const form = settingsForm({ transitions: { cacheNewStyleStems: true } });
+  assert.equal(stemsSavePayload(form).patch.transitions.cacheNewStyleStems, true);
+});
+
+test('the Stem Blend tempo match is off by default and saves from the Stems page', () => {
+  assert.equal(settingsForm({}).transitions.newStyleTempoMatch, false);
+  const form = settingsForm({ transitions: { newStyleTempoMatch: true } });
+  assert.equal(stemsSavePayload(form).patch.transitions.newStyleTempoMatch, true);
+});
+
+test('the Stems page loads and saves the pick-time Beat Grid device', () => {
+  assert.equal(settingsForm({}).transitions.beatGridPickTimeDevice, 'cpu');
+  const form = settingsForm({ audio: { beatGridPickTimeDevice: 'gpu' } });
+  assert.equal(form.transitions.beatGridPickTimeDevice, 'gpu');
+  assert.equal(stemsSavePayload(form).patch.audio.beatGridPickTimeDevice, 'gpu');
+  assert.equal(ownsErrorPath(['transitions.beatGridPickTimeDevice'], 'audio.beatGridPickTimeDevice'), true);
+});
+
 test('the Stems save and the Broadcast save post disjoint fields, so neither commits the other page\'s edit', () => {
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['pairDrain', 'pickTimeStems', 'stemBlends']);
-  assert.deepEqual(Object.keys(stems.audio).sort(), ['stemCache', 'stemCacheGb']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'newStyleTempoMatch', 'pairDrain', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
+  assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCache', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   assert.equal('audio' in danger, false);
   assert.deepEqual(Object.keys(stems).sort(), ['audio', 'transitions']);
@@ -273,11 +293,27 @@ test('the Stems save bar owns its fields through one list, alias paths included'
   const errors = {
     'audio.stemCacheGb': 'must be a number',
     'transitions.pairDrain': 'bad',
+    'transitions.newStyleStemBlends': 'bad blend value',
     'transitions.equalPowerCrossfade': 'not this page',
     'audio.vocalActivity': 'not this page',
   };
   assert.deepEqual(ownedFieldErrors(errors, STEM_FORM_KEYS).map(([path]) => path).sort(),
-    ['audio.stemCacheGb', 'transitions.pairDrain']);
+    ['audio.stemCacheGb', 'transitions.newStyleStemBlends', 'transitions.pairDrain']);
+});
+
+test('pair-aware transitions hydrate on unless saved false, and save from the Stems page', () => {
+  // The controller honours transitions.pairDrain (absent = on); the Stems card
+  // is the one place an operator can turn it back on.
+  assert.equal(settingsForm({}).transitions.pairDrain, true);
+  const off = settingsForm({ transitions: { pairDrain: false } });
+  assert.equal(off.transitions.pairDrain, false);
+  assert.equal(stemsSavePayload(off).patch.transitions.pairDrain, false);
+  const on = structuredClone(off);
+  on.transitions.pairDrain = true;
+  assert.equal(stemsSavePayload(on).patch.transitions.pairDrain, true);
+  assert.equal('pairDrain' in dangerSavePayload(on).patch.transitions, false);
+  const stems = sectionById('stems')!.formKeys;
+  assert.deepEqual(dirtyPaths(on, off, stems), ['transitions.pairDrain']);
 });
 
 test('pick-time stems (#2197) hydrates off unless saved true, and saves from the Stems page', async () => {

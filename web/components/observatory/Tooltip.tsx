@@ -3,6 +3,7 @@
    hover state and feeds {track, x, y}. */
 'use client';
 
+import type { ReactNode } from 'react';
 import { genreText, type ObsTrack } from './data';
 
 export interface TipState {
@@ -11,7 +12,8 @@ export interface TipState {
   y: number;
 }
 
-export default function Tooltip({ data }: { data: TipState | null }) {
+// `art` is the track's sleeve, when the page has one to show.
+export default function Tooltip({ data, art }: { data: TipState | null; art?: ReactNode }) {
   if (!data) return null;
   const { track, x, y } = data;
   const flip = typeof window !== 'undefined' && x > window.innerWidth - 260;
@@ -20,6 +22,7 @@ export default function Tooltip({ data }: { data: TipState | null }) {
       className="obs-tip"
       style={{ left: x + (flip ? -16 : 16), top: y + 16, transform: flip ? 'translateX(-100%)' : 'none' }}
     >
+      {art}
       <div className="tip-genre t-caption ad-muted">
         {(genreText(track) || 'UNFILED')}
         {track.year ? ` · ${track.year}` : ''}

@@ -326,7 +326,7 @@ function TrackRows(p: TrackTableProps) {
   );
 }
 
-export function RowActionsMenu({
+function RowActionsMenu({
   track, tagged, editing, queuing, retagging, blocking, disabled, onQueue, onQueueBlock, onEdit, onRetag, onBlock, onUnblock,
   like, liking, onToggleLike, onClearLikes,
 }: {

@@ -3,7 +3,8 @@
 // generated mirror (web/lib/theme-tokens.generated.ts, `npm run gen:themes`).
 //
 // Adding a token: a descriptor here AND a :root fallback in web/app/globals.css,
-// then regenerate the mirror.
+// then regenerate the mirror. An `optional` token has no :root value: its
+// fallback sits where it is used, as var(--token, <default>).
 
 export type TokenType = 'color' | 'font' | 'grain' | 'keyword';
 export type TokenGroup =
@@ -27,6 +28,9 @@ export interface TokenDescriptor {
   fontSet?: FontSet;
   /** For `type: 'keyword'` — which closed keyword set the value is drawn from. */
   keywordSet?: KeywordSet;
+  /** An override most themes leave unset, for a default that follows light or
+   *  dark mode. The AI theme generator is not asked to fill it. */
+  optional?: boolean;
 }
 
 export type FontSet = 'display' | 'mono';
@@ -59,7 +63,7 @@ export const MONO_FONT_IDS = [
 ] as const;
 export type MonoFontId = (typeof MONO_FONT_IDS)[number];
 
-export function fontIdsFor(set: FontSet): readonly string[] {
+function fontIdsFor(set: FontSet): readonly string[] {
   return set === 'mono' ? MONO_FONT_IDS : DISPLAY_FONT_IDS;
 }
 
@@ -73,7 +77,7 @@ export type TextureId = (typeof TEXTURE_IDS)[number];
 export const FINISH_IDS = ['bloom', 'misregister'] as const;
 export type FinishId = (typeof FINISH_IDS)[number];
 
-export function keywordIdsFor(set: KeywordSet): readonly string[] {
+function keywordIdsFor(set: KeywordSet): readonly string[] {
   return set === 'finish' ? FINISH_IDS : TEXTURE_IDS;
 }
 
@@ -83,6 +87,8 @@ export const THEME_TOKENS: readonly TokenDescriptor[] = [
   { key: '--surface', label: 'surface', group: 'surface', type: 'color' },
   { key: '--surface-border', label: 'surface border', group: 'surface', type: 'color' },
   { key: '--field', label: 'field', group: 'surface', type: 'color' },
+  { key: '--field-admin', label: 'admin field', group: 'surface', type: 'color', optional: true },
+  { key: '--input-admin', label: 'admin field outline', group: 'surface', type: 'color', optional: true },
   // Text / ink ladder (--ink > --muted > --ink-faint)
   { key: '--ink', label: 'text', group: 'text', type: 'color' },
   { key: '--muted', label: 'muted text', group: 'text', type: 'color' },
@@ -119,7 +125,7 @@ export function tokenType(key: string): TokenType | undefined {
 // document.documentElement.style: a ";" would close the property and let the rest
 // declare arbitrary styles, "{}"/"<>" guard tag-shaped payloads. The 100-char cap
 // covers every realistic colour value.
-export const COLOR_VAL_RE = /^[^;{}<>]{1,100}$/;
+const COLOR_VAL_RE = /^[^;{}<>]{1,100}$/;
 
 // Colour → the safety regex. Font → a curated id, never a free font string.
 // Grain → a number in [0,1]. Keyword → a member of its closed set. Unknown key →

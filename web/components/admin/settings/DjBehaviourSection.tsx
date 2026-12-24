@@ -217,7 +217,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
           />
           <div className="field-hint">
             The music comes back at this limit, even with the mic still open or the console gone.
-            It can&apos;t be turned off.
+            It can&apos;t be turned off.{' '}
             {MIC_MAX_SECONDS_BOUNDS.min}&ndash;{MIC_MAX_SECONDS_BOUNDS.max}.
           </div>
           <SettingsFieldError path="mic.maxSeconds" errors={fieldErrors} {...micLimitAria.errorProps} />
@@ -333,7 +333,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
       </Advanced>
 
       <SaveBar
-        note="DJ behaviour applies to newly scheduled speech straight away · no mixer restart."
+        note="DJ behaviour applies to newly scheduled speech straight away."
         busy={busy}
         onSave={save}
         saveLabel="Save DJ behaviour"

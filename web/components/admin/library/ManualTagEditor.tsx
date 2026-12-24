@@ -3,6 +3,7 @@
 import type { ChangeEvent } from 'react';
 import { useState } from 'react';
 import { Btn, Eyebrow, Pill, Seg } from '../ui';
+import FoldChips from '../FoldChips';
 import { cn } from '../../../lib/cn';
  
 import { SkeletonText } from '@/components/ui/skeleton';
@@ -152,7 +153,7 @@ export function ManualTagEditor(props: {
       <TrackFileLine id={track.id} />
       <div className="grid gap-1.5">
         <Eyebrow>moods · up to 3</Eyebrow>
-        <div className="flex flex-wrap gap-1.5">
+        <FoldChips limit={9} noun="moods" className="gap-1.5" keep={i => sel.includes(vocab[i] ?? '')}>
           {vocab.length === 0 && <SkeletonText lines={1} />}
           {vocab.map(m => {
             const on = sel.includes(m);
@@ -172,7 +173,7 @@ export function ManualTagEditor(props: {
               </Pill>
             );
           })}
-        </div>
+        </FoldChips>
       </div>
       <div className="grid gap-1.5">
         <Eyebrow>energy</Eyebrow>

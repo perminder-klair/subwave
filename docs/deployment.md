@@ -1,6 +1,6 @@
 # Deploying SUB/WAVE
 
-Three things to pick:
+The shortest path is the standalone CLI (`curl -fsSL https://cli.getsubwave.com | sh`, see [`cli/README.md`](../cli/README.md)). This page covers doing it with `docker compose` yourself. Three things to pick:
 
 1. **Mode** — `dev` (local hacking), `prod` (single-host, bundled Caddy), or `prod-byo` (you bring your own reverse proxy).
 2. **Install style** — `no-clone` (curl two files) or `cloned` (git clone the repo).
@@ -31,8 +31,9 @@ The three compose files at the repo root.
 ### `docker-compose.yml` — production with bundled Caddy (default)
 
 For a public single-host deploy — the file a fresh `docker compose up -d`
-picks up. Spins up **5 containers** (Caddy + Icecast + Liquidsoap +
-Controller + Web). **Only Caddy binds a host port** (default `:7700`);
+picks up. Spins up Caddy, Broadcast (Icecast + Liquidsoap in one container),
+Controller, Web, the acoustic analyzer, the music router and a Docker socket
+proxy. **Only Caddy binds a host port** (default `:7700`);
 everything else is internal to the docker network and reachable through
 Caddy's reverse proxy. Cloudflare is expected to terminate TLS in front.
 `radio.liq`, `sounds/`, and the Caddyfile are **baked into images** — no
@@ -65,7 +66,7 @@ Icecast falls through to the Next.js catch-all and 404s. On one hostname:
 | `/api/*` | Controller `:7701` | Strip the `/api` prefix (Caddy `handle_path`). |
 | everything else | Web `:7700` | |
 
-A path-prefix rule matching `^/stream` covers the first row and any mount
+A path-prefix rule matching `^/stream` covers the stream row and any mount
 added later. Splitting the player across two hostnames is a different job —
 it needs a web rebuild with `NEXT_PUBLIC_*` pointing at each.
 
@@ -74,15 +75,14 @@ configurations live in [Reverse-proxy recipes](reverse-proxy.md).
 
 ### `docker-compose.dev.yml` — local development
 
-For local hacking. Spins up **3 containers** (Icecast + Liquidsoap +
-Controller). The web UI runs **outside Docker** as a Next.js dev server
+For local hacking. The same services as prod without Caddy and Web. The web UI runs **outside Docker** as a Next.js dev server
 (`npm run dev` on :7700) so JSX edits hot-reload instantly.
 `controller/src/`, `radio.liq`, and `sounds/` are **bind-mounted** so
 editing the controller, the mixer script, or dropping in new audio doesn't
 need a rebuild — the controller container runs under `tsx watch`.
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d   # icecast + liquidsoap + controller
+docker compose -f docker-compose.dev.yml up -d   # broadcast, controller, analyzer, router
 cd web && npm run dev                             # web UI on :7700, separate process
 ```
 
@@ -186,8 +186,8 @@ npm start                       # status + menu
 npm start -- status             # snapshot of stack + now-playing + recent events
 npm start -- doctor             # full diagnostic sweep
 npm start -- logs controller    # tail one service
-npm start -- restart liquidsoap # plain restart (radio.liq is bind-mounted in dev)
-npm start -- restart controller # rebuild + recreate (source is COPY-d at build)
+npm start -- restart broadcast  # plain restart (radio.liq is bind-mounted in dev)
+npm start -- restart controller # prod: rebuild + recreate (source is COPY-d at build)
 
 # Updates (cloned prod installs)
 ./scripts/update.sh             # git pull + rebuild changed services + recreate
@@ -253,13 +253,42 @@ Then start an analysis run from the admin Library page. To clear and measure in
 one go, send the same body to `/api/tag-library` instead, for a full tagger run.
 That run needs embeddings on, and stops before the walk without them.
 
-Both answers cover every file the walk finds that time, not just a held batch.
-Only one run happens at a time, and a request made during another answers 409.
-The same answers work from inside the controller container, as flags:
+**Some of each.** The hold message says how the files were found, for example
+`67 by size, 222 by change time`. A file whose size stayed the same but whose
+change time moved is almost always a tag write in place: Lidarr's "keep in sync
+with MusicBrainz", or a tagger "save all" that fits the existing padding. A file
+whose size changed is often a real replacement, such as a quality upgrade at the
+same path or a re-rip. To clear the files whose size changed and keep the
+analysis of the rest:
+
+```bash
+curl -u "$ADMIN_USER:$ADMIN_PASS" -X POST https://radio.example.com/api/library/reconcile \
+  -H 'Content-Type: application/json' -d '{"confirmReplaced": "size"}'
+```
+
+`{"acceptReplaced": "time"}` is the same answer. `{"confirmReplaced": "time"}`
+is the other way round: it clears the change-time files and keeps the files
+whose size changed. A file found both ways counts as a size change. If two
+answers disagree about one kind of file, it is accepted, since that loses
+nothing: naming both (`--confirm-replaced=size --confirm-replaced=time`) accepts
+everything, not clears it, so use the bare `--confirm-replaced` to clear all.
+Any other value is no answer: a held walk stays held, and below the threshold
+the files clear as they would with no answer at all. On the command line the
+value may follow a space too (`--confirm-replaced size`). While a run
+is held, `GET /api/library/tagger` has the split as `tagger.replacedHold`
+(`{"bySize": 67, "byChangeTime": 222}`), until the next run starts.
+
+These answers cover every file the walk finds that time, not just a held batch.
+A named answer counts even when nothing is held: below the threshold, files
+nobody answered for are cleared, as they always were, while
+`{"acceptReplaced": "time"}` keeps the change-time ones. Only one run happens
+at a time, and a request made during another answers 409. The same answers
+work from inside the controller container, as flags:
 
 ```bash
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --accept-replaced
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced
+docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced=size
 ```
 
 ### What it can miss
@@ -290,7 +319,7 @@ Everything that survives `docker compose down` lives in `state/`:
 | `setup-config.json` | Wizards | Navidrome creds + setup-complete timestamp |
 | `secrets.env` (0600) | Wizards | Cloud LLM/TTS API keys, sourced into the controller's `process.env` on boot |
 | `settings.json` | Admin UI / wizard | DJ personas, shows, schedule, TTS choices, weather location |
-| `icecast-secrets.env` | `subwave-icecast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
+| `icecast-secrets.env` | `subwave-broadcast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
 | `session.json` + `sessions/` | Controller | Live DJ session + archived past sessions |
 | `queue.json` | Controller | Track queue snapshot (survives a controller restart) |
 | `jingles/`, `jingles.m3u`, `jingles.json` | Controller / `generate-jingles.sh` | Rendered station idents |
@@ -305,6 +334,14 @@ Everything that survives `docker compose down` lives in `state/`:
 Back up `state/` to back up everything. Don't `git clean -dffx` without
 checking — `state/` lives inside the repo by default (`STATE_DIR=./state`)
 and contains all of the above.
+
+Docker's images are outside `state/`, and they grow too: an update never deletes
+the release it replaced, so old SubWave images can outweigh everything above (one
+station had 167 GB of them). `subwave doctor` reports how much there is, and
+`subwave update --prune` (or `SUBWAVE_PRUNE_ON_UPDATE=1` in `.env`) removes the
+releases older than the one before the running release
+([Old images](updating.md#old-images)). On a clone, `docker builder prune` clears
+the build cache, which nothing here touches.
 
 ### Putting the stem cache or the archive on another disk
 
@@ -701,6 +738,5 @@ in-memory and since-boot: a restart empties it, and call 121 pushes call 1 out.
 
 ## What's intentionally not included
 
-- **A `curl | sh` installer.** The two-file install (`curl docker-compose.yml` + `curl .env.example`) is the deliberate "as simple as it can be without piping random scripts into your shell" line.
 - **A fully arm64 stack.** The split-stack core — `subwave-{caddy,broadcast,controller,web}` — and the lean `subwave-analyzer` ARE published for `linux/arm64` as well as `linux/amd64`, so a Pi 5 / arm64 NAS runs them natively (Dockerfile.controller picks its Piper build off `$TARGETARCH`; Kokoro/onnx have arm64 wheels). What is amd64-only: the `subwave-aio` all-in-one images (the bundled Next.js build fails its arm64 cross-build under QEMU), `subwave-tts-heavy` (Chatterbox), and the heavy/CUDA analyzer variants. On arm64, run the split stack and leave those opt-ins off — or set `DOCKER_DEFAULT_PLATFORM=linux/amd64` and accept emulation.
 - **Multi-host / k8s.** SUB/WAVE is a personal radio station — one Icecast mount, one broadcast. Scaling horizontally would mean per-listener streams, which defeats the design.

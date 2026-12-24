@@ -71,8 +71,9 @@ def silence(path, seconds, rate=8000):
 
 
 class Station:
-    def __init__(self, image, radio_liq=None):
+    def __init__(self, image, radio_liq=None, extra_mounts=()):
         base = Path(tempfile.mkdtemp(prefix="subwave-mic-hold-"))
+        self.base, self.image = base, image
         self.state = base / "state"
         for d in (self.state, self.state / "mic-hold"):
             d.mkdir(mode=0o777)
@@ -86,7 +87,7 @@ class Station:
                            "mic_enabled": "true", "mic_password": secrets.token_hex(24)}.items():
             (self.state / f"liquidsoap_{key}.txt").write_text(value)
         self.name = f"subwave-mic-hold-test-{uuid.uuid4().hex[:10]}"
-        mounts = ["-v", f"{self.state}:/var/sub-wave"]
+        mounts = ["-v", f"{self.state}:/var/sub-wave", *extra_mounts]
         if radio_liq:
             mounts += ["-v", f"{Path(radio_liq).resolve()}:/etc/liquidsoap/radio.liq:ro"]
         subprocess.run(["docker", "run", "-d", "--name", self.name, "--memory", "512m",
@@ -159,7 +160,10 @@ class Station:
         if key and key != self._last_hold:
             self._last_hold = key
             self.events.append((now, "hold", key[0]))
-        status = json.loads(self.telnet("mic_status"))
+        try:
+            status = json.loads(self.telnet("mic_status"))
+        except json.JSONDecodeError:  # a booting mixer can close telnet unanswered
+            status = {}
         if status.get("holdOnAir"):
             self.on_air_seen.add(status.get("holdId"))
         return status
@@ -195,6 +199,13 @@ class Station:
 
     def close(self):
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
+        # The mixer's files are root's, so a container clears them too.
+        subprocess.run(["docker", "run", "--rm", "--entrypoint", "rm", "-v", f"{self.base}:/rig", self.image,
+                        "-rf", "/rig/state"], capture_output=True)
+        try:
+            self.base.rmdir()
+        except OSError as err:
+            print(f"left {self.base} behind: {err}", file=sys.stderr)
 
 
 def a_song_starts(station):

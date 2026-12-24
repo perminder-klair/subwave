@@ -9,8 +9,10 @@
 // What it must hold:
 //   - a pick-anchor match keeps the whole #1187 cascade
 //     (re-pick → pool rescue → relax)
-//   - spacing NEVER reaches the pool rescue and never spends a second model call
-//     once its own re-pick has failed — it yields to the run instead
+//   - spacing never reaches the anchor's pool rescue, which may relax spacing. A
+//     run with no fresher artist asks its own fresh-only rescue once (#2688),
+//     when the caller passes one, then yields to the run
+//   - a failed spacing re-pick spends nothing further
 //   - a rescued slot reports back as filled, so the caller stops working on it
 //   - every relaxation is logged, so a repeat on air is never silent
 //
@@ -21,7 +23,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runArtistGuard, artistRootKey } from '../src/broadcast/dj-agent/artist-guard.js';
+import { HARD_DEADLINE_SEC } from '../src/broadcast/drain-policy.js';
+import { runArtistGuard, artistRootKey, freshRescueStandDown, type FreshRescueStandDown } from '../src/broadcast/dj-agent/artist-guard.js';
 
 type Cand = { id: string; title: string; artist: string };
 
@@ -246,7 +249,7 @@ test('a pick inside the window is re-picked away from — the reported bug', asy
   assert.equal(h.calls.poolRescue, 0);
 });
 
-test('spacing yields when every alternative is also recent — no calls at all', async () => {
+test('without a fresh rescue, spacing yields when every alternative is also recent — no calls at all', async () => {
   const h = harness();
   const out = await run(h, {
     song: marvin, pickAnchor: beatles, seen: seenOf(marvin, sly),
@@ -258,7 +261,7 @@ test('spacing yields when every alternative is also recent — no calls at all',
   assert.match(h.lines.at(-1)!, /no fresher artist/);
 });
 
-test('spacing yields on a single-artist run without touching the pool', async () => {
+test('without a fresh rescue, spacing yields on a single-artist run and never takes the anchor\'s', async () => {
   const h = harness({ poolRescue: 'queued' });
   const out = await run(h, {
     song: marvin, pickAnchor: beatles, seen: seenOf(marvin, marvinTammi),
@@ -281,6 +284,86 @@ test('a failed spacing re-pick keeps the pick and stops — this is the cost gua
   assert.equal(h.calls.repick, 1, 'it tried once');
   assert.equal(h.calls.poolRescue, 0, 'and never escalated a preference to the pool');
   assert.equal(h.events.at(-1)?.reason, 'repick-failed');
+});
+
+// ── the fresh-only pool rescue (#2688) ─────────────────────────────────────
+
+type RescueAnswer = 'queued' | 'empty' | 'collision';
+function freshRescue(answer: RescueAnswer, held: FreshRescueStandDown | null = null) {
+  const args: string[][] = [];
+  return {
+    args,
+    dep: { standDown: () => held, pick: async (...credits: [string, string]) => { args.push(credits); return answer; } },
+  };
+}
+// Marvin two slots back, Sly eleven: with no fresh artist the swap takes Sly.
+const spacedRun = (h: ReturnType<typeof harness>, rescue: ReturnType<typeof freshRescue>, seen = seenOf(marvin, sly)) =>
+  runArtistGuard<Cand>({
+    song: marvin, object: { id: marvin.id }, pickAnchor: beatles, seen, window: 12,
+    recentRoots: rootsOf('The Beatles', 'Marvin Gaye', 'Sly & the Family Stone'),
+    recentDistances: new Map([[artistRootKey(beatles), 1], [artistRootKey(marvin), 2], [artistRootKey(sly), 11]]),
+    ...h.deps, freshRescue: rescue.dep,
+  });
+
+for (const [name, seen] of [['all-recent', seenOf(marvin, sly)], ['single-artist', seenOf(marvin, marvinTammi)]] as const) {
+  test(`a ${name} run takes the pool's fresh artist before any swap`, async () => {
+    const h = harness();
+    const rescue = freshRescue('queued');
+    const out = await spacedRun(h, rescue, seen);
+    assert.equal(out.kind, 'rescued');
+    assert.deepEqual(rescue.args, [['Marvin Gaye', 'The Beatles']], 'asked once, avoiding the pick and the anchor');
+    assert.deepEqual(h.calls, { repick: 0, poolRescue: 0 });
+    assert.equal(h.events.length, 1);
+    assert.equal(h.events[0].reason, 'fresh-pool-rescue');
+    assert.equal(h.events[0].cause, 'recent');
+    assert.equal(h.events[0].relaxed, false);
+    assert.match(h.lines.at(-1)!, /avoided — no fresher artist .* fallback pool instead/);
+  });
+}
+
+for (const answer of ['empty', 'collision'] as const) {
+  test(`a fresh rescue that comes back ${answer} falls through to the least-recent swap, else the pick`, async () => {
+    const h = harness();
+    const rescue = freshRescue(answer);
+    const swapped = await spacedRun(h, rescue);
+    assert.equal(swapped.kind === 'repicked' && swapped.song.id, sly.id);
+    assert.equal(h.events.at(-1)?.swapped, 'least-recent');
+    assert.equal(h.events.at(-1)?.poolRescue, answer);
+
+    const kept = await spacedRun(h, rescue, seenOf(marvin));
+    assert.equal(kept.kind, 'kept');
+    assert.equal(h.events.at(-1)?.reason, 'no-other-artist');
+    assert.equal(h.events.at(-1)?.poolRescue, answer);
+    assert.equal(rescue.args.length, 2, 'once per pick');
+    assert.deepEqual(h.calls, { repick: 0, poolRescue: 0 });
+  });
+}
+
+test('a held rescue never reaches the pool, and the event says why', async () => {
+  for (const held of ['model-failed', 'little-runway'] as const) {
+    const h = harness();
+    const rescue = freshRescue('queued', held);
+    const out = await spacedRun(h, rescue);
+    assert.equal(out.kind === 'repicked' && out.song.id, sly.id);
+    assert.deepEqual(rescue.args, []);
+    assert.equal(h.events.at(-1)?.poolRescue, held);
+  }
+});
+
+test('a run with a fresher artist re-picks from it, and a failed re-pick still asks no pool', async () => {
+  const h = harness({ repick: () => null });
+  const rescue = freshRescue('queued');
+  const out = await spacedRun(h, rescue, seenOf(marvin, clash));
+  assert.equal(out.kind, 'kept');
+  assert.equal(h.events.at(-1)?.reason, 'repick-failed');
+  assert.deepEqual(rescue.args, []);
+});
+
+test('freshRescueStandDown: a failed model or the hard deadline holds it, an unknown clock does not', () => {
+  assert.equal(freshRescueStandDown({ modelFailed: true, remainingSec: 200 }), 'model-failed');
+  assert.equal(freshRescueStandDown({ modelFailed: false, remainingSec: HARD_DEADLINE_SEC - 1 }), 'little-runway');
+  assert.equal(freshRescueStandDown({ modelFailed: false, remainingSec: HARD_DEADLINE_SEC }), null);
+  assert.equal(freshRescueStandDown({ modelFailed: false, remainingSec: null }), null);
 });
 
 // ── the two fixes are one mechanism ────────────────────────────────────────

@@ -458,7 +458,7 @@ COMPOSE_PROFILES=tts-heavy
 
 Then **Pull & Up** the stack as usual. `COMPOSE_PROFILES` is read by Docker
 Compose itself, so the sidecar starts without any CLI flag. See
-[`unraid.md`](unraid.md#acoustic-analysis--expressive-voices-the-tts-heavy-sidecar)
+[`unraid.md`](unraid.md#acoustic-analysis-default-on--expressive-voices-opt-in)
 for the Unraid-specific walkthrough.
 
 ### Run just one engine (Chatterbox *or* PocketTTS)
@@ -484,6 +484,22 @@ return a clean `503` and the DJ falls back to Piper — nothing goes silent.
 alongside `engines: [...]` (what it can speak with right now), so you can
 confirm the selection took. An empty or all-typo value falls back to loading
 both, so a bad entry never silently disables all heavy TTS.
+
+### PocketTTS languages
+
+PocketTTS speaks English, French, German, Italian, Spanish, Portuguese and
+Dutch, with one model for each. The **language set on the DJ** (Personas) picks
+the model; a blank language, or one not on that list, uses English. The voice
+doesn't matter here: any built-in voice can speak any of them, in its own accent.
+To force one language for every PocketTTS line, set **Settings → Voice → Model
+language override**.
+
+The first line in a new language downloads its model (about 220 MB), and that one
+line may air in the rescue voice while it does. Each language in use takes about
+420 MB of RAM, up to three at once.
+
+None of the 27 built-in voices needs a Hugging Face token. Only a voice you clone
+from your own `.wav` does (`HF_TOKEN`).
 
 ### A house Chatterbox voice for personas that have none
 
@@ -648,8 +664,16 @@ file is mounted into the container and `BEAT_THIS_MODEL` points to it. The
 CUDA analyzer runs that ONNX export through its CUDA provider; the recorded
 model and checksum identify which export produced each grid.
 
-For example, add this to a local Compose override after placing the pinned
-`final0` ONNX file at `/srv/models/beat_this-final0.onnx` on the host:
+Download the published `final0` export and check it:
+
+```bash
+sudo mkdir -p /srv/models
+sudo curl -fsSLo /srv/models/beat_this-final0.onnx \
+  https://github.com/perminder-klair/subwave/releases/download/beat-this-final0-v1/beat_this-final0.onnx
+echo "32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed  /srv/models/beat_this-final0.onnx" | sha256sum -c -
+```
+
+Then add this to a local Compose override:
 
 ```yaml
 services:
@@ -660,8 +684,12 @@ services:
       - /srv/models/beat_this-final0.onnx:/models/beat_this-final0.onnx:ro
 ```
 
-The `final0` export can be rebuilt with `tools/beat-this/export.py`; its pinned
-ONNX checksum is `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
+The `final0` export can also be rebuilt with `tools/beat-this/export.py`. An
+ONNX export is not byte-identical across machines, so a rebuild may get a
+different checksum, and the station measures only with the registered
+`final0` files (`tools/beat-this/README.md`, the model register): the release
+asset above and the first export,
+`6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
 The CPU ONNX runtime adds 53 MiB to the analyzer venv on amd64 and 46 MiB on
 arm64; the shipped `small0` model is 9.6 MB. These are the measured runtime
 and model deltas, independent of the rest of the image.

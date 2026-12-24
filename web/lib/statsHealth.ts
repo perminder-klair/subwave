@@ -17,7 +17,7 @@ const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
 // Below this many calls one failure is a large share, so a rate can reach
 // "worth a look" but not "needs attention": a fresh boot's first hiccup is not
 // an emergency.
-export const MIN_SAMPLE_FOR_BAD = 10;
+const MIN_SAMPLE_FOR_BAD = 10;
 
 const failing = (count: number): Health => (count >= MIN_SAMPLE_FOR_BAD ? 'bad' : 'warn');
 
@@ -58,17 +58,6 @@ export function requestsHealth(r: { count: number; failed: number; successRate?:
     : `${r.count} requests, all found`;
   if (rate < 0.8) return { health: failing(r.count), note };
   if (rate < 0.9) return { health: 'warn', note };
-  return { health: 'ok', note };
-}
-
-export function loadHealth(
-  host: { cpus: number; loadavg: [number, number, number] } | null | undefined,
-): HealthSignal {
-  if (!host?.cpus) return { health: 'idle', note: 'host load unknown' };
-  const l1 = host.loadavg[0];
-  const note = `load ${l1.toFixed(2)} on ${host.cpus} cores`;
-  if (l1 > host.cpus) return { health: 'bad', note };
-  if (l1 > host.cpus * 0.7) return { health: 'warn', note };
   return { health: 'ok', note };
 }
 

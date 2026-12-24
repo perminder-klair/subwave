@@ -7,6 +7,7 @@
 // Layers 1-3 are deterministic; layer 4 uses Math.random.
 
 import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import * as db from './library-db.js';
 import * as settings from '../settings.js';
 import * as likes from '../broadcast/likes.js';
@@ -81,7 +82,7 @@ export async function selectSeeds(opts: SelectorOpts): Promise<SeedSelection> {
 
   if (chosen.size < operatorCap) {
     try {
-      const playlists = await subsonic.getPlaylists();
+      const playlists = await playlistStore.getPlaylists();
       const moodTokens = moodWords();
       const moodPlaylists = (Array.isArray(playlists) ? playlists : []).filter(
         (p: any) => {
@@ -95,7 +96,7 @@ export async function selectSeeds(opts: SelectorOpts): Promise<SeedSelection> {
       for (const pl of moodPlaylists.slice(0, 6)) {
         if (chosen.size >= operatorCap) break;
         try {
-          const songs = await subsonic.getPlaylist(pl.id);
+          const songs = await playlistStore.getPlaylist(pl.id);
           for (const s of songs) {
             if (chosen.size >= operatorCap) break;
             if (s?.id) take('operatorPlaylists', s.id);

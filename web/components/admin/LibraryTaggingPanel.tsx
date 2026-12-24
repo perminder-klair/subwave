@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Activity, AudioWaveform, Play, Square, Terminal, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
+import { Activity, AudioWaveform, ChevronDown, Play, Square, Terminal, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { relTime } from '../../lib/format';
 import { Btn, Eyebrow } from './ui';
@@ -125,7 +125,7 @@ export interface TaggerEvent {
 
 // Outcome of the last finished run. 'stopped' (Stop button / restart kill) shows nothing.
 export interface TaggerLastRun {
-  mode: 'tag' | 'analyze' | 'reconcile';
+  mode: 'tag' | 'analyze' | 'reconcile' | 'years';
   outcome: 'ok' | 'failed' | 'stopped';
   exitCode: number | null;
   signal: string | null;
@@ -141,7 +141,7 @@ export interface TaggerState {
 // Raw console lines interleaved with structured events, chronological. Capped at 100 server-side.
   lastLog?: (string | TaggerEvent)[];
   // All three run through the same single-flight child slot.
-  mode?: 'tag' | 'analyze' | 'reconcile' | null;
+  mode?: 'tag' | 'analyze' | 'reconcile' | 'years' | null;
   progress?: TaggerProgress | null;
   lastRun?: TaggerLastRun | null;
   // The current (or last) run's full log id; null before this controller's first run.
@@ -228,7 +228,7 @@ interface TaggingPanelProps {
   onCountLibrary: () => void;
   // Opens a Library tab from a counts tile (Browse, Blocked, History, Era).
   onOpenTab?: (tab: Tab) => void;
-  // The music server's own web UI (Settings → Navidrome), for the Music server tile.
+  // The music server's own web UI (Settings → Navidrome), for the Music server figure.
   musicServerUrl?: string | null;
   countingLibrary: boolean;
   // Queue the vectors built from moods a relabel-all moved for the next run (#2313).
@@ -303,6 +303,7 @@ const PIPELINE: TaggerProgress['phase'][] = [
 function stepsForMode(mode: TaggerState['mode']): TaggerProgress['phase'][] {
   if (mode === 'analyze') return ['analyze'];
   if (mode === 'reconcile') return ['walk'];
+  if (mode === 'years') return ['enrich'];
   return PIPELINE;
 }
 
@@ -356,6 +357,9 @@ function beautifyLog(raw: string): { text: string; cls: string } {
 
 export default function TaggingPanel(p: TaggingPanelProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  // Phones only: the figures and the jobs fold under the headline, because at
+  // full length they put the library's own tabs two screens down.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [modalIntent, setModalIntent] = useState<ModalIntent>(null);
   // Keyed on the run's finishedAt so a NEW failure re-shows the banner.
   const [dismissedFailAt, setDismissedFailAt] = useState<string | null>(null);
@@ -599,7 +603,9 @@ export default function TaggingPanel(p: TaggingPanelProps) {
   const showFailBanner =
     !running && lastRun?.outcome === 'failed' && lastRun.finishedAt !== dismissedFailAt;
   const failModeLabel =
-    lastRun?.mode === 'analyze' ? 'analysis' : lastRun?.mode === 'reconcile' ? 'reconcile' : 'tagging';
+    lastRun?.mode === 'analyze' ? 'analysis'
+      : lastRun?.mode === 'reconcile' ? 'reconcile'
+        : lastRun?.mode === 'years' ? 'original-year lookup' : 'tagging';
 
   useDynamicStyle(acousticFillRef, {
     width: !analysisOff && apct != null ? `${Math.min(100, apct)}%` : '0%',
@@ -618,6 +624,10 @@ export default function TaggingPanel(p: TaggingPanelProps) {
   const downloadLog = (id: string) => {
     runLog.download(id).catch((e: unknown) => notify.err(e instanceof Error ? e.message : String(e)));
   };
+
+  // Never fold away a run, or a state that is blocking one.
+  const mustShow = running || embeddingStale || !!countError;
+  const fold = !mustShow && !detailsOpen ? 'max-sm:hidden' : undefined;
 
   const openModal = (intent: ModalIntent = null) => {
     setModalIntent(intent);
@@ -641,7 +651,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             disabled={scanning || p.countingLibrary || running}
             title={running
               ? 'A tagging run is already walking the music server — it refreshes the count when it finishes.'
-              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server tile and the status line under the tiles.'}
+              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server figure and the status list below.'}
           >
             <RefreshCw size={11} className={scanning ? 'animate-spin' : undefined} />{' '}
             {countLabel}
@@ -656,13 +666,29 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             <>Manage the music your station plays.</>
           )}
         </h1>
-        <p className="lib-hero-sub">
+        <p className={cn('lib-hero-sub', fold)}>
           The DJ reads each track&rsquo;s <b>mood</b> and <b>energy</b> to pick the right song for
-          the moment. New tracks need tagging before they go on air.
+          the moment. An untagged track can still air, but the DJ picks it without knowing either.
         </p>
+        {!mustShow && (
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen(o => !o)}
+            className="mt-3 flex min-h-9 w-full cursor-pointer items-center justify-between gap-3 border border-ink px-3 text-[12px] font-bold text-ink sm:hidden"
+          >
+            <span className="min-w-0 truncate">
+              {detailsOpen ? 'Hide counts and jobs' : 'Counts and jobs'}
+              {!detailsOpen && remaining != null && remaining > 0 && (
+                <span className="ml-2 font-normal text-vermilion">{num(remaining)} need tags</span>
+              )}
+            </span>
+            <ChevronDown size={15} aria-hidden className={cn('shrink-0 transition-transform', detailsOpen && 'rotate-180')} />
+          </button>
+        )}
       </div>
 
-      <div className="border-b border-ink">
+      <div className={cn('border-b border-ink', fold)}>
         <div className="p-4 sm:p-6">
           <LibraryCounts
             overview={overview}
@@ -754,7 +780,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       </div>
 
-      <div className="border-b border-ink px-4 py-3.5 sm:px-6">
+      <div className={cn('border-b border-ink px-4 py-3.5 sm:px-6', fold)}>
         <button
           type="button"
           className={cn(
@@ -774,7 +800,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </button>
       </div>
       {showAnalysis && (
-      <div className="flex flex-col gap-3 border-b border-ink px-4 py-4 sm:px-6">
+      <div className={cn('flex flex-col gap-3 border-b border-ink px-4 py-4 sm:px-6', fold)}>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Acoustic analysis · bpm / key
@@ -800,7 +826,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             )}
           </span>
         </div>
-        <BeatGridRow openAdvanced={() => openModal('beat-grids')} busy={p.busy || running} analysisOff={analysisOff} />
+        <BeatGridRow openAdvanced={() => openModal('beat-grids')}
+          busy={p.busy || running} analysisOff={analysisOff} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Audio fingerprint · sounds-like
@@ -1180,7 +1207,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       )}
 
-      <div id="library-jobs" className="grid gap-2 border-t border-ink px-4 pt-4 sm:px-6">
+      <div id="library-jobs" className={cn('grid gap-2 border-t border-ink px-4 pt-4 sm:px-6', fold)}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 className="text-[13px] font-bold text-ink">Library jobs</h2>
           {!running && lastRun && (
@@ -1201,6 +1228,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         <BeatGridLibraryJob />
       </div>
       {!running ? (
+        <div className={fold}>
         <JobBoard
           remaining={remaining}
           counting={awaitingFirstCount}
@@ -1208,6 +1236,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
           analysisOff={analysisOff}
           onOpen={door => openModal(door === 'run' ? null : door === 'schedule' ? 'maintenance' : door)}
         />
+        </div>
       ) : (
         <div className="flex flex-col gap-3 p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3.5">
@@ -1228,6 +1257,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 'Audio analysis in progress…'
               ) : p.tagger?.mode === 'reconcile' ? (
                 'Reconciling with Navidrome…'
+              ) : p.tagger?.mode === 'years' ? (
+                'Looking up original years…'
               ) : (
                 'Tagging in progress…'
               )}
@@ -1281,7 +1312,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             </div>
           )}
           <div className="caption !tracking-[0.04em] !normal-case">
-            {(progress && PHASE_HINT[progress.phase]) ||
+            {(p.tagger?.mode === 'years' && 'Asking MusicBrainz, then Discogs if you added a token, when songs on reissues first came out. A few minutes a day at most.') ||
+              (progress && PHASE_HINT[progress.phase]) ||
               (p.tagger?.mode === 'analyze'
                 ? 'The analysis engine is listening to each track: measuring tempo and key, and fingerprinting how it sounds.'
                 : p.tagger?.mode === 'reconcile'
@@ -1304,7 +1336,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-dashed border-separator-strong px-4 py-3 sm:px-6">
+      <div className={cn('flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-dashed border-separator-strong px-4 py-3 sm:px-6', !p.logOpen && fold)}>
         <button
           type="button"
           className={cn(
@@ -1346,6 +1378,16 @@ export default function TaggingPanel(p: TaggingPanelProps) {
               <Download size={13} /> Download log
             </button>
           </span>
+        )}
+        {!running && (
+          <button
+            type="button"
+            className="ml-auto text-[11px] font-bold text-muted underline-offset-2 hover:text-[var(--danger)] hover:underline disabled:opacity-50"
+            disabled={p.busy}
+            onClick={() => openModal('reset')}
+          >
+            Reset the library…
+          </button>
         )}
       </div>
 

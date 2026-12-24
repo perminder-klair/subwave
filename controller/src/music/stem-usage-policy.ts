@@ -64,8 +64,8 @@
 // Any doubt refuses, and a refusal changes nothing: the writer's own `=` stays
 // past the snapshot's position, which is what makes the snapshot untrusted.
 
-export const JOURNAL_FORMAT = 'subwave-stem-journal';
-export const JOURNAL_VERSION = 1;
+const JOURNAL_FORMAT = 'subwave-stem-journal';
+const JOURNAL_VERSION = 1;
 
 // An opening older than this is a writer that died (a controller restart
 // mid-separation whose pid was reused): a walk counts its dir as it finds it
@@ -350,7 +350,7 @@ export interface SessionDir {
 }
 
 export type SettleDecision =
-  | { kind: 'apply'; bytes: number; dirs: number; mark: JournalMark; inFlight: InFlight }
+  | { kind: 'apply'; bytes: number; dirs: number; mark: JournalMark; inFlight: InFlight; groupDelta?: { bytes: number; dirs: number } }
   // Nothing of this writer is left in the journal: a walk read its close,
   // re-measured its dirs, stored that, and trimmed the lines away.
   | { kind: 'accounted' }
@@ -369,6 +369,7 @@ export function settleDecision(opts: {
   journal: Journal | null;
   session: string;
   dirs: readonly SessionDir[];
+  group?: (dir: string) => boolean;
 }): SettleDecision {
   const { mark, journal: j, session } = opts;
   const inFlight = opts.inFlight ?? {};
@@ -414,6 +415,7 @@ export function settleDecision(opts: {
   }
   let bytes = 0;
   let dirs = 0;
+  const groupDelta = { bytes: 0, dirs: 0 };
   const next: InFlight = { ...inFlight };
   for (const d of opts.dirs) {
     const opens = own.filter(e => e.kind === '+' && e.dir === d.dir);
@@ -439,6 +441,10 @@ export function settleDecision(opts: {
     const c = contribution(counted);
     bytes += f.bytes - c.bytes;
     dirs += f.dirs - c.dirs;
+    if (opts.group?.(d.dir)) {
+      groupDelta.bytes += f.bytes - c.bytes;
+      groupDelta.dirs += f.dirs - c.dirs;
+    }
   }
   for (const p of passed) {
     const key = inFlightKey(p.session, p.dir);
@@ -446,7 +452,7 @@ export function settleDecision(opts: {
   }
   // Openings this writer passed that are already closed further on stay
   // 'base' too: the snapshot holds them as they were before they opened.
-  return { kind: 'apply', bytes, dirs, mark: { id: j.id, upTo: Math.max(mark.upTo, lastOwnEnd) }, inFlight: next };
+  return { kind: 'apply', bytes, dirs, mark: { id: j.id, upTo: Math.max(mark.upTo, lastOwnEnd) }, inFlight: next, ...(opts.group ? { groupDelta } : {}) };
 }
 
 // What a trimmed journal starts with: the openings still running, which the

@@ -77,10 +77,10 @@ export async function fetchTrackPeaks(fetcher: AdminFetch, id: string, signal: A
 }
 
 /** How many bars the preview bar draws. */
-export const PEAK_BARS = 120;
+const PEAK_BARS = 120;
 
 /** Bars as the station sent them, each held to 0–1; null for none. */
-export function normalisePeaks(raw: unknown): number[] | null {
+function normalisePeaks(raw: unknown): number[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   return raw.map(v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
 }
@@ -106,7 +106,7 @@ export function rowsOf(data: unknown): Track[] {
 }
 
 /** Patches every cached list of Tracks, in all three shapes, in one call. */
-export function patchAllRows(qc: QueryClient, fn: (t: Track) => Track) {
+function patchAllRows(qc: QueryClient, fn: (t: Track) => Track) {
   qc.setQueriesData<unknown>({ queryKey: libraryKeys.rows }, (prev: unknown) => {
     if (!prev) return prev;
     if (Array.isArray(prev)) return (prev as Track[]).map(fn);
@@ -195,13 +195,20 @@ export function applyTagEvent(qc: QueryClient, ev: TagEvent) {
 }
 
 /**
- * A song's like state settled server-side; `next` null means none remain. Touches
- * only Liked: inline like fields outrank the shared index in likeStateFor, so
- * stamping them on other lists would pin those rows to a snapshot.
+ * A song's like state settled server-side; `next` null means none remain.
+ * Inline like fields outrank the shared index in likeStateFor, and every admin
+ * listing stamps them in its route (Browse, search, an album or artist page,
+ * Mixes, Liked), so each cached row that carries them takes the new state, or
+ * its heart would hold the snapshot until a refetch. A row without them is left
+ * alone: it reads the index, and stamping it would pin it to this answer.
+ * Liked then drops a track nobody likes any more.
  */
 export function applyLikeChange(
   qc: QueryClient, songId: string, next: { count: number; operator: boolean } | null,
 ) {
+  patchAllRows(qc, t => (t.id === songId && (t.likeCount != null || t.likedByOperator != null)
+    ? { ...t, likeCount: next?.count ?? 0, likedByOperator: next?.operator ?? false }
+    : t));
   qc.setQueriesData<{ rows: Track[]; total: number }>({ queryKey: libraryKeys.likedAll }, prev => {
     if (!prev) return prev;
     if (next) {

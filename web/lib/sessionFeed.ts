@@ -12,7 +12,7 @@ const MAX_HOLD_MS = 120_000;
  *  useStationFeed clamps the station's `stream.bufferSeconds` to it. */
 export const MAX_LEAD_SECONDS = 60;
 
-export function airedAtMs(turn: SessionTurn | null | undefined): number | null {
+function airedAtMs(turn: SessionTurn | null | undefined): number | null {
   const raw = turn?.meta?.airedAt;
   if (typeof raw !== 'string') return null;
   const t = Date.parse(raw);
@@ -68,6 +68,12 @@ export function isShowBoundary(turn: SessionTurn | null | undefined): boolean {
 // skin that shows system lines already shows it; `meta.action` names the press.
 export function isOperatorTurn(turn: SessionTurn | null | undefined): boolean {
   return turn?.role === 'event' && turn.kind === 'operator';
+}
+
+// A spoken line the operator stopped mid-way: its text is what was meant to be
+// said, not what listeners heard.
+export function isCutTurn(turn: SessionTurn | null | undefined): boolean {
+  return turn?.meta?.cut === true;
 }
 
 export function isCarriedTurn(turn: SessionTurn | null | undefined): boolean {

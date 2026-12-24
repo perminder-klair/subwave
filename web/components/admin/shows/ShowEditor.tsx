@@ -413,7 +413,7 @@ export function ShowEditor({
                   />
                 </div>
                 <FieldDescription {...tagsAria.descriptionProps}>
-                  Group shows by daypart, season or anything else. Up to {TAGS_MAX}
+                  Group shows by daypart, season or anything else. Up to {TAGS_MAX}{' '}
                   tags, used only to organise the show list.
                 </FieldDescription>
                 <FieldError
@@ -614,7 +614,7 @@ export function ShowEditor({
                 <FieldTitle {...genresAria.labelledByProps}>genre leans</FieldTitle>
                 <div {...genresAria.groupProps}>
                   {showGenres.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
+                    <div className="mb-2 flex flex-wrap gap-1">
                       {showGenres.map(g => (
                         <button
                           key={g}
@@ -866,7 +866,7 @@ export function ShowEditor({
                   label="playlist anchor"
                 >
                   <span>
-                    Pin one or more Navidrome playlists and their combined tracks become this show&apos;s pool. The AI
+                    Pin one or more playlists and their combined tracks become this show&apos;s pool. The AI
                     DJ still sequences and talks over them. Pick none to let genre/era/mood drive selection (up to 10).
                   </span>
                 </PlaylistIdsField>
@@ -909,7 +909,7 @@ export function ShowEditor({
                   control={control}
                   name={path('playlistExhaust')}
                   label="Play the whole playlist before repeating"
-                  description="On: every track in the pinned playlist(s) airs once before any of them comes round again, however long the playlist is. Off: repeats are governed by the station-wide no-repeat window. Add tracks in Navidrome and the rotation widens on the next pick. A playlist too short to rotate falls back to the station window rather than risking a gap."
+                  description="On: every track in the pinned playlist(s) airs once before any of them comes round again, however long the playlist is. Off: repeats are governed by the station-wide no-repeat window. Add tracks to the playlist and the rotation widens on the next pick. A playlist too short to rotate falls back to the station window rather than risking a gap."
                 />
               )}
             </div>
@@ -925,7 +925,7 @@ export function ShowEditor({
                 >
                   <span>
                     Tracks from these playlists never play during this show, whatever the other filters say. Handy for
-                    blocking genres or moods that don&apos;t fit: gather them in a Navidrome playlist and exclude it
+                    blocking genres or moods that don&apos;t fit: gather them in a playlist and exclude it
                     here (up to 10).
                   </span>
                 </PlaylistIdsField>

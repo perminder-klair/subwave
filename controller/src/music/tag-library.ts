@@ -1,7 +1,9 @@
 // Library tagger orchestrator. Phases: 0 enrich → 1 embed → 2 seed →
 // 3 KNN-propagate → 4 active-learn → 5 acoustic analyze, then a forward run
-// re-embeds the vectors phase 5's measurements marked. Each phase
-// short-circuits cleanly so partial runs make progress.
+// re-embeds the vectors phase 5's measurements marked. Between the two it asks
+// the LLM again about the new tracks it could not tell before phase 5 measured
+// them (tag-library/reask-policy.ts). Each phase short-circuits cleanly so
+// partial runs make progress.
 //
 // Run:  docker exec sub-wave-controller npx tsx src/music/tag-library.ts
 // Flags:
@@ -41,7 +43,7 @@ import { selectSeeds } from './seed-selector.js';
 import { selectEnrichIds } from './enrich-scope.js';
 import { vote, fuseNeighbours } from './tag-propagator.js';
 import { summariseEval, formatEvalSummary } from './propagation-eval.js';
-import { activeModelLabel } from '../llm/provider.js';
+import { tagModelLabel } from './tag-library/tag-model-label.js';
 import { setRawDebugStderrMirror } from '../llm/log.js';
 import { runAnalysisPass } from './analyze.js';
 import { adoptAndPrune } from './id-rotation.js';
@@ -59,7 +61,7 @@ import {
   walkNavidrome,
 } from './tag-library/flags.js';
 import { llmTagInBatches, resolveTagConsumers } from './tag-library/tag.js';
-import { rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
+import { reaskAfterAnalysis, rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
 import { audioEnergyOptions, runAudioEnergyPass } from './propagated-energy.js';
 import { phaseLanguage } from './tag-library/language.js';
 
@@ -217,7 +219,7 @@ async function main() {
   };
 
   logEvent('info', `Starting up — ${db.allTaggedIds().length.toLocaleString('en-GB')} tracks already tagged`);
-  logEvent('info', `Tagging model — ${activeModelLabel()}`);
+  logEvent('info', `Tagging model — ${tagModelLabel()}`);
   if (embeddingReady) logEvent('info', `Embedding model — ${embeddings.activeModelLabel()} (dim=${embeddingDim})`);
   console.log(
     `[tag] batch=${tagBatchSize} maxRounds=${maxRounds} knnK=${knnK} ` +
@@ -254,7 +256,9 @@ async function main() {
   }
 
   const promptHash = tagPromptStamp();
-  const modelLabel = activeModelLabel();
+  // The tagging row's model (context routing), else the primary's: the label
+  // every answer is stamped with, so the stale check and the stamps agree.
+  const modelLabel = tagModelLabel();
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner
   // prints once.
@@ -631,6 +635,29 @@ async function main() {
     logEvent('info', 'Acoustic analysis skipped — disabled for this run');
   }
   lap('analyze');
+
+  // Mood tagging asked this run's new tracks before the analysis measured them,
+  // so a track the model knows nothing about was asked without its Sound: part
+  // and often came back "could not tell". Ask those once more now (noLlm: marked
+  // by this run or held back at its start, so the seed budget still holds), the
+  // ones whose question the analysis changed (tag-library/reask-policy.ts, through
+  // the tagger's own staleness rule), on the same LLMs, stored by the same
+  // writer: a still-empty answer is marked under the new question, so the next
+  // run holds it back. Before the re-vote below, so a track the model tags now
+  // is never voted over and its tag is a voter for the tracks voted again.
+  if (plan.forwardTag && plan.analyze) {
+    const reask = reaskAfterAnalysis(targetUntagged, noLlm, promptHash, tagConsumers.map(c => c.label));
+    if (reask.length > 0) {
+      console.log(`[tag] asking the LLM again about ${reask.length} new tracks it could not tell, now measured`);
+      const tagged = await llmTagInBatches(reask, tagBatchSize, promptHash, 'llm', tagConsumers, { phase: 'learn' });
+      llmCalls += tagged.callCount;
+      llmTagged += tagged.tagged;
+      mergeByLeg(tagged.byLeg);
+      const untaggableNote = tagged.untaggable.length > 0 ? ` (${tagged.untaggable.length} still untaggable)` : '';
+      logEvent('success', `Mood tagging after analysis done — ${tagged.tagged}/${reask.length}${untaggableNote}`);
+      lap('learn');
+    }
+  }
 
   // Phase 5 measures the tracks phase 1 just embedded, so their Sound: words
   // land after their vectors and mark them dirty (#2236). Re-embed only the

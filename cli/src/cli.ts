@@ -19,9 +19,9 @@ Usage:
   subwave doctor           full diagnostic sweep
   subwave start [dev|prod] docker compose up -d (dev also starts web \`npm run dev\`)
   subwave stop [--yes]     docker compose down (also kills web dev in dev mode)
-  subwave restart [svc]    rebuild / restart a service (dev adds \`web-dev\`)
+  subwave restart [svc|all] rebuild / restart a service (dev adds \`web-dev\`)
   subwave logs [svc|all]   tail docker compose logs (dev adds \`web-dev\`)
-  subwave update           pull new images + recreate changed services
+  subwave update [--prune] pull new images + recreate changed services
   subwave sync             refresh compose files that are behind this CLI (--check to dry-run)
   subwave source list      music-source plugins: installed, built-in, load errors
   subwave source add <src> install a plugin from a folder, git URL or archive URL
@@ -44,12 +44,23 @@ init flags:
   --admin-pass <pass>      admin password (default: randomly generated)
   --site-url <url>         public site URL (default: none)
 
+  Without --yes, each flag answers its own prompt and the rest are asked.
+
+restart flags:
+  --build                  rebuild the image first (a clone's own source; in
+                           prod, controller/broadcast/web/router/caddy always do)
+
 stop flags:
   --yes, -y                skip the confirmation prompt (for scripts)
 
+update flags:
+  --prune                  also remove older SubWave release images no container
+                           uses, keeping the running release and the one before
+                           it (or set SUBWAVE_PRUNE_ON_UPDATE=1 in .env)
+
 uninstall flags:
   --purge                  also remove the whole install dir (incl. state/) + volumes
-  --images                 also remove the pulled ghcr images
+  --images                 also remove SubWave's images, older releases included
   --binary                 also remove the subwave binary
   --yes, -y                skip the confirmation prompt
 
@@ -79,7 +90,8 @@ async function main(): Promise<void> {
 
   const [, , cmd, ...rest] = process.argv;
 
-  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+  // Anywhere on the line: `subwave update --help` must never run the update.
+  if (cmd === 'help' || [cmd, ...rest].some((a) => a === '--help' || a === '-h')) {
     process.stdout.write(HELP);
     return;
   }
@@ -145,8 +157,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // The legacy controller/.env counts too. `init` is exempt: it writes .env.
-  if (!haveEnvFile() && cmd !== 'init') {
+  // The legacy controller/.env counts too.
+  if (!haveEnvFile()) {
     process.stderr.write(
       `No .env found at ${resolved.home}.\n\n` +
       'Run `subwave init` to scaffold the install (compose files + admin creds + .env),\n' +
@@ -192,20 +204,20 @@ async function main(): Promise<void> {
     }
     case 'restart': {
       const { runRestartCommand } = await import('./commands/restart.ts');
-      const service = rest[0];
+      const service = positional(rest);
       const forceBuild = rest.includes('--build');
       await runRestartCommand({ service, forceBuild });
       return;
     }
     case 'logs': {
       const { runLogsCommand } = await import('./commands/logs.ts');
-      const service = rest[0];
+      const service = positional(rest);
       await runLogsCommand({ service });
       return;
     }
     case 'update': {
       const { runUpdateCommand } = await import('./commands/update.ts');
-      await runUpdateCommand();
+      await runUpdateCommand({ prune: rest.includes('--prune') });
       return;
     }
     case 'sync': {
@@ -275,6 +287,11 @@ async function main(): Promise<void> {
       process.stderr.write(`Unknown command: ${cmd}\n\n${HELP}`);
       process.exit(2);
   }
+}
+
+// The first argument that isn't a flag, so flags may come before it.
+function positional(args: string[]): string | undefined {
+  return args.find((a) => !a.startsWith('-'));
 }
 
 main().catch((e) => {

@@ -12,19 +12,16 @@ import type { UntaggedScope } from '../queries';
 import { PAGE_SIZE } from '../types';
 
 // One hook per Tracks mode. All three are CALLED unconditionally — hooks cannot
-// be conditional — and `enabled` gates the fetch, exactly as the old
-// `if (tab !== 'tracks' || trackMode !== …) return` effect guards did, which is
-// also the shape TanStack Query's own `enabled` option takes.
+// be conditional — and `enabled` gates the fetch.
 //
-// The three still disagree about what the shared cross-list events mean, but
-// that disagreement now lives in queries.ts (applyTagEvent drops a newly tagged
-// row from Needs-tags, applyLikeChange drops a zero-like row from Liked) rather
-// than in three hand-written RowSource implementations.
+// The three disagree about what the shared cross-list events mean, and queries.ts
+// holds that disagreement (applyTagEvent drops a newly tagged row from
+// Needs-tags, applyLikeChange drops a zero-like row from Liked).
 
 // Recently added, a page of whole albums at a time (the server never cuts one),
 // newest first, with Load more reaching back to older imports. The pages cache
 // as { pages: [{ rows, … }] }, a shape patchAllRows already patches.
-export const RECENT_ALBUMS_PER_PAGE = 20;
+const RECENT_ALBUMS_PER_PAGE = 20;
 
 export function useRecentTracks(enabled: boolean) {
   const { adminFetch, ready } = useLibrary();

@@ -256,15 +256,7 @@ async function pingWithOnce({
   client?: string;
 }): Promise<{ ok: boolean; serverVersion?: string; serverType?: string; serverSoftwareVersion?: string; error?: string }> {
   try {
-    const salt = crypto.randomBytes(8).toString('hex');
-    const token = crypto.createHash('md5').update(pass + salt).digest('hex');
-    const probeUrl = new URL(`${url.replace(/\/$/, '')}/rest/ping`);
-    probeUrl.searchParams.set('u', user);
-    probeUrl.searchParams.set('t', token);
-    probeUrl.searchParams.set('s', salt);
-    probeUrl.searchParams.set('v', '1.16.1');
-    probeUrl.searchParams.set('c', client);
-    probeUrl.searchParams.set('f', 'json');
+    const probeUrl = probeRestUrl({ url, user, pass, client }, 'ping');
 
     subLog.recordHttpAttempt('ping', 'connection-test');
     const res = await fetch(probeUrl.toString(), { signal: AbortSignal.timeout(5000) });
@@ -288,6 +280,40 @@ async function pingWithOnce({
       return { ok: false, error: 'Navidrome did not respond within 5s' };
     }
     return { ok: false, error: describeTransportError('ping', err, url).message };
+  }
+}
+
+// A one-off REST address for credentials that are not the station's own (the
+// connection tests): salted token auth, as `call()` builds for the live ones.
+function probeRestUrl(target: { url: string; user: string; pass: string; client: string }, endpoint: string): URL {
+  const salt = crypto.randomBytes(8).toString('hex');
+  const token = crypto.createHash('md5').update(target.pass + salt).digest('hex');
+  const u = new URL(`${target.url.replace(/\/$/, '')}/rest/${endpoint}`);
+  u.searchParams.set('u', target.user);
+  u.searchParams.set('t', token);
+  u.searchParams.set('s', salt);
+  u.searchParams.set('v', '1.16.1');
+  u.searchParams.set('c', target.client);
+  u.searchParams.set('f', 'json');
+  return u;
+}
+
+/** How many tracks the server at `target` holds, from its scan status, for
+ * the setup wizard to show after a connection test. Null when the server
+ * doesn't say (not every Subsonic server counts) or doesn't answer in 4 s:
+ * the count is a courtesy, never a reason for a test to fail. */
+export async function trackCountWith(target: { url: string; user: string; pass: string; client?: string }): Promise<number | null> {
+  try {
+    const res = await fetch(probeRestUrl({ ...target, client: target.client ?? 'sub-wave-admin' }, 'getScanStatus').toString(), {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const sub = body?.['subsonic-response'];
+    const count = sub?.status === 'ok' ? Number(sub.scanStatus?.count) : NaN;
+    return Number.isInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
   }
 }
 
@@ -1007,11 +1033,22 @@ export async function createPlaylist(
   songIds: string[] = [],
   opts: { playlistId?: string } = {},
 ) {
-  const [first = [], ...rest] = chunk(songIds, PLAYLIST_CHUNK);
-  const base = opts.playlistId
-    ? { playlistId: opts.playlistId, name, songId: first }
-    : { name, songId: first };
-  const r = await call('createPlaylist', base);
+  let [first = [], ...rest] = chunk(songIds, PLAYLIST_CHUNK);
+  const target = opts.playlistId ? { playlistId: opts.playlistId, name } : { name };
+  let r: any;
+  for (;;) {
+    try {
+      r = await call('createPlaylist', { ...target, songId: first });
+      break;
+    } catch (err) {
+      // The router judges the chunk it was sent, not the whole list. One with no
+      // track this playlist can hold changed nothing, and would have added
+      // nothing, so the next one starts the playlist. The last one's refusal
+      // stands: then no track fits.
+      if (!rest.length || !foreignLibrary(err)) throw err;
+      [first = [], ...rest] = rest;
+    }
+  }
   // On overwrite Navidrome may not echo the playlist body — fall back to the id.
   const playlist = r.playlist || (opts.playlistId ? { id: opts.playlistId, name } : null);
   if (playlist?.id) {
@@ -1021,6 +1058,53 @@ export async function createPlaylist(
     await call('updatePlaylist', { playlistId: playlist.id, public: true });
   }
   return playlist;
+}
+
+// A write answers ok even when some of its songs did not land: a combined
+// library keeps only the ids the playlist's own server can hold
+// (router/src/host/composite.ts), and a server skips an id it does not know.
+// So the ids sent are checked against the playlist as it now stands. Best
+// effort, because the write has already happened: a read that fails or stalls
+// answers null, "not known", and never fails or holds up a save that worked.
+const PLAYLIST_READBACK_MS = 5_000;
+export async function missingFromPlaylist(playlistId: string, songIds: string[]): Promise<Set<string> | null> {
+  try {
+    const r = await call('getPlaylist', { id: playlistId }, { signal: AbortSignal.timeout(PLAYLIST_READBACK_MS) });
+    if (!r.playlist) return null;
+    const held = new Set((r.playlist.entry || []).map((s: any) => s?.id));
+    return new Set(songIds.filter((id) => !held.has(id)));
+  } catch {
+    return null;
+  }
+}
+
+/** The server answered that this id does not exist, as opposed to not answering. */
+export function isNotFound(err: unknown): boolean {
+  return Number((err as { subsonicCode?: unknown } | null)?.subsonicCode) === 70;
+}
+
+/** The library a write was refused for, because none of the ids sent are in it; null for any other failure. */
+function foreignLibrary(err: unknown): string | null {
+  return /none of these tracks are in (.+), so its playlist cannot hold them$/.exec(String((err as Error | null)?.message ?? ''))?.[1] ?? null;
+}
+
+/**
+ * Why the router refused a playlist write outright, in the operator's words, or
+ * null when it failed some other way. It says nothing was saved, so it must only
+ * answer for the write that comes first: a save's follow-up `updatePlaylist` can
+ * be unsupported after its `createPlaylist` landed, and an append's cannot. The
+ * router has no error code for these, so its two sentences are matched
+ * (host/types.ts UnsupportedError, host/composite.ts playlistIds);
+ * scripts/playlists-routes.test.ts and the router's composite test pin them.
+ */
+export function playlistRefusal(err: unknown, write: 'save' | 'append'): string | null {
+  const message = String((err as Error | null)?.message ?? '');
+  const op = /(\w+) is not supported by the .+ music source$/.exec(message)?.[1];
+  if (op && (write === 'append' || op !== 'updatePlaylist')) {
+    return "This music source can't save playlists, so nothing was saved.";
+  }
+  const library = foreignLibrary(err);
+  return library ? `None of these tracks are in ${library}, so its playlist can't hold them. Nothing was saved.` : null;
 }
 
 // Appends songs to an existing playlist. Returns how many ids were sent.
@@ -1072,7 +1156,7 @@ export type GridTransition = {
 // through curl instead of Liquidsoap's http.get.stream, which returns spurious
 // 522s against a Cloudflare-fronted Navidrome. format=raw streams the original
 // bytes, avoiding a lossy transcode before Liquidsoap's own re-encode.
-export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
+function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
   // The fragment stays in the mixer. The probe identifies this handoff, and
   // grid timing is conditional on the downloaded recording's digest.
@@ -1361,13 +1445,14 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
 // and the controller's lastSeenKey dedup swallows the identical second fire at
 // cue-in. `subwave_clip="1"` stops the telnet rid helpers
 // (liquidsoap-control.ts) mistaking the clip for the track itself.
-export function getClipUri(song, clipPath: string, crossSec: number) {
+export function getClipUri(song, clipPath: string, crossSec: number, leadIntoId?: string) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
     `album="${escAnnotate(song.album)}"`,
     `subsonic_id="${escAnnotate(song.id)}"`,
     'subwave_clip="1"',
+    ...(leadIntoId ? [`subwave_stem_lead_into="${escAnnotate(leadIntoId)}"`] : []),
     `liq_cross_duration="${escAnnotate(crossSec)}"`,
     // The cue lead both clip seams were cut with (broadcast/stem-seam.ts):
     // radio.liq aligns the clip on it rather than on what `cross` buffered.

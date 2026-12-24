@@ -1,0 +1,2720 @@
+/* The landing page and the site header that every public page shares.
+   Three grounds carry the whole page: paper (--bg), ink (--ink, through
+   .inkOuter/.inkInner, which swap the two tokens for everything inside) and
+   the accent. Every resting rule is the finished still frame; motion layers on
+   only under prefers-reduced-motion: no-preference, and html.lite stills it. */
+
+/* ── Site header ─────────────────────────────────────────────────────────── */
+/* The bar never leaves: the nameplate, the on-air chip and the ground behind
+   them (.plate) stay put. What folds is the sections, and it is a transform, so
+   the page under the header never moves. On a phone they are a second row that
+   slides up behind the bar; on a wide screen the landing page's section index
+   takes their place in the middle of it. MastheadView sets `data-folded`
+   (headerFold.ts has the rule), and neither look folds away a link that holds
+   the keyboard's focus or an open menu.
+
+   The header is click-through and its parts are not, so the strip a folded row
+   leaves behind belongs to the page. */
+.header {
+  --hdr-pad: clamp(16px, 3.4vw, 48px);
+  --hdr-row: 60px;
+  /* The height the header gives back when it folds: the phone's second row. */
+  --hdr-fold: 0px;
+  --hdr-safe: env(safe-area-inset-top, 0px);
+  --hdr-glass: color-mix(in oklab, var(--bg) 72%, transparent);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  isolation: isolate;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 28px;
+  min-height: calc(var(--hdr-row) + var(--hdr-safe));
+  padding: var(--hdr-safe) var(--hdr-pad) 0;
+  color: var(--ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  pointer-events: none;
+}
+.header > * {
+  position: relative;
+  z-index: 3;
+  pointer-events: auto;
+}
+.header > .plate {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background-color: var(--bg);
+}
+.header[data-scrolled] > .plate {
+  background-color: var(--hdr-glass);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 12px 32px -16px color-mix(in oklab, var(--ink) 45%, transparent);
+}
+/* On a touch screen the ground is plain paper. Blurring the page behind the bar
+   on every frame of a scroll is the dearest thing a phone can be asked for, and
+   iOS shows the page above the bar, behind the clock, unless something covers
+   it: the plate runs on up past the top of the screen. */
+@media (max-width: 700px), (hover: none) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+  .header[data-scrolled] > .plate {
+    backdrop-filter: none;
+  }
+  .plate::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 160px;
+    background: var(--bg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+}
+:global(html.lite) .header {
+  --hdr-glass: var(--bg);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+}
+/* The lower edge: an ink rule, and once the page has left its top, a tuning
+   scale with a needle on it that says how far down the reader is. The needle is
+   the end of a full-width strip pulled in from the left, so it is all transform.
+   It needs a scroll timeline; without one there is only the rule. */
+.header > .edge {
+  position: absolute;
+  right: 0;
+  bottom: -2px;
+  left: 0;
+  z-index: 4;
+  height: 14px;
+  border-bottom: 2px solid var(--ink);
+  overflow: clip;
+  pointer-events: none;
+}
+.edge::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 8px;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 60px) 0 100% / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 12px) 0 100% / 100% 4px no-repeat;
+  opacity: 0;
+}
+.header[data-scrolled] .edge::before {
+  opacity: 0.3;
+}
+.gauge {
+  display: none;
+}
+@supports (animation-timeline: scroll()) {
+  .gauge {
+    display: block;
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    opacity: 0;
+    animation: tune linear both;
+    animation-timeline: scroll(root);
+  }
+  .gauge::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--accent);
+  }
+  .gauge::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .header[data-scrolled] .gauge {
+    opacity: 1;
+  }
+}
+@keyframes tune {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+/* The landing page's section index (Chapters.tsx), in the bar where the
+   sections were. */
+.header > .chapters {
+  position: absolute;
+  top: var(--hdr-safe);
+  right: 340px;
+  left: 340px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--hdr-row);
+  opacity: 0;
+  pointer-events: none;
+}
+.header > .chapters[data-shown] {
+  opacity: 1;
+}
+.chapters[data-shown] > * {
+  pointer-events: auto;
+}
+.chapterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chapterName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chapterPill:hover .chapterCaret,
+.chapters[data-state='open'] .chapterCaret {
+  color: var(--accent);
+}
+.chapterNum {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.6;
+}
+.chapterCaret {
+  font-size: 10px;
+}
+.chapterList {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  translate: -50% 0;
+  min-width: 240px;
+  max-height: calc(100svh - 120px);
+  margin: 0;
+  padding: 6px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  box-shadow: 8px 8px 0 color-mix(in oklab, var(--ink) 16%, transparent);
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chapterList a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 10px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.chapterList a span {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  opacity: 0.55;
+}
+.chapterList a:hover,
+.chapterList a:focus-visible {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+.chapterList a[aria-current='location'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.chapterList a[aria-current='location'] span {
+  color: var(--accent);
+  opacity: 1;
+}
+/* The bar is always on screen, so any jump on a page that has it lands below. */
+:global(html):has(.header) {
+  scroll-padding-top: 62px;
+}
+@media (max-width: 700px) {
+  :global(html):has(.header) {
+    scroll-padding-top: 54px;
+  }
+}
+@media (min-width: 701px) {
+  .header:has(> .chapters[data-shown]) .nav:not(:has(:focus-visible, [data-state='open'])) {
+    opacity: 0;
+    transform: translateY(-12px);
+    pointer-events: none;
+  }
+  .header:has(.nav :focus-visible) > .chapters:not([data-state='open']) {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nav,
+  .header > .edge {
+    transition:
+      transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 180ms;
+  }
+  .edge::before,
+  .gauge {
+    transition: opacity 200ms;
+  }
+  .header > .plate {
+    transition:
+      background-color 200ms,
+      box-shadow 280ms;
+  }
+  .header > .chip {
+    transition: clip-path 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .header > .chapters {
+    transform: translateY(12px);
+    transition:
+      opacity 200ms,
+      transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .header > .chapters[data-shown] {
+    transform: none;
+  }
+  .chapterName {
+    animation: roll 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}
+@keyframes roll {
+  from {
+    opacity: 0;
+    transform: translateY(60%);
+  }
+}
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 26px;
+}
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 120ms;
+}
+.navLink:hover,
+.navLink[data-state='open'] {
+  color: var(--accent);
+}
+.navLink[aria-current='page'] {
+  box-shadow: inset 0 -4px 0 var(--accent);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  max-width: min(320px, 60vw);
+  padding: 0 14px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.chip:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
+.chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chipArtist {
+  font-weight: 500;
+  opacity: 0.8;
+}
+.dot {
+  position: relative;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.chip:hover .dot {
+  background: var(--ink);
+}
+
+/* On a phone the header is two rows: the bar, then the sections on one line that
+   scrolls sideways. Folded, that line is behind the bar and the lower edge comes
+   up with it, which leaves 52px. */
+@media (max-width: 700px) {
+  .header {
+    --hdr-row: 52px;
+    --hdr-fold: 44px;
+    gap: 0 12px;
+  }
+  .header > .wmSmall {
+    min-height: var(--hdr-row);
+  }
+  .header > .plate {
+    bottom: auto;
+    height: calc(var(--hdr-row) + var(--hdr-safe));
+  }
+  .header[data-scrolled] > .plate {
+    box-shadow: none;
+  }
+  .header > .chip {
+    max-width: min(240px, 52vw);
+    margin-left: auto;
+    clip-path: inset(0);
+  }
+  /* Naming a section, the chip draws in to its play key and lends its room. */
+  .header:has(> .chapters[data-shown]) > .chip {
+    clip-path: inset(0 0 0 calc(100% - 40px));
+  }
+  .header > .chapters {
+    right: calc(var(--hdr-pad) + 48px);
+    left: calc(var(--hdr-pad) + 122px);
+  }
+  .header > .nav {
+    z-index: 1;
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    gap: 0 22px;
+    margin-inline: calc(-1 * var(--hdr-pad));
+    padding-inline: var(--hdr-pad);
+    background: var(--bg);
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+  .navLink {
+    flex: none;
+  }
+  .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .nav {
+    transform: translateY(-100%);
+    pointer-events: none;
+  }
+  .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .edge {
+    transform: translateY(calc(-1 * var(--hdr-fold)));
+  }
+}
+
+/* ── Wordmark: an off-register plate that pulls into register on hover, and a
+   slash that turns into a spinning record. ─────────────────────────────── */
+.wm {
+  --plate: color-mix(in oklab, var(--accent) 60%, transparent);
+  --dot: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-weight: 400;
+  line-height: 1;
+  text-decoration: none;
+  text-transform: uppercase;
+  text-shadow: 0.03em 0.026em 0 var(--plate);
+}
+.wmSmall {
+  min-height: 44px;
+  font-size: 30px;
+}
+.wmFoot {
+  align-self: start;
+  font-size: 56px;
+}
+.wmHero {
+  --plate: color-mix(in oklab, var(--bg) 55%, transparent);
+  --dot: var(--bg);
+  display: inline;
+}
+.wmSlash {
+  position: relative;
+  display: inline-block;
+}
+.wmGlyph {
+  display: inline-block;
+  color: var(--accent);
+}
+.wmHero .wmGlyph {
+  color: var(--bg);
+}
+.wmDisc {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: none;
+  width: 0.56em;
+  height: 0.56em;
+  margin: -0.28em 0 0 -0.28em;
+  pointer-events: none;
+  text-shadow: none;
+}
+.disc {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, currentColor 0deg 9deg, transparent 9deg 18deg);
+}
+.disc::after {
+  content: '';
+  position: absolute;
+  inset: 33%;
+  border-radius: 50%;
+  background: var(--dot, var(--accent));
+}
+
+/* ── Page and sections ───────────────────────────────────────────────────── */
+.page {
+  min-height: 100vh;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+}
+.sec {
+  position: relative;
+  padding: clamp(48px, 5vw, 72px) clamp(16px, 3.4vw, 48px);
+}
+/* An ink section: .inkOuter reads the two tokens, .inkInner swaps them, so
+   anything token-driven inside (the Observatory, the plates) inverts too. */
+.inkOuter {
+  --lp-paper: var(--bg);
+  --lp-ink: var(--ink);
+}
+.inkInner {
+  --bg: var(--lp-ink);
+  --ink: var(--lp-paper);
+  --muted: color-mix(in oklab, var(--lp-paper) 72%, var(--lp-ink));
+  background: var(--bg);
+  color: var(--ink);
+}
+.inkRule {
+  border-top: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
+}
+/* The landing page's own rhythm (.rhythm is its <main>; the other pages that
+   borrow .sec keep its tighter padding). Sections do not share one height: most
+   get room to stand in, a .tall one takes a breath, and the .poster one is a
+   single statement that fills the window. */
+.rhythm .sec {
+  padding-block: clamp(64px, 8.4vw, 128px);
+}
+.rhythm .sec > .stack {
+  gap: clamp(24px, 3.2vw, 48px);
+}
+.rhythm .tall {
+  padding-block: clamp(88px, 12.5vw, 196px);
+}
+.rhythm .poster {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: min(92svh, 900px);
+  overflow: hidden;
+}
+/* The record behind the poster (components/art/Record.tsx): larger than the
+   section and hung off its lower right corner, so only an arc of it shows
+   behind the request pad. The words and the pad stand in front of it. */
+.posterRecord {
+  position: absolute;
+  right: clamp(-420px, -22vw, -160px);
+  bottom: clamp(-520px, -30vw, -220px);
+  width: clamp(620px, 78vw, 1280px);
+  height: auto;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.poster > :not(.posterRecord) {
+  position: relative;
+}
+/* The band the skyline stands in (components/art/Skyline.tsx): bare paper
+   above it for sky, and no gap under it, so the town stands on the edge of
+   the section that follows. */
+.skyBand {
+  padding-top: clamp(48px, 7vw, 112px);
+  background: var(--bg);
+  line-height: 0;
+  overflow: hidden;
+}
+.hot {
+  background: var(--accent);
+  color: var(--ink);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px 48px;
+}
+.duo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 40px 72px;
+}
+.duoWide {
+  flex: 3 1 460px;
+  min-width: 0;
+}
+.duoNarrow {
+  flex: 2 1 340px;
+  min-width: 0;
+}
+.h2,
+.h2x,
+.h3 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.h2 {
+  font-size: clamp(44px, 6.6vw, 96px);
+  line-height: 0.95;
+}
+.h2x {
+  max-width: 1200px;
+  font-size: clamp(56px, 8.4vw, 120px);
+  line-height: 0.92;
+}
+.h3 {
+  font-size: clamp(30px, 3.6vw, 52px);
+  line-height: 1;
+}
+.lede {
+  max-width: 640px;
+  margin: 0;
+  font-size: clamp(18px, 1.6vw, 22px);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+/* The lede beside a section headline. It takes what room the row has, so
+   under a long headline it runs wide instead of stacking in a narrow column. */
+.ledeNarrow {
+  flex: 1 1 340px;
+  max-width: 600px;
+}
+.soft {
+  color: var(--muted);
+}
+.btn,
+.btnPaper {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 28px;
+  border: 0;
+  background: var(--ink);
+  color: var(--bg);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btnPaper {
+  background: var(--bg);
+  color: var(--ink);
+}
+.btn:hover,
+.btnPaper:hover {
+  box-shadow: 6px 6px 0 color-mix(in oklab, var(--ink) 35%, transparent);
+}
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 800;
+}
+
+/* ── Hero ────────────────────────────────────────────────────────────────── */
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(20px, 2.6vw, 36px);
+  padding: clamp(20px, 2.4vw, 32px) clamp(16px, 3.4vw, 48px) 0;
+}
+.heroMark {
+  margin: 0;
+  font-size: min(24.2vw, 520px);
+  font-weight: 400;
+  line-height: 0.86;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.heroSay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px 64px;
+}
+.heroLead {
+  display: flex;
+  flex: 3 1 520px;
+  flex-direction: column;
+  gap: clamp(16px, 1.8vw, 24px);
+  min-width: 0;
+}
+.heroActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+/* Says where "Get the apps" leads: the desktop and phone downloads. */
+.heroApps {
+  margin: -4px 0 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.heroLine {
+  margin: 0;
+  font-size: clamp(30px, 3.4vw, 50px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+}
+.heroSide {
+  display: flex;
+  flex: 2 1 340px;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.heroSub {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.45;
+}
+/* The on-air card: ink on the accent, like the hero's buttons, with the cover
+   on the left and a play key on the right. */
+.airCard {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 460px;
+  padding: 10px 14px 10px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  text-decoration: none;
+}
+.airCover {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--bg) 12%, var(--ink));
+}
+.airCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.airCover .disc {
+  width: 48px;
+  height: 48px;
+}
+.airText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.airText > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Its dot sends out a ring, which a clipped line would cut in half. */
+.airText > .airLabel {
+  overflow: visible;
+}
+.airLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.airTitle {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.airArtist {
+  font-size: 15px;
+  opacity: 0.85;
+}
+.airHost {
+  margin-top: 2px;
+  font-size: 13px;
+  opacity: 0.6;
+}
+.airPlay {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 14px;
+  transition: transform 160ms;
+}
+.airCard:hover .airPlay,
+.airCard:focus-visible .airPlay {
+  transform: scale(1.08);
+}
+/* The rule between the hero and the player: what is on air, pointing down. */
+.heroAir {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 4px solid var(--ink);
+  font-size: clamp(16px, 1.5vw, 20px);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.heroAir span span {
+  font-weight: 500;
+}
+.heroAir .dot {
+  background: var(--ink);
+}
+.heroDown {
+  margin-left: auto;
+}
+
+/* ── Live player ───────────────────────────────────────────────────────────
+   The hero's accent runs on behind the top of the frame and stops there, so
+   the player sits across the seam instead of under a second headline. */
+.playerSec,
+.rhythm .playerSec {
+  padding-top: clamp(20px, 2.6vw, 36px);
+  background: linear-gradient(
+    var(--accent) clamp(120px, 17vw, 260px),
+    var(--bg) clamp(120px, 17vw, 260px)
+  );
+}
+/* The receiver around the player: what it is tuned to, the preset keys, the screen. */
+/* On a phone the tune-in gate lies over the player as a veil, not a lens
+   (classic/TuneInOverlay.tsx): the lens re-samples the player on every frame of
+   a scroll. */
+@media (max-width: 700px) {
+  .rx {
+    --tunein-veil: 86%;
+    --tunein-lens: none;
+  }
+}
+.rx {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+}
+.rxHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 22px;
+  min-height: 36px;
+  padding: 4px clamp(12px, 2vw, 22px);
+  border-bottom: 2px solid var(--ink);
+}
+.rxTuned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  margin: 0;
+}
+.rxLabel,
+.rxHost,
+.rxLive {
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.rxName {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 18px;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.rxHost {
+  margin-left: auto;
+  text-transform: none;
+}
+.rxLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+.rxBank {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--ink) 8%, var(--bg));
+}
+.rxKeys {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+}
+.rxKeys::-webkit-scrollbar {
+  display: none;
+}
+.rxKey {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  min-height: 58px;
+  padding: 8px 20px;
+  border: 0;
+  border-right: 1px solid color-mix(in oklab, var(--ink) 25%, var(--bg));
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 19px;
+  line-height: 1;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+.rxKey:last-child {
+  margin-right: 56px;
+}
+.rxKey i {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.rxKey:hover {
+  color: var(--ink);
+}
+.rxKey[aria-selected='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.rxKey[aria-selected='true'] i {
+  color: var(--accent);
+}
+.rxAll {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  border-left: 2px solid var(--ink);
+  color: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.rxAll:hover {
+  background: var(--accent);
+}
+@media (max-width: 620px) {
+  .rxHost {
+    display: none;
+  }
+  .rxLive {
+    margin-left: auto;
+  }
+  .rxAll {
+    padding: 0 14px;
+  }
+}
+.playerFrame {
+  width: 100%;
+  max-width: 1200px;
+  align-self: center;
+}
+/* The station's motto under the receiver, between two ink rules. */
+.motto {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.6vw, 22px);
+  width: 100%;
+  max-width: 1200px;
+  margin: 0;
+  padding-top: 4px;
+  align-self: center;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(20px, 2.6vw, 38px);
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  text-align: center;
+  text-transform: uppercase;
+}
+.motto::before,
+.motto::after {
+  content: '';
+  flex: 1 1 24px;
+  height: 2px;
+  background: var(--ink);
+}
+.motto span {
+  color: var(--accent);
+  font-size: 0.6em;
+}
+
+/* ── Faces: the eight skins by name beside one plate, then the theme coats ─ */
+.faces {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.42fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px 48px;
+}
+.faceList {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
+}
+.face {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(28px, 3.4vw, 50px);
+  line-height: 1;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.face i {
+  width: 2ch;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  font-style: normal;
+}
+.face[aria-selected='true'] {
+  color: var(--ink);
+}
+.face[aria-selected='true'] i {
+  color: var(--accent);
+}
+.faceStage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.facePlates {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--ink) 12%, var(--bg));
+}
+.facePlatesTall {
+  aspect-ratio: 4 / 3;
+}
+.facePlates img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.facePlates img[data-on] {
+  opacity: 1;
+}
+.faceNote {
+  max-width: 640px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1.4;
+}
+.faceNote b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+@media (min-width: 821px) {
+  .facesFlip {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 0.34fr);
+  }
+  .facesFlip .faceList {
+    order: 2;
+  }
+}
+@media (max-width: 820px) {
+  .faces {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .faceList {
+    flex-flow: row wrap;
+    gap: 0 20px;
+    border-bottom: 0;
+  }
+  .face {
+    border-top: 0;
+    font-size: 26px;
+  }
+}
+.coatsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.coatsLabel {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+}
+.coats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.coat {
+  display: flex;
+  flex: 1 1 150px;
+  align-items: stretch;
+  min-width: 150px;
+  min-height: 64px;
+  padding: 0;
+  border: 0;
+  background: var(--coat-bg, var(--bg));
+  color: var(--coat-ink, var(--ink));
+  font: inherit;
+  cursor: pointer;
+  outline: 4px solid transparent;
+  outline-offset: 3px;
+}
+.coat[aria-pressed='true'] {
+  outline-color: var(--accent);
+}
+.coatStripe {
+  width: 22px;
+  background: var(--coat-accent, var(--accent));
+}
+.coatName {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 0 16px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 24px;
+  text-transform: uppercase;
+}
+/* ── The DJ ──────────────────────────────────────────────────────────────── */
+.mic {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: clamp(20px, 2.6vw, 36px);
+  border: 2px solid var(--ink);
+}
+.mic figcaption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.mic figcaption:has(.micPlay) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.micPlay {
+  display: inline-flex;
+  flex: none;
+  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font: inherit;
+  cursor: pointer;
+}
+.micPlay span {
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.micPlay:hover,
+.micPlay[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--ink);
+}
+/* Tall enough for the longest line, so turning a dial moves nothing below. */
+.mic blockquote {
+  min-height: 5.2em;
+  margin: 0;
+  font-size: clamp(22px, 2.5vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.22;
+  text-wrap: pretty;
+}
+.micHint {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+}
+.dials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+}
+.dialKey {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 96px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.dialKey small {
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.dial {
+  position: relative;
+  display: block;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--ink) 22%, var(--bg));
+}
+.dialKey:hover .dial {
+  box-shadow: 0 0 0 6px var(--accent);
+}
+.dial::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 4px;
+  height: 30px;
+  margin-left: -2px;
+  background: var(--accent);
+  transform: rotate(var(--turn, 0deg));
+  transform-origin: 50% 34px;
+}
+.dialLo { --turn: -120deg; }
+.dialMid { --turn: 0deg; }
+.dialHi { --turn: 120deg; }
+/* The DJ's hour in three steps, under the mic. */
+.log {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px 36px;
+  margin: 0;
+  padding: 16px 0 0;
+  border-top: 2px solid var(--ink);
+  list-style: none;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.log b {
+  display: block;
+  color: var(--accent);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* ── The sound map: the embed's own box is 4:3 at full width, which runs past a
+   screen here, so the landing page holds it to the player's width and 16:9. */
+.mapFrame {
+  width: 100%;
+  max-width: 1200px;
+  align-self: center;
+}
+@media (min-width: 721px) {
+  .mapFrame :global(.obs-embed-box) {
+    aspect-ratio: 16 / 9;
+  }
+}
+
+/* ── The stack: two departure-board lines ────────────────────────────────── */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(44px, 8.4vw, 124px);
+  line-height: 1;
+  text-transform: uppercase;
+}
+.boardLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.25em;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 2px solid var(--ink);
+}
+.slot {
+  display: inline-block;
+  height: 1em;
+  overflow: hidden;
+  color: var(--accent);
+  line-height: 1;
+  vertical-align: bottom;
+}
+.slotReel {
+  display: flex;
+  flex-direction: column;
+}
+.slotReel span {
+  height: 1em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 64px;
+}
+.pair > * {
+  flex: 1 1 340px;
+  max-width: 620px;
+}
+
+/* ── Requests ──────────────────────────────────────────────────────────────
+   The request line (RequestLine.tsx): a pad of slips with the top one being
+   written, a wire down to the booth carrying the DJ's answer, and the track on
+   the queue. The pad's depth is the sheets under it, not a shadow. The resting
+   frame is one finished request; the wire and the queue card are lit
+   (data-on) once the DJ has answered. */
+.reqLine {
+  display: flex;
+  flex-direction: column;
+  max-width: 540px;
+  margin-left: auto;
+}
+.pad {
+  position: relative;
+  padding: 14px 10px 0 0;
+}
+.padSheet {
+  position: absolute;
+  inset: 14px 10px 0 0;
+  border: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--bg) 82%, var(--ink));
+  transform: rotate(3.5deg) translate(10px, -4px);
+}
+.padSheet + .padSheet {
+  background: color-mix(in oklab, var(--bg) 91%, var(--ink));
+  transform: rotate(0.8deg) translate(4px, -8px);
+}
+.slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 26px 24px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+  transform: rotate(-2.2deg);
+}
+/* The slip's printed head: a punched hole, what it is, which line it came in on. */
+.slipHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -26px;
+  padding: 10px 26px;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.slipHead i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.slipHead b {
+  margin-left: auto;
+  padding: 3px 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+.slipDear {
+  font-size: 15px;
+  font-weight: 800;
+}
+.slipAsk {
+  min-height: 2.2em;
+  padding-left: 16px;
+  border-left: 4px solid var(--accent);
+  font-size: clamp(26px, 2.8vw, 38px);
+  font-style: italic;
+  line-height: 1.1;
+}
+.caret {
+  display: inline-block;
+  width: 3px;
+  height: 0.9em;
+  margin-left: 4px;
+  background: var(--ink);
+  vertical-align: -0.08em;
+}
+.slipName {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 16px;
+}
+/* The wire from the pad to the booth, and the DJ's answer hung on it. */
+.toBooth {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+  padding-left: 44px;
+}
+.toBooth > span {
+  flex: none;
+  align-self: stretch;
+  width: 4px;
+  background: var(--ink);
+}
+.slipReply {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+  transform: rotate(1.2deg);
+}
+.aired {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+  background: var(--ink);
+  color: var(--bg);
+}
+.airedDisc {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+.aired p {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.aired p span {
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.aired b {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.6vw, 36px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.aired em {
+  font-size: 16px;
+  font-style: normal;
+  font-weight: 500;
+}
+/* Before the DJ answers, the booth's half is empty but for a line saying it
+   is listening. */
+.toBooth:not([data-on]) .slipReply,
+.aired:not([data-on]) > * {
+  opacity: 0;
+}
+.aired {
+  position: relative;
+}
+.aired:not([data-on])::after {
+  content: 'The booth is listening';
+  position: absolute;
+  top: 50%;
+  left: 20px;
+  color: color-mix(in oklab, var(--bg) 62%, var(--ink));
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transform: translateY(-50%);
+}
+
+/* ── The Studio: the desktop app's desk, drawn ───────────────────────────── */
+.desk {
+  --line: color-mix(in oklab, var(--ink) 22%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--ink) 6%, var(--bg));
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.desk > * {
+  padding: 14px clamp(12px, 2vw, 24px);
+}
+.desk > * + * {
+  border-top: 1px solid var(--line);
+}
+.deskTabs,
+.deskSeam {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+}
+.deskTabs [data-on] {
+  color: var(--ink);
+  box-shadow: 0 5px 0 -2px var(--accent);
+}
+.deskQueue {
+  color: var(--accent);
+}
+.deskMode {
+  display: flex;
+  margin-left: auto;
+  border: 1px solid var(--ink);
+}
+.deskMode span {
+  padding: 6px 12px;
+}
+.deskMode span:first-child {
+  background: var(--ink);
+  color: var(--bg);
+}
+.deskPill {
+  padding: 4px 10px;
+  background: var(--accent);
+  color: var(--bg);
+}
+.deskBig {
+  color: var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(32px, 4vw, 56px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1;
+}
+.deskClock {
+  margin-left: auto;
+}
+.desk > .deskDecks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.5fr) minmax(0, 1fr);
+  padding: 0;
+}
+.deskDeck {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 24px);
+  min-width: 0;
+  padding: 18px clamp(12px, 2vw, 24px);
+}
+.deskDeckB {
+  flex-direction: row-reverse;
+  text-align: right;
+  --dot: var(--muted);
+}
+.deskPlatter {
+  display: block;
+  flex: none;
+  width: clamp(64px, 9vw, 128px);
+  aspect-ratio: 1 / 1;
+  color: var(--ink);
+}
+.deskMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.deskMeta b {
+  color: var(--ink);
+}
+.deskStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px clamp(12px, 1.8vw, 26px);
+  color: var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(22px, 2.6vw, 38px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1;
+}
+.deskDeckB .deskStats {
+  justify-content: flex-end;
+}
+.deskStats span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.deskStats i {
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.deskMixer {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  padding: 18px;
+  border-inline: 1px solid var(--line);
+}
+.deskMeters {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  height: 64px;
+}
+.deskMeters span {
+  width: 12px;
+  background: var(--ink);
+  transform-origin: 50% 100%;
+}
+.meterA { height: 38%; }
+.meterB { height: 72%; }
+.deskMeters .meterOut {
+  height: 90%;
+  background: var(--accent);
+}
+.deskFader {
+  position: relative;
+  height: 2px;
+  margin: 0 8px 10px;
+  background: var(--line);
+}
+.deskFader::after {
+  content: '';
+  position: absolute;
+  top: -11px;
+  left: 0;
+  width: 100%;
+  height: 24px;
+  background: linear-gradient(var(--ink), var(--ink)) center / 12px 24px no-repeat;
+  transform: translateX(-8%);
+}
+.deskLanes {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 12px;
+}
+.deskLabels,
+.deskTrack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.deskLabels span {
+  display: flex;
+  align-items: center;
+  height: clamp(34px, 4.4vw, 56px);
+}
+.deskLabels span:last-child,
+.deskLink {
+  height: 26px;
+}
+.deskTrack {
+  position: relative;
+}
+/* The seam window, hatched between accent edges, and the fixed NOW line. */
+.deskTrack::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 30%;
+  width: 32%;
+  border-inline: 1px solid var(--accent);
+  background: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 7px);
+}
+.deskTrack::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: 44%;
+  width: 2px;
+  background: var(--accent);
+}
+.deskWave {
+  display: block;
+  width: 100%;
+  height: clamp(34px, 4.4vw, 56px);
+}
+.deskWaveOut {
+  fill: var(--accent);
+  mask-image: linear-gradient(90deg, #000 30%, transparent 62%);
+}
+.deskWaveIn {
+  fill: var(--ink);
+  mask-image: linear-gradient(90deg, transparent 30%, #000 62%);
+}
+.deskLink {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 30%;
+  margin-left: 36%;
+  padding: 0 8px;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--bg);
+  white-space: nowrap;
+}
+.deskPads {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+  margin: 0;
+  list-style: none;
+}
+.deskPads li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: 1px solid var(--line);
+}
+.deskPads [data-pad='armed'] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.deskPads [data-pad='firing'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+@media (max-width: 760px) {
+  .desk > .deskDecks {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .deskMixer,
+  .deskClock {
+    display: none;
+  }
+  .deskDeck,
+  .deskDeckB {
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+  }
+  .deskDeckB .deskStats {
+    justify-content: flex-start;
+  }
+  .deskMode {
+    margin-left: 0;
+  }
+}
+
+/* ── The box: the signal chain ───────────────────────────────────────────── */
+.chain {
+  position: relative;
+  padding-top: 22px;
+}
+.chain::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 0;
+  left: 0;
+  height: 4px;
+  background: var(--ink);
+}
+.signal {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 16px;
+}
+.signal::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.chainList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 20px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chainList li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chainList span {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.claim {
+  max-width: 1000px;
+  margin: 0;
+  font-size: clamp(24px, 2.6vw, 38px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+/* ── DJ Doc ──────────────────────────────────────────────────────────────── */
+.docStage {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .docStage {
+    flex-direction: row;
+    gap: 16px;
+  }
+}
+.docActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+  margin-top: 28px;
+}
+.docActions .btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.docNote {
+  flex: 1 1 220px;
+  max-width: 340px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* ── Tune in + footer ────────────────────────────────────────────────────── */
+.get,
+.rhythm .get {
+  padding-bottom: 0;
+}
+.get {
+  overflow: hidden;
+}
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 28px 48px;
+}
+.way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 4px solid var(--ink);
+}
+.way h3 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.6vw, 38px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.way p {
+  max-width: 360px;
+  margin: 0 0 4px;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.wayLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.wayLinks .textLink {
+  margin-right: 16px;
+}
+/* The three apps in a row from the left margin to the right one, each a step
+   lower and overlapping the last, all three cut off by the bottom edge of the
+   section. Every size is a share of the row, so it scales as one drawing. */
+.lineup {
+  position: relative;
+  aspect-ratio: 5 / 2;
+  max-width: 1400px;
+  margin: clamp(32px, 4vw, 56px) 0 0;
+}
+.lineup > * {
+  position: absolute;
+  display: block;
+}
+.lineup img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.lineup .devDesk {
+  top: 0;
+  left: 0;
+  width: 68%;
+}
+.devPhone,
+.devWatch {
+  box-sizing: border-box;
+  background: var(--ink);
+}
+.devPhone {
+  top: 12%;
+  left: 63%;
+  width: 22%;
+  padding: 0.8%;
+}
+.lineup .devPhone,
+.lineup .devWatch {
+  border-radius: clamp(14px, 2.8vw, 40px);
+}
+.lineup .devPhone img,
+.lineup .devWatch img {
+  border-radius: clamp(10px, 2.2vw, 32px);
+}
+.devWatch {
+  top: 58%;
+  left: 85%;
+  width: 15%;
+  padding: 1%;
+}
+@media (max-width: 700px) {
+  .lineup {
+    aspect-ratio: 3 / 2;
+  }
+  .lineup .devDesk {
+    left: -14%;
+    width: 90%;
+  }
+  .devPhone {
+    left: 60%;
+    width: 30%;
+    padding: 1.2%;
+  }
+  .devWatch {
+    display: none;
+  }
+}
+.footer {
+  --line: color-mix(in oklab, var(--ink) 22%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 56px clamp(16px, 3.4vw, 48px) 0;
+  overflow: hidden;
+  /* Set here, not inherited: outside the landing page there is no .page above. */
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+}
+.footTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px 48px;
+}
+.footTop p {
+  margin: 0;
+}
+.dialRead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+}
+.dialFreq {
+  color: var(--accent);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(40px, 5vw, 72px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.dialFreq small {
+  font-size: 0.4em;
+}
+.dialName {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+[data-state='static'] .dialName {
+  color: var(--muted);
+}
+/* The dial glass: a scale, three bands, and one needle across all of them.
+   --x is the needle, written by DialFooter as the pointer moves. */
+.tuner {
+  --x: 62%;
+  --tag: 132px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-block: 2px solid var(--ink);
+}
+.dialScale {
+  display: flex;
+  justify-content: space-between;
+  margin-left: var(--tag);
+  padding: 22px 0 10px;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 10%) 0 0 / calc(100% + 2px) 16px no-repeat,
+    repeating-linear-gradient(90deg, var(--muted) 0 1px, transparent 1px 2.5%) 0 0 / 100% 8px no-repeat;
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+}
+.dialScale span {
+  width: 0;
+  white-space: nowrap;
+}
+.dialScale span:last-child {
+  direction: rtl;
+}
+.band {
+  display: grid;
+  grid-template-columns: var(--tag) minmax(0, 1fr);
+  align-items: center;
+  min-height: 68px;
+  border-top: 1px solid var(--line);
+}
+.bandTag {
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.bandTag b {
+  margin-right: 6px;
+  color: var(--ink);
+}
+.bandLinks {
+  display: flex;
+  justify-content: space-between;
+  gap: 0 20px;
+}
+.bandLinks a {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: inherit;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(18px, 1.9vw, 28px);
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.bandLinks a:hover,
+.bandLinks a:focus-visible {
+  color: var(--accent);
+}
+.needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--x);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.needle::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: -6px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* The wordmark, cut off by the bottom of the page. Off a station it breaks
+   into scan lines. */
+.footMark {
+  margin: 0 0 -0.2em;
+  color: var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: min(24.2vw, 348px);
+  line-height: 0.86;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.footMark i {
+  color: var(--accent);
+  font-style: normal;
+}
+[data-state='static'] .footMark {
+  mask-image: repeating-linear-gradient(0deg, #000 0 3px, transparent 3px 8px);
+}
+@media (max-width: 900px), (hover: none) {
+  .dialRead,
+  .dialScale,
+  .needle {
+    display: none;
+  }
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 0;
+  }
+  .bandLinks {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0 24px;
+  }
+}
+.footEnd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 32px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.footEnd a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+}
+.footLegal {
+  display: flex;
+  gap: 24px;
+}
+.footSound {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.footSound:hover {
+  color: var(--ink);
+}
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes pulse {
+  from { transform: none; opacity: 0.7; }
+  70%, to { transform: scale(2.75); opacity: 0; }
+}
+@keyframes slot {
+  0%, 12% { transform: translateY(0); }
+  16%, 28% { transform: translateY(-1em); }
+  32%, 44% { transform: translateY(-2em); }
+  48%, 60% { transform: translateY(-3em); }
+  64%, 76% { transform: translateY(-4em); }
+  80%, 92% { transform: translateY(-5em); }
+  96%, 100% { transform: translateY(-6em); }
+}
+@keyframes travel {
+  from { transform: translateX(-100%); }
+}
+@keyframes glide {
+  from { transform: translateX(-42%); }
+  to { transform: translateX(42%); }
+}
+@keyframes meter {
+  to { transform: scaleY(0.55); }
+}
+@keyframes hiss {
+  to { mask-position: 0 8px; }
+}
+@keyframes tear {
+  from {
+    opacity: 0;
+    transform: rotate(-7deg) translate(-18px, -26px);
+  }
+}
+@keyframes blink {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes approach {
+  from {
+    transform: scale(0.8);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes follow {
+  from {
+    opacity: 0;
+    transform: translateY(-48px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wm {
+    transition: text-shadow 280ms ease;
+  }
+  .wm:hover {
+    text-shadow: 0 0 0 var(--plate);
+  }
+  .wmSlash {
+    transition: padding 420ms cubic-bezier(0.34, 1.3, 0.4, 1);
+  }
+  .wm:hover .wmSlash {
+    padding: 0 0.09em;
+  }
+  /* The hero mark fills the page, so its record is smaller and opens half the gap. */
+  .wmHero:hover .wmSlash {
+    padding: 0 0.045em;
+  }
+  .wmHero .wmDisc {
+    width: 0.46em;
+    height: 0.46em;
+    margin: -0.23em 0 0 -0.23em;
+  }
+  .wmGlyph {
+    transition:
+      opacity 300ms ease,
+      transform 380ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .wm:hover .wmGlyph {
+    opacity: 0;
+    transform: rotate(114deg) scale(0.5);
+  }
+  .wmDisc {
+    display: block;
+    opacity: 0;
+    transform: scale(0.3);
+    transition:
+      opacity 300ms ease,
+      transform 420ms cubic-bezier(0.34, 1.3, 0.4, 1);
+  }
+  .wm:hover .wmDisc {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .disc {
+    animation: spin 4s linear infinite;
+  }
+  .deskDeckB .disc {
+    animation-duration: 9s;
+  }
+  .deskFader::after {
+    animation: glide 10s ease-in-out infinite alternate;
+  }
+  .deskMeters span {
+    animation: meter 0.9s ease-in-out infinite alternate;
+  }
+  .deskMeters .meterB {
+    animation-delay: -0.4s;
+  }
+  .deskMeters .meterOut {
+    animation-delay: -0.7s;
+  }
+  .facePlates img {
+    transition: opacity 240ms ease;
+  }
+  .needle {
+    transition: left 90ms linear;
+  }
+  .dial::after {
+    transition: transform 320ms cubic-bezier(0.34, 1.4, 0.4, 1);
+  }
+  .mic blockquote {
+    animation: say 260ms ease-out;
+  }
+  .slip {
+    animation: tear 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .caret {
+    animation: blink 700ms steps(2) infinite;
+  }
+  .toBooth .slipReply,
+  .aired > * {
+    transition: opacity 260ms ease, transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .toBooth:not([data-on]) .slipReply {
+    transform: rotate(1.2deg) translateX(-14px);
+  }
+  .aired:not([data-on]) > * {
+    transform: translateY(8px);
+  }
+  .lineup > * {
+    transition: transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .lineup > :hover,
+  .get:has([data-way='desk']:hover, [data-way='desk']:focus-within) [data-dev='desk'],
+  .get:has([data-way='pocket']:hover, [data-way='pocket']:focus-within) [data-dev='pocket'] {
+    transform: translateY(-6%);
+  }
+  [data-state='static'] .footMark {
+    animation: hiss 160ms steps(2) infinite;
+  }
+  .dot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: inherit;
+    animation: pulse 1.6s ease-out infinite;
+  }
+  .slotReel {
+    animation: slot 14s cubic-bezier(0.7, 0, 0.2, 1) infinite;
+  }
+  .slotLate {
+    animation-delay: -3s;
+  }
+  .signal {
+    animation: travel 5s linear infinite;
+  }
+  /* The live player starts set back and comes up to full size as it scrolls into
+     place, growing down from its top edge so it never leaves the seam it sits
+     across. It needs scroll-driven animations; a browser without them shows the
+     still page. The view timeline reads the frame's layout box, which the scale
+     does not move. Not on a phone: rescaling a live player on every frame of a
+     scroll is what made the hero stick there. */
+  @supports (animation-timeline: view()) {
+    @media (min-width: 701px) {
+      .playerSec .playerFrame {
+        transform-origin: 50% 0;
+        animation: approach linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 40%;
+      }
+      .playerSec .motto {
+        animation: follow linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 30%;
+      }
+    }
+  }
+}
+
+/* A section off screen holds still (PageStage.tsx). A scroll-driven animation is
+   not a loop: paused, it would come back out of step with the page. */
+.page [data-offstage] *,
+.page [data-offstage] *::before,
+.page [data-offstage] *::after {
+  animation-play-state: paused !important;
+}
+.page .playerSec[data-offstage] .playerFrame,
+.page .playerSec[data-offstage] .motto {
+  animation-play-state: running !important;
+}
+
+/* The paper grain (globals.css, body::after) lies over the whole window with a
+   blend mode, so the browser re-blends every pixel of the page with it on every
+   frame of a scroll: over half of what scrolling cost. These pages are long and
+   scrolled, so here the same grain is laid on without the blend, where it is one
+   more layer that stays put. On paper the two come out the same colour. */
+:global(body):has(.header)::after {
+  mix-blend-mode: normal;
+}
+
+/* ── The header's Community menu (CommunityMenu.tsx) ─────────────────────────
+   A preset bank: the Commons as an ink band, a frequency scale, then five
+   presets. The needle sits over the first preset and moves to whichever one
+   the pointer or the keyboard is on. On a phone the panel spans the header
+   instead of hanging off the trigger, and the presets stack two by two. */
+.cmItem {
+  position: relative;
+}
+.cmPanel {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  z-index: 50;
+  width: min(820px, calc(100vw - 24px));
+  translate: -50% 0;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  box-shadow: 10px 10px 0 color-mix(in oklab, var(--ink) 16%, transparent);
+  color: var(--ink);
+  /* The header's sections row is nowrap on a phone; the panel's text wraps. */
+  white-space: normal;
+}
+.cmCommons {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: end;
+  gap: 2px 22px;
+  padding: 18px 22px 16px;
+  background: var(--ink);
+  color: var(--bg);
+  text-decoration: none;
+}
+.cmCommons .cmTag {
+  grid-column: 1 / -1;
+  color: var(--accent);
+}
+.cmCommonsTitle {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 44px;
+  line-height: 0.9;
+  text-transform: uppercase;
+}
+.cmCommonsBlurb {
+  padding-bottom: 4px;
+  font-size: 15px;
+  opacity: 0.7;
+}
+.cmCommonsGo {
+  padding-bottom: 4px;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.cmCommons:hover .cmCommonsGo,
+.cmCommons:focus-visible .cmCommonsGo {
+  color: var(--accent);
+}
+.cmTag {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* The frequency scale and its needle, one stop per preset. */
+.cmDial {
+  --stop: 0;
+  position: relative;
+  height: 26px;
+  margin: 0 12px;
+  border-bottom: 2px solid var(--ink);
+}
+.cmScale {
+  position: absolute;
+  inset: 8px 0 0;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 1.5px, transparent 1.5px 10%),
+    repeating-linear-gradient(90deg, color-mix(in oklab, var(--ink) 40%, transparent) 0 1px, transparent 1px 2%);
+  background-size: 100% 100%, 100% 50%;
+  background-position: 5% 0, 0 100%;
+  background-repeat: no-repeat;
+  opacity: 0.8;
+}
+.cmNeedle {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  left: calc(10% + var(--stop) * 20%);
+  width: 3px;
+  translate: -50% 0;
+  background: var(--accent);
+}
+.cmNeedle::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  translate: -50% 0;
+  background: var(--accent);
+}
+.cmPanel:has(.cmPresets li:nth-child(2) :is(:hover, :focus-visible)) .cmDial { --stop: 1; }
+.cmPanel:has(.cmPresets li:nth-child(3) :is(:hover, :focus-visible)) .cmDial { --stop: 2; }
+.cmPanel:has(.cmPresets li:nth-child(4) :is(:hover, :focus-visible)) .cmDial { --stop: 3; }
+.cmPanel:has(.cmPresets li:nth-child(5) :is(:hover, :focus-visible)) .cmDial { --stop: 4; }
+
+.cmPresets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  list-style: none;
+}
+.cmPreset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 12px 12px 14px;
+  border: 1.5px solid color-mix(in oklab, var(--ink) 18%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+}
+.cmPreset:hover,
+.cmPreset:focus-visible {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+  outline: none;
+}
+.cmTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.cmGlyph {
+  width: 26px;
+  height: 26px;
+}
+.cmPreset:hover .cmGlyph,
+.cmPreset:focus-visible .cmGlyph {
+  color: var(--accent);
+}
+.cmFreq {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.5;
+}
+.cmPreset .cmTag {
+  /* Two lines held for every tag, so the titles line up across the bank. */
+  min-height: 2.7em;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+.cmPreset:hover .cmTag,
+.cmPreset:focus-visible .cmTag {
+  color: var(--accent);
+}
+.cmTitle {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 26px;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.cmBlurb {
+  font-size: 13px;
+  line-height: 1.35;
+  opacity: 0.75;
+}
+
+@media (max-width: 700px) {
+  /* The panel spans the header, so it never hangs off a phone's edge. */
+  .cmItem {
+    position: static;
+  }
+  .cmPanel {
+    position: fixed;
+    top: auto;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    margin-top: 8px;
+    translate: none;
+  }
+  .cmCommons {
+    grid-template-columns: 1fr;
+  }
+  .cmCommonsGo {
+    display: none;
+  }
+  .cmDial {
+    display: none;
+  }
+  .cmPresets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cmNeedle {
+    transition: left 320ms cubic-bezier(0.3, 1.4, 0.5, 1);
+  }
+  .cmPreset {
+    transition: background 140ms, color 140ms, border-color 140ms;
+  }
+  .cmPanel[data-state='open'] {
+    animation: cm-drop 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}
+@keyframes cm-drop {
+  from {
+    opacity: 0;
+    translate: -50% -8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
+  .cmPanel[data-state='open'] {
+    animation-name: cm-drop-phone;
+  }
+}
+@keyframes cm-drop-phone {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}

@@ -3,7 +3,7 @@ name: subwave-worktree-dev
 description: >-
   Stage a SUB/WAVE git worktree so the dev stack can run from it, then start it.
   A git worktree only checks out tracked files — the dev stack also needs
-  gitignored files (controller/.env, web/.env.local, docker/.env, web/node_modules,
+  gitignored files (the root .env, web/.env.local, web/node_modules,
   and a state/ directory) that this skill copies or scaffolds from the main
   working tree. Use this skill whenever the user wants to test branch changes in
   a worktree, run subwave from a worktree, "prep"/"set up" a worktree for dev
@@ -30,21 +30,21 @@ a worktree checkout:
 | `.env` | Root `.env` — the controller's **only** `env_file` in dev compose (`./.env`), and compose's substitution source. `ADMIN_USER` / `ADMIN_PASS` / `SITE_URL`, plus `NAVIDROME_*` and LLM/TTS keys. Compose refuses to start without it. |
 | `controller/.env` | **Legacy — nothing reads it.** Older checkouts still keep `NAVIDROME_*` and API keys here; the script folds any key it has into the worktree's root `.env` (root wins, `ICECAST_*` skipped). Without that, the station boots with `needsSetup: true` and "could not reach http://navidrome:4533". |
 | `web/.env.local` | Dev API/stream URL overrides (`NEXT_PUBLIC_API_URL` etc.). Without it the web UI defaults to same-origin `/api` and cannot reach the controller. Copied from main if present, otherwise written against `$SUBWAVE_DEV_HOST` (default `localhost`). |
-| `docker/.env` | Compose variable substitution (legacy — harmless to copy). |
+| `docker/.env` | **Legacy — nothing reads it.** Copied if main has one; harmless. |
 | `state/setup-config.json` | Navidrome creds the wizard saved on main. Without this the controller reports `needsSetup: true` and the player redirects to `/onboarding` on every load. |
 | `state/secrets.env` | Cloud LLM / TTS API keys (if main has any). Sourced into the controller's `process.env` on boot. |
 | `state/settings.json` | Operator's full config — LLM provider/model, personas, shows, TTS. Without it the controller boots with default settings (`llm.model = ''`), every LLM call returns "fetch failed", and the new skills cannot run. |
-| `state/moods.json` | Library mood tagging produced by `npm run tag` (LLM walk over the whole library — expensive to redo per branch). |
+| `state/moods.json` | Pre-SQLite mood tags, imported once into `library.db`. Main's current tags are in `state/library.db`, which the script does **not** copy, so the worktree starts with an untagged library unless you copy that file yourself. |
 | `state/sfx.json` + `sfx/` | Sound-effects catalogue metadata + rendered WAVs the admin UI lists and liquidsoap mixes in. |
 | `state/jingles.json` + `jingles.m3u` + `jingles/` | Pre-rendered station idents. Liquidsoap reads the M3U with `reload_mode="watch"`. |
 | `state/recent-plays.json` | 24h play log — the picker and the `library-deep-cut` skill key off it for dedup. |
 | `state/sessions/` | Archived DJ sessions (the live one is regenerated on boot). |
-| `state/voice/` | Persona TTS reference voices (Chatterbox cloning refs, if any). |
+| `state/voice/` | Rendered speech clips. Voice-cloning references live in `state/voices/`, which the script does **not** copy. |
 | `web/node_modules` | Needed by `npm run dev`. |
 | `state/` | Bind-mounted into the containers. A worktree's `state/` is empty. |
 
 `state/` is **mirrored from main** so the worktree boots into the same configured
-station — same LLM provider, same personas, same library moods, same jingles —
+station — same LLM provider, same personas, same jingles —
 ready to test branch changes against real data. Runtime state (`queue.json`,
 `session.json`, `archive/`, `logs/`, `listeners.jsonl`, `now-playing.json`) is
 **not** copied, since those would clash with what the worktree's own containers
@@ -58,10 +58,10 @@ icecast config either.
    (`sub-wave-broadcast`, …) and host ports (Web `7700`, Controller `7701`,
    Icecast `7702`). A worktree stack and the main-checkout stack collide — stop
    whatever is running before starting another.
-2. **Controller changes need `--build`, web changes do not.** The `controller`
-   image `COPY`s its source at build time, so testing worktree controller code
-   requires `docker compose up -d --build`. The web dev server (`npm run dev`)
-   hot-reloads from the worktree filesystem, so UI changes appear with no build.
+2. **Dev hot-reloads the worktree's source.** The dev compose bind-mounts
+   `controller/src`, and the controller runs under `tsx watch`; `npm run dev` does
+   the same for the web app. Only a dependency or Dockerfile change needs
+   `--build`.
 
 ## Workflow
 
@@ -122,15 +122,14 @@ root `.env` and `docker compose -f docker-compose.dev.yml up -d controller`
 
 ### Step 3 — Start the stack from the worktree
 
-Compose files now live at the worktree **root** (not under `docker/`):
+The compose files sit at the worktree root:
 
 ```bash
 cd <worktree-path> && docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-`--build` is required so the worktree's controller source is baked into the
-image. The first build is slow (all services); later builds only rebuild
-changed layers. Then start the web dev server **in the background** (it is a
+`--build` makes the images match the branch's dependencies and Dockerfiles. The
+first build is slow (all services); later builds only rebuild changed layers. Then start the web dev server **in the background** (it is a
 long-running foreground process):
 
 ```bash
@@ -147,17 +146,18 @@ curl -sf http://localhost:7701/health                               # expect {"s
 curl -sf -o /dev/null -w '%{http_code}\n' http://localhost:7700      # expect 200
 ```
 
-If `/health` fails, peek at `docker compose logs --tail=30 controller broadcast`
+If `/health` fails, peek at `docker compose -f docker-compose.dev.yml logs --tail=30 controller broadcast`
 and surface the error. A fresh `state/` is normal — an empty queue and default
 settings on first boot are expected, not faults.
 
 ## Iterating
 
 - **Web/UI change** — nothing to do; `npm run dev` hot-reloads it.
-- **Controller source change** — rebuild just that service:
+- **Controller source change** — nothing to do; `tsx watch` restarts it. For a
+  changed `package.json`, rebuild just that service:
   `cd <worktree-path> && docker compose -f docker-compose.dev.yml up -d --build controller`.
 - **`liquidsoap/radio.liq` change** — it is bind-mounted in dev; just
-  `docker compose restart broadcast`.
+  `docker compose -f docker-compose.dev.yml restart broadcast`.
 
 ## Allowed without confirmation
 
@@ -171,7 +171,7 @@ settings on first boot are expected, not faults.
 - `--reset-state` when `state/` already has real data the user may want
 - `docker compose down -v` (wipes volumes)
 - Killing a non-`node` process on `:7700`
-- Touching the **main checkout's** `controller/.env`, `state/`, or config
+- Touching the **main checkout's** `.env`, `state/`, or config
 
 ## When NOT to use this skill / hand off
 

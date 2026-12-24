@@ -58,15 +58,119 @@ export interface TokensRead {
 
 // ─── from controller/src/schemas/beat-grid.ts ────────────────────────────
 
-// Optional evidence attached to a measured window. Neither this metadata nor
-// agreement with librosa qualifies a track for any kind of stem transition.
+// Beat grid shapes: the optional evidence attached to a measured window, the
+// whole-track grid the library stores, and the Beat This model register both
+// are checked against. Neither the window metadata nor agreement with librosa
+// qualifies a track for any kind of stem transition.
+//
+// THE MODEL REGISTER. A stored whole-track grid is timestamps measured from one
+// exact recording by one exact ONNX file, and it records that file's sha256.
+// The sha256 is checked at three places: the analyzer measures only with a
+// file the register lets it use (analyze_worker.py, `model_may_measure`), the
+// controller reads a stored grid only when its recorded model and
+// preprocessing are readable here, and Stem Beats applies the same read rule
+// (stem_beats_cues.py `cues_from_whole_grid`). The checksum stays: an unknown
+// or home-made file never measures, and a grid it measured is never read.
+//
+// What the register adds is a state per file, because deleting a hash is not
+// a way to retire a model. The read check runs on every grid the controller
+// loads, so a release that dropped the previous model's hash would make every
+// stored grid unreadable the moment the station restarted on it, mid-show if
+// one is on air, and every feature reading grids would fall back to legacy
+// timing until each was measured again: one by one at pick time, or by a
+// Backfill, which counts a grid from an unregistered file as missing
+// (beat-grid-coverage.ts) and would measure them all, days of GPU on a large
+// library. A newer model does not make old timestamps wrong.
+//
+//   current  the analyzer may measure with it, and its grids are read;
+//   older    superseded: the analyzer refuses to measure with it, and the
+//            grids it measured are still read. A model upgrade moves the
+//            previous model here, never out of the register;
+//   revoked  found faulty: refused for measuring, and its stored grids are
+//            refused too. The one deliberate way to drop grids. Coverage
+//            counts a revoked file's grids as missing (by model_sha256), so
+//            a normal Backfill measures them again; a revoked preprocessing
+//            version has no column, so its grids need a refresh Backfill.
+//
+// Preprocessing versions follow the same states: the analyzer writes the
+// current one, and a stored grid reads when its version is registered and not
+// revoked. So neither a model nor a preprocessing change invalidates stored
+// grids at a restart.
+//
+// controller/scripts/beat_this_grid.py carries the same register for the
+// analyzer, and scripts/beat-this-model-register.test.ts reads that file and
+// fails on any difference. Change both together (tools/beat-this/README.md,
+// "Publishing a new model version").
+
+// The model names the register files each export under.
+export const beatThisModelSchema = z.enum(['small0', 'final0']);
+export type BeatThisModelName = z.infer<typeof beatThisModelSchema>;
+export type BeatThisRegisterState = 'current' | 'older' | 'revoked';
+export interface BeatThisModelEntry {
+  readonly model: BeatThisModelName;
+  readonly sha256: string;
+  readonly state: BeatThisRegisterState;
+}
+export interface BeatThisPreprocessingEntry {
+  readonly version: number;
+  readonly state: BeatThisRegisterState;
+}
+
+export const BEAT_THIS_MODEL_REGISTER: readonly BeatThisModelEntry[] = [
+  { model: 'small0', sha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf', state: 'current' },
+  { model: 'final0', sha256: '6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965', state: 'current' },
+  // The published release asset beat-this-final0-v1 (tools/beat-this/README.md):
+  // the same checkpoint, exported on another machine, since an ONNX export is
+  // not byte-identical across machines.
+  { model: 'final0', sha256: '32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed', state: 'current' },
+];
+
+export const BEAT_THIS_PREPROCESSING_REGISTER: readonly BeatThisPreprocessingEntry[] = [
+  { version: 1, state: 'current' },
+];
+
+// A state whose stored grids are read: everything but revoked.
+function readableState(state: BeatThisRegisterState | null): boolean {
+  return state === 'current' || state === 'older';
+}
+
+/** The register's state for this model file, or null when it is not registered. */
+export function beatThisModelState(
+  model: string, sha256: string, register: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+): BeatThisRegisterState | null {
+  return register.find(entry => entry.model === model && entry.sha256 === sha256)?.state ?? null;
+}
+
+/** The register's state for this preprocessing version, or null when it is not registered. */
+export function beatThisPreprocessingState(
+  version: number, register: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+): BeatThisRegisterState | null {
+  return register.find(entry => entry.version === version)?.state ?? null;
+}
+
+/** A stored grid from this model file is read: registered and not revoked. */
+export function wholeGridModelReadable(
+  model: string, sha256: string, register: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+): boolean {
+  return readableState(beatThisModelState(model, sha256, register));
+}
+
+/**
+ * A grid from this preprocessing version is read, whole-track or a window's
+ * provenance: registered and not revoked.
+ */
+export function beatThisPreprocessingReadable(
+  version: number, register: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+): boolean {
+  return readableState(beatThisPreprocessingState(version, register));
+}
 
 export const beatGridProvenanceSchema = z.object({
   version: z.literal(1),
   backend: z.literal('beat-this-onnx'),
   model: z.enum(['small0', 'final0', 'custom']),
   modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  preprocessingVersion: z.literal(1),
+  preprocessingVersion: z.number().int().refine(version => beatThisPreprocessingReadable(version)),
   windowStartMs: z.number().int().nonnegative(),
   windowEndMs: z.number().int().positive(),
   evidence: z.object({
@@ -96,33 +200,46 @@ export const beatGridSourceSchema = z.object({
 
 export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
 
-export const beatThisModelSha256 = {
-  small0: ['5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'],
-  final0: ['6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965'],
-} as const;
-export const beatThisModelSchema = z.enum(['small0', 'final0']);
+// Each model's current files: the files the analyzer may measure with today.
+// Reading goes by the whole register (wholeGridModelReadable).
+export const beatThisModelSha256: Readonly<Record<BeatThisModelName, readonly string[]>> = {
+  small0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'small0' && e.state === 'current').map(e => e.sha256),
+  final0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'final0' && e.state === 'current').map(e => e.sha256),
+};
 
-export const wholeTrackBeatGridSchema = z.object({
-  status: z.enum(['ready', 'sparse']),
-  version: z.literal(1),
-  backend: z.literal('beat-this-onnx'),
-  model: beatThisModelSchema,
-  modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  preprocessingVersion: z.literal(1),
-  durationMs: z.number().int().positive(),
-  beatsMs: z.array(z.number().int().nonnegative()),
-  downbeatsMs: z.array(z.number().int().nonnegative()),
-  source: beatGridSourceSchema,
-}).refine(grid => {
-  const beats = new Set(grid.beatsMs);
-  const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
-  const pinnedHashes: readonly string[] = beatThisModelSha256[grid.model];
-  return pinnedHashes.includes(grid.modelSha256)
-    && ready === (grid.status === 'ready')
-    && [grid.beatsMs, grid.downbeatsMs].every(times =>
-      times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
-    && grid.downbeatsMs.every(time => beats.has(time));
-});
+/**
+ * The whole-track grid schema read against the given registers. Production
+ * reads through `wholeTrackBeatGridSchema` (the shipped registers); tests pass
+ * another register to stand for an upgrade without touching the shipped one.
+ */
+export function wholeTrackBeatGridSchemaFor(
+  models: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+  preprocessing: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+) {
+  return z.object({
+    status: z.enum(['ready', 'sparse']),
+    version: z.literal(1),
+    backend: z.literal('beat-this-onnx'),
+    model: beatThisModelSchema,
+    modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    preprocessingVersion: z.number().int(),
+    durationMs: z.number().int().positive(),
+    beatsMs: z.array(z.number().int().nonnegative()),
+    downbeatsMs: z.array(z.number().int().nonnegative()),
+    source: beatGridSourceSchema,
+  }).refine(grid => {
+    const beats = new Set(grid.beatsMs);
+    const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
+    return wholeGridModelReadable(grid.model, grid.modelSha256, models)
+      && beatThisPreprocessingReadable(grid.preprocessingVersion, preprocessing)
+      && ready === (grid.status === 'ready')
+      && [grid.beatsMs, grid.downbeatsMs].every(times =>
+        times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
+      && grid.downbeatsMs.every(time => beats.has(time));
+  });
+}
+
+export const wholeTrackBeatGridSchema = wholeTrackBeatGridSchemaFor();
 
 export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
 
@@ -153,6 +270,11 @@ export const beatGridBackfillBodySchema = z.preprocess(
     limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
       .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
     refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+    trackIds: z.array(z.string().min(1, { error: BEAT_GRID_BACKFILL_ERROR }), { error: BEAT_GRID_BACKFILL_ERROR })
+      .min(1, { error: BEAT_GRID_BACKFILL_ERROR }).max(5000, { error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
@@ -330,6 +452,141 @@ export const blockEntrySchema = z.object({
   album: z.string().nullable().optional(),
 });
 
+// ─── from controller/src/schemas/db-maintenance.ts ───────────────────────
+
+// Settings → Backup → "Database maintenance": the library database's
+// report, the "vacuum on next restart" flag, the last boot run and the
+// rollback copies. The report and the run come from the same code as
+// `npm run db-maintenance` (music/db-maintenance-cli.ts); the files, the
+// background refresh and the boot hook live in music/db-maintenance-state.ts,
+// the routes in routes/library/db-maintenance.ts.
+
+// How many tables and indexes the stored report keeps, biggest first.
+export const DB_MAINTENANCE_TOP_BTREES = 8;
+
+const bytes = z.number().min(0);
+
+export const dbMaintenanceBtreeSchema = z.object({
+  name: z.string(),
+  kind: z.enum(['table', 'index']),
+  table: z.string(),
+  withoutRowid: z.boolean(),
+  diskBytes: bytes,
+  payloadBytes: bytes,
+  unusedBytes: bytes,
+  // payload / disk, 0–100, rounded; null for an empty b-tree.
+  fillPct: z.number().min(0).max(100).nullable(),
+  overflowPages: z.number().int().min(0),
+});
+export type DbMaintenanceBtree = z.infer<typeof dbMaintenanceBtreeSchema>;
+
+export const dbMaintenanceFlaggedSchema = z.object({
+  table: z.string(),
+  diskBytes: bytes,
+  avgRowPayload: bytes,
+  reason: z.string(),
+  estimatedSavingBytes: bytes,
+});
+
+export const dbMaintenanceReportSchema = z.object({
+  // The database file's name in the state dir (never a host path).
+  db: z.string(),
+  takenAt: z.string(),
+  durationMs: z.number().int().min(0),
+  fileBytes: bytes,
+  pageSize: z.number().int().min(0),
+  pageCount: z.number().int().min(0),
+  freelistBytes: bytes,
+  journalMode: z.string(),
+  unusedBytes: bytes,
+  vacuumEstimateBytes: bytes,
+  btreeCount: z.number().int().min(0),
+  top: z.array(dbMaintenanceBtreeSchema),
+  flagged: z.array(dbMaintenanceFlaggedSchema),
+  // WITHOUT ROWID tables with small rows: fine, listed so the card can say so.
+  withoutRowidFine: z.array(z.string()),
+});
+export type DbMaintenanceReport = z.infer<typeof dbMaintenanceReportSchema>;
+
+// The flag file the boot hook runs (state dir db-maintenance-pending.json).
+export const dbMaintenancePendingSchema = z.object({
+  requestedAt: z.string(),
+  db: z.string(),
+  // `rebuild --auto` before the VACUUM: set when the report flagged a table,
+  // or when no report had been taken (--auto then finds out by itself).
+  rebuild: z.boolean(),
+  vacuum: z.literal(true),
+  backup: z.boolean(),
+});
+export type DbMaintenancePending = z.infer<typeof dbMaintenancePendingSchema>;
+
+// What the last boot run did (state dir db-maintenance-last-run.json). Written
+// once when the run starts (`endedAt` null, `ok` null) and again at its end,
+// so a run the process never finished reads as interrupted.
+export const dbMaintenanceRunResultSchema = z.object({
+  db: z.string(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  ok: z.boolean().nullable(),
+  // Refused before anything was written (disk space, the file in use…).
+  refused: z.boolean(),
+  error: z.string().nullable(),
+  rebuild: z.boolean(),
+  rebuiltTables: z.array(z.string()),
+  beforeBytes: bytes.nullable(),
+  afterBytes: bytes.nullable(),
+  // The rollback copy's file name in the state dir.
+  rollbackCopy: z.string().nullable(),
+  integrity: z.string().nullable(),
+  log: z.array(z.string()),
+});
+export type DbMaintenanceRunResult = z.infer<typeof dbMaintenanceRunResultSchema>;
+
+export const dbMaintenanceRollbackCopySchema = z.object({
+  name: z.string(),
+  bytes,
+  modifiedAt: z.string(),
+});
+export type DbMaintenanceRollbackCopy = z.infer<typeof dbMaintenanceRollbackCopySchema>;
+
+// GET /library/db-maintenance: stored figures only, never a scan.
+export const dbMaintenanceStateSchema = z.object({
+  db: z.string(),
+  report: dbMaintenanceReportSchema.nullable(),
+  refreshing: z.boolean(),
+  refreshError: z.string().nullable(),
+  pending: dbMaintenancePendingSchema.nullable(),
+  lastRun: dbMaintenanceRunResultSchema.nullable(),
+  rollbackCopies: z.array(dbMaintenanceRollbackCopySchema),
+  // Free bytes on the state dir's disk now (statfs, no scan); null unknown.
+  diskFreeBytes: bytes.nullable(),
+  // The database (+ WAL) on disk now (stat, no scan), and what a boot run with
+  // its rollback copy needs free on the state dir's disk (the policy's
+  // vacuumBytesNeeded: the copy, the VACUUM's journal, and its scratch copy
+  // when SQLite's temp dir shares that disk); null when there is no database.
+  dbBytes: bytes.nullable(),
+  runNeedsBytes: bytes.nullable(),
+});
+export type DbMaintenanceState = z.infer<typeof dbMaintenanceStateSchema>;
+
+export const dbMaintenanceVacuumBodySchema = z.object({
+  restartNow: z.boolean(),
+}).strict();
+export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySchema>;
+
+// POST /library/db-maintenance/vacuum-on-restart: 202 when restarting.
+export const dbMaintenanceVacuumResponseSchema = z.object({
+  pending: dbMaintenancePendingSchema,
+  restarting: z.boolean(),
+});
+
+// POST /library/db-maintenance/report: 202, the refresh runs in the background.
+export const dbMaintenanceRefreshResponseSchema = z.object({
+  refreshing: z.literal(true),
+  // false when a refresh was already running (one at a time).
+  started: z.boolean(),
+});
+
 // ─── from controller/src/schemas/dj.ts ───────────────────────────────────
 
 // Shared shapes for the studio's own queue actions (#1622 FR 4) — the block
@@ -440,7 +697,7 @@ export const queueBlockSchema = z
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
 
 /**
- * Why a targeted skip skipped nothing (#2017), the `reason` of its 409.
+ * Why a skip skipped nothing (#2017), the `reason` of its 409.
  *
  *   * `track-changed` — now-playing no longer names the track the caller
  *     meant: it ended, during the commit wait or before the request arrived.
@@ -455,8 +712,14 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  *     mixer has since placed a bed or a pause-and-talk break after it.
  *     Neither rewrites now-playing, so the name is stale and a skip would cut
  *     the item, not the song.
+ *
+ * And why any skip, targeted or not, skipped nothing:
+ *
+ *   * `programme-paused` — the programme is frozen, idle-paused with nobody
+ *     listening or off air. The mixer would skip the silence it is serving, and
+ *     the track would still be there when the programme resumes.
  */
-export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
+export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air', 'programme-paused'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
@@ -526,8 +789,7 @@ export const fadeBodySchema = skipBodySchema;
 export type FadeBody = SkipBody;
 
 /**
- * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
- * four, and
+ * Why a fade faded nothing (the `reason` of its 409/503): the skip's own, and
  *   * `ending`: the track ends on its own sooner than a fade would (it is
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
@@ -538,6 +800,15 @@ export type FadeBody = SkipBody;
  */
 export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
+
+/**
+ * Why `POST /dj/speech/stop` stopped nothing (the `reason` of its 409/503):
+ *   * `no-speech`: nothing is being said;
+ *   * `programme-paused`: nobody is listening, or the station is off air;
+ *   * `mixer-too-old`: the mixer has no `speech_stop` (an older broadcast image).
+ */
+export const STOP_SPEECH_REFUSAL_REASONS = ['no-speech', 'programme-paused', 'mixer-too-old'] as const;
+export type StopSpeechRefusalReason = (typeof STOP_SPEECH_REFUSAL_REASONS)[number];
 
 // ─── from controller/src/schemas/file-format.ts ──────────────────────────
 
@@ -990,6 +1261,156 @@ export function eraOverrideSchema() {
   });
 }
 
+// ─── from controller/src/schemas/llm-call-models.ts ──────────────────────
+
+// A per-call model on an LLM leg. Each kind of call the station makes
+// (the `kind` every djText / djObject / djAgent call carries, shown in the
+// telemetry as `[djAgentPick] provider:model`) can name its own model on the
+// primary and on the backup leg, served by that leg's provider, while that
+// leg's `callRouting` switch is on: a tool-capable
+// model for the picks, a stronger writer for the DJ's speech. A kind with no
+// entry, and any kind not in the catalogue, uses the leg's own model, so an
+// empty map is the station as before. Mirrored to the web by
+// `npm run gen:schemas`, so it imports nothing.
+
+// `aliases`: other telemetry kinds that ride this row's model (they must run
+// on one model, e.g. tagging's batch and one-track calls share row stamps).
+export interface LlmCallKind { id: string; label: string; group: LlmCallGroup; description: string; aliases?: readonly string[] }
+export type LlmCallGroup = 'picks' | 'speech' | 'programme' | 'library' | 'builders';
+
+// The areas, in the order the Settings table shows them: a bold heading each.
+export const LLM_CALL_GROUPS: ReadonlyArray<{ id: LlmCallGroup; label: string; hint: string }> = [
+  { id: 'picks', label: 'Track selection', hint: 'tool calls and structured answers: a model good at tools' },
+  { id: 'speech', label: 'DJ speech', hint: 'free text read on air: a model good at language' },
+  { id: 'programme', label: 'Programmes and skills', hint: 'segments, features and their plans' },
+  { id: 'library', label: 'Library', hint: 'tagging and playlists' },
+  { id: 'builders', label: 'Admin helpers', hint: 'operator tools: builders, suggestions, the Doctor review' },
+];
+
+const K = (id: string, group: LlmCallGroup, label: string, description: string, aliases?: string[]): LlmCallKind => ({ id, label, group, description, ...(aliases ? { aliases } : {}) });
+
+export const LLM_CALL_KINDS: readonly LlmCallKind[] = [
+  K('djAgentPick', 'picks', 'Agentic pick', 'The DJ agent searches the library with its tools and commits the next track.'),
+  K('djAgentRepick', 'picks', 'Agentic re-pick', 'Picks again when the first answer named an unknown track, or the artist guard wants a different artist.'),
+  K('djAgentLeaningsReview', 'picks', 'Agentic leanings review', 'Weighs the pick against the host\'s Musical Leanings and may swap it for a close, verified challenger.'),
+  K('djAgentRequest', 'picks', 'Request agent', 'Searches the library with its tools for the track a listener asked for.'),
+  K('djAgentRequestRepick', 'picks', 'Request re-pick', 'Finds another track when a listener\'s request cannot air as asked.'),
+  K('djShortlistPick', 'picks', 'Shortlist pick', 'Chooses the next track from a prepared shortlist (Track Shortlist mode).'),
+  K('djShortlistRepick', 'picks', 'Shortlist re-pick', 'Chooses again from the shortlist after a refused pick.'),
+  K('djShortlistLeaningsReview', 'picks', 'Shortlist leanings review', 'The Musical Leanings review for Track Shortlist mode.'),
+  K('djShortlistSearchPreparation', 'picks', 'Shortlist search preparation', 'Writes the library searches a show\'s shortlists are built from, ahead of its airing.'),
+  K('djShortlistSearchVerification', 'picks', 'Shortlist search verification', 'Independently checks those prepared searches before they are used.'),
+  K('pickNextTrack', 'picks', 'Pool pick', 'One-shot pick from a candidate pool: the fallback when the agent route fails.'),
+  K('matchRequest', 'picks', 'Request match', 'Matches a listener\'s request text to tracks in the library.'),
+  K('identifyRequest', 'picks', 'Request identification', 'Works out which song, artist or album a listener means.'),
+  K('generateLink', 'speech', 'Link between tracks', 'The DJ\'s talk over the seam between two tracks.'),
+  K('generateIntro', 'speech', 'Track intro', 'Introduces the next track over its opening.'),
+  K('generateStationId', 'speech', 'Station ID', 'A short spoken station identification.'),
+  K('generateHourlyTime', 'speech', 'Hourly time check', 'The top-of-the-hour time and context line.'),
+  K('generateBanter', 'speech', 'Co-host banter', 'An exchange between two hosts on a co-hosted show.'),
+  K('generateAdLib', 'speech', 'Ad-lib', 'Performs the operator\'s Say instruction in character (styled mode).'),
+  K('generateSignoff', 'speech', 'Show sign-off', 'The outgoing host\'s goodbye at a show change.'),
+  K('generateHandoffGreeting', 'speech', 'Show greeting', 'The incoming host\'s hello at a show change.'),
+  K('generateAnnounceLinkFallback', 'speech', 'Announce-only link', '"This is / Next up, <artist>" in the host\'s language, when announce-only links cannot compose it.'),
+  K('djAgentRequestSpeech', 'speech', 'Request reply', 'What the DJ says on air about a listener\'s request.'),
+  K('generateSegment', 'programme', 'Skill segment', 'A skill\'s spoken segment (news, weather, …) from its data.'),
+  K('djAgentSegment', 'programme', 'Skill segment (agent)', 'A skill segment the agent writes using the skill\'s tools.'),
+  K('generateCohostedSkill', 'programme', 'Co-hosted skill', 'A skill segment shared between two hosts.'),
+  K('generateProgrammePlan', 'programme', 'Programme plan', 'Plans a programme episode\'s beats before it airs.'),
+  K('generateProgrammeIntro', 'programme', 'Programme intro', 'Opens a programme episode.'),
+  K('generateProgrammeIntroExchange', 'programme', 'Programme intro (co-hosted)', 'Opens a programme episode as an exchange between hosts.'),
+  K('generateProgrammeFeature', 'programme', 'Programme feature', 'A feature beat inside a programme episode.'),
+  K('generateProgrammeOutro', 'programme', 'Programme outro', 'Closes a programme episode.'),
+  K('generateProgrammeOutroExchange', 'programme', 'Programme outro (co-hosted)', 'Closes a programme episode as an exchange between hosts.'),
+  K('tag-library', 'library', 'Mood tagging', 'Tags moods and energy: the library run\'s batches and a one-track Retag (one model, as rows are stamped with it).', ['tag-library-batch']),
+  K('playlistCurate', 'library', 'Playlist curation', 'Selects and orders the tracks of a generated playlist.'),
+  K('generateShow', 'builders', 'Show builder', 'Drafts a show from a description in the Shows editor.'),
+  K('generatePersona', 'builders', 'Persona builder', 'Drafts a DJ persona from a description.'),
+  K('generateTheme', 'builders', 'Theme builder', 'Drafts a player theme from a description.'),
+  K('generateSaySuggestions', 'builders', 'Say suggestions', 'Suggests six ideas for the operator\'s Say box.'),
+  K('doctor:review', 'builders', 'Doctor review', 'The Doctor page\'s AI reading of the station health report.'),
+];
+
+const KIND_IDS: ReadonlySet<string> = new Set(LLM_CALL_KINDS.map((k) => k.id));
+const ROUTE_OF: ReadonlyMap<string, string> = new Map(
+  LLM_CALL_KINDS.flatMap((k) => [[k.id, k.id] as [string, string], ...(k.aliases ?? []).map((a) => [a, k.id] as [string, string])]),
+);
+
+/** The catalogue row a telemetry kind is routed by (itself, or the row that
+ *  lists it as an alias); undefined for a kind outside the catalogue. */
+export function callRouteOf(kind: string | undefined): string | undefined {
+  return kind ? ROUTE_OF.get(kind) : undefined;
+}
+
+/** The call kind a track pick runs as on a Music selection route: what the
+ *  status surfaces (Doctor, /stats) read to name the model picks run on. */
+export function pickCallKind(trackSelection: unknown): string {
+  return trackSelection === 'shortlist' ? 'djShortlistPick' : 'djAgentPick';
+}
+
+/** The tagging row: the tagger's probes and row stamps read its model. */
+export const TAG_CALL_KIND = 'tag-library';
+
+/** The longest model id any model field stores: both LLM legs, the per-call map
+ *  below, embeddings and cloud TTS. One limit, so an id that saves in one saves
+ *  in all of them. Sized for a full Hugging Face GGUF path,
+ *  `hf:<owner>/<repo>/<file>.gguf` (#2738). */
+export const MODEL_ID_MAX = 256;
+
+export function isLlmCallKind(v: unknown): v is string {
+  return typeof v === 'string' && KIND_IDS.has(v);
+}
+
+// One row of a map: its model id, trimmed ('' clears the row), or the
+// problem with it. The one rule both readers below apply: the normaliser drops
+// a row with a problem, the validator refuses it with the problem's message.
+type CallModelRow = { model: string; problem?: undefined } | { model?: undefined; problem: (label: string) => string };
+
+function callModelRow(kind: string, model: unknown): CallModelRow {
+  if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
+  if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
+  const id = model.trim();
+  if (id.length > MODEL_ID_MAX) return { problem: (label) => `${label}.${kind} is longer than ${MODEL_ID_MAX} characters` };
+  return { model: id };
+}
+
+function isCallModelMap(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Stored value → the map: known kinds with a non-empty model id, trimmed.
+ *  Anything else is dropped, so a malformed file reads as "no overrides". */
+export function normalizeCallModels(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!isCallModelMap(v)) return out;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.model) out[k] = row.model;
+  }
+  return out;
+}
+
+/** A PATCH value → the map, or the first problem as a message. An empty
+ *  string clears that kind; the editor always sends the whole map. */
+export function validateCallModels(v: unknown, label: string): Record<string, string> {
+  if (!isCallModelMap(v)) throw new Error(`${label} must be an object of call kind → model id`);
+  const out: Record<string, string> = {};
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.problem) throw new Error(row.problem(label));
+    if (row.model) out[k] = row.model;
+  }
+  return out;
+}
+
+/** The model the leg's map names for a call of `kind`, or undefined when
+ *  the call keeps the leg's own model. */
+export function callModelFor(callModels: Record<string, string> | undefined, kind: string | undefined): string | undefined {
+  const route = callRouteOf(kind);
+  const m = route ? callModels?.[route] : undefined;
+  return m && m.trim() ? m.trim() : undefined;
+}
+
 // ─── from controller/src/schemas/lyrics.ts ───────────────────────────────
 
 // Shared lyrics shapes: the public `GET /lyrics/current` payload, its query,
@@ -1091,12 +1512,32 @@ export const musicSourceEntrySchema = z.object({
 
 export type MusicSourceEntry = z.infer<typeof musicSourceEntrySchema>;
 
+/** Most deselected sources whose settings are kept on file. */
+export const MUSIC_REMEMBERED_MAX = 16;
+
+/**
+ * What the station played from before its current selection: enough to offer
+ * "switch back" (the sources' settings are in `sources` or `remembered`).
+ */
+export const musicPreviousSelectionSchema = z.object({
+  mode: z.enum(MUSIC_MODES),
+  merge: z.boolean().catch(false),
+  plugins: z.array(z.string().regex(MUSIC_PLUGIN_NAME_RE)).max(MUSIC_SOURCES_MAX).catch([]),
+});
+
+export type MusicPreviousSelection = z.infer<typeof musicPreviousSelectionSchema>;
+
 /** The saved selection, read leniently: a damaged block degrades to direct Navidrome. */
 export const musicSelectionSchema = z
   .object({
     mode: z.enum(MUSIC_MODES).catch('navidrome'),
     merge: z.boolean().catch(false),
     sources: z.array(musicSourceEntrySchema).max(MUSIC_SOURCES_MAX).catch([]),
+    // Settings of sources the operator switched away from, so coming back to
+    // one needs nothing typed again. Never sent to the router: only `sources`
+    // is. Absent on a station that has not switched since this was added.
+    remembered: z.array(musicSourceEntrySchema).max(MUSIC_REMEMBERED_MAX).optional().catch(undefined),
+    previous: musicPreviousSelectionSchema.optional().catch(undefined),
   })
   .catch({ mode: 'navidrome', merge: false, sources: [] });
 
@@ -1175,6 +1616,9 @@ export const musicHealthSchema = z.object({
   error: z.string().optional(),
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   ms: z.number().optional(),
+  // The probe timed out while the source says it is scanning (router host/health.ts).
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export const musicPluginInfoSchema = z.object({
@@ -1232,6 +1676,15 @@ export const routerStatusSchema = z.object({
 
 export type RouterStatus = z.infer<typeof routerStatusSchema>;
 
+/** GET /internal/serving: what the router serves now, with no health probe. */
+export const routerServingSchema = z.object({
+  /** How many sources the served library is made of. */
+  sources: z.number(),
+  playlists: z.boolean(),
+});
+
+export type RouterServing = z.infer<typeof routerServingSchema>;
+
 export const routerTestResultSchema = z.object({
   ok: z.boolean().catch(false),
   state: z.enum(['healthy', 'unreachable', 'not-configured', 'error']).catch('error'),
@@ -1240,9 +1693,59 @@ export const routerTestResultSchema = z.object({
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   capabilities: musicCapabilitiesSchema.optional(),
   envLocked: z.array(z.string()).optional(),
+  // Still reading its library for the first time: not a failure, ask again.
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export type RouterTestResult = z.infer<typeof routerTestResultSchema>;
+
+// --- installing a plugin from the admin page (setup/plugin-install.ts) -----------
+
+/** POST /settings/music-source/plugins/fetch — a GitHub repository or folder link. */
+export const musicPluginFetchSchema = z.object({ url: z.string().trim().min(1, 'paste a GitHub link to the plugin').max(500) });
+
+/** POST /settings/music-source/plugins/:name/install — the digest the operator reviewed. */
+export const musicPluginInstallSchema = z.object({ sha256: z.string().trim().toLowerCase().regex(/^[0-9a-f]{64}$/, 'the digest of the reviewed plugin is required') });
+
+/** A plugin fetched into quarantine, as the operator reviews it. */
+export const pendingMusicPluginSchema = z.object({
+  name: z.string().regex(MUSIC_PLUGIN_NAME_RE),
+  label: z.string(),
+  version: z.string(),
+  apiVersion: z.number(),
+  description: z.string(),
+  source: z.object({
+    owner: z.string(),
+    repo: z.string(),
+    ref: z.string().nullable(),
+    subdir: z.string().nullable(),
+    /** The commit that was fetched; null when GitHub would not say. */
+    commit: z.string().nullable(),
+    /** The page on GitHub to read it at. */
+    url: z.string(),
+  }),
+  files: z.array(z.object({ rel: z.string(), size: z.number() })),
+  bytes: z.number(),
+  /** One digest of every file's path and bytes; an install repeats it. */
+  sha256: z.string(),
+  fetchedAt: z.string(),
+  /** The installed version this would replace; null for a new plugin. */
+  replaces: z.string().nullable(),
+});
+
+export type PendingMusicPlugin = z.infer<typeof pendingMusicPluginSchema>;
+
+/** GET /settings/music-source/plugins. */
+export const musicPluginInstallViewSchema = z.object({
+  enabled: z.boolean(),
+  /** Why installs are not offered here, when they are not. */
+  reason: z.string().nullable(),
+  pending: z.array(pendingMusicPluginSchema),
+  installed: z.array(z.object({ name: z.string(), label: z.string(), version: z.string(), error: z.string().nullable(), onAir: z.boolean() })),
+});
+
+export type MusicPluginInstallView = z.infer<typeof musicPluginInstallViewSchema>;
 
 // --- router activity (GET /internal/activity on the router) -----------------------
 // The admin Music source page's Signal path monitor: recent Subsonic requests
@@ -1425,8 +1928,17 @@ export const navidromeProbeSchema = z
     'url, user, and pass are required',
   );
 
+// The station name the wizard's LLM test may carry, as it goes into the test
+// prompt: one line, no quotes, bounded.
+export const LLM_PROBE_STATION_MAX = 80;
+export function probeStationName(raw: unknown): string {
+  return String(raw ?? '').replace(/["\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LLM_PROBE_STATION_MAX);
+}
+
 // POST /onboarding/test-llm. The openai-compatible rule lives here rather than
-// in the probe so it also holds the wizard's button shut.
+// in the probe so it also holds the wizard's button shut. `station` is
+// optional: with it the test asks for the DJ's first line on that station
+// instead of the single word OK, so the wizard can show (and speak) it.
 export const llmProbeSchema = z
   .unknown()
   .transform((raw) => {
@@ -1437,6 +1949,7 @@ export const llmProbeSchema = z
       apiKey: String(r.apiKey ?? '').trim(),
       baseUrl: String(r.baseUrl ?? '').trim(),
       ollamaUrl: String(r.ollamaUrl ?? '').trim(),
+      station: probeStationName(r.station),
     };
   })
   .refine((c) => Boolean(c.provider && c.model), 'provider and model are required')
@@ -1445,6 +1958,10 @@ export const llmProbeSchema = z
     'baseUrl is required for openai-compatible',
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
+
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
 
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
@@ -1456,18 +1973,37 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
+
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts). The session is
+// the control plane's own token, passed through: bounded and one line, since
+// it goes into an Authorization header.
+const cloudSessionSchema = z.string().trim().min(8).max(256).regex(/^[\x21-\x7e]+$/, 'session is malformed');
+const cloudEmailSchema = z.string().trim().toLowerCase().min(3).max(254).regex(/^\S+@\S+\.\S+$/, 'a valid email is required');
+
+export const cloudCodeRequestSchema = z.object({ email: cloudEmailSchema });
+export const cloudCodeVerifySchema = z.object({
+  email: cloudEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits'),
+});
+export const cloudBrainSchema = z.object({ session: cloudSessionSchema });
+export const cloudCheckoutSchema = z.object({
+  session: cloudSessionSchema,
+  tier: z.enum(['brain', 'brain-voice']),
+  interval: z.enum(['month', 'year']),
+});
 
 // ─── from controller/src/schemas/peaks.ts ────────────────────────────────
 
 // The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
 // query and its answer. Mirrored into the web bundle, so a player and the
-// controller read one definition of each.
+// controller read one definition of each. The admin read's range
+// (routes/library/peaks.ts) is here too.
 
 // A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
 export const PEAKS_SONG_ID_MAX = 200;
@@ -1479,6 +2015,26 @@ export const PEAKS_SONG_ID_MAX = 200;
 export const nowPlayingPeaksQuerySchema = z.object({
   songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
 });
+
+// Whole milliseconds into the file, as a query string carries them; an empty
+// value reads as absent. Unlike `n`, a bad one is refused: guessing at a range
+// would draw the wrong part of the track.
+const PEAKS_MS_MESSAGE = 'must be a whole number of milliseconds';
+const peaksMsQuery = z.preprocess(
+  v => (v === '' ? undefined : v),
+  z.string(PEAKS_MS_MESSAGE)
+    .regex(/^\d{1,9}$/, PEAKS_MS_MESSAGE)
+    .transform(Number)
+    .optional(),
+);
+
+// The admin's `GET /library/track/:id/peaks` range: `from` absent is the
+// start, `to` absent is the end, and with both absent there is no range: only
+// a request that names one can answer on the `rms` scale. `n` is left to the route, as above.
+export const trackPeaksQuerySchema = z.object({
+  from: peaksMsQuery,
+  to: peaksMsQuery,
+}).refine(q => q.to === undefined || q.to > (q.from ?? 0), { message: 'must be after from', path: ['to'] });
 
 // Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
 // this client does not know still reads as "no bars".
@@ -2580,6 +3136,17 @@ export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 // with no ids, a patch that changes nothing, a generate with nothing to
 // generate from.
 
+// A playlist the station keeps itself (controller music/station-playlists.ts),
+// told from the music server's by its id alone. Longer than any router plugin's
+// id prefix may be (router host/ids.ts), so no source can publish one.
+export const STATION_PLAYLIST_PREFIX = 'station_';
+export function isStationPlaylistId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(STATION_PLAYLIST_PREFIX);
+}
+/** Where a new playlist is kept. */
+export const PLAYLIST_STORES = ['station', 'server'] as const;
+export type PlaylistStore = (typeof PLAYLIST_STORES)[number];
+
 export const playlistGenerationResultSchema = z.object({
   tracks: z.array(z.object({
     id: z.string(),
@@ -2752,6 +3319,10 @@ export const playlistSaveSchema = z.preprocess(
       .max(PLAYLIST_NAME_MAX, `name must be 1-${PLAYLIST_NAME_MAX} chars`),
     songIds: playlistIdList,
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    // Read on a create only: an existing playlist stays where it is. Absent (or
+    // anything else) leaves the choice to the station.
+    store: z.unknown().optional().transform((v): PlaylistStore | undefined =>
+      PLAYLIST_STORES.find((s) => s === v)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
     // All three are optional and lenient: a caller from before they existed
@@ -3320,6 +3891,33 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }
+}
+
+// ─── from controller/src/schemas/replaced-answer.ts ──────────────────────
+
+// The operator's answer to a replaced-file hold (music/replaced-file-policy.ts),
+// as POST /library/reconcile and POST /tag-library take it in `confirmReplaced`
+// and `acceptReplaced` (#2549): `true` answers every candidate, and 'size' or
+// 'time' names the signal that found them. A named answer is about both signals:
+// `confirmReplaced: 'size'` clears the size candidates and accepts the
+// change-time ones, which is the same answer as `acceptReplaced: 'time'`. The
+// policy turns it into one verdict per signal (replacedSignalVerdicts).
+//
+// Lenient on purpose, like the `=== true` it replaces: a value that is not one of
+// these is no answer, never a 400, so a typo leaves the walk held (the safe
+// side: nothing is cleared or accepted that the operator did not name).
+
+/** The two signals that find a file replaced at the same path: its size, and Navidrome's change time. */
+export const REPLACED_SIGNALS = ['size', 'time'] as const;
+export type ReplacedSignal = (typeof REPLACED_SIGNALS)[number];
+
+export const replacedAnswerSchema = z.union([z.literal(true), z.enum(REPLACED_SIGNALS)]);
+export type ReplacedAnswerValue = z.infer<typeof replacedAnswerSchema>;
+
+/** A request body's value, or undefined for anything that is not an answer. */
+export function parseReplacedAnswer(raw: unknown): ReplacedAnswerValue | undefined {
+  const parsed = replacedAnswerSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
 }
 
 // ─── from controller/src/schemas/request.ts ──────────────────────────────
@@ -4538,11 +5136,15 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  // stemBlends is documented as needing pairDrain, but that dependency is
-  // resolved at drain time in broadcast/drain-policy.ts and has never been a
-  // save-time refusal. Do not add one here.
+  stemsEnabled: settingsBoolLike(),
+  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
+  newStyleStemBlends: settingsBoolLike(),
+  newStyleTempoMatch: settingsStrictOneOf([true, false], 'transitions.newStyleTempoMatch must be true or false'),
+  cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
+  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
   stemBlends: settingsBoolLike(),
+  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
   pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
@@ -4695,6 +5297,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -4779,7 +5386,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(
@@ -7264,7 +7870,8 @@ export function quotedSteer(text: string | null | undefined): string {
 //
 // Also the admin seam read's shape (GET /dj/seam), below the labels: it lives
 // here because a mirrored schema module may import nothing but zod, and its drop
-// reasons are this file's.
+// reasons are this file's. So does the clip verifier's reading it carries
+// (`clipQaSchema`, #2636).
 
 export const MIX_DROP_REASONS = [
   'dj-mode-off',     // the on-air persona left DJ mode between pick and drain
@@ -7274,6 +7881,7 @@ export const MIX_DROP_REASONS = [
   'show-boundary',   // the seam is a show-change cut, which airs as a plain fade
   'variety',         // the anti-streak rule: a third identical ask in a row
   'yields-to-exit',  // the previous track already exits through a washout or loop
+  'short-canvas',    // the previous track's exit overlap is too short to carry it
   'pair-fit',        // the measured pair does not suit this effect
   'no-tempo',        // the exit loop needs the track's measured tempo
   'bed',             // an instrumental bed replaced the seam it was chosen for
@@ -7291,6 +7899,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'show-boundary': 'Show change cut',
   'variety': 'Repeat rule',
   'yields-to-exit': 'Previous exit effect',
+  'short-canvas': 'Seam too short',
   'pair-fit': 'Pair did not suit it',
   'no-tempo': 'No measured tempo',
   'bed': 'Bed took the seam',
@@ -7406,9 +8015,109 @@ export const SEAM_ASK_REFUSALS = [
   'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
-  'yields-to-exit', 'pair-fit', 'no-tempo',
+  'yields-to-exit', 'short-canvas', 'pair-fit', 'no-tempo',
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
+
+// ---------------------------------------------------------------- clip QA
+//
+// The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
+// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
+// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// Log only: nothing reads these numbers to decide anything yet. Thresholds and
+// a veto are later steps, in their own policy module.
+//
+// The worker sends snake_case (`kick_drift_ms`); the controller stores and
+// publishes camelCase (`kickDriftMs`). Each key here is the worker's key in
+// camelCase, so the one list below is the whole mapping.
+//
+// Absent, never zero: a metric the worker could not measure is absent, and so
+// is one that arrives malformed. A missing, non-object or empty `qa` (an
+// analyzer image from before the verifier) is "not measured", never a failure
+// and never a reading of zeros. clip_qa.py's header defines each metric.
+// It lives in this file because the seam read below publishes it, and a
+// mirrored schema module may import nothing but zod.
+
+const clipQaFinite = z.number();
+const clipQaCount = z.number().int().nonnegative();
+const clipQaNonNegative = z.number().nonnegative();
+const clipQaAttenuation = z.number().max(0);
+
+export const clipQaSchema = z.object({
+  /** Sample peak of the clip as it airs, dBFS. Absent for an all-zero clip. */
+  peakDbfs: clipQaFinite.optional(),
+  /** Samples over full scale (|x| > 1.0): only a float clip can carry any. */
+  samplesOverFullScale: clipQaCount.optional(),
+  /** The legacy loop's own duck, dB (its -12 dB floor reads -12.04). */
+  loopDuckDb: clipQaAttenuation.optional(),
+  /** The deepest gain the render applied to fit its ceiling, dB; 0 when it
+   *  scaled nothing. Legacy and New Style scale the whole clip, so
+   *  `peakDbfs - limitDb` is the peak before it; Stem Beats rides a gain
+   *  over the overlap alone, and this is its deepest point. */
+  limitDb: clipQaAttenuation.optional(),
+  /** Kick drift in ms, one sign on every path, Hot Mix included: incoming
+   *  minus outgoing (B − A). Positive means the INCOMING kick lands late
+   *  against the outgoing one. `kickDriftMs` is the worst confident beat,
+   *  `kickDriftMedianMs` the median (compare medians across paths). Absent
+   *  without the incoming metre. */
+  kickDriftMs: clipQaFinite.optional(),
+  kickDriftMedianMs: clipQaFinite.optional(),
+  /** Beats judged with a confident lag, and judged with none (kicks further
+   *  apart than the ±80 ms search: the worst flam, not "unmeasured"). */
+  kickDriftSegments: clipQaCount.optional(),
+  kickDriftUnmatchedSegments: clipQaCount.optional(),
+  /** The same against the incoming bar grid's beats, same sign. */
+  kickDriftGridMs: clipQaFinite.optional(),
+  kickDriftGridMedianMs: clipQaFinite.optional(),
+  kickDriftGridSegments: clipQaCount.optional(),
+  kickDriftGridUnmatchedSegments: clipQaCount.optional(),
+  /** Seconds both sides' vocal (bass) stems sit above the gate at once. */
+  vocalOverlapSec: clipQaNonNegative.optional(),
+  bassOverlapSec: clipQaNonNegative.optional(),
+  /** Short-term loudness of the clip's edges against each neighbour as it
+   *  airs, dB, clip minus neighbour; `levelStepDb` is the larger in size.
+   *  Absent where the render holds under 3 s of a neighbour. */
+  levelStepOutDb: clipQaFinite.optional(),
+  levelStepInDb: clipQaFinite.optional(),
+  levelStepDb: clipQaFinite.optional(),
+  /** The deepest uncarried hole inside the clip under its edges, dB, and the
+   *  same over every window (`Raw`); `JudgedWindows` 0 means every window was
+   *  carried, so a 0 dip is measured. */
+  energyDipDb: clipQaNonNegative.optional(),
+  energyDipRawDb: clipQaNonNegative.optional(),
+  energyDipJudgedWindows: clipQaCount.optional(),
+  /** The outgoing vocal is sung through the cut (#2343). */
+  outVocalAtBlendStart: z.boolean().optional(),
+  /** What the measurement cost in the worker, ms. Not a property of the clip. */
+  measureMs: clipQaNonNegative.optional(),
+});
+
+export type ClipQa = z.infer<typeof clipQaSchema>;
+
+type ClipQaKey = Extract<keyof typeof clipQaSchema.shape, string>;
+const CLIP_QA_KEYS = Object.keys(clipQaSchema.shape) as ClipQaKey[];
+
+function pickClipQa(value: unknown, keyFor: (key: ClipQaKey) => string): ClipQa | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of CLIP_QA_KEYS) {
+    const parsed = clipQaSchema.shape[key].safeParse(raw[keyFor(key)]);
+    if (parsed.success && parsed.data !== undefined) out[key] = parsed.data;
+  }
+  return Object.keys(out).length ? (out as ClipQa) : undefined;
+}
+
+/** The worker's `qa` (snake_case), key by key: a malformed key is dropped on
+ *  its own, unknown keys are ignored, and nothing usable is undefined. */
+export function clipQaFromWire(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`));
+}
+
+/** A stored reading (camelCase, e.g. from a saved queue), read as leniently. */
+export function parseClipQa(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key);
+}
 
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
@@ -7457,6 +8166,11 @@ export const seamItemSchema = z.object({
   stemSeam: z.literal(true).optional(),
   /** A rendered stem clip airs right after this track. */
   stemBlend: z.literal(true).optional(),
+  /** A rendered Stem Beats clip airs right after this track. */
+  stemBeats: z.literal(true).optional(),
+  /** The clip verifier's reading of that clip (#2636 step 1, log only;
+   *  clipQaSchema above). Absent: no clip, or it was not measured. */
+  clipQa: clipQaSchema.optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
   /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
@@ -7655,6 +8369,7 @@ export const WEBHOOK_EVENTS = [
   'dj.say',              // station ID / weather / hourly — heavy-ducked voice
   'dj.link',              // between-track auto-DJ link — light-ducked voice
   'request.received',    // a listener submitted a request
+  'track.like',          // a song was liked: a listener's heart or the operator's, once per new like
   // The same speech as dj.say/dj.link, but as a WINDOW rather than a ping:
   // start carries the measured duration, end fires when the words finish (#1382).
   // Subscribe to these instead of dj.* when you need the segment's real extent.

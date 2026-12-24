@@ -14,6 +14,8 @@ import {
   keepStoredTags,
   lastfmKeyRefusal,
   lastfmKeyRefusedLine,
+  lastfmKeyRememberedLine,
+  lastfmKeySkippedLine,
   lastfmKeyTestMessage,
   listAfterArtistLookup,
   mergeCrowdTags,
@@ -73,12 +75,26 @@ test('a refusal is told with its cause and its fix, the Pro case saying scrobbli
     line,
     'Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s account '
       + 'for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or turn Last.fm tags off in '
-      + 'Settings → Library tagger.',
+      + 'Settings → Library tagger and turn on Tags from Discogs there (a free Discogs token, no subscription).',
   );
   assert.match(lastfmKeyRefusedLine('invalid-key'), /^Last\.fm refused the API key: Last\.fm does not recognise it as a valid API key\. Tags skipped; check the API key in Settings → Listeners → Last\.fm/);
   assert.match(lastfmKeyRefusedLine('suspended'), /Last\.fm has suspended it\. Tags skipped;/);
   assert.match(lastfmKeyRefusedLine('not-permitted'), /does not allow it to read tags\. Tags skipped;/);
   assert.match(lastfmKeyTestMessage('pro-required'), /^Last\.fm refused this key: since 1 December 2026 .*\(scrobbling still works\)\. Subscribe to Last\.fm Pro, or turn Last\.fm tags off/);
+});
+
+test('a refusal remembered from an earlier run says how the key is asked again', () => {
+  assert.equal(
+    lastfmKeyRememberedLine('pro-required'),
+    'Last.fm tags skipped. Last.fm refused this API key earlier: since 1 December 2026 Last.fm requires a Pro '
+      + 'subscription on the key owner’s account for tag lookups (scrobbling still works). It is not asked again '
+      + 'until the key is re-entered and saved in Settings → Listeners → Last.fm, or the controller restarts. To stop '
+      + 'this, subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger and turn on Tags from '
+      + 'Discogs there (a free Discogs token, no subscription).',
+  );
+  assert.equal(lastfmKeySkippedLine('pro-required', true), lastfmKeyRememberedLine('pro-required'));
+  assert.equal(lastfmKeySkippedLine('pro-required', false), lastfmKeyRefusedLine('pro-required'));
+  assert.match(lastfmKeyRememberedLine('invalid-key'), /earlier: Last\.fm does not recognise it as a valid API key\. It is not asked again/);
 });
 
 // Each of these would mark a track done on an answer Last.fm never gave.

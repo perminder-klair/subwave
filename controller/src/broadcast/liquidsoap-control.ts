@@ -90,16 +90,17 @@ export async function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
   });
 }
 
-const mixerRestartListeners = new Set<() => void>();
+const mixerRestartListeners = new Set<(landed: boolean) => void>();
 
 // Told as a restart starts and again once it has landed: whatever was known
-// about the running mixer says nothing about the one that comes back.
-export function onMixerRestart(listener: () => void): void {
+// about the running mixer says nothing about the one that comes back. `landed`
+// is false for the first call: that restart can still fail.
+export function onMixerRestart(listener: (landed: boolean) => void): void {
   mixerRestartListeners.add(listener);
 }
 
-function mixerRestarting(): void {
-  for (const listener of mixerRestartListeners) listener();
+function mixerRestarting(landed: boolean): void {
+  for (const listener of mixerRestartListeners) listener(landed);
 }
 
 export async function restartLiquidsoap() {
@@ -107,7 +108,7 @@ export async function restartLiquidsoap() {
   // can close cleanly with an empty buffer. Confirm by watching the port go
   // down, and resend if it doesn't.
   invalidateStreamStatus();
-  mixerRestarting();
+  mixerRestarting(false);
   let lastErr: Error | null = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -123,7 +124,7 @@ export async function restartLiquidsoap() {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       if (!(await isLiquidsoapReachable())) { // confirmed down → restart took
-        mixerRestarting();
+        mixerRestarting(true);
         return;
       }
       await sleep(250);
@@ -134,19 +135,36 @@ export async function restartLiquidsoap() {
   );
 }
 
-// Unlike restart, this returns a normal "OK" — Liquidsoap stays up.
-export async function skipTrack() {
-  return sendCommand('skip', 2000);
+// Unlike restart, this returns a normal "OK" — Liquidsoap stays up. 'paused'
+// while the programme is frozen (idle or off air), when nothing was skipped; a
+// mixer older than that answer says OK there too, and reads as 'ok'.
+export async function skipTrack(): Promise<'ok' | 'paused'> {
+  return (await sendCommand('skip', 2000)).trim() === 'PAUSED' ? 'paused' : 'ok';
 }
 
 // Fade out now (S7, radio.liq `fade_out`): ramp the music to silence over
 // `seconds`, then the mixer skips the track itself. 'busy' while a fade runs;
+// 'paused' while the programme is frozen, as skipTrack;
 // 'unsupported' from a mixer older than the command, which answers
 // "ERROR: unknown command"; 'error' for anything else it says.
-export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'unsupported' | 'error'> {
+export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'paused' | 'unsupported' | 'error'> {
   const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
   if (reply === 'OK') return 'ok';
   if (reply === 'BUSY') return 'busy';
+  if (reply === 'PAUSED') return 'paused';
+  if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
+  return 'error';
+}
+
+// Stop speech (#2759, radio.liq `speech_stop`): fade out the clip on air and
+// drop the rest of its segment. 'idle' when the mixer is saying nothing, 'busy'
+// when an earlier press is already stopping it; the rest as fadeOutTrack.
+export async function stopSpeechOnAir(): Promise<'ok' | 'busy' | 'idle' | 'paused' | 'unsupported' | 'error'> {
+  const reply = (await sendCommand('speech_stop', 2000)).trim();
+  if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
+  if (reply === 'IDLE') return 'idle';
+  if (reply === 'PAUSED') return 'paused';
   if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
   return 'error';
 }
@@ -250,19 +268,34 @@ export async function autoPlaylistReady(): Promise<boolean> {
 // stream_off disconnects the Icecast mounts (station off air); stream_on
 // recreates them. The mixer process keeps running throughout.
 export async function startStream() {
+  return switchStream('stream_on', 'on');
+}
+
+export async function stopStream() {
+  return switchStream('stream_off', 'off');
+}
+
+// A lost answer is not a lost command: the mixer may have switched and only the
+// reply timed out. Ask it before failing, or the controller goes on writing
+// speech for a station that is off air. Still a failure when it does not say so.
+async function switchStream(command: 'stream_on' | 'stream_off', wanted: StreamState) {
   try {
-    return await sendCommand('stream_on', 2000);
+    return await sendCommand(command, 2000);
+  } catch (err) {
+    if (await streamState().catch(() => null) !== wanted) throw err;
+    return 'OK';
   } finally {
     invalidateStreamStatus();
   }
 }
 
-export async function stopStream() {
-  try {
-    return await sendCommand('stream_off', 2000);
-  } finally {
-    invalidateStreamStatus();
-  }
+type StreamState = 'on' | 'off';
+
+// What the mixer itself says, uncached, or null for any other answer. A booting
+// mixer can close telnet unanswered, which streamStatus() reads as off air.
+export async function streamState(): Promise<StreamState | null> {
+  const reply = (await sendCommand('stream_status', 2000, { requireComplete: true })).trim();
+  return reply === 'on' || reply === 'off' ? reply : null;
 }
 
 // How long an on-air reading is reused. Each telnet take logs a client
@@ -283,6 +316,39 @@ export async function streamStatus() {
   return streamStatusCache.get();
 }
 
+// DJ Hot Mix capabilities of the running mixer (radio.liq HOT MIX SEAMS,
+// HOT MIX BASS MOVE, DESK BASS POT, HOT MIX SAFE OUT). Each one fails closed:
+// an older mixer answers "unknown command" and an unreachable one throws, and
+// both mean the seam keeps the plain crossfade it would have had. Cached for a
+// minute and dropped on every restart, the only time an answer changes (the
+// stretch is built or not from liquidsoap_hotmix.txt, read once at startup).
+function hotMixCapability(command: string) {
+  const cache = cachedAsync(
+    async () => (await sendCommand(command, 2000)).trim().split(/\s+/)[0] === 'true',
+    { ttlMs: 60_000 },
+  );
+  onMixerRestart(() => cache.invalidate());
+  return async (): Promise<boolean> => {
+    try {
+      return await cache.get();
+    } catch {
+      return false;
+    }
+  };
+}
+
+// The tempo stretch: true only while liquidsoap_hotmix.txt said "true" at
+// startup. Without it a planned seam would overlap at two tempos.
+export const hotMixStretchBuilt = hotMixCapability('hotmix_status');
+// The bass move at a beat-mixed seam (built with the stretch).
+export const hotMixBassBuilt = hotMixCapability('hotmix_bass');
+// The per-track bass pots, which let every beat-mixed seam tame the outgoing
+// bass (built with the stretch).
+export const hotMixPotsBuilt = hotMixCapability('hotmix_pots');
+// The safe transition for a seam that cannot be beat-matched (built with the
+// stretch).
+export const hotMixSafeBuilt = hotMixCapability('hotmix_safe');
+
 // Guaranteed real telnet round-trip: invalidating first drops any in-flight
 // take too. Operator-triggered surfaces only (Doctor) — putting this on a poll
 // reinstates the per-request connection the cache exists to remove.
@@ -293,7 +359,7 @@ export async function streamStatusFresh(): Promise<boolean> {
 
 // Called by anything that changes what stream_status would report, so an
 // operator toggle shows up immediately rather than after the TTL.
-export function invalidateStreamStatus(): void {
+function invalidateStreamStatus(): void {
   streamStatusCache.invalidate();
 }
 
@@ -327,6 +393,7 @@ interface DjQueueSnapshot {
   // clip's rid and a cancel would remove the clip, not the track. Kept here
   // instead and excluded from ids/ridBySubsonicId.
   clipRidBySubsonicId: Map<string, string>;
+  stemLeadRidByIncomingId: Map<string, string>;
   // Request ids in FIFO push order, so the entry immediately ahead of a track
   // (where a bed rides) can be found. dj_queue.queue lists oldest-first.
   orderedRids: string[];
@@ -348,6 +415,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
   const ridBySubsonicId = new Map<string, string>();
   const ridsBySubsonicId = new Map<string, string[]>();
   const clipRidBySubsonicId = new Map<string, string>();
+  const stemLeadRidByIncomingId = new Map<string, string>();
   const bedRids = new Set<string>();
 
   for (const rid of rids) {
@@ -360,7 +428,9 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
       if (match && match[1]) {
         // Clips masquerade as their incoming track; route to the clip map.
         if (/subwave_clip=\\?"1/.test(meta)) {
-          if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
+          const lead = /subwave_stem_lead_into=\\?"([^"\\]+)/.exec(meta)?.[1];
+          if (lead) stemLeadRidByIncomingId.set(lead, rid);
+          else if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
         } else {
           ids.add(match[1]);
           if (!ridBySubsonicId.has(match[1])) ridBySubsonicId.set(match[1], rid);
@@ -375,7 +445,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
     }
   }
 
-  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
+  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, stemLeadRidByIncomingId, orderedRids: rids, bedRids };
 }
 
 // Returns a Set of subsonic_ids currently in the queue (cached ~4s).
@@ -422,13 +492,22 @@ export async function resolveDjQueueRidWithBed(
   return { rid, bedRid: prev && snap.bedRids.has(prev) ? prev : null };
 }
 
-// Resolve the rid of a pending transition CLIP rendered for the given
-// incoming track (stem-blend transitions). Fresh read like the helper above;
-// null when no clip is pending for that id.
-export async function resolveClipRid(subsonicId: string): Promise<string | null> {
-  const snap = await fetchDjQueue();
-  _djQueueCache = { timestamp: Date.now(), ...snap };
-  return snap.clipRidBySubsonicId.get(subsonicId) ?? null;
+export async function hasPendingStemPart(file: string): Promise<boolean> {
+  const ids = (await sendCommand('dj_queue.queue', 2000)).trim().split(/\s+/).filter(Boolean);
+  for (const id of ids) {
+    const metadata = await sendCommand(`request.metadata ${id}`, 2000);
+    if (metadata.includes(file)) return true;
+  }
+  return false;
+}
+
+export async function removePendingStemClip(incomingId: string): Promise<boolean> {
+  const pending = await fetchDjQueue();
+  const entry = pending.clipRidBySubsonicId.get(incomingId);
+  if (!entry || !await removeFromDjQueue(entry)) return false;
+  const lead = pending.stemLeadRidByIncomingId.get(incomingId);
+  if (lead) await removeFromDjQueue(lead);
+  return true;
 }
 
 // False when Liquidsoap replies NOT_FOUND: the request already left the queue

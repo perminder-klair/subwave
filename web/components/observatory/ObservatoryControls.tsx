@@ -12,6 +12,7 @@ import { adminJson, useAdminMutation, useAdminQuery, type AdminFetch } from '../
 import { QUEUE_BLOCK_MAX_TRACKS } from '../../lib/schemas.generated';
 import { actionError, fetchPlaylists, observatoryKeys, type PlaylistSummary } from '../../lib/observatory';
 import { PreviewBar, PreviewButton, usePreviewControls } from '../admin/library/PreviewControls';
+import { landedCount, leftOut, type PlaylistReceipt } from '../admin/playlist-receipt';
 import type { Track } from '../admin/library/types';
 import { trackGenres, type ObsTrack, type TrackDetail } from './data';
 
@@ -180,30 +181,32 @@ export function SelectionActions({ tracks, adminFetch }: { tracks: ObsTrack[]; a
     setOutcome(null);
   }, [setKey]);
 
-  const save = useAdminMutation<{ id: string; name: string }, void>({
+  const save = useAdminMutation<{ id: string; name: string; receipt: PlaylistReceipt }, void>({
     adminFetch,
     toastOnError: false,
     request: async (_v, f) => {
       if (target === '__new') {
-        const body = await adminJson<{ playlist?: { id?: string } | null }>(f, '/playlists', {
+        const body = await adminJson<PlaylistReceipt & { playlist?: { id?: string } | null }>(f, '/playlists', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: name.trim(), songIds: ids }),
         });
         const id = body.playlist?.id;
         if (!id) throw new Error('The music server saved no playlist id.');
-        return { id, name: name.trim() };
+        return { id, name: name.trim(), receipt: body };
       }
-      await adminJson(f, `/playlists/${encodeURIComponent(target)}/tracks`, {
+      const receipt = await adminJson<PlaylistReceipt>(f, `/playlists/${encodeURIComponent(target)}/tracks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ songIds: ids }),
       });
-      return { id: target, name: playlists.data?.find((p) => p.id === target)?.name ?? 'playlist' };
+      return { id: target, name: playlists.data?.find((p) => p.id === target)?.name ?? 'playlist', receipt };
     },
     onDone: (p) => {
-      setSaved({ ...p, count: ids.length });
-      setOutcome({ tone: 'ok', text: `Saved ${ids.length} tracks to “${p.name}”.` });
+      const count = landedCount(p.receipt, ids.length);
+      const missed = leftOut(p.receipt);
+      setSaved({ id: p.id, name: p.name, count });
+      setOutcome({ tone: 'ok', text: `Saved ${count} tracks to “${p.name}”.${missed ? ` ${missed}` : ''}` });
       void qc.invalidateQueries({ queryKey: observatoryKeys.playlists() });
     },
   });
@@ -238,7 +241,7 @@ export function SelectionActions({ tracks, adminFetch }: { tracks: ObsTrack[]; a
             <option value="__new">New playlist…</option>
             {(playlists.data ?? []).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} · {p.songCount}
+                {p.name} · {p.songCount}{p.source === 'station' ? ' · station' : ''}
               </option>
             ))}
           </select>

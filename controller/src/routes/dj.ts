@@ -9,11 +9,14 @@ import { actorName } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { MIX_DROP_REASON_LABELS, seamAskBodySchema, type SeamAskBody, type SeamAskRefusal } from '../schemas/transitions.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
+import { readBoothFeed } from '../broadcast/booth-feed.js';
 import * as blocklist from '../music/blocklist.js';
 import { audioUpload, zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
 import * as dj from '../llm/dj.js';
+import { withHoldBypass } from '../llm/sdk.js';
 import * as subsonic from '../music/subsonic.js';
+import * as playlistStore from '../music/playlists.js';
 import * as library from '../music/library.js';
 import { isInstrumental } from '../music/lyric-vocal.js';
 import * as settings from '../settings.js';
@@ -60,6 +63,7 @@ import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import { skipTrack } from '../broadcast/liquidsoap-control.js';
+import { programmePaused } from '../broadcast/listeners.js';
 import { getFullContext } from '../context.js';
 import { randomUUID } from 'node:crypto';
 import * as silenceTrim from '../music/silence-trim.js';
@@ -71,6 +75,7 @@ import {
   fadeBodySchema,
   type FadeBody,
   type FadeRefusalReason,
+  type StopSpeechRefusalReason,
   QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT,
   QUEUE_BLOCK_MAX_TRACKS,
   type QueueBlockBody,
@@ -747,7 +752,9 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   if (placement === undefined) return;
 
   try {
-    const outcome = await placedOrNow(placement, async () => {
+    // An operator press goes through a paused model or voice (llm/sdk
+    // withHoldBypass): manual triggers skip every automatic gate.
+    const outcome = await placedOrNow(placement, () => withHoldBypass(async () => {
       let spoken = text;
       if (mode === 'styled') {
         spoken = await dj.generateAdLib({
@@ -764,7 +771,7 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
       // (operator-lines.ts); a line that never airs writes none.
       return { spoken, ...(await withOperatorPress({ action: 'say' }, () =>
         queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : { credits: [text] }))) };
-    });
+    }));
     const { spoken } = outcome;
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
@@ -974,7 +981,7 @@ router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
     // a line that never aired: the dash toast prints `spoken` as "on air", and
     // the booth log already says why.
     // Its booth line is written when the line airs (operator-lines.ts).
-    const spoken = await placedOrNow(placement, () => withOperatorPress({ action: 'segment', type }, () => run()));
+    const spoken = await placedOrNow(placement, () => withHoldBypass(() => withOperatorPress({ action: 'segment', type }, () => run())));
     if (placement) {
       if (spoken !== null && answerPlacement(res, placement, { type, spoken })) return;
       if (answerPlacementRefusal(res, placement)) return;
@@ -1006,7 +1013,7 @@ router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
     // with nothing to say writes none. Never the skill's name: skills stay off
     // the public reads.
     const run = await placedOrNow(placement, () =>
-      withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext())));
+      withHoldBypass(() => withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext()))));
     if (placement && answerPlacementRefusal(res, placement)) return;
     // With `before`, a line that was written is placed: `placed` says where.
     // `aired: false` still means the skill had nothing worth saying.
@@ -1095,6 +1102,13 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
   }
 });
 
+// The console's booth feed: GET /session, plus the lines the operator stopped,
+// marked `meta.cut` (#2759). Listeners never get those, so they can't ride the
+// public read.
+router.get('/dj/session', requireAdmin, (_req, res) => {
+  res.json(readBoothFeed('operator'));
+});
+
 // Fade out now (S7, perminder-klair/subwave-pro#54; rules in
 // broadcast/fade-policy.ts, the ramp in radio.liq's FADE OUT NOW block). Ends
 // the track on air with a fade instead of skip's hard cut: the mixer ramps the
@@ -1109,6 +1123,7 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
 // station has this. Admin only; a token will need the `air` scope (S6).
 const FADE_REFUSAL_MESSAGES: Record<FadeRefusalReason, string> = {
   ...SKIP_REFUSAL_MESSAGES,
+  'programme-paused': 'the programme is paused (nobody is listening, or the station is off air) — nothing faded',
   ending: 'that track ends on its own sooner than a fade would — nothing faded',
   'already-fading': 'a fade is already running',
   'nothing-on-air': 'the station has no track on air it knows of — nothing faded',
@@ -1132,6 +1147,34 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
     res.json({ ok: true, fade: result.fade, next: result.next });
   } catch (err) {
     queue.log('error', `/dj/fade failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+// Stop speech (#2759; the fade in radio.liq's STOP SPEECH block). Fades out what
+// the DJ is saying and drops the rest of that segment; the song plays on, and a
+// pause-and-talk break or a bed gives way to the next one. Sound effects and an
+// over-music jingle ID are left alone. No body.
+// 200 { ok }. 409 { error, reason } when nothing was stopped, 503 on a mixer
+// without the command. Admin only; a token needs the `air` scope.
+const STOP_SPEECH_REFUSAL_MESSAGES: Record<StopSpeechRefusalReason, string> = {
+  'no-speech': 'nothing is being said right now, so nothing was stopped',
+  'programme-paused': 'the programme is paused (nobody is listening, or the station is off air), so nothing was stopped',
+  'mixer-too-old': 'the mixer cannot stop speech: rebuild the broadcast image (docker compose up -d --build broadcast)',
+};
+
+router.post('/dj/speech/stop', requireAdmin, operatorOnAir, async (_req, res) => {
+  try {
+    const result = await queue.stopSpeech();
+    if (!result.ok) {
+      return res.status(result.reason === 'mixer-too-old' ? 503 : 409)
+        .json({ error: STOP_SPEECH_REFUSAL_MESSAGES[result.reason], reason: result.reason });
+    }
+    // One booth line per stop: a second press while it fades stops nothing more.
+    if (result.stopped !== 'already') recordOperatorPress({ action: 'stop-speech', midLine: result.stopped === 'line' });
+    res.json({ ok: true });
+  } catch (err) {
+    queue.log('error', `/dj/speech/stop failed: ${(err as Error).message}`);
     res.status(502).json({ error: (err as Error).message });
   }
 });
@@ -1188,11 +1231,16 @@ router.post('/dj/seam/ask', requireAdmin, operatorOnAir, validateBody(seamAskBod
 // commit, so a skip already moot forces no drain and waits out no 20s, and
 // again after it, immediately before the telnet skip, because the song can end
 // inside that wait. A refusal after the commit leaves the pick committed; it
-// airs next anyway, as the admin queue shows. No id: the bare skip, unchanged.
+// airs next anyway, as the admin queue shows. No id: the bare skip.
+//
+// Either kind is refused while the programme is frozen (`programme-paused`):
+// at once on a pause the controller knows of, so no pick is committed hours
+// before anyone hears it, and otherwise on the mixer's own answer. The mixer
+// used to say OK there and skip only its silence.
 router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema), async (req, res) => {
   const { expectId } = req.body as SkipBody;
   const refuse = (
-    refusal: { reason: SkipRefusalReason; onAirId: string | null },
+    refusal: { reason: SkipRefusalReason; onAirId?: string | null },
     prep: { pending: boolean; committed: boolean } = { pending: false, committed: false },
   ) => {
     const error = SKIP_REFUSAL_MESSAGES[refusal.reason];
@@ -1202,6 +1250,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
+    if (programmePaused()) return refuse({ reason: 'programme-paused' });
     if (expectId) {
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal);
@@ -1213,7 +1262,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     }
     // The track the skip ends, read before it does.
     const skipped = queue.current?.track ?? null;
-    await skipTrack();
+    if (await skipTrack() === 'paused') return refuse({ reason: 'programme-paused' }, prep);
     recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);
@@ -1398,14 +1447,15 @@ router.get('/dj/search', requireAdmin, async (req, res) => {
   }
 });
 
-// Navidrome playlists for the show editor's playlist-anchor multi-select.
+// The server's and the station's playlists, for the show editor's playlist-anchor multi-select.
 router.get('/dj/playlists', requireAdmin, async (_req, res) => {
   try {
-    const playlists = await subsonic.getPlaylists();
+    const playlists = await playlistStore.getPlaylists();
     const results = (Array.isArray(playlists) ? playlists : []).map((p) => ({
       id: p.id,
       name: p.name,
       songCount: p.songCount ?? null,
+      source: playlistStore.isStationPlaylistId(p.id) ? 'station' : 'server',
     }));
     res.json({ results });
   } catch (err) {
@@ -1523,15 +1573,15 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
 async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockSong[]; name: string | null; artist: string | null }> {
   const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
 
-  // A Navidrome playlist (S2), by id: its own order, or shuffled. The name is
+  // A playlist (S2), by id: its own order, or shuffled. The name is
   // read off the playlist list, since getPlaylist answers with songs only.
   if (body.kind === 'playlist') {
     let songs: BlockSong[] = [];
-    try { songs = await subsonic.getPlaylist(body.id!); } catch { /* reported below */ }
+    try { songs = await playlistStore.getPlaylist(body.id!); } catch { /* reported below */ }
     if (!songs.length) throw fail(404, 'that playlist is empty or does not exist');
     let name: string | null = null;
     try {
-      const lists = await subsonic.getPlaylists();
+      const lists = await playlistStore.getPlaylists();
       name = (Array.isArray(lists) ? lists : []).find((p: { id?: string }) => p.id === body.id)?.name ?? null;
     } catch { /* the label falls back to "Playlist" */ }
     return { songs, name, artist: null };

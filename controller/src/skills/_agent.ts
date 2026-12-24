@@ -22,7 +22,7 @@ import * as session from '../broadcast/session.js';
 import * as settings from '../settings.js';
 import { defineAgent } from '../llm/agent.js';
 import { djObject, modelTolerant } from '../llm/sdk.js';
-import { buildContextLines, CONTEXT_FIELDS, lengthMode, lengthPhrase, onAirLocationGrounding } from '../llm/dj.js';
+import { buildContextLines, CONTEXT_FIELDS, lengthMode, lengthPhrase, NO_INVENTED_REQUESTER_CLAUSE, onAirLocationGrounding } from '../llm/dj.js';
 import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-tools.js';
 import { recordCuriosity, recentAiredCuriosity } from './curiosity.js';
 import { loadedCapabilities } from './loader.js';
@@ -37,6 +37,7 @@ import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
+import { journaledState } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -196,6 +197,15 @@ const segmentState: SegmentState = {
   lastSearchedArtist: null,
   lastAnySegment: 0,
 };
+
+// Each failover leg's tools write the shared segment state through their own
+// journaled view, so a backup rerun of the director finds none of a timed-out
+// primary's lookups stamped or feed items burned, and a segment that aired
+// meanwhile keeps what it wrote (segment-state-journal.ts).
+function segmentStateLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
+  const leg = journaledState(args.segmentState as SegmentState);
+  return { args: { ...args, segmentState: leg.view }, undo: leg.undo };
+}
 
 // Whether the weather is news this tick: the sky or its outlook changed since
 // the last aired weather segment. Both gates below ask this, and the weather
@@ -362,6 +372,8 @@ export function directorSystem(speaker, caps, freq: string, sfxCatalog) {
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
 
+${NO_INVENTED_REQUESTER_CLAUSE}
+
 Your job: decide whether to air ONE between-track segment, or stay silent. You are NOT choosing music. ${tone}
 
 Capabilities available this tick (pick one of these kinds, or stay silent):
@@ -408,6 +420,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
+  legToolState: segmentStateLeg,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -506,6 +519,8 @@ export function simpleSystem(speaker, cap, freq: string, sfxCatalog) {
   const persona = skillWriterFor(cap, speaker);
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
+
+${NO_INVENTED_REQUESTER_CLAUSE}
 
 Your job: decide whether to air ONE between-track "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
 
@@ -798,6 +813,8 @@ export function forcedSystem(speaker, cap, sfxCatalog, { mayAbstain = false }: {
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
 
+${NO_INVENTED_REQUESTER_CLAUSE}
+
 The operator asked you to air ONE ${cap.kind} segment now — ${mandate} You are NOT choosing music.
 
 ${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
@@ -817,6 +834,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     schema: () => forcedSchema({ mayAbstain }),
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
+    legToolState: segmentStateLeg,
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({
@@ -828,7 +846,7 @@ function defineForcedAgent(mayAbstain: boolean) {
 export const forcedDirectorAgent = defineForcedAgent(false);
 // Grounded variant: same run, plus the option to stand down when the skill's own
 // data tool came back with nothing usable (#1412).
-export const groundedDirectorAgent = defineForcedAgent(true);
+const groundedDirectorAgent = defineForcedAgent(true);
 
 // The outcome of a forced run. A held segment is `queued: true`, `aired: false`
 // until its boundary; a grounded stand-down is false for both. This lets an

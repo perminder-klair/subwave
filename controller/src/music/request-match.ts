@@ -852,19 +852,7 @@ const byNearTitleScore = <T extends { id: string }>(a: { row: T; score: number }
 // The library titles near the listener's words, best first: every row whose
 // title scores at least `minScore`, as a full requestTitleSimilarity pass over
 // the rows would find, but only the rows the prefilter above keeps are scored.
-// Ties keep a stable order by id.
-export function nearTitleMatches<T extends { id: string; title?: string | null }>(
-  term: string,
-  rows: readonly T[],
-  minScore = NEAR_TITLE_MIN_SCORE,
-): Array<{ row: T; score: number }> {
-  const found: Array<{ row: T; score: number }> = [];
-  scoreNearTitles(term, nearTitleProbe(term), rows, minScore, found);
-  pruneNearTitleMemo(term, rows);
-  return found.sort(byNearTitleScore);
-}
-
-// The same answer for the request route, a slice of rows at a time with the
+// Ties keep a stable order by id. It takes a slice of rows at a time with the
 // event loop between slices, so a large library never holds the controller in
 // one block (the first call after a start also builds every title's probe),
 // and the request's deadline can stop it between slices.

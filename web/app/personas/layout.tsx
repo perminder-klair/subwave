@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 
 export const metadata: Metadata = {
   title: 'SUB/WAVE — Community Personas',
@@ -17,8 +17,8 @@ export default function PersonasLayout({ children }: { children: ReactNode }) {
       <Masthead />
       <main className="bs-paper">
         {children}
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }

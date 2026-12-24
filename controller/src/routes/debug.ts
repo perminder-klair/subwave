@@ -14,6 +14,7 @@ import {
   agentDoneRetryCount,
   generationHealthSnapshot,
   failoverRoutingSnapshot,
+  holdsSnapshot,
   llmCallExportFormat,
   llmCallExportFilename,
   serializeLlmCalls,
@@ -52,6 +53,7 @@ import { djPick } from '../broadcast/dj-agent/shortlist-pick.js';
 import { SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import { icecastDebugSnapshot, type IcecastSource, type IcecastStats } from './debug-icecast.js';
 import { createSessionArchiveReader } from '../util/session-archives.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { sessionArchivePageQuery } from '../schemas/session-archives.js';
 
 export const router = express.Router();
@@ -74,7 +76,7 @@ function discoveryBenchDisabled(res: express.Response): boolean {
 }
 
 async function discoveryBench() {
-  const { scope } = await livePickerScope(queue, { context: await getFullContext() });
+  const { scope } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
   const { tools } = buildPickerTools(scope);
   return { scope, tools };
 }
@@ -125,7 +127,7 @@ router.post('/debug/discovery/tool/:tool', requireAdmin, async (req, res) => {
 router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
   if (discoveryBenchDisabled(res)) return;
   try {
-    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext() });
+    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
     const current = queue.current?.track ?? null;
     const agentStarted = performance.now();
     // The live pick's messages, steer included, so the dry run sees what a pick would.
@@ -281,7 +283,7 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
   // (one status-json fetch, not two).
   let icecastSources: IcecastSource[] = [];
   try {
-    const r = await fetch(config.icecast.statusUrl);
+    const r = await fetchWithTimeout(config.icecast.statusUrl, { timeoutMs: 3000, bodyDeadline: true });
     const ic = (await r.json() as { icestats: IcecastStats }).icestats;
     const snapshot = icecastDebugSnapshot(ic);
     icecastSources = snapshot.sources;
@@ -368,6 +370,9 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
     // While calls go to the backup instead of the primary (any failover,
     // sticky or one-off): which backup, why, since when. Null = normal routing.
     routedToBackup: (() => { try { return failoverRoutingSnapshot(); } catch { return null; } })(),
+    // Targets paused after a refusal (cap, key) or repeated failures, and
+    // when each is tried again. [] = every target is being called.
+    llmHolds: holdsSnapshot(),
     ollamaUrl: llmProvider.activeOllamaUrl(),
     // Today's usage vs the cap; enabled:false when no cap is set.
     budget: (() => { try { return budgetStatus(); } catch (err: any) { return { error: err.message }; } })(),

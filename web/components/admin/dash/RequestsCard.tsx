@@ -4,8 +4,9 @@
 // first. The answer is on the row itself (the track that went to air, the DJ's
 // reply, or why there was neither), so the list reads without opening anything; a row opens for the
 // rest (which route answered, what the DJ understood, what it said back).
-// Above the list, a strip of marks, one per request, shows at a glance how the
-// line has been going. Wording and sums are in dash/request-row.ts.
+// Above the list, the answered and missed counts and the median answer time say
+// how the line has been going (a strip of one mark per request repeated them as
+// a uniform bar, and went). Wording and sums are in dash/request-row.ts.
 
 import { useState, type ReactNode } from 'react';
 import type { StationLocale } from '../../../lib/types';
@@ -57,6 +58,7 @@ export function RequestsCard({
   return (
     <Card
       title="Requests"
+      foldKey="dash-requests"
       sub={
         err
           ? 'unavailable'
@@ -78,30 +80,10 @@ export function RequestsCard({
         </div>
       ) : (
         <>
-          <div className="grid gap-2.5 @min-[520px]:grid-cols-[auto_1fr] @min-[520px]:items-end @min-[520px]:gap-5">
-            <div className="flex items-end gap-5">
-              <Figure n={tally.answered} of={tally.total} label="answered" />
-              <Figure n={tally.missed} label="missed" danger={tally.missed > 0} />
-              {median ? <Figure n={median} label="median answer" /> : null}
-            </div>
-            {/* One mark per request, the newest on the left: tall and inked
-                for a request that was answered, short and red for one that was not. */}
-            <div
-              className="flex h-7 items-end gap-px"
-              role="img"
-              aria-label={`${tally.answered} of ${tally.total} recent requests answered, ${tally.missed} missed`}
-            >
-              {requests.map((r, i) => (
-                <span
-                  key={`${r.t ?? ''}:${i}`}
-                  className={cn(
-                    'min-w-[2px] flex-1',
-                    requestAnswered(r) ? 'h-full bg-ink/75' : 'h-[45%] bg-[var(--danger)]',
-                  )}
-                  title={`${r.requester || 'anon'} · ${oneLine(r.text, 60)}`}
-                />
-              ))}
-            </div>
+          <div className="flex items-end gap-5">
+            <Figure n={tally.answered} of={tally.total} label="answered" />
+            <Figure n={tally.missed} label="missed" danger={tally.missed > 0} />
+            {median ? <Figure n={median} label="median answer" /> : null}
           </div>
 
           <div role="group" aria-label="Show requests" className="flex flex-wrap gap-1">
@@ -138,8 +120,10 @@ export function RequestsCard({
                       <span className="h-px flex-1 bg-separator-strong" />
                       <span className="mono-num font-medium tracking-normal">{group.rows.length}</span>
                     </h3>
-                    {/* Two across once the card is wide enough to read both. */}
-                    <div className="grid items-start gap-1.5 @min-[900px]:grid-cols-2">
+                    {/* One per line across the card's full width, newest
+                        first: two across left a lone request (most days hold
+                        one) at half the width with the other half empty. */}
+                    <div className="grid gap-1.5">
                       {group.rows.map((r, i) => (
                         <RequestRow key={`${r.t ?? ''}:${i}`} r={r} tz={tz} locale={locale} />
                       ))}
@@ -166,8 +150,6 @@ function Figure({ n, of, label, danger }: { n: ReactNode; of?: number; label: st
     </div>
   );
 }
-
-// The Likes card (#991) moved to the Library page's Liked mode in #1253.
 
 function RequestRow({ r, tz, locale }: { r: RequestEntry; tz?: string; locale?: StationLocale }) {
   const ok = requestAnswered(r);

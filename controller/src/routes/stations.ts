@@ -8,13 +8,14 @@ import express from 'express';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { stationCreateSchema, stationRenameSchema, type StationCreate } from '../schemas/station.js';
-import { STATE_ROOT } from '../config.js';
+import { STATE_ROOT, STEMS_DIR } from '../config.js';
 import { storedNavidrome } from '../setup/config.js';
 import { envHasNavidrome } from '../setup/firstRun.js';
 import { MAX_STATIONS } from '../stations/pure.js';
 import * as settings from '../settings.js';
 import * as manager from '../stations/manager.js';
 import { restartLiquidsoap } from '../broadcast/liquidsoap-control.js';
+import { flushPendingState } from '../state-flush.js';
 
 export const router = express.Router();
 
@@ -75,6 +76,8 @@ function scheduleSwitchExit(): void {
         // best-effort; worst case is a manual restart
       }
     }
+    // Into the outgoing station's own dir: state paths are fixed at boot.
+    flushPendingState();
     process.exit(0);
   });
 }
@@ -106,6 +109,7 @@ router.post('/stations', requireAdmin, validateBody(stationCreateSchema), async 
       name,
       mode,
       currentName: currentName(),
+      relocatedStems: STEMS_DIR || undefined,
       currentNavidrome: {
         url: navidrome.url,
         user: navidrome.user,

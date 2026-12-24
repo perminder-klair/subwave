@@ -2,9 +2,14 @@
 
 
 import type { ReactNode, MouseEvent, Ref, AriaAttributes } from 'react';
+import { useId } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useFold } from '../../lib/adminView';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
+import { GlassLens } from '../liquid-glass/glass-lens';
+import { useGlassOn } from '../../hooks/useGlassOn';
 import { Switch } from '../ui/switch';
 import { Badge, badgeVariants } from '../ui/badge';
 
@@ -42,22 +47,64 @@ export interface CardProps {
    * pass one explicitly when the title is not a plain string.
    */
   anchor?: string;
+  /** Lets the card fold to its header on a phone, remembered under this key. */
+  foldKey?: string;
+  /** Starts folded until the operator says otherwise. */
+  foldShut?: boolean;
+  /** Holds the card open: something in it is live. */
+  foldHold?: boolean;
 }
 
-export function Card({ title, sub, right, children, className, bodyClass, headClass, flat, anchor }: CardProps) {
+export function Card(props: CardProps) {
+  return props.foldKey ? <FoldingCard {...props} foldKey={props.foldKey} /> : <CardFrame {...props} />;
+}
+
+function FoldingCard(props: CardProps & { foldKey: string }) {
+  const [shut, toggle] = useFold(props.foldKey, !!props.foldShut);
+  // A live state is never folded away, and the button goes with it: pressing it
+  // would do nothing in sight.
+  return <CardFrame {...props} fold={props.foldHold ? undefined : { shut, toggle }} />;
+}
+
+function CardFrame({
+  title, sub, right, children, className, bodyClass, headClass, flat, anchor, fold,
+}: CardProps & { fold?: { shut: boolean; toggle: () => void } }) {
   // Only a plain-string title is slugged; an interpolated one would give a slug
   // that moves with the data.
   const slug = anchor ?? (typeof title === 'string' ? cardAnchor(title) : undefined);
+  const bodyId = useId();
   return (
-    <section data-card={slug} className={cn('card', flat && 'is-flat', className)}>
+    <section
+      data-card={slug}
+      data-folded={fold?.shut ? '' : undefined}
+      className={cn('card', flat && 'is-flat', className)}
+    >
       {(title || right) && (
-        <div className={cn('card-head', headClass)}>
+        <div className={cn('card-head', fold && 'relative', headClass)}>
           {title && <span className="title">{title}</span>}
           {sub && <span className="sub">{sub}</span>}
-          {right && <span className="right">{right}</span>}
+          {right && <span className="right" data-over-fold={fold ? '' : undefined}>{right}</span>}
+          {fold && (
+            /* The whole bar is the button on a phone; `data-over-fold` keeps the
+               header's own links and buttons on top of it. */
+            <button
+              type="button"
+              aria-expanded={!fold.shut}
+              aria-controls={bodyId}
+              aria-label={typeof title === 'string' ? title : 'Card'}
+              onClick={fold.toggle}
+              className="v3-focus absolute inset-0 flex cursor-pointer items-center justify-end border-0 bg-transparent pr-3.5 text-ink sm:hidden"
+            >
+              <ChevronDown
+                size={16}
+                aria-hidden
+                className={cn('transition-transform', !fold.shut && 'rotate-180')}
+              />
+            </button>
+          )}
         </div>
       )}
-      <div className={cn('card-body', bodyClass)}>{children}</div>
+      <div id={fold ? bodyId : undefined} className={cn('card-body', bodyClass)}>{children}</div>
     </section>
   );
 }
@@ -135,14 +182,16 @@ export function MetaChip({ children, accent, className }: MetaChipProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
+        'inline-flex max-w-full items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
         accent
           ? 'border-[var(--accent)] text-vermilion'
           : 'border-separator-strong text-muted',
         className,
       )}
     >
-      {children}
+      {/* `truncate` needs a block of its own: on the flex box itself the text is
+          cut mid-letter with no ellipsis. */}
+      <span className="min-w-0 truncate">{children}</span>
     </span>
   );
 }
@@ -231,37 +280,78 @@ export interface SegProps extends AriaAttributes {
 }
 
 /* Segmented control over shadcn ToggleGroup. Clicking the active item is a
-   no-op: the group always keeps a value. */
+   no-op: the group always keeps a value.
+
+   Where glass may draw (hooks/useGlassOn.ts), a change of value carries the
+   selection across as a Liquid Glass lens (components/liquid-glass): the
+   selected item's fill is a `data-glass-highlight` span the lens takes its
+   colour and corners from, hidden while the lens moves, and the selected label
+   reads in the unselected colour while the lens is away from it. At rest it is
+   the same flat square fill as without glass, and lite mode keeps the old
+   markup whole. */
 export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProps) {
+  const glass = useGlassOn();
+  const onFill = accent ? 'bg-[var(--accent)]' : 'bg-ink';
+  const onText = accent ? 'data-[state=on]:text-white' : 'data-[state=on]:text-bg';
   return (
     <ToggleGroup
       {...aria}
       type="single"
       value={value}
       onValueChange={(v: string) => { if (v && onChange) onChange(v); }}
+      data-glass-host={glass ? '' : undefined}
       // w-fit/max-w-full keep the control hugging its tabs; a parent `.field`
       // (align-items:stretch) would otherwise stretch it to full width.
-      className={fill
-        ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
-        : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink'}
+      className={cn(
+        fill
+          ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
+          : 'inline-flex w-fit max-w-full flex-wrap items-stretch justify-start gap-0 border-t border-l border-ink',
+        glass && 'relative isolate',
+      )}
     >
-      {options.map((o, i) => (
-        <ToggleGroupItem
-          key={o.id}
-          value={o.id}
-          title={o.title}
-          className={cn(
-            'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
-            'hover:bg-[var(--ink-soft)] hover:text-ink',
-            fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
-            accent
-              ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
-              : 'data-[state=on]:bg-ink data-[state=on]:text-bg',
-          )}
-        >
-          {o.label}
-        </ToggleGroupItem>
-      ))}
+      {glass && <GlassLens value={value} />}
+      {options.map(o => {
+        const selected = o.id === value;
+        return (
+          <ToggleGroupItem
+            key={o.id}
+            value={o.id}
+            title={o.title}
+            className={cn(
+              'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
+              'hover:bg-[var(--ink-soft)] hover:text-ink',
+              // Each cell draws its right and bottom rule and the group its top and
+              // left, so options that wrap on a phone still close as full rows.
+              'border-r border-b border-ink',
+              fill ? 'h-full w-full bg-transparent' : 'grow',
+              glass
+                ? cn(
+                    'relative transition-none data-[state=on]:bg-transparent',
+                    // Behind data-[state=on] like the plain markup, so it
+                    // outranks the base text-ink; the travelling rule stacks
+                    // one more attribute to outrank it in turn.
+                    selected && cn(onText, 'data-[state=on]:[[data-glass-traveling]_&]:text-ink'),
+                  )
+                : accent
+                  ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
+                  : 'data-[state=on]:bg-ink data-[state=on]:text-bg',
+            )}
+          >
+            {glass ? (
+              <>
+                {selected && (
+                  <span
+                    aria-hidden="true"
+                    data-glass-highlight=""
+                    className={cn('absolute inset-0 rounded-none [[data-glass-moving]_&]:opacity-0', onFill)}
+                  />
+                )}
+                <span className="relative z-20">{o.label}</span>
+              </>
+            ) : o.label}
+          </ToggleGroupItem>
+        );
+      })}
     </ToggleGroup>
   );
 }

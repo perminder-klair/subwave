@@ -21,7 +21,7 @@ import { wholeFileWanted } from './whole-file-switch.js';
 import { effectiveMinTrackSec, effectiveTrackLengthLimits, resolveActiveShow } from '../settings.js';
 
 const MIN_RECOUNT_MS = 60_000;
-export const AIRED_WINDOW_DAYS = 30;
+const AIRED_WINDOW_DAYS = 30;
 
 export interface LibraryOverview {
   /** Every row in the library mirror, blocked ones included. */

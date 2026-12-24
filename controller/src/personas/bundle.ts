@@ -7,11 +7,12 @@
 // folder (#213), so the JSON alone arrives pointing at a WAV that isn't there
 // and the persona fails its synth on every line.
 //
-// Packaging follows backup/zip.ts — an AdmZip the caller turns into a response
-// body or a file, a manifest with a format + version checked before anything is
-// touched, and member paths that mirror the state-dir layout. What it is NOT is
-// a backup: no settings, no tag DB, nothing station-shaped. Whole-station export
-// is explicitly out of scope; the backup export already is that.
+// Packaging follows backup/zip.ts's shape — here an AdmZip the caller turns
+// into a response body or a file (a bundle is small), a manifest with a format
+// + version checked before anything is touched, and member paths that mirror
+// the state-dir layout. What it is NOT is a backup: no settings, no tag DB,
+// nothing station-shaped. Whole-station export is explicitly out of scope; the
+// backup export already is that.
 //
 // The write half is deliberately thin. It resolves names and bytes and then
 // hands the persona to personas/install.ts, the same function the community
@@ -118,7 +119,7 @@ export async function buildPersonaBundle(personaId: string): Promise<BuildBundle
   }
 
   // Listed before the manifest is added so `contents` never names itself —
-  // same ordering rule as buildBackupZip.
+  // same ordering rule as writeBackupZip.
   zip.addFile(
     BUNDLE_MANIFEST_ENTRY,
     Buffer.from(JSON.stringify({

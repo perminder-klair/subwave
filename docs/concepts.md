@@ -144,16 +144,29 @@ They sound like alternatives. They're layers — a show can *use* playlists.
 |  | Playlist | Show |
 | --- | --- | --- |
 | **What it is** | A named set of tracks | A block of programming on the schedule |
-| **Lives in** | Navidrome (SUB/WAVE reads it over Subsonic) | `state/schedule.json`, edited in admin |
+| **Lives in** | Your music server, or the station itself | `state/schedule.json`, edited in admin |
 | **Has a time** | No | Yes — that's the point |
 | **Has a persona / theme / topic** | No | Yes |
 | **Where** | Admin → Playlists | Admin → Shows, Admin → Shows → Schedule |
 
-A **playlist** is just tracks. You can build one by hand in Navidrome, or let
+A **playlist** is just tracks. You can build one by hand on your music server, or let
 the playlist builder assemble one from a description ("late-night driving,
 mostly instrumental, 90 minutes") — it merges candidates from the same vector,
 mood and similarity machinery the picker uses, then makes one model call to
 select and order them into an energy arc.
+
+Saving one asks where to keep it:
+
+- **On the music server**, your other music apps see it too. It only holds tracks
+  from that server's own library, and it stays behind if you change server.
+- **On the station**, it works with any music source, even a folder of files that
+  has no playlists of its own. It can mix tracks from combined libraries, and it
+  follows your music through a change of source. Other apps don't see it.
+
+The music server is where a new one goes unless you pick, except when it can't
+hold playlists or the station plays several libraries as one. A track that leaves
+your library keeps its place in a station playlist, marked *Not in library*, and
+plays again if it comes back.
 
 A **show** is an hour (or several) with an identity: which persona is on air,
 which theme the player wears, what the show is about, and a set of music
@@ -169,8 +182,8 @@ A show can be **anchored** to one or more playlists. Then:
 - **Anchored + strict** — the playlist union is the show's entire universe.
   Every off-playlist candidate is dropped before ranking.
 
-If a show pins playlists that resolve to nothing (deleted and recreated in
-Navidrome, so the id moved), the anchor is **ignored and logged** — including a
+If a show pins playlists that resolve to nothing (deleted and recreated on
+the music server, so the id moved), the anchor is **ignored and logged** — including a
 note that the strict toggle had no effect. The show still airs; it just airs
 unanchored. Re-select the playlists in the show editor to fix it.
 
@@ -191,7 +204,15 @@ the booth log says so. What you queue yourself still plays.
 
 ## The stem cache
 
-**Where:** Admin → Settings → Stems.
+**Where:** Admin → Settings → Stems. Admin → Library → Stems plays a demo of what
+stems are, lists anything stopping them on this station, and shows which recent
+song changes used them.
+
+Each stem style keeps its own cache setting, and the Stem cache switch shows and
+changes only the one for the style in use. This section is about Legacy's cache,
+which keeps whole-track stems. New Style separates stems as a pair is picked and
+works with its cache off; with it on, it keeps each transition's stem windows
+for reuse.
 
 Stem-blend transitions mix the outgoing and incoming tracks by *instrument*
 rather than crossfading two finished mixes: the outgoing drums duck out under
@@ -228,8 +249,8 @@ count your current budget actually holds.
   the lot and let the analysis pass backfill.
 - **Large library (tens of thousands)** — the budget will always bind. Blends
   will land on the tracks that happen to be cached.
-- **Short on disk** — turn the cache off. Every seam becomes a crossfade and
-  nothing else changes.
+- **Short on disk** — turn Legacy's cache off. Every Legacy seam becomes a
+  crossfade and nothing else changes.
 - **Moving it to a bigger disk** — bind-mount your disk at
   `<state>/stems`. There is no path setting; the mount is the mechanism.
   Mount it world-writable, or the analyzer (a different uid) can't write to it.
