@@ -22,6 +22,7 @@ import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudne
 import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
+import { Mp4IndexProbe, stagingLimit } from './mp4-index.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -1310,8 +1311,10 @@ function subsonicErrorMessage(body: string): string {
 
 // Download a track's audio to a capped temp file on the shared state volume,
 // ahead of the backend's compute so the fetch overlaps its DSP. `complete` is
-// false when the cap truncated the file, which vetoes outro analysis. Throws on
-// any error; the caller falls back to the url path for that one track.
+// false when the cap truncated the file, which vetoes outro analysis. An MP4
+// whose index lies past the cap is read on to its end instead: its prefix
+// cannot be opened (mp4-index.ts, #2782). Throws on any error; the caller falls
+// back to the url path for that one track.
 export async function downloadCapped(
   songId: string,
 ): Promise<{ path: string; complete: boolean }> {
@@ -1342,11 +1345,18 @@ export async function downloadCapped(
     // alongside pipeline flips the web-backed Readable into flowing mode and
     // deadlocks every download.
     let read = 0;
+    let limit = ANALYZE_MAX_BYTES;
+    const index = new Mp4IndexProbe();
+    const declared = parseInt(res.headers.get('content-length') || '', 10);
     async function* capped() {
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
         read += chunk.length;
+        index.push(chunk);
         yield chunk;
-        if (read >= ANALYZE_MAX_BYTES) return; // enough audio for the window
+        if (read < limit) continue;
+        const further = stagingLimit(limit, index.needs(), Number.isFinite(declared) ? declared : null);
+        if (read >= further) return; // enough audio for the window
+        limit = further;
       }
     }
     await pipeline(capped(), createWriteStream(dest));
@@ -1364,7 +1374,7 @@ export async function downloadCapped(
     // A read that hit the cap stopped early, so the tail is missing. Exactly
     // cap bytes counts as incomplete too: that only skips outro analysis,
     // never mis-measures it.
-    return { path: dest, complete: read < ANALYZE_MAX_BYTES };
+    return { path: dest, complete: read < limit };
   } catch (err) {
     // Drop the staging file on every failure: createWriteStream truncates
     // `dest` into existence, and only the success path hands a path back for
