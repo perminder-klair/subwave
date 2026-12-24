@@ -180,7 +180,7 @@ function formatCueTime(seconds: number) {
 
 function transitionName(transition: DeskTransition | null | undefined) {
   if (transition?.kind === 'stem-beats') return 'Stem Beats';
-  if (transition?.kind === 'stem-blend') return transition.mode === 'new-style' ? 'New Style Stem Blend' : 'Legacy Stem Blend';
+  if (transition?.kind === 'stem-blend') return transition.mode === 'new-style' ? 'Stem Blend' : 'Legacy Stem Blend';
   return 'Track change';
 }
 
@@ -564,7 +564,7 @@ function StemBlendPreviewPanel({ pair, adminFetch, open, onError }: {
   }
 
   return <div className="border-t border-ink/20 pt-2">
-    <p className="text-[10px] text-muted">Cached Legacy or New Style source stems · outgoing tail and incoming head. Waveforms show source audio, not live mix levels.</p>
+    <p className="text-[10px] text-muted">Cached source stems · outgoing tail and incoming head. Waveforms show source audio, not live mix levels.</p>
     {loading && <p role="status" className="mt-2 text-[10px] text-muted">Loading blend stem waveforms…</p>}
     {error && <p role="alert" className="mt-2 text-[10px] text-muted">{error}</p>}
     <div className="mt-2 grid gap-x-5 sm:grid-cols-2">

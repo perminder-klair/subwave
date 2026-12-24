@@ -1,7 +1,7 @@
 'use client';
 
 // What a stem is, shown rather than told: one lane per part, song A above the
-// line and song B below it, and three ways across. The words a reader needs
+// line and song B below it, and the ways across. The words a reader needs
 // are in HTML; the drawing is decoration to a screen reader.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import { STEM_NAMES, type StemName } from '../mixing-desk/stem-preview';
 import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
 import { demoDial, demoDialLine } from './demo-dial';
 import { DEMO_BINS, DEMO_LEAD_SEC, DEMO_SEC, demoChangeSec, demoWave, type DemoMode } from './stem-demo';
-import { DEMO_MODES, useStemDemo } from './useStemDemo';
+import { DEMO_MODES, demoWays, useStemDemo } from './useStemDemo';
 
 const PARTS: Record<StemName, { name: string; icon: LucideIcon }> = {
   vocals: { name: 'Vocals', icon: Mic },
@@ -58,6 +58,7 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
   }, [playing, show, position]);
 
   const chosen = DEMO_MODES.find(m => m.id === mode)!;
+  const ways = demoWays(status);
 
   return (
     <Card bodyClass="!p-0" anchor="stems-demo">
@@ -70,8 +71,8 @@ export function StemsExplainer({ status }: { status: Partial<Record<DemoMode, 'o
         </p>
       </div>
 
-      <div role="group" aria-label="Ways to change songs" className="grid border-b border-ink md:grid-cols-3">
-        {DEMO_MODES.map(m => (
+      <div role="group" aria-label="Ways to change songs" className={cn('grid border-b border-ink', ways.length > 2 ? 'md:grid-cols-3' : 'md:grid-cols-2')}>
+        {ways.map(m => (
           <button key={m.id} type="button" aria-pressed={mode === m.id}
             onClick={() => { if (m.id !== mode) at.current = 0; pick(m.id); }}
             className={cn(

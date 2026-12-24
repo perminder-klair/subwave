@@ -31,12 +31,13 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 
 const settings = await import('../src/settings.js');
+const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { claimAnalyzerJob, releaseAnalyzerJob } = await import('../src/music/analyzer-job-slot.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
 await settings.load();
-await settings.update({
+await updateReplacedStems({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   audio: { wholeTrackBeatGrids: true },
   transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: false },
@@ -225,7 +226,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
   const boundaryMs = Date.now() + 600_000;
   const week: Record<number, (string | null)[]> = {};
   for (let d = 0; d < 7; d++) week[d] = Array(24).fill('long');
-  await settings.update({
+  await updateReplacedStems({
     timezone: 'UTC', fadeAtShowEnd: true, maxTrackSeconds: 0,
     shows: [{ id: 'long', name: 'Long Player', topic: 'ambient', personaId: previous.personas[0].id, fadeAtShowEnd: null }],
     schedule: week,
@@ -240,7 +241,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
     const lines = booth.filter(line => line.includes('show boundary fade: "X"'));
     assert.equal(lines.length, 1, booth.join('\n'));
   } finally {
-    await settings.update({
+    await updateReplacedStems({
       fadeAtShowEnd: previous.fadeAtShowEnd, maxTrackSeconds: previous.maxTrackSeconds,
       shows: previous.shows, schedule: previous.schedule, scheduleOverride: previous.scheduleOverride ?? null,
     });

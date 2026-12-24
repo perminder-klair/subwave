@@ -24,7 +24,6 @@ process.env.STATE_DIR = stateRoot;
 
 const policy = await import('../src/broadcast/pick-stems-policy.js');
 const { quietOnlyEnabled } = await import('../src/music/analyze-quiet-pure.js');
-const settings = await import('../src/settings.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 
 const GO: import('../src/broadcast/pick-stems-policy.js').PickStemsStation = {
@@ -288,27 +287,4 @@ test('notices: quiet-only is said only when the env forces it, since the Stems p
 test('setting: off by default, so an upgrade changes nothing', async () => {
   assert.equal(DEFAULTS.transitions.pickTimeStems, false);
   assert.equal((await coldLoadSettings({})).transitions.pickTimeStems, false);
-});
-
-test('setting: a saved true survives a cold load', async () => {
-  await coldLoadSettings({});
-  await settings.update({ transitions: { pickTimeStems: true } });
-  assert.equal(settings.get().transitions.pickTimeStems, true);
-  // The restart: settings.json as update() wrote it, read back from disk.
-  const { readFileSync } = await import('node:fs');
-  const stored = JSON.parse(readFileSync(path.join(stateRoot, 'settings.json'), 'utf8'));
-  assert.equal((await coldLoadSettings(stored)).transitions.pickTimeStems, true);
-});
-
-test('setting: anything but a boolean loads as off', async () => {
-  for (const bad of ['yes', 1, null, {}]) {
-    const t = (await coldLoadSettings({ transitions: { pickTimeStems: bad } })).transitions;
-    assert.equal(t.pickTimeStems, false, `stored ${JSON.stringify(bad)}`);
-  }
-});
-
-test('setting: a patch touching a sibling leaves it alone', async () => {
-  await coldLoadSettings({ transitions: { pickTimeStems: true } });
-  await settings.update({ transitions: { stemBlends: true } });
-  assert.equal(settings.get().transitions.pickTimeStems, true);
 });

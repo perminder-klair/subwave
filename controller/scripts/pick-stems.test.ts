@@ -192,6 +192,7 @@ process.env.NAVIDROME_PASS = 'test';
 delete process.env.ANALYZE_QUIET_ONLY;
 
 const settings = await import('../src/settings.js');
+const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { config } = await import('../src/config.js');
 const db = await import('../src/music/library-db.js');
 const stemCache = await import('../src/music/stem-cache.js');
@@ -204,7 +205,7 @@ const { stemCacheSweepTick } = await import('../src/broadcast/scheduler.js');
 const { queue } = await import('../src/broadcast/queue.js');
 
 await settings.load();
-await settings.update({
+await updateReplacedStems({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   transitions: { pairDrain: true, stemBlends: true, pickTimeStems: true },
   audio: { stemCache: true },
@@ -543,7 +544,7 @@ interface SweepScenario {
 
 async function sweepScenario(sc: SweepScenario): Promise<{ pickSurvives: boolean; evicted: string[] }> {
   clearCache();
-  await settings.update({ audio: { stemCacheGb: 1 } });
+  await updateReplacedStems({ audio: { stemCacheGb: 1 } });
   const backfill: string[] = [];
   sparseStemBytes = 2 * MB; // 8 stem files: a 16 MB dir
   const item = { track: { id: sc.pick, title: `Song ${sc.pick}` }, queuedAt: new Date().toISOString(), sent: false };
@@ -563,7 +564,7 @@ async function sweepScenario(sc: SweepScenario): Promise<{ pickSurvives: boolean
     const result = await run(sc.pick).outcome;
     assert.equal(result.ran && result.ok, true, JSON.stringify(result));
     if (sc.queued !== false) queue.upcoming.push(item as unknown as (typeof queue.upcoming)[number]);
-    if (sc.enabledAtSweep === false) await settings.update({ transitions: { pickTimeStems: false } });
+    if (sc.enabledAtSweep === false) await updateReplacedStems({ transitions: { pickTimeStems: false } });
     await stemCacheSweepTick();
     return {
       pickSurvives: existsSync(stemCache.dirFor(sc.pick)),
@@ -572,7 +573,7 @@ async function sweepScenario(sc: SweepScenario): Promise<{ pickSurvives: boolean
   } finally {
     sparseStemBytes = 0;
     queue.upcoming = queue.upcoming.filter(i => i.track?.id !== sc.pick);
-    await settings.update({ audio: { stemCacheGb: 15 }, transitions: { pickTimeStems: true } });
+    await updateReplacedStems({ audio: { stemCacheGb: 15 }, transitions: { pickTimeStems: true } });
   }
 }
 
@@ -806,13 +807,13 @@ test('no Demucs, or ANALYZE_QUIET_ONLY, is said once in the booth log, not once 
     delete process.env.ANALYZE_QUIET_ONLY;
   }
   // The saved setting has its note on the Stems page, so it is not said here.
-  await settings.update({ audio: { analyzeQuietOnly: true } });
+  await updateReplacedStems({ audio: { analyzeQuietOnly: true } });
   try {
     const d = await warns();
     assert.deepEqual(d.outcome, { ran: false, veto: 'quiet-only' });
     assert.deepEqual(d.warns, []);
   } finally {
-    await settings.update({ audio: { analyzeQuietOnly: false } });
+    await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
   }
   assert.equal((await warns()).outcome.ran, true);
 });
@@ -858,15 +859,15 @@ test('vetoes: nothing reaches the worker or Navidrome', async () => {
     slot.releaseAnalyzerJob('beat-grid');
   }
 
-  await settings.update({ transitions: { pickTimeStems: false } });
+  await updateReplacedStems({ transitions: { pickTimeStems: false } });
   const off = run('v1');
   assert.deepEqual(await off.outcome, { ran: false, veto: 'off' });
   assert.deepEqual(off.lines, [], 'off is silent');
-  await settings.update({ transitions: { pickTimeStems: true } });
+  await updateReplacedStems({ transitions: { pickTimeStems: true } });
 
-  await settings.update({ audio: { analyzeQuietOnly: true } });
+  await updateReplacedStems({ audio: { analyzeQuietOnly: true } });
   assert.deepEqual(await run('v1').outcome, { ran: false, veto: 'quiet-only' });
-  await settings.update({ audio: { analyzeQuietOnly: false } });
+  await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
   process.env.ANALYZE_QUIET_ONLY = '1';
   try {
     assert.deepEqual(await run('v1').outcome, { ran: false, veto: 'quiet-only' });
@@ -874,11 +875,11 @@ test('vetoes: nothing reaches the worker or Navidrome', async () => {
     delete process.env.ANALYZE_QUIET_ONLY;
   }
 
-  await settings.update({ transitions: { stemBlends: false } });
+  await updateReplacedStems({ transitions: { stemBlends: false } });
   assert.deepEqual(await run('v1').outcome, { ran: false, veto: 'no-blends' });
-  await settings.update({ transitions: { stemBlends: true }, audio: { stemCache: false } });
+  await updateReplacedStems({ transitions: { stemBlends: true }, audio: { stemCache: false } });
   assert.deepEqual(await run('v1').outcome, { ran: false, veto: 'no-cache' });
-  await settings.update({ audio: { stemCache: true } });
+  await updateReplacedStems({ audio: { stemCache: true } });
 
   // A live bulk pass holds the worker (its pidfile names this very process).
   writeFileSync(pidfilePath(), JSON.stringify({ pid: process.pid, mode: 'tag', startedAt: new Date().toISOString(), args: [] }));
@@ -896,7 +897,7 @@ test('vetoes: nothing reaches the worker or Navidrome', async () => {
 });
 
 test('a cold-cache Regular Stem Blend renders its exact source windows and discards a swapped pair', async () => {
-  await settings.update({
+  await updateReplacedStems({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
     transitions: { stemsStyle: 'new-style', newStyleStemBlends: true },
   });
@@ -947,13 +948,13 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
   assert.ok(clip.preview);
   assert.equal(existsSync(path.join(clip.preview.directory, '.stem-beats-preview.json')), true);
 
-  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
+  await updateReplacedStems({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
   try {
     const before = seen.analyze.length;
     assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300), null);
     assert.equal(seen.analyze.length, before, 'quiet-only skips automatic GPU extraction');
   } finally {
-    await settings.update({ audio: { analyzeQuietOnly: false } });
+    await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
   }
 
   let adjacent = true;
@@ -971,7 +972,7 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
 });
 
 test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming bars; an older analyzer falls back', async () => {
-  await settings.update({
+  await updateReplacedStems({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
     transitions: { stemsStyle: 'new-style', newStyleStemBlends: true, newStyleTempoMatch: true },
   });
@@ -1011,7 +1012,7 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     assert.match(lines.join('\n'), /fallback: the analyzer returned an invalid regular blend/);
   } finally {
     ignoresStretch = false;
-    await settings.update({ transitions: { newStyleTempoMatch: false } });
+    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
   }
 });
 
@@ -1034,12 +1035,12 @@ test('a Stem Blend that falls back names the pair, the cause and both tempos in 
   const song = (id: string, title: string) => ({ id, title, gainDb: 0, replayGain: null });
   const said: string[] = [];
   const log = (line: string) => said.push(line);
-  await settings.update({ transitions: { newStyleTempoMatch: true } });
+  await updateReplacedStems({ transitions: { newStyleTempoMatch: true } });
   try {
     assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
     assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
   } finally {
-    await settings.update({ transitions: { newStyleTempoMatch: false } });
+    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
   }
   assert.equal(said.length, 2);
   assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
@@ -1067,7 +1068,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
     outgoing: { trackId: ids[0], revision: 'current', source, startSample: 100, endSample: 44100 },
     incoming: { trackId: ids[1], revision: 'current', source, startSample: 0, endSample: 44100 },
   };
-  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: {
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true }, transitions: {
     stemsEnabled: true, stemsStyle: 'new-style', cacheNewStyleStems: false,
   } });
   const run = async (feature: 'stem-beats' | 'stem-blend') => {
@@ -1079,7 +1080,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
   };
   assert.deepEqual(await run('stem-beats'), [undefined, undefined]);
   assert.deepEqual(await run('stem-blend'), [undefined, undefined]);
-  await settings.update({ transitions: { cacheNewStyleStems: true } });
+  await updateReplacedStems({ transitions: { cacheNewStyleStems: true } });
   const entries = () => readdirSync(stemCache.stemsRoot()).filter(name => stemCache.PICK_WINDOW_DIR.test(name));
   const waitForEntries = async (count: number) => {
     for (let i = 0; i < 250 && entries().length < count; i++) await new Promise(resolve => setTimeout(resolve, 20));

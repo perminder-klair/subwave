@@ -7,6 +7,10 @@ import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { z } from 'zod';
 import { createTempDir } from './test-utils/temp-dir.js';
 
+// Imported late: settings binds its paths to STATE_DIR when it loads.
+const updateReplacedStems: typeof import('./test-utils/legacy-stems.js').updateReplacedStems =
+  async patch => (await import('./test-utils/legacy-stems.js')).updateReplacedStems(patch);
+
 const stateDir = createTempDir(join(tmpdir(), 'subwave-stem-regression-'));
 const snapFile = join(stateDir, 'stem-cache-usage.json');
 const MB = 1024 ** 2;
@@ -54,7 +58,6 @@ const fixture = createServer(async (req, res) => {
 
 let cache: typeof import('../src/music/stem-cache.js');
 let db: typeof import('../src/music/library-db.js');
-let settings: typeof import('../src/settings.js');
 let analyzer: typeof import('../src/music/analyzer.js');
 let runAnalysisPass: typeof import('../src/music/analyze.js').runAnalysisPass;
 
@@ -69,13 +72,12 @@ before(async () => {
   process.env.ANALYZE_CONCURRENCY = '1';
   cache = await import('../src/music/stem-cache.js');
   db = await import('../src/music/library-db.js');
-  settings = await import('../src/settings.js');
   analyzer = await import('../src/music/analyzer.js');
   ({ runAnalysisPass } = await import('../src/music/analyze.js'));
 });
 
 beforeEach(async () => {
-  await settings.update({ audio: { stemCache: true, stemCacheGb: 1, analyzeQuietOnly: false } });
+  await updateReplacedStems({ audio: { stemCache: true, stemCacheGb: 1, analyzeQuietOnly: false } });
   await db.open({ embeddingDim: 768, adoptStoredDim: true });
 });
 
@@ -172,7 +174,7 @@ test('a live pending pass keeps its dirs when its idle measurement expires', asy
 // hourly sweep does (pick-stems-policy.ts sweepKeepLast). Off, it never reads
 // the file and the order is plain stem-priority, then mtime.
 async function passOverAQueuedDir(pickTimeStems: boolean): Promise<{ held: boolean; other: boolean }> {
-  await settings.update({ transitions: { pickTimeStems } });
+  await updateReplacedStems({ transitions: { pickTimeStems } });
   const queueFile = join(stateDir, 'queue.json');
   try {
     // Two analysed, stamped tracks the pass leaves alone. Neither has a bar
@@ -196,7 +198,7 @@ async function passOverAQueuedDir(pickTimeStems: boolean): Promise<{ held: boole
     return { held: existsSync(cache.dirFor('held')), other: existsSync(cache.dirFor('other')) };
   } finally {
     rmSync(queueFile, { force: true });
-    await settings.update({ transitions: { pickTimeStems: false } });
+    await updateReplacedStems({ transitions: { pickTimeStems: false } });
   }
 }
 

@@ -92,8 +92,7 @@ export interface StationSettings {
   search?: { provider?: string };
   audio?: { embeddings?: boolean; vocalActivity?: boolean; stemCache?: boolean; stemCacheGb?: number };
   transitions?: {
-    pairDrain?: boolean; stemBlends?: boolean; stemsEnabled?: boolean; stemsStyle?: string;
-    newStyleStemBlends?: boolean; newStyleStemBeats?: boolean;
+    pairDrain?: boolean; stemMixes?: boolean; cacheNewStyleStems?: boolean;
   };
   stream?: { opusEnabled?: boolean; flacEnabled?: boolean; aacEnabled?: boolean };
   archive?: { enabled?: boolean };

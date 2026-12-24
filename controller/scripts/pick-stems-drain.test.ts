@@ -29,11 +29,12 @@ process.env.LRCLIB_URL = 'http://127.0.0.1:9';
 process.env.NAVIDROME_URL = 'http://127.0.0.1:9';
 
 const settings = await import('../src/settings.js');
+const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
 await settings.load();
-await settings.update({
+await updateReplacedStems({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   // This scenario requires the pair to be held until its render is planned.
   transitions: { pairDrain: true, stemBlends: true, pickTimeStems: true },
@@ -110,13 +111,13 @@ test('a block of picks: each seam renders before its separation, and only the la
 });
 
 test('no pair drain (a non-DJ persona): eager sends, no separation', async () => {
-  await settings.update({ personas: settings.get().personas.map(p => ({ ...p, djMode: false })) });
+  await updateReplacedStems({ personas: settings.get().personas.map(p => ({ ...p, djMode: false })) });
   try {
     q.upcoming = [item('X', 'b'), item('Y', 'c')];
     await queue.drainToLiquidsoap();
     assert.deepEqual(events, []);
   } finally {
-    await settings.update({ personas: settings.get().personas.map(p => ({ ...p, djMode: true })) });
+    await updateReplacedStems({ personas: settings.get().personas.map(p => ({ ...p, djMode: true })) });
   }
 });
 
@@ -138,7 +139,7 @@ test('a rejected Stem Beats pair still tries Regular Stem Blend', async () => {
   const previous = settings.get().transitions;
   const originalBeats = q._renderStemBeats;
   const order: string[] = [];
-  await settings.update({ transitions: {
+  await updateReplacedStems({ transitions: {
     stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: true,
   } });
   q._renderStemBeats = async () => { order.push('beats'); return null; };
@@ -149,7 +150,7 @@ test('a rejected Stem Beats pair still tries Regular Stem Blend', async () => {
     assert.deepEqual(order, ['beats', 'blend']);
   } finally {
     q._renderStemBeats = originalBeats;
-    await settings.update({ transitions: {
+    await updateReplacedStems({ transitions: {
       stemsEnabled: previous.stemsEnabled, stemsStyle: previous.stemsStyle,
       newStyleStemBeats: previous.newStyleStemBeats, newStyleStemBlends: previous.newStyleStemBlends,
     } });

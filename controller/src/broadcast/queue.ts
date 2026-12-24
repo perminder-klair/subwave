@@ -2503,11 +2503,11 @@ class Queue {
     const reason = newStyleStandDown();
     if (reason === this.newStyleStandDownLogged) return;
     if (reason === 'pair-drain-off') {
-      this.log('warn', 'New Style Stems stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
+      this.log('warn', 'Stem mixes stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
     } else if (reason === 'grids-off') {
-      this.log('warn', 'New Style Stems stand down: whole-track beat grids are off, so no grid or prepared cue is read. Seams use the normal transition until grids are back on.');
+      this.log('warn', 'Stem mixes stand down: whole-track beat grids are off, so no grid or prepared cue is read. Seams use the normal transition until grids are back on.');
     } else if (this.newStyleStandDownLogged) {
-      this.log('mix', 'New Style Stems can run again.');
+      this.log('mix', 'Stem mixes can run again.');
     }
     this.newStyleStandDownLogged = reason;
   }
