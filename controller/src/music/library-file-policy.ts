@@ -75,6 +75,16 @@ export function nextAlarm(prev: FileAlarm | null, check: FileCheck, now: number)
   return { alarm: prev, announce: false, cleared: false };
 }
 
+/** The advice, worded once: the booth line, the doctor and a child's refusal
+ *  (library-create-policy.ts) all give it. */
+export const BACKUP_BEFORE_RESTART =
+  'Download a backup (Settings → Backup → Export) BEFORE restarting the controller: it holds ' +
+  'the only copy of the library, and a restart opens whatever is at the path.';
+
+/** The booth line when a check finds the file back. */
+export const ALARM_CLEARED_LINE =
+  'library.db on disk is the file the controller has open again: the earlier warning about it no longer applies.';
+
 const WHAT_HAPPENED: Record<FileAlarm['kind'], string> = {
   missing: 'it was deleted or moved',
   replaced: 'another file is at its path',
@@ -82,12 +92,7 @@ const WHAT_HAPPENED: Record<FileAlarm['kind'], string> = {
 
 /** The booth line, said once per alarm. */
 export function alarmLine(kind: FileAlarm['kind']): string {
-  return (
-    `library.db on disk is no longer the file the controller has open (${WHAT_HAPPENED[kind]}). ` +
-    'This running controller holds the only copy of the library: download a backup ' +
-    '(Settings → Backup → Export) BEFORE restarting it, because a restart opens whatever ' +
-    'is at the path.'
-  );
+  return `library.db on disk is no longer the file the controller has open (${WHAT_HAPPENED[kind]}). ${BACKUP_BEFORE_RESTART}`;
 }
 
 export interface LibraryFileStatus {
@@ -110,9 +115,7 @@ export function libraryFileFinding(s: LibraryFileStatus, now: number): {
       label,
       status: 'fail',
       detail: `library.db on disk is not the file the controller has open: ${WHAT_HAPPENED[s.alarm.kind]} (found ${mins} min ago)`,
-      hint:
-        'Download a backup (Settings → Backup → Export) BEFORE restarting the controller: it ' +
-        'holds the only copy of the library, and a restart opens whatever is at the path.',
+      hint: BACKUP_BEFORE_RESTART,
     };
   }
   if (s.heldBy) return { label, status: 'skip', detail: `not checked while a ${s.heldBy} moves the file` };

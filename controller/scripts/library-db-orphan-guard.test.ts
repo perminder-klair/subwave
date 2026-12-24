@@ -13,24 +13,32 @@
 //   - a reset, a restore and a held conversion never raise it, a closed handle
 //     judges nothing, and a check moves, deletes or writes no file;
 //   - a filesystem without inode numbers, or whose numbers drift, raises nothing;
+//   - the backup the advice points to holds the open library, a real row included,
+//     even with no file at the path, and creates no file when the handle is closed;
+//     station playlists the same;
 //   - the hourly cleanup, the doctor and the station conversion are wired to it.
 // The controller's own boot creating the library is startup-readiness.test.ts.
 // Run: `npm test -- library-db-orphan-guard`.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { createLibraryFile } from './test-utils/library-file.js';
+import Database from 'better-sqlite3';
 
 const { libraryOpenMode, missingLibraryMessage } = await import('../src/music/library-create-policy.js');
-const { fileVerdict, nextAlarm, libraryFileFinding } = await import('../src/music/library-file-policy.js');
+const { fileVerdict, nextAlarm, libraryFileFinding, alarmLine, BACKUP_BEFORE_RESTART, ALARM_CLEARED_LINE } =
+  await import('../src/music/library-file-policy.js');
 const { heldOpenFileIds } = await import('../src/util/file-id.js');
 const db = await import('../src/music/library-db.js');
 const watch = await import('../src/music/library-file-watch.js');
+const { backupZipBuffer, PLAYLISTS_MEMBER } = await import('../src/backup/zip.js');
+const stationPlaylists = await import('../src/music/station-playlists.js');
+const AdmZip = (await import('adm-zip')).default;
 
 const controller = new URL('..', import.meta.url);
 const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8');
@@ -49,7 +57,7 @@ test('only a process that claimed creation may make the file', () => {
   assert.equal(libraryOpenMode({ exists: false, creator: null }), 'refuse');
   const message = missingLibraryMessage('/state/library.db');
   assert.match(message, /Only the controller creates the library/);
-  assert.match(message, /backup .*before you restart it/);
+  assert.ok(message.includes(BACKUP_BEFORE_RESTART), 'the one wording of the advice');
   assert.match(message, /start the controller once first/);
 });
 
@@ -127,6 +135,15 @@ test('the alarm is said once, and again only after it clears and recurs', () => 
   assert.deepEqual(nextAlarm(null, 'same', 5500), { alarm: null, announce: false, cleared: false });
   s = nextAlarm(s.alarm, 'replaced', 6000);
   assert.deepEqual(s, { alarm: { kind: 'replaced', since: 6000 }, announce: true, cleared: false });
+});
+
+test('the booth line, the doctor and a refusal give the advice in one wording', () => {
+  assert.match(BACKUP_BEFORE_RESTART, /Download a backup \(Settings → Backup → Export\) BEFORE restarting the controller/);
+  for (const kind of ['missing', 'replaced'] as const) assert.ok(alarmLine(kind).endsWith(BACKUP_BEFORE_RESTART), kind);
+  const fail = libraryFileFinding({ alarm: { kind: 'replaced', since: 0 }, last: null, heldBy: null }, 0);
+  assert.equal(fail.hint, BACKUP_BEFORE_RESTART);
+  assert.ok(missingLibraryMessage('/s/library.db').includes(BACKUP_BEFORE_RESTART));
+  assert.match(ALARM_CLEARED_LINE, /is the file the controller has open again/);
 });
 
 test('the doctor fails on an alarm and asks for a backup before a restart', () => {
@@ -231,12 +248,83 @@ test('on Linux the open library is among the files this process holds', { skip: 
   assert.ok(held.some((h) => h.dev === opened.dev && h.ino === opened.ino));
 });
 
+// ── the backup the advice points to ────────────────────────────────────────
+
+function manifestContents(zip: InstanceType<typeof AdmZip>): string[] {
+  return JSON.parse(zip.getEntry('manifest.json')!.getData().toString('utf8')).contents;
+}
+
+test('the backup holds the open library, with its rows, when its file is gone', async () => {
+  if (!db.isOpen()) await db.open({ embeddingDim: 8, adoptStoredDim: true });
+  db.upsertTrackMeta('only-in-the-open-handle', { title: 'Held Only By The Controller', artist: 'Witness' });
+  const path = db.DB_PATH;
+  renameSync(path, `${path}.gone`);
+  try {
+    assert.equal(watch.checkLibraryFile(20_000).check, 'missing');
+    const zip = new AdmZip(await backupZipBuffer());
+    const entry = zip.getEntry('library.db');
+    assert.ok(entry, `library.db must be in the backup, got ${manifestContents(zip).join(', ')}`);
+    assert.ok(manifestContents(zip).includes('library.db'));
+    const dir = createTempDir(join(tmpdir(), 'subwave-orphan-guard-backup-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'library.db'), entry.getData());
+    const copy = new Database(join(dir, 'library.db'), { readonly: true });
+    try {
+      assert.deepEqual(copy.prepare('SELECT title FROM tracks WHERE id = ?').get('only-in-the-open-handle'),
+        { title: 'Held Only By The Controller' });
+    } finally {
+      copy.close();
+    }
+    assert.equal(existsSync(path), false, 'the backup must not put a file at the path');
+  } finally {
+    renameSync(`${path}.gone`, path);
+  }
+  assert.equal(watch.checkLibraryFile(21_000).check, 'same');
+});
+
+test('with the handle closed and no file, the backup leaves the library out and creates none', async () => {
+  if (db.isOpen()) db.close();
+  const path = db.DB_PATH;
+  renameSync(path, `${path}.gone`);
+  try {
+    const zip = new AdmZip(await backupZipBuffer());
+    assert.equal(zip.getEntry('library.db'), null);
+    for (const name of ['library.db', 'library.db-wal', 'library.db-shm']) {
+      assert.equal(existsSync(`${join(path, '..')}/${name}`), false, `${name} must not be created`);
+    }
+  } finally {
+    renameSync(`${path}.gone`, path);
+  }
+  await db.open({ embeddingDim: 8, adoptStoredDim: true });
+});
+
+test('station playlists are backed up from their open store too, and never created', async () => {
+  await stationPlaylists.load();
+  stationPlaylists.create('Kept In The Open Store', []);
+  const file = join(db.DB_PATH, '..', 'playlists.db');
+  renameSync(file, `${file}.gone`);
+  try {
+    let zip = new AdmZip(await backupZipBuffer());
+    const doc = zip.getEntry(PLAYLISTS_MEMBER);
+    assert.ok(doc, 'the open store must be in the backup');
+    assert.match(doc.getData().toString('utf8'), /Kept In The Open Store/);
+    stationPlaylists.close();
+    zip = new AdmZip(await backupZipBuffer());
+    assert.equal(zip.getEntry(PLAYLISTS_MEMBER), null);
+    assert.equal(existsSync(file), false, 'a closed store with no file must not be created');
+  } finally {
+    renameSync(`${file}.gone`, file);
+  }
+});
+
 // ── wiring ─────────────────────────────────────────────────────────────────
 
 test('the hourly cleanup, the doctor and a station conversion use the watch', () => {
   const scheduler = src('broadcast/scheduler.ts');
   const cleanup = scheduler.slice(scheduler.indexOf('async function cleanup()'));
-  assert.match(cleanup.slice(0, cleanup.indexOf('\n}\n')), /const file = checkLibraryFile\(\);\s*if \(file\.announce\) queue\.log\('error', file\.announce\);/);
+  const body = cleanup.slice(0, cleanup.indexOf('\n}\n'));
+  assert.match(body, /const file = checkLibraryFile\(\);\s*if \(file\.announce\) queue\.log\('error', file\.announce\);/);
+  assert.match(body, /if \(file\.cleared\) queue\.log\('scheduler', ALARM_CLEARED_LINE\);/, 'the clear is said in the booth log');
   assert.match(src('doctor/checks-services.ts'), /out\.push\(libraryFileFinding\(libraryFileStatus\(\), Date\.now\(\)\)\);/);
   const stations = src('routes/stations.ts');
   const create = stations.slice(stations.indexOf("router.post('/stations'"));

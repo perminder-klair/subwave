@@ -156,8 +156,13 @@ export async function writeBackupZip(sink: ZipSink): Promise<BackupWriteResult> 
     // object also carries shows + schedule, so they round-trip too.
     await addBuffer('settings.json', Buffer.from(JSON.stringify(settings.getRedacted(), null, 2)));
 
-    // Tag DB — consistent online backup (WAL-safe), not a raw file copy.
-    if (existsSync(join(STATE_DIR, 'library.db'))) {
+    // Tag DB — consistent online backup (WAL-safe), not a raw file copy, taken
+    // through the open handle whenever there is one, file at the path or not: a
+    // library.db deleted under a running controller is held only by that handle,
+    // and this is the backup the library file watch asks for before a restart
+    // (music/library-file-watch.ts). With the handle closed, no file means no
+    // library, and none is created just to back it up.
+    if (libraryDb.isOpen() || existsSync(join(STATE_DIR, 'library.db'))) {
       tmpDir = await mkdtemp(join(tmpdir(), 'subwave-backup-'));
       const dbTmp = join(tmpDir, 'library.db');
       await library.load(); // ensure the DB handle is open before backing up
@@ -166,8 +171,9 @@ export async function writeBackupZip(sink: ZipSink): Promise<BackupWriteResult> 
     }
 
     // The station's own playlists, as a document rather than the database file:
-    // it restores through its owner (music/station-playlists.ts).
-    if (existsSync(join(STATE_DIR, 'playlists.db'))) {
+    // it restores through its owner (music/station-playlists.ts). From the open
+    // store when there is one, like the library above, and never created.
+    if (stationPlaylists.isOpen() || existsSync(join(STATE_DIR, 'playlists.db'))) {
       await stationPlaylists.load();
       await addBuffer(PLAYLISTS_MEMBER, Buffer.from(JSON.stringify(stationPlaylists.exportDocument())));
     }

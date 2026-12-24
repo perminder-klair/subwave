@@ -12,6 +12,8 @@
 // process, reopening), on a station it boots into. Everything else opens an
 // existing file or stops with a message that says why and what to do first.
 
+import { BACKUP_BEFORE_RESTART } from './library-file-policy.js';
+
 export type LibraryOpenMode =
   /** The creator: open the file, or make it when there is none (the old behaviour). */
   | 'open-or-create'
@@ -38,7 +40,6 @@ export function missingLibraryMessage(path: string): string {
     `library.db is missing (${path}). Only the controller creates the library, when it ` +
     'starts; this process opens an existing one, so it stops here instead of making an ' +
     'empty library. If the controller is running, the file it has open was deleted or ' +
-    'moved: download a backup (Settings → Backup → Export) before you restart it. On a ' +
-    'new station, start the controller once first.'
+    `moved. ${BACKUP_BEFORE_RESTART} On a new station, start the controller once first.`
   );
 }
