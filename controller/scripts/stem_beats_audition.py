@@ -272,6 +272,39 @@ def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames):
     return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames)
 
 
+# The blend holds parts of both tracks back, so its middle sags against the
+# songs either side. It is lifted to within this much of a straight line from how
+# loud the clip opens to how loud it closes, and never by more than the second.
+LEVEL_SAG_DB = 1.0
+LEVEL_LIFT_MAX_DB = 6.0
+
+
+def _held_level(mix):
+    """The gain, one per frame, that keeps the clip's loudness from sagging: a
+    slow ride, nothing at either end, and never past the peak ceiling. Where the
+    sum itself is over the ceiling it turns that part down, not the whole clip,
+    which would step at both seams."""
+    import clip_qa
+
+    frames = mix.shape[1]
+    step = round(.1 * SR)
+    at = np.arange(0, frames, step)
+    total = np.concatenate([[0.0], np.cumsum(clip_qa.k_weighted_power(mix.T, SR))])
+    half = round(1.5 * SR)
+    lo, hi = np.maximum(at - half, 0), np.minimum(at + half, frames)
+    loud = 10 * np.log10(np.maximum((total[hi] - total[lo]) / (hi - lo), 1e-9))
+    line = np.linspace(loud[0], loud[-1], len(at))
+    lift = np.clip(line - LEVEL_SAG_DB - loud, 0, LEVEL_LIFT_MAX_DB)
+    lift *= np.clip(np.minimum(at, frames - at) / SR, 0, 1)
+    peaks = np.maximum.reduceat(np.max(np.abs(mix), axis=0), at)
+    room = 20 * np.log10(10 ** (-1.01 / 20) / np.maximum(peaks, 1e-9))
+    # The lowest room within a second, then a one-second average: every value
+    # averaged has seen the peak under it, so the ride cannot pass the ceiling.
+    room = np.lib.stride_tricks.sliding_window_view(np.pad(room, 10, mode="edge"), 21).min(axis=1)
+    smooth = np.convolve(np.pad(np.minimum(lift, room), 5, mode="edge"), np.full(11, 1 / 11), mode="valid")
+    return (10 ** (np.interp(np.arange(frames), at, smooth) / 20)).astype(np.float32)
+
+
 def _render_regular(req):
     """Use the admitted sample-exact windows and the former Regular Blend mix."""
     delays = {
@@ -336,18 +369,26 @@ def _render_regular(req):
                 at = np.arange(frames, dtype=np.float32)
                 fade_out = np.clip((swap - at) / (VOCAL_OUT_FADE_SEC * SR), 0, 1)
                 fade_in = np.clip((at - swap) / (VOCAL_IN_FADE_SEC * SR), 0, 1)
-                # The incoming singer rises with the rest of the track, whatever
-                # the style: the swap has already kept the two apart.
-                out_part = out_part * fade_out
-                in_part = (incoming[name][:, :frames] * in_level) * np.sin(position * (np.pi / 2)).astype(np.float32) * fade_in
+                # Each sings at full level: the two beds together are as loud
+                # as one track, and there is only one voice over them.
+                out_part = (outgoing[name] * out_level) * fade_out
+                in_part = (incoming[name][:, :frames] * in_level) * fade_in
         mix += out_part + in_part
         if name in QA_STEMS:
             placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
+    level = 1.0
+    if stretch:
+        try:
+            level = _held_level(mix)
+            mix *= level
+        except Exception as e:  # noqa: BLE001 - the mix stands without it
+            _log(f"New Style Stem Blend: level not held ({e})")
     peak = float(np.max(np.abs(mix)))
     limit = 1.0  # the whole-clip scale, for the verifier's limit_db only
     if peak > 10 ** (-1 / 20):
         mix *= 10 ** (-1 / 20) / peak
         limit = 10 ** (-1 / 20) / peak
+    applied = level * limit
     edge = max(1, int(.01 * SR))
     ramp = np.linspace(0.0, 1.0, edge, dtype=np.float32)
     mix[:, :edge] *= ramp
@@ -361,11 +402,11 @@ def _render_regular(req):
         bars, beats_per_bar = _grid(req, in_spec["startSample"])
         return dict(
             clip=mix.T,
-            out_placed={k: v * limit for k, v in placed["out"].items()},
-            in_placed={k: v * limit for k, v in placed["in"].items()},
-            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * limit),
+            out_placed={k: v * applied for k, v in placed["out"].items()},
+            in_placed={k: v * applied for k, v in placed["in"].items()},
+            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * applied),
             in_bars_sec=bars, beats_per_bar=beats_per_bar,
-            limit_scale=limit,
+            limit_scale=min(1.0, float(np.min(applied))),
             out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
             blend_start_sec=0.0,
         )

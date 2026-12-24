@@ -28,8 +28,8 @@ test('a singer swap draws one vocal at a time, whatever the style, and leaves th
       const { outgoing, incoming } = stemVolumes(swapped, 'vocals', at);
       assert.ok(outgoing === 0 || incoming === 0, `${style} at ${at}`);
     }
-    assert.ok(stemVolumes(swapped, 'vocals', 5).outgoing > 0.8);
-    assert.ok(stemVolumes(swapped, 'vocals', 7).incoming > 0.6);
+    assert.equal(stemVolumes(swapped, 'vocals', 5).outgoing, 1);
+    assert.equal(stemVolumes(swapped, 'vocals', 7).incoming, 1);
     assert.deepEqual(stemVolumes(swapped, 'other', 7), stemVolumes(plain, 'other', 7));
     assert.deepEqual(stemHandoverMarkers(swapped).filter(m => /inger|ocals/.test(m.label)), [{ at: 6, label: 'Singers swap' }]);
     assert.equal(stemStages(swapped).filter(s => s.label === 'Incoming vocals enter').length, 0);

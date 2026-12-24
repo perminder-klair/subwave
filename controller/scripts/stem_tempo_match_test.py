@@ -12,6 +12,8 @@ What is pinned:
     attacks in place;
   * two singers who would clash are swapped at a breath, and singers who barely
     meet keep the plain crossfade;
+  * the blend neither sags in the middle nor steps at its ends, however loud the
+    two tracks are;
   * a map that does not fit its windows is refused, never rendered.
 
 Needs soundfile and the rubberband binary, which the analyzer images carry;
@@ -172,6 +174,53 @@ class KickShiftTests(unittest.TestCase):
         self.assertEqual(self.shift(incoming=np.zeros(clip)), 0, "no kicks")
         self.assertEqual(self.shift(bars=False), 0, "no grid")
         self.assertEqual(self.shift(metre=None), 0, "no metre")
+
+
+@unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
+class HeldLevelTests(unittest.TestCase):
+    def loudness(self, audio, at):
+        part = audio[:, round((at - 1.5) * SR):round((at + 1.5) * SR)]
+        return 10 * np.log10(np.mean(part ** 2))
+
+    def noise(self, shape, level=.1, seconds=20):
+        t = np.arange(seconds * SR) / SR
+        x = np.random.default_rng(1).uniform(-1, 1, (2, len(t))) * level * shape(t)
+        return x.astype(np.float32)
+
+    def test_a_sag_is_lifted_and_the_ends_are_left_alone(self):
+        from stem_beats_audition import _held_level
+
+        # 5 dB down for the middle six seconds.
+        mix = self.noise(lambda t: np.where((t > 7) & (t < 13), .56, 1))
+        gain = _held_level(mix)
+        held = mix * gain
+        self.assertGreater(self.loudness(held, 10), self.loudness(mix, 2) - 1.6)
+        self.assertLess(self.loudness(held, 10), self.loudness(mix, 2) + .1)
+        self.assertEqual((float(gain[0]), float(gain[-1])), (1, 1))
+        # A slow ride: never more than half a dB in 50 ms.
+        steps = 20 * np.log10(gain[::round(.05 * SR)])
+        self.assertLess(float(np.max(np.abs(np.diff(steps)))), .5)
+
+    def test_a_steady_clip_or_a_steady_change_is_left_alone(self):
+        from stem_beats_audition import _held_level
+
+        for shape in (np.ones_like, lambda t: 10 ** (-t / 20 * 6 / 20)):
+            self.assertLess(float(np.max(np.abs(20 * np.log10(_held_level(self.noise(shape)))))), .3)
+
+    def test_a_loud_middle_is_turned_down_there_and_not_at_the_seams(self):
+        from stem_beats_audition import _held_level
+
+        mix = self.noise(lambda t: np.where((t > 7) & (t < 13), 1.6, 1), level=.8)
+        gain = _held_level(mix)
+        self.assertLessEqual(float(np.max(np.abs(mix * gain))), 10 ** (-1 / 20))
+        self.assertEqual((float(gain[0]), float(gain[-1])), (1, 1))
+
+    def test_a_lift_never_passes_the_ceiling(self):
+        from stem_beats_audition import _held_level
+
+        mix = self.noise(lambda t: np.where((t > 7) & (t < 13), .5, 1))
+        mix[:, 10 * SR] = .85  # one sharp hit in the quiet part
+        self.assertLessEqual(float(np.max(np.abs(mix * _held_level(mix)))), 10 ** (-1 / 20))
 
 
 def sung(spans, frames, hz=300):

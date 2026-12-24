@@ -132,8 +132,8 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
       const edge = Math.min(1,seconds/.01,(transition.durationSec-seconds)/.01);
       outgoing = Math.cos(position*Math.PI/2)*edge;
       incoming = Math.sin(clamp((position-delay)/(1-delay))*Math.PI/2)*edge;
-      // The renderer's own two fades either side of the swap (stem_beats_audition.py).
-      if (swap != null) { outgoing *= clamp((swap-seconds)/.3); incoming *= clamp((seconds-swap)/.1); }
+      // One singer at a time, each at full level, on the renderer's own two fades (stem_beats_audition.py).
+      if (swap != null) { outgoing = clamp((swap-seconds)/.3)*edge; incoming = clamp((seconds-swap)/.1)*edge; }
     } else if (timing) {
       const sr = timing.sampleRate;
       const arrival = timing.handoverFrame/sr;
