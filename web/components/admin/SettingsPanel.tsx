@@ -35,7 +35,7 @@ import {
   SETTINGS_MP3_BITRATES,
   SETTINGS_OPUS_BITRATES,
 } from '@/lib/schemas.generated';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronDown } from 'lucide-react';
 import {
   SectionHeader, SaveBar, SettingsFieldError, NowBanner,
   type FormState, type FormUpdater, type SettingsData, type SaveSettings,
@@ -169,6 +169,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>('station');
+  // Below lg: the section list is a menu that folds into one row. Left open it
+  // is taller than the screen, and picking a section changes nothing in sight.
+  const [navOpen, setNavOpen] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const lengthModeAria = fieldAria('max-track-length-mode',
     fieldErrors.maxTrackLengthMode ? { message: fieldErrors.maxTrackLengthMode } : undefined);
@@ -521,12 +524,39 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
       setAdvOpen(prev => ({ ...prev, [activeSection]: open })),
   }), [saveSlot, reportDirty, advOpen, activeSection]);
 
+  const ActiveIcon = activeSpec?.icon;
+  const anyDirty = hasLocalDirty || sections.some(s => dirtyPaths(form, baseline, s.formKeys).length > 0);
+
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="grid min-w-0 gap-3.5 lg:sticky lg:top-6">
+        <button
+          type="button"
+          aria-expanded={navOpen}
+          aria-controls="settings-sections"
+          onClick={() => setNavOpen(o => !o)}
+          className="flex cursor-pointer items-center gap-2.5 border border-ink bg-ink px-3 py-2.5 text-left font-[inherit] text-bg lg:hidden"
+        >
+          {ActiveIcon && <ActiveIcon className="size-4 shrink-0 opacity-80" strokeWidth={2} aria-hidden />}
+          <span className="grid min-w-0 flex-1 gap-1">
+            <span className="text-[11px] font-bold tracking-[0.2em] uppercase">{activeSpec?.label}</span>
+            <span className="text-[9px] tracking-[0.18em] uppercase opacity-70">
+              {navOpen ? 'pick a section' : 'change section'}
+            </span>
+          </span>
+          {anyDirty && (
+            <span className="size-1.5 shrink-0 bg-vermilion" title="unsaved changes" aria-label="unsaved changes" />
+          )}
+          <ChevronDown
+            className={cn('size-4 shrink-0 transition-transform', navOpen && 'rotate-180')}
+            strokeWidth={2}
+            aria-hidden
+          />
+        </button>
+        <div id="settings-sections" className={cn('grid gap-3.5', !navOpen && 'max-lg:hidden')}>
         {SECTION_GROUPS.map(group => (
-          <div key={group} className="grid gap-1">
-            <span className="caption pb-1">{group}</span>
+          <div key={group} className="grid grid-cols-2 gap-1 lg:grid-cols-1">
+            <span className="caption col-span-full pb-1">{group}</span>
             {sections.filter(s => s.group === group).map(s => {
               const isActive = activeSection === s.id;
               const Icon = s.icon;
@@ -539,7 +569,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               return (
                 <button
                   key={s.id}
-                  onClick={() => setActiveSection(s.id)}
+                  onClick={() => { setActiveSection(s.id); setNavOpen(false); }}
+                  aria-current={isActive ? 'page' : undefined}
                   className={cn(
                     'flex cursor-pointer items-center gap-2.5 border border-ink px-3 py-2.5 text-left font-[inherit] transition-colors',
                     isActive ? 'bg-ink text-bg' : 'bg-[var(--ink-soft)] text-ink hover:bg-ink/10',
@@ -547,10 +578,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 >
                   <Icon className="size-4 shrink-0 opacity-80" strokeWidth={2} aria-hidden />
                   <span className="grid min-w-0 flex-1 gap-1">
-                    <span className="text-[11px] font-bold tracking-[0.2em] uppercase">
+                    <span className="text-[11px] font-bold tracking-[0.12em] uppercase lg:tracking-[0.2em]">
                       {s.label}
                     </span>
-                    <span className="text-[9px] tracking-[0.18em] uppercase opacity-70">
+                    <span className="hidden text-[9px] tracking-[0.18em] uppercase opacity-70 lg:block">
                       {s.hint}
                     </span>
                   </span>
@@ -566,6 +597,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             })}
           </div>
         ))}
+        </div>
       </aside>
 
       <div className="grid min-w-0 grid-cols-1 gap-4">
@@ -596,7 +628,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         {!data && !err && <SkeletonForm fields={5} />}
 
         {sectionDirty && (
-          <div className="sticky top-[3.25rem] z-30 grid gap-2.5 border border-vermilion bg-bg p-3 shadow-drawer">
+          <div className="sticky top-[calc(env(safe-area-inset-top)_+_57px)] z-30 grid gap-2.5 border border-vermilion bg-bg p-3 shadow-drawer sm:top-[3.25rem]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="size-2 shrink-0 bg-vermilion" aria-hidden />
               <span className="text-[11px] font-bold tracking-[0.2em] uppercase">

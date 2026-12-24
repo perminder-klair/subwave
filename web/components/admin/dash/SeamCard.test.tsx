@@ -115,3 +115,19 @@ test('without the seam read the queue keeps its own rows, controls and one block
   assert.doesNotMatch(body, /Cancel block/);
   assert.match(body, /3 upcoming/i);
 });
+
+test('a long queue folds after two rows on a phone, with every row still in the markup', () => {
+  const ids = ['u1', 'u2', 'u3', 'u4', 'u5'];
+  for (const seams of [read(ids.map(id => seamItem(id))), null]) {
+    const html = render({ read: seams, queue: ids.map(id => entry(id)) });
+    assert.equal(html.match(/<li class="[^"]*max-sm:hidden/g)?.length, 3);
+    for (const id of ids) assert.match(text(html), new RegExp(`Title ${id} — Artist ${id}`));
+    assert.match(html, /aria-label="Show 3 more queued tracks"/);
+    assert.match(html, /\+3 more/);
+  }
+});
+
+test('a queue of two has nothing to fold', () => {
+  const html = render({ read: read([seamItem('u1'), seamItem('u2')]), queue: [entry('u1'), entry('u2')] });
+  assert.doesNotMatch(html, /more queued|<li class="[^"]*max-sm:hidden/);
+});

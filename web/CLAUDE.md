@@ -36,6 +36,14 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - Clickable chips use `<Pill onClick pressed>`, which renders a real `<button type="button">`.
 - `web/scripts/verify-forms.py` drives every converted form end to end against an isolated stack (the `verify` skill). It makes destructive writes, so it refuses to run without `SUBWAVE_VERIFY_ALLOW_DESTRUCTIVE=1`. Set that only when the isolated stack, and nothing else, is up on the script's hard-coded `API`/`WEB` ports.
 
+## Admin on a phone
+
+- iOS Safari draws the page past both ends of the viewport, behind the clock and the address bar, where `top: 0` and `inset: 0` don't reach. Anything that covers the screen carries `.screen-edges` (`globals.css`, PHONE EDGES), and a full-screen editor also `.screen-sheet`, which stops the page under it being painted. Chromium's phone emulation shows none of this.
+- A list of pills goes through `admin/FoldChips.tsx`: past its limit it folds behind "+N more" below `sm:`, and `keep` holds a selected pill on screen. Fold with `max-sm:` classes, never a viewport hook.
+- A card folds to its header below `sm:` with `foldKey` (`admin/ui.tsx`; `useFold` keeps the choice per browser). The body stays mounted, so a draft survives, and `foldHold` keeps a card open while something in it is live.
+- `.admin-root` clips sideways overflow, so a too-wide card is cut off with no scrollbar to give it away. A `grid` whose cells hold truncating text needs `grid-cols-1`: an undeclared column grows to its content.
+- A class in `globals.css` that sets `display` (`.lib-mtag`, `.lib-chip`) beats a `hidden` utility on the same element. Put `hidden` on a wrapper.
+
 ## Admin server state (TanStack Query)
 
 - `lib/admin-query.ts` is the one bridge: `adminResponse`, `adminJson`, `useAdminQuery`, `useAdminMutation`, `useQueryErrorToast`. Cacheable reads, retained polls and cache-affecting writes go through it with a feature-owned key factory. Downloads, previews, credential tests, SSE streams and operator commands stay imperative.

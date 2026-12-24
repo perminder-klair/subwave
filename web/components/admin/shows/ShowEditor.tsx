@@ -413,7 +413,7 @@ export function ShowEditor({
                   />
                 </div>
                 <FieldDescription {...tagsAria.descriptionProps}>
-                  Group shows by daypart, season or anything else. Up to {TAGS_MAX}
+                  Group shows by daypart, season or anything else. Up to {TAGS_MAX}{' '}
                   tags, used only to organise the show list.
                 </FieldDescription>
                 <FieldError
@@ -614,7 +614,7 @@ export function ShowEditor({
                 <FieldTitle {...genresAria.labelledByProps}>genre leans</FieldTitle>
                 <div {...genresAria.groupProps}>
                   {showGenres.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
+                    <div className="mb-2 flex flex-wrap gap-1">
                       {showGenres.map(g => (
                         <button
                           key={g}

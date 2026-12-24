@@ -22,6 +22,7 @@ import { fmtClock, fmtClockMinute, fmtTime } from '../../../lib/format';
 import type { QueueMoveStep, SeamAskSide, SeamItem, SeamRead } from '../../../lib/schemas.generated';
 import type { QueueEntry, StationLocale } from '../../../lib/types';
 import { cn } from '../../../lib/cn';
+import { useFold } from '../../../lib/adminView';
 import { dashKeys, fetchSeam } from './queries';
 import { SeamGlyph } from './SeamGlyph';
 import {
@@ -57,8 +58,10 @@ import {
 const ROWS = 4;
 const MAX_QUEUE_ROWS = 8;
 const SIDE_WORD: Record<SeamAskSide, string> = { entry: 'In', exit: 'Out' };
-const ROW_ACTION = 'inline-flex size-6 items-center justify-center rounded-none border border-ink/25 text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 focus-visible:opacity-100';
+const ROW_ACTION = 'inline-flex size-6 max-sm:size-9 items-center justify-center rounded-none border border-ink/25 text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 focus-visible:opacity-100';
 const ROW_SIDE = 'w-[6.5rem] shrink-0';
+// Rows a phone shows before "+N more": the next track and the one after it.
+const PHONE_ROWS = 2;
 type QueueTrackStatus = {
   id: string;
   outgoingId: string | null;
@@ -136,6 +139,22 @@ export function SeamCard({
     },
   });
 
+  // Phones only, and CSS only: every row stays in the markup.
+  const [queueFolded, toggleQueue] = useFold('dash-queue', true);
+  const foldable = queueUpcoming.length - PHONE_ROWS;
+  const foldedRow = (index: number) => queueFolded && index >= PHONE_ROWS && 'max-sm:hidden';
+  const queueFold = foldable > 0 && (
+    <button
+      type="button"
+      aria-expanded={!queueFolded}
+      aria-label={queueFolded ? `Show ${foldable} more queued ${foldable === 1 ? 'track' : 'tracks'}` : 'Show fewer queued tracks'}
+      onClick={toggleQueue}
+      className="my-1 min-h-9 w-full cursor-pointer border border-dashed border-ink/50 px-2.5 text-[12px] font-bold text-ink sm:hidden"
+    >
+      {queueFolded ? `+${foldable} more` : '− Less'}
+    </button>
+  );
+
   const read = seamQuery.data;
   const current = read?.current ?? null;
   const queueStatuses = queueStatusQuery.data ?? [];
@@ -151,7 +170,9 @@ export function SeamCard({
     ].filter(Boolean).join(' · ');
     return (
       <div className={cn('group grid min-w-0 grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-x-2 gap-y-2 py-1', compact ? 'text-[11px]' : 'text-[12px]')}>
-        <div className="flex min-w-0 items-center gap-2">
+        {/* On a phone the title has a line to itself and the buttons go last:
+            beside them it kept about a dozen letters. */}
+        <div className="flex min-w-0 items-center gap-2 max-sm:col-span-2">
           <span aria-hidden="true" className={cn('size-2 shrink-0 border', track.requestedBy ? 'border-vermilion bg-vermilion' : 'border-ink/40')} />
           <span className="mono-num shrink-0 text-[10px] text-muted">{String(index + 1).padStart(2, '0')}</span>
           <span className="min-w-0 flex-1 truncate">
@@ -159,7 +180,7 @@ export function SeamCard({
             {track.artist ? <span className="text-muted"> — {track.artist}</span> : null}
           </span>
         </div>
-        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-0.5')} title={rowControls?.why}>
+        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-0.5 max-sm:order-last max-sm:col-span-2 max-sm:w-full max-sm:gap-1.5')} title={rowControls?.why}>
           {track.subsonic_id && <>
             {rowControls?.movable && <>
               <button type="button" onClick={() => onMove(track, 'next')} disabled={!rowControls.next || queueBusy}
@@ -219,7 +240,7 @@ export function SeamCard({
       <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
       {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
         title="Remove every upcoming track the mixer can give back"
-        className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
+        className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50 max-sm:min-h-9 max-sm:px-3">Clear</button>}
     </div>
   );
 
@@ -233,10 +254,11 @@ export function SeamCard({
       ? <p className="py-1 text-[11px] text-muted italic">nothing queued: the fallback playlist follows</p>
       : <ol className="grid">
         {queueUpcoming.map((track, index) => <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`}
-          className="min-w-0 border-b border-dashed border-separator-strong py-0.5">
+          className={cn('min-w-0 border-b border-dashed border-separator-strong py-0.5', foldedRow(index))}>
           {queueTrack(track, index)}
         </li>)}
       </ol>}
+    {queueFold}
   </div>;
 
   const ask = async (row: SeamItem, side: SeamAskSide, choice: SeamChoice) => {
@@ -343,7 +365,7 @@ export function SeamCard({
           // queued rows the seams do not reach.
           const tailHere = tailAsks.length > 0 && index === tailAfter;
           return (
-            <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`} className="grid">
+            <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`} className={cn('grid', foldedRow(index))}>
               {seamRow && <Joint
                 read={read}
                 from={from ?? null}
@@ -375,8 +397,12 @@ export function SeamCard({
             </li>
           );
         })}
+        {queueFold && <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 sm:hidden">
+          <Rail node={queueFolded ? <span className="size-2 border border-dashed border-muted" /> : null} last />
+          {queueFold}
+        </li>}
       </ol>
-      {queueUpcoming.length > MAX_QUEUE_ROWS && <details className="mt-2 border-t border-separator-strong">
+      {queueUpcoming.length > MAX_QUEUE_ROWS && <details className={cn('mt-2 border-t border-separator-strong', queueFolded && 'max-sm:hidden')}>
         <summary className="cursor-pointer py-2 text-xs text-muted">More queued tracks ({queueUpcoming.length - MAX_QUEUE_ROWS})</summary>
         <ol className="grid gap-1">
           {queueUpcoming.slice(MAX_QUEUE_ROWS).map((track, offset) => <li key={track.qid ?? offset} className="min-w-0">

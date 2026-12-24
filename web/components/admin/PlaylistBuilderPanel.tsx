@@ -1262,12 +1262,13 @@ export default function PlaylistBuilderPanel() {
 
       {replaceDialog}
 
+      {saveOpen && <div aria-hidden className="screen-edges fixed inset-0 z-[79] bg-[rgba(20,18,14,0.42)]" />}
       {saveOpen && (
         <div
           // No role/tabIndex on the backdrop: `role="button"` would put a
           // full-viewport control ahead of the dialog's real controls. Escape is
           // handled at the document level.
-          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[rgba(20,18,14,0.42)] p-5 pt-16"
+          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto p-5 pt-16"
           // Only a click on the backdrop itself closes.
           onClick={e => { if (e.target === e.currentTarget) setSaveOpen(false); }}
         >

@@ -2,7 +2,10 @@
 
 
 import type { ReactNode, MouseEvent, Ref, AriaAttributes } from 'react';
+import { useId } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useFold } from '../../lib/adminView';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
 import { GlassLens } from '../liquid-glass/glass-lens';
@@ -44,22 +47,64 @@ export interface CardProps {
    * pass one explicitly when the title is not a plain string.
    */
   anchor?: string;
+  /** Lets the card fold to its header on a phone, remembered under this key. */
+  foldKey?: string;
+  /** Starts folded until the operator says otherwise. */
+  foldShut?: boolean;
+  /** Holds the card open: something in it is live. */
+  foldHold?: boolean;
 }
 
-export function Card({ title, sub, right, children, className, bodyClass, headClass, flat, anchor }: CardProps) {
+export function Card(props: CardProps) {
+  return props.foldKey ? <FoldingCard {...props} foldKey={props.foldKey} /> : <CardFrame {...props} />;
+}
+
+function FoldingCard(props: CardProps & { foldKey: string }) {
+  const [shut, toggle] = useFold(props.foldKey, !!props.foldShut);
+  // A live state is never folded away, and the button goes with it: pressing it
+  // would do nothing in sight.
+  return <CardFrame {...props} fold={props.foldHold ? undefined : { shut, toggle }} />;
+}
+
+function CardFrame({
+  title, sub, right, children, className, bodyClass, headClass, flat, anchor, fold,
+}: CardProps & { fold?: { shut: boolean; toggle: () => void } }) {
   // Only a plain-string title is slugged; an interpolated one would give a slug
   // that moves with the data.
   const slug = anchor ?? (typeof title === 'string' ? cardAnchor(title) : undefined);
+  const bodyId = useId();
   return (
-    <section data-card={slug} className={cn('card', flat && 'is-flat', className)}>
+    <section
+      data-card={slug}
+      data-folded={fold?.shut ? '' : undefined}
+      className={cn('card', flat && 'is-flat', className)}
+    >
       {(title || right) && (
-        <div className={cn('card-head', headClass)}>
+        <div className={cn('card-head', fold && 'relative', headClass)}>
           {title && <span className="title">{title}</span>}
           {sub && <span className="sub">{sub}</span>}
-          {right && <span className="right">{right}</span>}
+          {right && <span className="right" data-over-fold={fold ? '' : undefined}>{right}</span>}
+          {fold && (
+            /* The whole bar is the button on a phone; `data-over-fold` keeps the
+               header's own links and buttons on top of it. */
+            <button
+              type="button"
+              aria-expanded={!fold.shut}
+              aria-controls={bodyId}
+              aria-label={typeof title === 'string' ? title : 'Card'}
+              onClick={fold.toggle}
+              className="v3-focus absolute inset-0 flex cursor-pointer items-center justify-end border-0 bg-transparent pr-3.5 text-ink sm:hidden"
+            >
+              <ChevronDown
+                size={16}
+                aria-hidden
+                className={cn('transition-transform', !fold.shut && 'rotate-180')}
+              />
+            </button>
+          )}
         </div>
       )}
-      <div className={cn('card-body', bodyClass)}>{children}</div>
+      <div id={fold ? bodyId : undefined} className={cn('card-body', bodyClass)}>{children}</div>
     </section>
   );
 }
@@ -137,14 +182,16 @@ export function MetaChip({ children, accent, className }: MetaChipProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
+        'inline-flex max-w-full items-center border px-1.5 py-[3px] text-[10px] font-semibold tracking-[0.02em]',
         accent
           ? 'border-[var(--accent)] text-vermilion'
           : 'border-separator-strong text-muted',
         className,
       )}
     >
-      {children}
+      {/* `truncate` needs a block of its own: on the flex box itself the text is
+          cut mid-letter with no ellipsis. */}
+      <span className="min-w-0 truncate">{children}</span>
     </span>
   );
 }
@@ -258,12 +305,12 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
       className={cn(
         fill
           ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
-          : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink',
+          : 'inline-flex w-fit max-w-full flex-wrap items-stretch justify-start gap-0 border-t border-l border-ink',
         glass && 'relative isolate',
       )}
     >
       {glass && <GlassLens value={value} />}
-      {options.map((o, i) => {
+      {options.map(o => {
         const selected = o.id === value;
         return (
           <ToggleGroupItem
@@ -273,7 +320,10 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
             className={cn(
               'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
               'hover:bg-[var(--ink-soft)] hover:text-ink',
-              fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
+              // Each cell draws its right and bottom rule and the group its top and
+              // left, so options that wrap on a phone still close as full rows.
+              'border-r border-b border-ink',
+              fill ? 'h-full w-full bg-transparent' : 'grow',
               glass
                 ? cn(
                     'relative transition-none data-[state=on]:bg-transparent',
