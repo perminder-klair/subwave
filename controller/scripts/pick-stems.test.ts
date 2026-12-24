@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, tru
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { beatThisModelSha256, type WholeTrackBeatGrid } from '../src/schemas/beat-grid.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const MAX_BYTES = 4096;
@@ -43,9 +44,17 @@ interface AnalyzeBody {
   stems_dir?: string;
   stems_require_marker?: boolean;
   stems_windows?: string[];
+  stems_device?: 'cpu';
+  stem_beats_window?: { destination: string; side: 'head' | 'tail'; startSample: number; endSample: number; cacheKey?: string };
+  stem_beats_audition?: {
+    outgoing: { startSample: number; endSample: number }; output: string;
+    incoming_grid?: { bars_sec: number[]; beats_per_bar: number }; answer_within_ms?: number;
+  };
 }
 
-const seen = { analyze: [] as AnalyzeBody[], render: 0, stream: [] as string[] };
+interface RenderBody { in?: { beats_per_bar?: number | null }; answer_within_ms?: number }
+
+const seen = { analyze: [] as AnalyzeBody[], render: 0, renderBodies: [] as RenderBody[], stream: [] as string[] };
 // Set by a test to hold the fake worker mid-separation.
 let holdWorker: Promise<void> | null = null;
 let onWorkerStart: (() => void) | null = null;
@@ -98,6 +107,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
   }
   if (req.method === 'POST' && url.pathname === '/render-transition') {
     seen.render += 1;
+    seen.renderBodies.push(await readJson(req) as RenderBody);
     res.writeHead(404).end(); // a pre-render sidecar: no blend, and no error
     return;
   }
@@ -106,6 +116,31 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
     seen.analyze.push(body);
     onWorkerStart?.();
     if (holdWorker) await holdWorker;
+    if (body.stem_beats_window) {
+      const { destination, side, ...window } = body.stem_beats_window;
+      writeStems(destination, side);
+      res.end(JSON.stringify({ ok: true, facets: {
+        stem_beats_window: { status: 'ok', data: {
+          stem_beats_window: { ...window, side, sampleRate: 44100, model: 'htdemucs' },
+        } },
+      } }));
+      return;
+    }
+    if (body.stem_beats_audition) {
+      const { outgoing, output } = body.stem_beats_audition;
+      writeFileSync(output, Buffer.alloc(100));
+      for (const part of ['lead.wav', 'entry.wav']) writeFileSync(path.join(path.dirname(output), part), Buffer.alloc(100));
+      res.end(JSON.stringify({ ok: true, facets: {
+        stem_beats_audition: { status: 'ok', data: {
+          stem_beats_audition: {
+            path: output, clip_sec: (outgoing.endSample - outgoing.startSample) / 44100,
+            // The clip verifier's reading, with one malformed key (#2636).
+            qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
+          },
+        } },
+      } }));
+      return;
+    }
     // A worker that honours stems_windows separates only the windows named.
     const windows = body.stems_windows ?? ['head', 'tail'];
     if (body.stems_dir) {
@@ -228,6 +263,7 @@ test('a held pick with both grids gets head and tail stems, a stems_at stamp and
   assert.equal(result.ran && result.ok, true);
   assert.deepEqual(analyzedIds(), ['p1']);
   const req = seen.analyze[0];
+  assert.equal(req.stems_device, 'cpu');
   assert.deepEqual(req.facets, ['stems'], 'the stems facet alone: no CLAP, head or loudness');
   assert.equal(req.complete, true);
   assert.equal(req.stems_require_marker, true);
@@ -663,6 +699,13 @@ test('while it separates, a second pick is turned away and the blend render stan
   const rendersBefore = seen.render;
   await render();
   assert.equal(seen.render, rendersBefore + 1, 'the setup does reach the render');
+  // The clip verifier's inputs (#2636): this request's own timeout, so the
+  // worker never measures past it, and the head grid's metre, which these
+  // tracks (bars, no beats) cannot give: sent as null, never a guessed 4.
+  const body = seen.renderBodies.at(-1)!;
+  assert.ok(typeof body.answer_within_ms === 'number' && body.answer_within_ms > 0
+    && body.answer_within_ms <= config.analyzer.renderTimeoutMs, `answer_within_ms ${body.answer_within_ms}`);
+  assert.equal(body.in?.beats_per_bar, null);
   // And the next pick goes through.
   assert.equal((await run('p6').outcome).ran, true);
 });
@@ -845,4 +888,142 @@ test('vetoes: nothing reaches the worker or Navidrome', async () => {
   assert.equal(settings.get().transitions.pickTimeStems, cur.transitions.pickTimeStems);
   // And with the gates open again it runs.
   assert.equal((await run('v1').outcome).ran, true);
+});
+
+test('a cold-cache Regular Stem Blend renders its exact source windows and discards a swapped pair', async () => {
+  await settings.update({
+    audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
+    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true },
+  });
+  const putGrid = db.requireDb().prepare(
+    'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
+  );
+  const out = { id: 'regular-out', gainDb: 0, replayGain: null };
+  const inn = { id: 'regular-in', gainDb: 0, replayGain: null };
+  const source = { complete: true as const, sha256: 'a'.repeat(64), bytes: 2048 };
+  for (const { id } of [out, inn]) {
+    addTrack(id);
+    const grid: WholeTrackBeatGrid = {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+      modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+      beatsMs: Array.from({ length: 400 }, (_, i) => i * 500),
+      downbeatsMs: Array.from({ length: 100 }, (_, i) => i * 2000),
+      source,
+    };
+    putGrid.run(id, 'current', JSON.stringify(grid));
+  }
+  assert.equal(await stemCache.hasWindow(out.id, 'tail'), false);
+  assert.equal(await stemCache.hasWindow(inn.id, 'head'), false);
+  const start = seen.analyze.length;
+  const clip = await stemBlend.maybeRenderBlend(out, inn, 300);
+  assert.ok(clip);
+  assert.deepEqual([clip.outCueSec, clip.inCueSec, clip.clipSec], [164.3, 15.7, 16]);
+  const [tail, head, render] = seen.analyze.slice(start);
+  assert.equal(tail.stems_device, 'cpu');
+  assert.equal(head.stems_device, 'cpu');
+  assert.deepEqual(tail.stem_beats_window, {
+    destination: tail.stem_beats_window?.destination, side: 'tail',
+    source, startSample: 164 * 44100, endSample: 180 * 44100,
+  });
+  assert.deepEqual(head.stem_beats_window, {
+    destination: head.stem_beats_window?.destination, side: 'head',
+    source, startSample: 0, endSample: 16 * 44100,
+  });
+  assert.ok(render.stem_beats_audition);
+  // The clip verifier's inputs (#2636): the incoming window's downbeats,
+  // absolute, with the whole grid's own metre, and the request's own limit.
+  assert.deepEqual(render.stem_beats_audition.incoming_grid,
+    { bars_sec: [0, 2, 4, 6, 8, 10, 12, 14, 16], beats_per_bar: 4 });
+  const within = render.stem_beats_audition.answer_within_ms;
+  assert.ok(typeof within === 'number' && within > 0 && within <= 120_000, `answer_within_ms ${within}`);
+  // Its reading comes back key by key: the malformed limit is dropped alone.
+  assert.deepEqual(clip.qa, { peakDbfs: -1.5, kickDriftMedianMs: 2.5 });
+  assert.equal(existsSync(clip.clipPath), true);
+  assert.ok(clip.preview);
+  assert.equal(existsSync(path.join(clip.preview.directory, '.stem-beats-preview.json')), true);
+
+  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
+  try {
+    const before = seen.analyze.length;
+    assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300), null);
+    assert.equal(seen.analyze.length, before, 'quiet-only skips automatic GPU extraction');
+  } finally {
+    await settings.update({ audio: { analyzeQuietOnly: false } });
+  }
+
+  let adjacent = true;
+  let requests = 0;
+  const gpuStart = seen.analyze.length;
+  onWorkerStart = () => { if (++requests === 3) adjacent = false; };
+  try {
+    assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300, { pairStillAdjacent: () => adjacent }), null);
+    assert.equal(requests, 3);
+    assert.equal(seen.analyze[gpuStart]?.stems_device, undefined, 'GPU uses the analyzer preference');
+    assert.deepEqual(readdirSync(path.dirname(clip.clipPath)), [path.basename(clip.clipPath)]);
+  } finally {
+    onWorkerStart = null;
+  }
+});
+
+test('both New Style paths use temporary windows when off and publish reusable keys when on', async () => {
+  const { withVerifiedStemWindows } = await import('../src/music/stem-beats-extraction.js');
+  const source = { complete: true as const, sha256: 'a'.repeat(64), bytes: 2048 };
+  const ids = ['cache-out', 'cache-in'];
+  const putGrid = db.requireDb().prepare(
+    'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
+  );
+  const grid: WholeTrackBeatGrid = {
+    version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+    modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+    beatsMs: Array.from({ length: 400 }, (_, i) => i * 500),
+    downbeatsMs: Array.from({ length: 100 }, (_, i) => i * 2000), source,
+  };
+  for (const id of ids) {
+    addTrack(id);
+    putGrid.run(id, 'current', JSON.stringify(grid));
+  }
+  const plan = {
+    outgoing: { trackId: ids[0], revision: 'current', source, startSample: 100, endSample: 44100 },
+    incoming: { trackId: ids[1], revision: 'current', source, startSample: 0, endSample: 44100 },
+  };
+  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: {
+    stemsEnabled: true, stemsStyle: 'new-style', cacheNewStyleStems: false,
+  } });
+  const run = async (feature: 'stem-beats' | 'stem-blend') => {
+    const start = seen.analyze.length;
+    await withVerifiedStemWindows(plan, Date.now() + 10_000, () => true, async () => {}, {
+      retainOnSuccess: true, cacheFeature: feature,
+    });
+    return seen.analyze.slice(start).map(request => request.stem_beats_window?.cacheKey);
+  };
+  assert.deepEqual(await run('stem-beats'), [undefined, undefined]);
+  assert.deepEqual(await run('stem-blend'), [undefined, undefined]);
+  await settings.update({ transitions: { cacheNewStyleStems: true } });
+  const entries = () => readdirSync(stemCache.stemsRoot()).filter(name => stemCache.PICK_WINDOW_DIR.test(name));
+  const waitForEntries = async (count: number) => {
+    for (let i = 0; i < 250 && entries().length < count; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(entries().length, count);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  };
+  const beats = await run('stem-beats');
+  await waitForEntries(2);
+  const blend = await run('stem-blend');
+  await waitForEntries(4);
+  assert.ok(beats.every(key => typeof key === 'string'));
+  assert.ok(blend.every(key => typeof key === 'string'));
+  assert.notDeepEqual(beats, blend);
+  assert.deepEqual(await run('stem-beats'), beats);
+  assert.deepEqual(await run('stem-blend'), blend);
+  // Simulate preview directories left on disk by a previous controller process.
+  const previews = path.join(stemCache.stemsRoot(), 'stembeats', 'pick-time');
+  const expired = path.join(previews, '.pick-expired');
+  const live = path.join(previews, '.pick-live');
+  const incomplete = path.join(previews, '.pick-incomplete');
+  for (const directory of [expired, live, incomplete]) mkdirSync(directory);
+  writeFileSync(path.join(expired, '.stem-beats-preview.json'), JSON.stringify({ expiresAt: Date.now() - 1000 }));
+  writeFileSync(path.join(live, '.stem-beats-preview.json'), JSON.stringify({ expiresAt: Date.now() + 60_000 }));
+  await run('stem-beats');
+  assert.equal(existsSync(expired), false);
+  assert.equal(existsSync(incomplete), false);
+  assert.equal(existsSync(live), true);
 });

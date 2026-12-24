@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import SetupPage from './SetupPage';
 import CodeBlock from "@/components/CodeBlock";
+import { BrainNote } from './CloudNote';
 
 const UNRAID_ENV_TEMPLATE = `# Required — the three boot keys
 ADMIN_USER=admin
@@ -289,6 +290,7 @@ export default function Unraid() {
               <code className="bs-code-inline">llama3.2:3b</code> to run on CPU.
             </li>
           </ul>
+          <BrainNote lead="Rather not run Ollama at all?" />
         </div>
       </section>
 

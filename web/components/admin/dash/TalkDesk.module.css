@@ -1,0 +1,110 @@
+/* The talk desk. Its resting drawing is complete: motion is layered on under
+   no-preference, and html.lite stops it. */
+
+/* The script sheet. The mic hangs in the top right corner, so the words keep
+   clear of it wherever it is drawn. */
+.sheet {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 27px,
+    color-mix(in oklab, var(--ink) 9%, transparent) 27px 28px
+  );
+  background-position: 0 12px;
+  background-attachment: local;
+}
+.mic { display: none; }
+@container (min-width: 460px) {
+  .mic { display: block; }
+  .sheet { padding-right: 128px; }
+}
+
+.arm { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.spring { fill: none; stroke: color-mix(in oklab, var(--ink) 45%, transparent); stroke-width: 1; }
+.joint { fill: var(--card-bg); stroke: var(--ink); stroke-width: 1.5; }
+.body { fill: color-mix(in oklab, var(--ink) 14%, var(--card-bg)); stroke: var(--ink); stroke-width: 1.5; }
+.mesh { fill: none; stroke: color-mix(in oklab, var(--ink) 40%, transparent); stroke-width: 1; }
+.badge { fill: var(--ink); }
+.glow { fill: var(--accent); opacity: 0; }
+.wave { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; opacity: 0; }
+
+.mic[data-state='cued'] .glow { opacity: 0.28; }
+.mic[data-state='sending'] .glow { opacity: 0.7; }
+.mic[data-state='sending'] .wave { opacity: 0.7; }
+
+.lamp {
+  border: 1px solid color-mix(in oklab, var(--ink) 40%, transparent);
+  color: var(--muted);
+}
+.lamp[data-state='cued'] { border-color: var(--accent); color: var(--accent); }
+.lamp[data-state='sending'],
+.lamp[data-state='failed'] { border-color: var(--accent); background: var(--accent); color: #fff; }
+
+/* The mix strip. */
+.music { fill: color-mix(in oklab, var(--ink) 26%, transparent); }
+.speech { fill: var(--accent); }
+.slot { fill: var(--accent-soft); }
+/* Dashed is the admin's "not made yet": the DJ has still to write this line. */
+.unwritten {
+  fill: none;
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The cue cards: index cards with a ruled head, dealt a little unevenly. */
+.card {
+  position: relative;
+  border: 1px solid color-mix(in oklab, var(--ink) 35%, transparent);
+  border-top: 3px solid color-mix(in oklab, var(--accent) 55%, transparent);
+  /* The admin inputs' paper: --field is a grey step that reads as disabled. */
+  background: var(--color-field);
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--ink) 18%, transparent);
+}
+.card:nth-child(3n + 1) { rotate: -0.7deg; }
+.card:nth-child(3n + 2) { rotate: 0.5deg; }
+.card:nth-child(3n) { rotate: -0.35deg; }
+.card:nth-child(4n) { rotate: 0.9deg; }
+.card:hover,
+.card:focus-visible {
+  rotate: 0deg;
+  z-index: 1;
+  border-color: var(--ink);
+  border-top-color: var(--accent);
+  box-shadow: 0 6px 14px -8px color-mix(in oklab, var(--ink) 55%, transparent);
+}
+.card[aria-pressed='true'] {
+  rotate: 0deg;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .glow { transition: opacity 0.3s ease; }
+  .music, .speech { transition: y 0.3s ease, height 0.3s ease; }
+  .mic[data-state='sending'] .wave { animation: talk-wave 1.2s ease-out infinite; }
+  .mic[data-state='sending'] .wave + .wave { animation-delay: 0.3s; }
+  .card {
+    transition: rotate 0.18s ease, translate 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    animation: talk-deal 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .card:nth-child(2) { animation-delay: 0.04s; }
+  .card:nth-child(3) { animation-delay: 0.08s; }
+  .card:nth-child(4) { animation-delay: 0.12s; }
+  .card:nth-child(5) { animation-delay: 0.16s; }
+  .card:nth-child(n + 6) { animation-delay: 0.2s; }
+  .card:hover { translate: 0 -3px; }
+}
+:global(html.lite) .card,
+:global(html.lite) .wave { animation: none; }
+:global(html.lite) .card,
+:global(html.lite) .music,
+:global(html.lite) .speech,
+:global(html.lite) .glow { transition: none; }
+
+@keyframes talk-wave {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
+}
+@keyframes talk-deal {
+  from { opacity: 0; translate: 40px -24px; rotate: 6deg; }
+}

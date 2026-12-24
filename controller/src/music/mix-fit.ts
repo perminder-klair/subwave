@@ -77,10 +77,6 @@ export interface MixScore {
   keyTo: string;
 }
 
-export interface MixFit extends MixScore {
-  why: string;
-}
-
 const camelot = (key: string | null): string | null => {
   const k = parseCamelot(key);
   return k ? `${k.n}${k.letter}` : null;
@@ -140,12 +136,6 @@ export function mixScorer(cur: Analysis): ((bpm: number | null, key: string | nu
       keyTo: k.to,
     };
   };
-}
-
-/** How `next` plays after `cur`, with the reason. null when either lacks a tempo or a Camelot key. */
-export function mixFit(cur: Analysis, next: Analysis): MixFit | null {
-  const score = mixScorer(cur)?.(next.bpm, seamKeys(cur, next).to) ?? null;
-  return score && { ...score, why: whyOf(score) };
 }
 
 /** The reason in words: the tempo as it plays, then the two keys. */

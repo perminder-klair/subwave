@@ -128,15 +128,18 @@ test('no landing stamp without a probe, or outside the bound the mixer accepts',
   assert.equal(noAuth(getAnnotatedUri(song, { cueInSec: 11.7, clipCueLateSec: null })), noAuth(plain));
 });
 
-test('radio.liq reads the landing only when the outgoing side is the clip, bounded by the lead', async () => {
+test('radio.liq reads the landing at clip → Y, and reverses it when Y hands off to another clip, bounded by the lead', async () => {
   const { readFileSync } = await import('node:fs');
   const radio = readFileSync(new URL('../../liquidsoap/radio.liq', import.meta.url), 'utf8');
   const subsonicSrc = readFileSync(new URL('../src/music/subsonic.ts', import.meta.url), 'utf8');
   assert.ok(subsonicSrc.includes('liq_clip_cue_late='), 'the writer emits the key radio.liq reads');
   const reads = radio.match(/\w+\.metadata\["liq_clip_cue_late"\]/g) ?? [];
-  assert.deepEqual(reads, ['b.metadata["liq_clip_cue_late"]'], 'read once, off the incoming side');
-  const gate = /cue_late =\s*\n\s*if a\.metadata\["subwave_clip"\] == "1" then\s*\n\s*float_of_string\(default=0\., b\.metadata\["liq_clip_cue_late"\]\)\s*\n\s*else 0\. end/;
-  assert.match(radio, gate, 'X → clip (incoming clip) never reads it');
+  assert.deepEqual(reads, ['b.metadata["liq_clip_cue_late"]', 'a.metadata["liq_clip_cue_late"]'],
+    'clip → Y reads Y\'s own stamp; Y → clip reads the outgoing Y\'s');
+  // A Y that landed late is still offset when it hands off to a Stem Beats
+  // clip, so the clip waits that much less: the stamp is reversed on exit.
+  const gate = /cue_late =\s*\n\s*if a\.metadata\["subwave_clip"\] == "1" then\s*\n\s*float_of_string\(default=0\., b\.metadata\["liq_clip_cue_late"\]\)\s*\n\s*elsif b\.metadata\["subwave_clip"\] == "1" then\s*\n\s*0\. - float_of_string\(default=0\., a\.metadata\["liq_clip_cue_late"\]\)\s*\n\s*else 0\. end/;
+  assert.match(radio, gate, 'clip → Y adds the landing, Y → clip subtracts the outgoing one, every other seam reads none');
   assert.match(radio, /cue_late > 0\. - cue_early_max and cue_late < min\(clip_lead, 0\.15\) then\s*\n\s*clip_lead - cue_late/,
     'bounded by the slack below and by the clip lead and 0.15 s above');
   assert.match(radio, /cue_early_max = clip_seam_slack - frame\.duration\(\)/, 'an early Y fits in the slack less a frame');

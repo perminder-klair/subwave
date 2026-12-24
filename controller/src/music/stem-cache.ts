@@ -1,6 +1,7 @@
 // The analyzer writes cached head/tail stems on the shared volume. The controller manages
 // paths and evicts by the same priority the backfill uses.
 
+import { claimStemCacheGate } from './stem-cache-gate.js';
 import { access, constants, readdir, stat, rm, readFile, mkdir, chmod, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { evictQueuedLast, stemEvictionOrder, UNKNOWN_TRACK_PRIORITY } from './st
 import { HEAD_META, TAIL_META, UNKNOWN_STAMP, parseStemStamp, windowUsable, type StemStamp } from './stem-provenance.js';
 import { mapPool } from '../util/async-pool.js';
 import type { StemScanOpts } from './library-db.js';
+import { stemRootIdentity } from './stem-root-identity.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import {
   _journalStepsForTests, appendLines, dropJournal, ensureJournal, newSessionId, readJournal, trimJournal, type JournalRead,
@@ -23,6 +25,9 @@ import {
 
 export const STEM_NAMES = ['drums', 'bass', 'other', 'vocals'] as const;
 export type StemWindow = 'head' | 'tail';
+// Feature-owned workspaces share the configured stems volume, not the track-id namespace.
+export const PICK_WINDOW_DIR = /^\.pick-window-v1-[0-9a-f]{64}-[0-9a-f]{64}$/;
+export const STEM_FEATURE_DIRS = new Set(['stemblends', 'stembeats']);
 
 // Pure path seam (scripts/stem-cache-root.test.ts). `relocated` (STEMS_DIR)
 // addresses the INSTALL, not the station, so a multi-station install keeps its
@@ -210,7 +215,7 @@ export async function stemsRootStatus(opts: { prepare?: boolean; readOnly?: bool
   if (!markerPresent) {
     try {
       stemDirs = (await readdir(root, { withFileTypes: true }))
-        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).length;
+        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !STEM_FEATURE_DIRS.has(entry.name)).length;
     } catch { /* no root yet */ }
   }
   const action = stemsRootDecision({
@@ -349,7 +354,7 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
   // in the eviction order (no library row) and let an over-budget sweep
   // rm -rf the whole quarantine past its grace, while freeing far more than
   // the sweep counted. stemsRootStatus skips them the same way.
-  entries = entries.filter(name => !name.startsWith('.'));
+  entries = entries.filter(name => PICK_WINDOW_DIR.test(name) || (!name.startsWith('.') && !STEM_FEATURE_DIRS.has(name)));
   await step('walk:listed');
   const measured = await mapPool(entries, SCAN_CONCURRENCY, name => measureDir(path.join(root, name)));
   return measured.filter((d): d is { dir: string; bytes: number; mtimeMs: number } => d !== null);
@@ -431,6 +436,9 @@ let snapshotUntrusted = false;
 export interface UsageSnapshot {
   version: 1;
   root: string;
+  rootIdentity?: string;
+  pickWindowBytes?: number;
+  pickWindowDirs?: number;
   bytes: number;
   dirs: number;
   // Last FULL walk; the snapshot is stale once this is older than the max age.
@@ -750,6 +758,7 @@ export class StemDirWrites {
         journal: state.journal,
         session: this.session,
         dirs,
+        group: name => PICK_WINDOW_DIR.test(name),
       });
       if (decision.kind === 'accounted') return 'unchanged';
       if (decision.kind === 'refuse') {
@@ -762,6 +771,8 @@ export class StemDirWrites {
         ...snap,
         bytes: Math.max(0, snap.bytes + decision.bytes),
         dirs: Math.max(0, snap.dirs + decision.dirs),
+        pickWindowBytes: Math.max(0, (snap.pickWindowBytes ?? 0) + (decision.groupDelta?.bytes ?? 0)),
+        pickWindowDirs: Math.max(0, (snap.pickWindowDirs ?? 0) + (decision.groupDelta?.dirs ?? 0)),
         updatedAt: new Date().toISOString(),
         journal: decision.mark,
         inFlight: decision.inFlight,
@@ -838,7 +849,7 @@ function snapshotFromWalk(
   bytes: number,
   dirs: number,
   unevictableBytes: number,
-  at?: { journal: JournalMark; inFlight: InFlight },
+  at?: Pick<UsageSnapshot, 'journal' | 'inFlight' | 'rootIdentity' | 'pickWindowBytes' | 'pickWindowDirs'>,
 ): BuiltSnapshot {
   const now = new Date().toISOString();
   return buildSnapshot({ version: 1, root: stemsRoot(), bytes, dirs, measuredAt: now, updatedAt: now, ...at }, unevictableBytes);
@@ -853,6 +864,7 @@ async function finishWalk(o: {
   before: UsageState;
   byName: Map<string, number | null>;
   mode: 'read' | 'sweep';
+  rootIdentity?: string;
   unevictable: number;
 }): Promise<{ bytes: number; dirs: number }> {
   const totals = () => {
@@ -895,7 +907,18 @@ async function finishWalk(o: {
   const trimmed = await trimJournal(read, plan.open);
   if (trimmed) await step('walk:trimmed');
   const journal = trimmed ? { id: trimmed.journal.id, upTo: trimmed.upTo } : { id: read.id, upTo: read.end };
-  await writeSnapshot(snapshotFromWalk(t.bytes, t.dirs, o.unevictable, { journal, inFlight }));
+  let pickWindowBytes = 0;
+  let pickWindowDirs = 0;
+  for (const [name, bytes] of o.byName) {
+    if (bytes == null || !PICK_WINDOW_DIR.test(name)) continue;
+    pickWindowBytes += bytes;
+    pickWindowDirs += 1;
+  }
+  const rootIdentity = o.rootIdentity && o.rootIdentity === await stemRootIdentity(stemsRoot()).catch(() => undefined)
+    ? o.rootIdentity : undefined;
+  await writeSnapshot(snapshotFromWalk(t.bytes, t.dirs, o.unevictable, {
+    journal, inFlight, rootIdentity, pickWindowBytes, pickWindowDirs,
+  }));
   await step('walk:stored');
   return t;
 }
@@ -907,13 +930,14 @@ async function walkUsage(): Promise<{ bytes: number; dirs: number }> {
   // such as an import's stems step waits on it: say so before and after.
   const t0 = Date.now();
   console.log(`[stem-cache] measuring the stem cache (${before.reason}): walking every stem folder…`);
+  const rootIdentity = await stemRootIdentity(stemsRoot()).catch(() => undefined);
   const scanned = await scanDirs();
   await duringWalk?.();
   await step('walk:scanned');
   const bytes = scanned.reduce((n, d) => n + d.bytes, 0);
   console.log(`[stem-cache] measured ${scanned.length} stem folders, ${(bytes / 1024 ** 3).toFixed(1)} GB, in ${Math.round((Date.now() - t0) / 1000)} s`);
   const byName = new Map<string, number | null>(scanned.map(d => [path.basename(d.dir), d.bytes]));
-  return underUsageLock(() => finishWalk({ before, byName, mode: 'read', unevictable: 0 }));
+  return underUsageLock(() => finishWalk({ before, byName, rootIdentity, mode: 'read', unevictable: 0 }));
 }
 
 // One-scan usage summary. Callers needing more than one figure must use this
@@ -923,10 +947,10 @@ async function walkUsage(): Promise<{ bytes: number; dirs: number }> {
 // `unevictableBytes` is the part of `bytes` the last over-budget sweep could
 // not delete; 0 after a walk, which does not probe. `bytes` still counts it,
 // so the pass's headroom and the reported overage are unchanged.
-export async function usage(): Promise<{ bytes: number; dirs: number; estTrackBytes: number; unevictableBytes: number }> {
+export async function usage(opts: { rootIdentity?: string } = {}): Promise<{ bytes: number; dirs: number; estTrackBytes: number; unevictableBytes: number }> {
   const { snap, verdict } = await snapshotState();
-  if (verdict === 'use' && snap) {
-    return { bytes: snap.bytes, dirs: snap.dirs, estTrackBytes: estimateTrackBytes(snap.bytes, snap.dirs), unevictableBytes: unevictableOf(snap) };
+  if (verdict === 'use' && snap && (!opts.rootIdentity || snap.rootIdentity === opts.rootIdentity)) {
+    return { bytes: snap.bytes, dirs: snap.dirs, estTrackBytes: estimateTrackBytes(snap.bytes - (snap.pickWindowBytes ?? 0), snap.dirs - (snap.pickWindowDirs ?? 0)), unevictableBytes: unevictableOf(snap) };
   }
   const { bytes, dirs } = await walkUsage();
   return { bytes, dirs, estTrackBytes: estimateTrackBytes(bytes, dirs), unevictableBytes: 0 };
@@ -942,6 +966,8 @@ export async function usage(): Promise<{ bytes: number; dirs: number; estTrackBy
 export interface StoredUsage {
   bytes: number;
   dirs: number;
+  pickWindowBytes?: number;
+  pickWindowDirs?: number;
   estTrackBytes: number;
   /** Last full walk. */
   measuredAt: string;
@@ -954,14 +980,17 @@ export interface StoredUsage {
   stale: boolean;
 }
 
-export async function storedUsage(): Promise<StoredUsage | null> {
+export async function storedUsage(opts: { rootIdentity?: string } = {}): Promise<StoredUsage | null> {
   const { snap, verdict, journal } = await snapshotState();
   if (!snap || snap.version !== 1 || snap.root !== stemsRoot()) return null;
+  if (opts.rootIdentity && (snap.rootIdentity !== opts.rootIdentity || Object.keys(snap.inFlight ?? {}).length)) return null;
   if (!Number.isFinite(snap.bytes) || !Number.isFinite(snap.dirs) || snap.bytes < 0 || snap.dirs < 0) return null;
   return {
     bytes: snap.bytes,
     dirs: snap.dirs,
-    estTrackBytes: estimateTrackBytes(snap.bytes, snap.dirs),
+    pickWindowBytes: snap.pickWindowBytes || undefined,
+    pickWindowDirs: snap.pickWindowDirs || undefined,
+    estTrackBytes: estimateTrackBytes(snap.bytes - (snap.pickWindowBytes ?? 0), snap.dirs - (snap.pickWindowDirs ?? 0)),
     measuredAt: snap.measuredAt,
     updatedAt: snap.updatedAt,
     fresh: verdict === 'use',
@@ -1054,7 +1083,7 @@ export async function settlePassWrites(
     // bytes the last sweep found are still part of the total.
     const settled = buildSnapshot(
       {
-        version: 1, root: snap.root, bytes, dirs, measuredAt: snap.measuredAt, updatedAt: new Date().toISOString(),
+        ...snap, pending: undefined, bytes, dirs, updatedAt: new Date().toISOString(),
         journal: decision.mark, inFlight: decision.inFlight,
       },
       unevictableOf(snap),
@@ -1097,7 +1126,7 @@ export async function cachedTrackIdSet(): Promise<Set<string>> {
   cacheWalks += 1;
   try {
     // Dot entries (the marker, the orphan quarantine) are not track ids.
-    return new Set((await readdir(stemsRoot())).filter(n => !n.startsWith('.')));
+    return new Set((await readdir(stemsRoot())).filter(n => !n.startsWith('.') && !STEM_FEATURE_DIRS.has(n)));
   } catch {
     return new Set(); // no cache dir yet
   }
@@ -1153,6 +1182,16 @@ function withPriorities(
 // cleared stamp has the backfill separate the track again either way.
 export async function forgetStems(trackIds: readonly string[]): Promise<{ removed: number; failed: number; offline?: string }> {
   if (trackIds.length === 0) return { removed: 0, failed: 0 };
+  const release = claimStemCacheGate();
+  if (!release) return { removed: 0, failed: 0, offline: 'Explicit stem cache cleanup is running' };
+  try {
+    return await forgetStemsWithGate(trackIds);
+  } finally {
+    release();
+  }
+}
+
+async function forgetStemsWithGate(trackIds: readonly string[]): ReturnType<typeof forgetStems> {
   const root = await stemsRootStatus({ readOnly: true });
   if (!root.online) return { removed: 0, failed: 0, offline: root.message };
   let removed = 0;
@@ -1216,8 +1255,21 @@ export async function sweep(
   offline?: string;
   // Set when no walk was made: the snapshot showed the cache inside its budget
   // ('snapshot'), or an analysis pass is writing and will settle it ('pass-running').
-  skipped?: 'snapshot' | 'pass-running';
+  skipped?: 'snapshot' | 'pass-running' | 'cleanup-running';
 }> {
+  const release = claimStemCacheGate();
+  if (!release) return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'cleanup-running' };
+  try {
+    return await sweepWithGate(budget, { force, keepLast });
+  } finally {
+    release();
+  }
+}
+
+async function sweepWithGate(
+  budget: number,
+  { force, keepLast }: { force: boolean; keepLast?: ReadonlySet<string> },
+): ReturnType<typeof sweep> {
   const root = await stemsRootStatus({ readOnly: true });
   if (!root.online) {
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, offline: root.message };
@@ -1228,20 +1280,23 @@ export async function sweep(
   if (before.verdict === 'pass-running' && !isOwnPending(before.snap?.pending)) {
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'pass-running' };
   }
-  if (!force && before.verdict === 'use' && before.snap && before.snap.bytes <= budget) {
+  if (!force && before.verdict === 'use' && before.snap
+    && before.snap.bytes - (before.snap.pickWindowBytes ?? 0) <= budget) {
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'snapshot' };
   }
+  const rootIdentity = await stemRootIdentity(stemsRoot()).catch(() => undefined);
   const dirs = await scanDirs();
   await duringWalk?.();
   await step('walk:scanned');
   const byName = (kept: typeof dirs) => new Map<string, number | null>(kept.map(d => [path.basename(d.dir), d.bytes]));
-  let total = dirs.reduce((n, d) => n + d.bytes, 0);
+  const legacyDirs = dirs.filter(d => !PICK_WINDOW_DIR.test(path.basename(d.dir)));
+  let total = legacyDirs.reduce((n, d) => n + d.bytes, 0);
   if (total <= budget) {
-    await underUsageLock(() => finishWalk({ before, byName: byName(dirs), mode: 'sweep', unevictable: 0 }));
+    await underUsageLock(() => finishWalk({ before, byName: byName(dirs), rootIdentity, mode: 'sweep', unevictable: 0 }));
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0 };
   }
 
-  const ordered = evictQueuedLast(stemEvictionOrder(withPriorities(dirs)), keepLast, d => path.basename(d.dir));
+  const ordered = evictQueuedLast(stemEvictionOrder(withPriorities(legacyDirs)), keepLast, d => path.basename(d.dir));
   const canGo = await mapPool(ordered, SCAN_CONCURRENCY, d => canDeleteInside(d.dir));
   const stuck = ordered.filter((_, i) => !canGo[i]);
   let removed = 0;
@@ -1278,7 +1333,7 @@ export async function sweep(
   // (budgetVeto) can judge the part this sweep can evict, as it did above.
   await underUsageLock(async () => {
     if (!recorded) await journalLost();
-    await finishWalk({ before, byName: byName(dirs.filter(d => !evicted.has(d.dir))), mode: 'sweep', unevictable });
+    await finishWalk({ before, byName: byName(dirs.filter(d => !evicted.has(d.dir))), rootIdentity, mode: 'sweep', unevictable });
   });
   return { removed, freedBytes, failedDirs, overBudgetBytes: Math.max(0, total - budget) };
 }

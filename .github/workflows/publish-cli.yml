@@ -325,8 +325,8 @@ jobs:
   #
   # IMAGES must track the `image:` refs in the compose files embedded by
   # cli/scripts/embed-assets.ts (docker-compose.yml, docker-compose.byo.yml,
-  # docker-compose.dev.yml, docker-compose.analyzer-gpu.yml,
-  # docker-compose.tts-heavy-gpu.yml — analyzer covers both
+  # docker-compose.analyzer-gpu.yml, docker-compose.tts-heavy-gpu.yml —
+  # analyzer covers both
   # `subwave-analyzer${ANALYZER_HEAVY:+-heavy}` variants). The aio images
   # (subwave-aio, -aio-heavy, -aio-cuda) are left out on purpose: the CLI never
   # runs them, so they don't hold up the CLI release.

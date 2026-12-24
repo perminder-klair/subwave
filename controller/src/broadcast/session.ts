@@ -172,7 +172,7 @@ function mintId() {
 
 // Identity of the run. An autonomous block's key changes on period/mood, but
 // maybeRoll() treats that as a soft shift, not a hard roll.
-export function sessionKeyFor(ctx: SessionContext) {
+function sessionKeyFor(ctx: SessionContext) {
   if (ctx?.activeShow?.id) return `show:${ctx.activeShow.id}`;
   return `auto:${ctx?.time?.period || 'unknown'}:${ctx?.dominantMood || 'none'}`;
 }
@@ -268,6 +268,15 @@ async function persist() {
 function schedulePersist() {
   if (_writeTimer) return;
   _writeTimer = setTimeout(() => { _writeTimer = null; persist(); }, PERSIST_DEBOUNCE_MS);
+}
+
+/** Write a save still waiting on its debounce, at exit (state-flush.ts).
+ *  persist() writes synchronously, so it has landed when this returns. */
+export function flushOnExit(): void {
+  if (!_writeTimer) return;
+  clearTimeout(_writeTimer);
+  _writeTimer = null;
+  void persist();
 }
 
 async function archive(s: Session | null) {
@@ -423,6 +432,16 @@ export function appendTurn({ role, kind, text, meta = {} }: { role: string; kind
   }
   schedulePersist();
   return turn;
+}
+
+// The operator stopped this spoken line `heardMs` in (#2759). The booth keeps its
+// words, marked as cut and with the length that aired; prompts lose it
+// (prompt-memory.ts withheldFromPrompts).
+export function cutSpokenTurn(turn: { meta?: TurnMeta }, heardMs: number | null) {
+  // Unmeasured, the length is left out: the clip's own would say it aired whole.
+  const { durationMs: _whole, ...meta } = turn.meta ?? {};
+  turn.meta = { ...meta, cut: true, ...(heardMs != null ? { durationMs: heardMs } : {}) };
+  schedulePersist();
 }
 
 // Start a fresh session for the current context.

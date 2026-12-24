@@ -15,6 +15,7 @@ export interface TokenDescriptor {
   type: TokenType;
   fontSet?: FontSet;
   keywordSet?: KeywordSet;
+  optional?: boolean;
 }
 
 export const THEME_TOKENS: readonly TokenDescriptor[] = [
@@ -41,6 +42,20 @@ export const THEME_TOKENS: readonly TokenDescriptor[] = [
     "label": "field",
     "group": "surface",
     "type": "color"
+  },
+  {
+    "key": "--field-admin",
+    "label": "admin field",
+    "group": "surface",
+    "type": "color",
+    "optional": true
+  },
+  {
+    "key": "--input-admin",
+    "label": "admin field outline",
+    "group": "surface",
+    "type": "color",
+    "optional": true
   },
   {
     "key": "--ink",
@@ -132,7 +147,7 @@ export const THEME_TOKENS: readonly TokenDescriptor[] = [
   }
 ];
 
-export const THEME_TOKEN_KEYS: readonly string[] = ["--bg","--surface","--surface-border","--field","--ink","--muted","--ink-faint","--accent","--accent-2","--accent-soft","--line","--soft-border","--overlay","--display-font","--mono-font","--grain","--texture","--finish"];
+export const THEME_TOKEN_KEYS: readonly string[] = ["--bg","--surface","--surface-border","--field","--field-admin","--input-admin","--ink","--muted","--ink-faint","--accent","--accent-2","--accent-soft","--line","--soft-border","--overlay","--display-font","--mono-font","--grain","--texture","--finish"];
 
 export const SWATCH_KEYS = ["--bg","--ink","--accent","--overlay"] as const;
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import ConstellationGalaxy from './ConstellationGalaxy';
+import Sleeve from './Sleeve';
 import Tooltip, { type TipState } from './Tooltip';
 import { StatsView, Dossier, nodeRows } from './panels';
 import { buildMockLibrary, buildMockDetail, mockPeaks, nearest, type ObsTrack } from './data';
@@ -11,7 +12,10 @@ import { buildMockLibrary, buildMockDetail, mockPeaks, nearest, type ObsTrack } 
 //
 // Two columns mirror /observatory minus the filter rail, with colour-by pinned
 // to ENERGY. Mounted via next/dynamic({ ssr: false }), so the map's client-only
-// APIs never run during SSR.
+// APIs never run during SSR. The records are invented, so their sleeves are
+// drawn (Sleeve.tsx); the console's own Observatory shows the real covers.
+
+const rowArt = (t: ObsTrack) => <Sleeve track={t} lettered={false} className="mix-sleeve" />;
 
 export default function ObservatoryShowcase() {
   // Seeded, so it's built once and identical every render.
@@ -66,6 +70,7 @@ export default function ObservatoryShowcase() {
             hovered={tip ? tip.track : null}
             onHover={onHover}
             onSelect={onSelect}
+            inPage
           />
           <span className="obs-embed-badge t-caption">
             SAMPLE LIBRARY · <span className="t-nums acc">{lib.stats.total}</span> TRACKS
@@ -79,6 +84,8 @@ export default function ObservatoryShowcase() {
               detail={detail}
               loading={false}
               neighbours={nodeRows(mixNodes)}
+              cover={<Sleeve track={selected} className="lib-thumb" />}
+              rowArt={rowArt}
               onSelect={setSelected}
               peaks={detail ? mockPeaks(selected, detail) : null}
               now={lib.toneScale.now}
@@ -90,7 +97,7 @@ export default function ObservatoryShowcase() {
         </aside>
       </div>
 
-      <Tooltip data={tip} />
+      <Tooltip data={tip} art={tip ? <Sleeve track={tip.track} lettered={false} className="tip-sleeve" /> : null} />
     </div>
   );
 }

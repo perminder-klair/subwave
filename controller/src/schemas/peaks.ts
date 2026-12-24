@@ -1,6 +1,7 @@
 // The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
 // query and its answer. Mirrored into the web bundle, so a player and the
-// controller read one definition of each.
+// controller read one definition of each. The admin read's range
+// (routes/library/peaks.ts) is here too.
 import { z } from 'zod';
 
 // A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
@@ -13,6 +14,26 @@ export const PEAKS_SONG_ID_MAX = 200;
 export const nowPlayingPeaksQuerySchema = z.object({
   songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
 });
+
+// Whole milliseconds into the file, as a query string carries them; an empty
+// value reads as absent. Unlike `n`, a bad one is refused: guessing at a range
+// would draw the wrong part of the track.
+const PEAKS_MS_MESSAGE = 'must be a whole number of milliseconds';
+const peaksMsQuery = z.preprocess(
+  v => (v === '' ? undefined : v),
+  z.string(PEAKS_MS_MESSAGE)
+    .regex(/^\d{1,9}$/, PEAKS_MS_MESSAGE)
+    .transform(Number)
+    .optional(),
+);
+
+// The admin's `GET /library/track/:id/peaks` range: `from` absent is the
+// start, `to` absent is the end, and with both absent there is no range: only
+// a request that names one can answer on the `rms` scale. `n` is left to the route, as above.
+export const trackPeaksQuerySchema = z.object({
+  from: peaksMsQuery,
+  to: peaksMsQuery,
+}).refine(q => q.to === undefined || q.to > (q.from ?? 0), { message: 'must be after from', path: ['to'] });
 
 // Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
 // this client does not know still reads as "no bars".

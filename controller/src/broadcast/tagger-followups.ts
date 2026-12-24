@@ -3,7 +3,9 @@
 // catalogue walks then refresh auto.m3u immediately so Liquidsoap cannot keep
 // coasting on pre-migration IDs until the hourly scheduler tick.
 
-export type MaintenanceMode = 'tag' | 'analyze' | 'reconcile';
+// 'years' is the daily original-year run (broadcast/year-job.ts). It walks
+// nothing, so it has no follow-ups.
+export type MaintenanceMode = 'tag' | 'analyze' | 'reconcile' | 'years';
 export type MaintenanceOutcome = 'ok' | 'failed' | 'stopped';
 
 function errorMessage(err: unknown): string {
@@ -33,11 +35,23 @@ export async function runTaggerFollowups(opts: {
   rotationSettled: boolean;
   fallbackRefreshed?: boolean;
   invalidatePools: () => Promise<void> | void;
+  /** Check the station's own playlists against the finished walk (music/playlists.ts). */
+  settlePlaylists?: () => Promise<unknown>;
   syncPlaylists: () => Promise<void>;
   refreshAutoPlaylist: () => Promise<unknown>;
   logError: (message: string) => void;
 }): Promise<boolean> {
   if (!opts.rotationSettled || opts.outcome !== 'ok') return false;
+
+  // Before the coast is rebuilt, so a show on a station playlist rebuilds from
+  // the tracks the walk just re-linked.
+  if (opts.mode !== 'analyze') {
+    try {
+      await opts.settlePlaylists?.();
+    } catch (err: unknown) {
+      opts.logError(`post-maintenance station playlist check failed: ${errorMessage(err)}`);
+    }
+  }
 
   // The normal admin analyzer does not walk an already-populated catalogue, so
   // it cannot discover or adopt rotated IDs. Tag and reconcile both do. Rebuild

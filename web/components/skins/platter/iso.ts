@@ -10,7 +10,7 @@ import { drawBlock, poly, project, round2, type Block, type Pt } from '@/compone
 const FOOT = 6;
 const PLINTH_BLOCK: Block = { x: 0, y: 0, z: FOOT, w: 300, d: 250, h: 40 };
 /** Height of the plinth's top face off the floor. */
-export const TOP_Z = PLINTH_BLOCK.z + PLINTH_BLOCK.h;
+const TOP_Z = PLINTH_BLOCK.z + PLINTH_BLOCK.h;
 
 /** The platter on the plinth's top face (that face's local x runs along world
  *  x, local y along world y), `t` proud of it; the record lies on it. */
@@ -37,7 +37,7 @@ export const REST_POST = {
 /** Progress ticks round the platter, printed on the plinth's top face: far
  *  enough out that the raised platter, whose cap sits back toward the viewer's
  *  top, doesn't cover the ring's start. */
-export const RING = { r0: 111, r1: 116, count: 60 } as const;
+const RING = { r0: 111, r1: 116, count: 60 } as const;
 
 /** The playing record's sleeve, propped upright behind the plinth with its
  *  cover facing the viewer's left, and the next one's further back in the

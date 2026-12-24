@@ -5,53 +5,26 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { useAdminMutation, useAdminQuery } from '../../lib/admin-query';
 import { notify, errorMessage } from '../../lib/notify';
-import { fmtClock, fmtClockMinute, fmtTime } from '../../lib/format';
 import { formatFileFormat } from '../../lib/fileFormat';
 import { FILE_FORMAT_RETRY_MS } from '../../lib/schemas.generated';
 import type { QueueEntry } from '../../lib/types';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
-import { Card, Seg } from './ui';
-import {
-  Queue,
-  QueueItem,
-  QueueItemAction,
-  QueueItemActions,
-  QueueItemContent,
-  QueueItemDescription,
-  QueueItemIndicator,
-  QueueList,
-  QueueSection,
-  QueueSectionContent,
-  QueueSectionLabel,
-  QueueSectionTrigger,
-} from '../ai-elements/queue';
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-  type PromptInputMessage,
-} from '../ai-elements/prompt-input';
-import { Suggestion, Suggestions } from '../ai-elements/suggestion';
-import type { ChatStatus } from 'ai';
-import { ChevronDown, ChevronUp, ChevronsUp, RefreshCw, X } from 'lucide-react';
+import { Card } from './ui';
 import StationHeader, { type HealthMetrics } from './StationHeader';
-import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
+import { AppsCard } from './dash/AppsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
 import { SegmentsCard, skillPad, type FirePad } from './dash/SegmentsCard';
 import { firableSkills } from './dash/fire-pads';
 import { skillRunToast, type SkillRunToast } from './skills/skill-run';
 import { useInstalledSkillsQuery } from './skills/queries';
+import { TalkDesk } from './dash/TalkDesk';
 import { SeamCard } from './dash/SeamCard';
 import { BoothLogCard } from './dash/BoothLogCard';
 import { BroadcastCard } from './dash/BroadcastCard';
 import { ListenersCard } from './dash/ListenersCard';
-import QueueHeldBadge from './dash/QueueHeldBadge';
 import {
   blockPlayingTrack,
   neverPlayToast,
@@ -78,8 +51,6 @@ import type {
 } from './dash/types';
 import {
   BANTER_SEGMENT,
-  SAY_KINDS,
-  SAY_MODES,
   SAY_SUGGESTIONS,
   SEGMENTS,
 } from './dash/types';
@@ -110,10 +81,11 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
+import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
 
-// QueueItemAction reveals on the row's hover, as the remove button does. A
-// disabled arrow stays hidden until then too, and only dims once shown.
-const QUEUE_ACTION = 'size-5 rounded-none text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 group-hover:disabled:opacity-30 focus-visible:opacity-100';
+// Steer and Takeover sit right above Broadcast and Listeners, so the two rows
+// take one split and their gutters meet.
+const PAIRED_ROW = 'stack-mobile grid grid-cols-[1.45fr_1fr] gap-4';
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
@@ -122,11 +94,6 @@ export default function DashPanel() {
   // Stats' health lamps link to cards here by hash (#llm-recent-calls).
   useCardHashJump();
 
-  const [sayText, setSayText] = useState('');
-  const [sayMode, setSayMode] = useState('raw');
-  const [sayKind, setSayKind] = useState('dj-speak');
-  // Drives the PromptInputSubmit glyph: ready → submitted → error flash → ready.
-  const [sayStatus, setSayStatus] = useState<ChatStatus>('ready');
   const [confirmSkip, setConfirmSkip] = useState(false);
 
 
@@ -211,7 +178,7 @@ export default function DashPanel() {
     },
   });
 
-  // Asks the station LLM for a fresh batch; failure leaves the current chips.
+  // Asks the station LLM for a fresh batch; failure leaves the current cards.
   const refreshSuggestions = async () => {
     try {
       await refreshSuggestionsMutation.mutateAsync();
@@ -269,26 +236,6 @@ export default function DashPanel() {
     return skillPad(sk, () => void act(`skill:${sk.name}`, '/dj/skill', { name: sk.name }, label, (j) => skillRunToast(label, j)));
   });
 
-  const sendVoice = async (text: string) => {
-    setSayStatus('submitted');
-    const j = await act('say', '/dj/say', { text, mode: sayMode, kind: sayKind }, 'manual voice');
-    if (j?.ok) {
-      setSayText('');
-      setSayStatus('ready');
-    } else {
-      // act() already toasted the message; the text stays for a retry.
-      setSayStatus('error');
-      window.setTimeout(() => setSayStatus('ready'), 1500);
-    }
-  };
-
-  // Guards empty text and double-submits (Enter while a send is in flight).
-  const onSaySubmit = (message: PromptInputMessage) => {
-    const text = message.text.trim();
-    if (!text || busy) return;
-    void sendVoice(text);
-  };
-
   // The Skip dialog (dash/never-play): one button for a skip, a never-play
   // block, or both. The track is captured at open time, so a track change
   // while the dialog is up blocks what the operator was looking at, not its
@@ -317,6 +264,23 @@ export default function DashPanel() {
       else notify.ok('skip track done');
     } catch (e) {
       notify.err(`skip track: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // No confirm: it exists to be quick, and the song plays on. The controller
+  // refuses with its reason when nothing is being said.
+  const stopSpeech = async () => {
+    setBusy('stop-speech');
+    try {
+      await actionMutation.mutateAsync({ path: '/dj/speech/stop', body: {} });
+      const lag = Math.round(status?.stream?.bufferSeconds ?? 0);
+      notify.ok(lag > 0
+        ? `Speech stopped. Listeners hear it end in about ${lag} seconds.`
+        : 'Speech stopped.');
+    } catch (e) {
+      notify.err(`stop speech: ${errorMessage(e)}`);
     } finally {
       setBusy(null);
     }
@@ -363,8 +327,8 @@ export default function DashPanel() {
         // the song after it while the outgoing tail and the jingle still
         // play, and the song can end during the skip's commit wait. So the
         // skip names its target and the controller refuses (409) unless the
-        // blocked track is what is on air: moot, or behind a jingle, which
-        // tells the operator to skip again in a few seconds.
+        // blocked track is what is on air: moot, behind a jingle, which tells
+        // the operator to skip again in a few seconds, or paused.
         const onAirId = await refetchOnAirId(queryClient);
         const decision = skipDecision({ targetId: target.id, onAirId });
         if (decision === 'skip') {
@@ -588,22 +552,13 @@ export default function DashPanel() {
   // The controller publishes a label only after the incoming item has drained
   // and its transition flags are final. Never reconstruct it from raw queue
   // flags: an unsent proposal can still be vetoed or replaced.
-  const nextTransition = q.nextTransition ?? '—';
   // Which edits each row offers (dash/queue-edit.ts); the station still
   // decides, and a refusal says why.
-  const controls = upcoming.slice(0, 8).map((_, i) => rowControls(upcoming, i, {
+  const controls = upcoming.map((_, i) => rowControls(upcoming, i, {
     queueRev: q.queueRev, runsAs: q.mode?.runsAs, steerQueued,
   }));
   // One edit at a time: each names the revision the last one answered with.
   const queueBusy = !!busy && /^(move:|clear$|cancel:)/.test(busy);
-  // Under pair-aware drain the first upcoming item is held unsent for most of
-  // each track, so the em dash is the NORMAL reading rather than a fault. The
-  // armed tooltip names the pair the label describes: the seam out of the on-air
-  // track, not out of the queue row it sits above.
-  const nextTransitionHint = q.nextTransition
-    ? 'How the on-air track hands over to the first queued track'
-    : 'Not armed yet — the seam is decided when the next track is handed to the mixer';
-
   const showName = status?.activeShow?.name || ctx?.time?.show || '—';
   const weatherText = ctx?.weather?.condition
     ? `${ctx.weather.condition}${ctx.weather.temp != null ? ` ${Math.round(ctx.weather.temp)}°` : ''}`
@@ -646,278 +601,45 @@ export default function DashPanel() {
         pickerBusy={!!q.pickerBusy}
         busy={busy}
         onSkip={openSkip}
+        onStopSpeech={() => void stopSpeech()}
         fileFormat={fileFormat}
       />
 
       {err && <ErrorState error={err} />}
 
-      {/* Bands, each cut to what it holds, so no two columns line up down the
-          page. A band stacks to one column on a phone. */}
+      <Card title="Mixing Desk" right={<MixingDeskStatus />}>
+        <NowPlayingWaveform>
+          {desk => <SeamCard
+            {...desk}
+            tz={tz}
+            locale={locale}
+            queueUpcoming={upcoming}
+            history={history}
+            controls={controls}
+            queueBusy={queueBusy}
+            busy={busy}
+            nextTransition={q.nextTransition ?? undefined}
+            canClear={!!q.queueRev && upcoming.length > 0}
+            onClear={() => setConfirmClear(true)}
+            onMove={moveQueued}
+            onRemove={track => { void cancelQueued(track); }}
+            onCancelBlock={cancelBlock}
+            steerQueued={steerQueued}
+          />}
+        </NowPlayingWaveform>
+      </Card>
 
-      {/* What plays next, and the microphone. The one exception to the bands'
-          own widths: the same split as the joins below, so the gutters meet. */}
+      {/* The microphone, and the booth's own account beside it, so a line sent
+          to air is read back in the log. The row stretches both: the log takes
+          the desk's height and scrolls inside it. */}
       <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <Card
-          title="Queue"
-          sub={`${upcoming.length} upcoming`}
-          right={
-            <span className="flex items-center gap-3">
-              <span
-                title={nextTransitionHint}
-                className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
-              >
-                Next transition: <span className="text-ink">{nextTransition}</span>
-              </span>
-              {q.queueRev && upcoming.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  disabled={queueBusy}
-                  title="Remove every upcoming track the mixer can give back"
-                  className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase hover:text-vermilion disabled:opacity-50"
-                >
-                  Clear
-                </button>
-              ) : null}
-            </span>
-          }
-          bodyClass="px-3.5 py-1.5"
-        >
-          <Queue className="rounded-none border-0 bg-transparent p-0 shadow-none">
-            {upcoming.length === 0 ? (
-              <div className="py-1 text-muted italic">queue empty, auto-playlist fallback</div>
-            ) : (
-              // --queue-max-h lifts the vendored max-h-40 so all 8 rows show.
-              <QueueList className="mt-0 -mb-0 [--queue-max-h:26rem]">
-                {upcoming.slice(0, 8).map((t, i) => (
-                  <QueueItem
-                    key={`${t.subsonic_id ?? ''}:${i}`}
-                    className="rounded-none border-b border-dashed border-separator-strong px-1.5 py-1.5 last:border-b-0 hover:bg-[var(--overlay)]"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <QueueItemIndicator
-                        className={cn(
-                          'mt-0 rounded-none',
-                          t.requestedBy
-                            ? 'border-vermilion bg-vermilion'
-                            : 'border-ink/40 bg-transparent',
-                        )}
-                      />
-                      <span className="mono-num text-[10px] text-muted">
-                        {(i + 1).toString().padStart(2, '0')}
-                      </span>
-                      <QueueItemContent className="text-[12px] text-ink">
-                        {t.title} <span className="text-muted">— {t.artist}</span>
-                      </QueueItemContent>
-                      {/* stemSeam belongs to the successor track. */}
-                      {t.stemSeam ? (
-                        <span
-                          title="Arrives via a rendered blend mixed from cached stems"
-                          className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-vermilion/80 uppercase"
-                        >
-                          Stem blend
-                        </span>
-                      ) : null}
-                      {t.block && upcoming.findIndex(u => u.block?.id === t.block!.id) === i ? (
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span
-                            title={`Queued as one block: ${t.block.label}`}
-                            className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                          >
-                            {t.block.label} · {t.block.index}/{t.block.size}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => cancelBlock({ id: t.block!.id, label: t.block!.label })}
-                            disabled={busy === `block:${t.block.id}`}
-                            title="Cancel the rest of this block"
-                            className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-muted uppercase hover:text-vermilion disabled:opacity-50"
-                          >
-                            cancel the rest
-                          </button>
-                        </span>
-                      ) : null}
-                      {typeof t.subsonic_id === 'string' && steerQueued.has(t.subsonic_id) ? (
-                        <span
-                          title="One of the steer's opening tracks. Only you see this; listeners see an ordinary pick."
-                          className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                        >
-                          steer
-                        </span>
-                      ) : null}
-                      <QueueHeldBadge sent={t.sent} />
-                      <span
-                        title={t.airsAt ? 'Forecast start, from the lengths queued ahead' : undefined}
-                        className="mono-num text-[10px] whitespace-nowrap text-muted"
-                      >
-                        {[
-                          t.airsAt ? fmtClockMinute(t.airsAt, tz, locale) : '',
-                          typeof t.duration === 'number' ? fmtTime(t.duration) : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                      {typeof t.subsonic_id === 'string' && t.subsonic_id ? (
-                        <QueueItemActions className="opacity-100" title={controls[i]?.why}>
-                          {controls[i]?.movable ? (
-                            <>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'next')}
-                                disabled={!controls[i].next || queueBusy}
-                                title="Play next"
-                                aria-label={`Play ${t.title || 'track'} next`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronsUp className="h-3 w-3" />
-                              </QueueItemAction>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'up')}
-                                disabled={!controls[i].up || queueBusy}
-                                title="Move up"
-                                aria-label={`Move ${t.title || 'track'} up`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronUp className="h-3 w-3" />
-                              </QueueItemAction>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'down')}
-                                disabled={!controls[i].down || queueBusy}
-                                title="Move down"
-                                aria-label={`Move ${t.title || 'track'} down`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronDown className="h-3 w-3" />
-                              </QueueItemAction>
-                            </>
-                          ) : null}
-                          <QueueItemAction
-                            onClick={() => cancelQueued(t)}
-                            disabled={busy === `cancel:${t.subsonic_id}` || queueBusy || !!t.locked}
-                            title="Remove from queue"
-                            aria-label={`Remove ${t.title || 'track'} from queue`}
-                            className="size-5 rounded-none text-muted hover:bg-vermilion/10 hover:text-vermilion"
-                          >
-                            <X className="h-3 w-3" />
-                          </QueueItemAction>
-                        </QueueItemActions>
-                      ) : null}
-                    </div>
-                    {t.requestedBy ? (
-                      <QueueItemDescription className="ml-10 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">
-                        ↳ {t.requestedBy}
-                      </QueueItemDescription>
-                    ) : null}
-                  </QueueItem>
-                ))}
-              </QueueList>
-            )}
-
-            {history.length > 0 && (
-              <QueueSection defaultOpen={false} className="border-t border-separator-strong">
-                <QueueSectionTrigger className="min-h-9 rounded-none bg-transparent px-1.5 py-2 text-[9px] font-bold tracking-[0.2em] text-muted uppercase hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0">
-                  <QueueSectionLabel
-                    count={history.length}
-                    label="recently played"
-                    className="[&_svg]:size-3"
-                  />
-                </QueueSectionTrigger>
-                <QueueSectionContent>
-                  <QueueList className="mt-0">
-                    {history.slice(0, 8).map((t, i) => (
-                      <QueueItem
-                        key={`${t.subsonic_id ?? ''}:${t.t ?? ''}:${i}`}
-                        className="rounded-none px-1.5 py-1 hover:bg-[var(--overlay)]"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <QueueItemIndicator completed className="mt-0 rounded-none" />
-                          <QueueItemContent completed className="text-[12px] no-underline">
-                            {t.title} <span className="text-muted">— {t.artist}</span>
-                          </QueueItemContent>
-                          <span className="mono-num text-[10px] whitespace-nowrap text-muted">
-                            {fmtClock(t.t, tz, locale)}
-                          </span>
-                        </div>
-                      </QueueItem>
-                    ))}
-                  </QueueList>
-                </QueueSectionContent>
-              </QueueSection>
-            )}
-          </Queue>
-        </Card>
-        <Card title="Manual voice DJ" sub="speak now">
-          <div className="mb-2.5 flex items-center gap-1.5">
-            <div className="min-w-0 flex-1">
-              <Suggestions className="gap-1.5">
-                {saySuggestions.map(s => (
-                  <Suggestion
-                    key={s}
-                    suggestion={s}
-                    onClick={text => {
-                      setSayText(text);
-                      setSayMode('styled');
-                    }}
-                    // min-h-9 is a thumb-sized target on a phone.
-                    className="h-auto min-h-9 rounded-none border-separator-strong px-3 py-[3px] text-[9px] font-medium tracking-[0.04em] text-muted normal-case hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0 sm:px-2"
-                  />
-                ))}
-              </Suggestions>
-            </div>
-            <button
-              type="button"
-              onClick={refreshSuggestions}
-              disabled={refreshSuggestionsMutation.isPending}
-              title="New prompts — written by the station LLM for right now"
-              aria-label="Generate new prompts"
-              className="shrink-0 border border-separator-strong p-3 text-muted transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:p-[5px]"
-            >
-              <RefreshCw className={cn('h-3 w-3', refreshSuggestionsMutation.isPending && 'animate-spin')} />
-            </button>
-          </div>
-          <PromptInput onSubmit={onSaySubmit}>
-            <PromptInputBody>
-              <PromptInputTextarea
-                className="min-h-[88px] text-[13px]"
-                value={sayText}
-                onChange={e => setSayText(e.target.value)}
-                maxLength={500}
-                placeholder={
-                  sayMode === 'raw'
-                    ? 'Exact words the DJ will speak, verbatim…'
-                    : 'An instruction or topic. The DJ writes it in persona…'
-                }
-              />
-            </PromptInputBody>
-            <PromptInputFooter className="flex-col items-stretch gap-2.5">
-              <PromptInputTools className="grid w-full grid-cols-2 items-end gap-3 [&_[role=group]]:w-full [&_[role=group]]:flex-nowrap [&_button]:flex-1 [&_button]:px-2 [&_button]:tracking-normal">
-                <div className="grid min-w-0 gap-1.5">
-                  <span className="caption">mode</span>
-                  <Seg aria-label="Voice mode" value={sayMode} options={SAY_MODES} onChange={setSayMode} />
-                </div>
-                <div className="grid min-w-0 gap-1.5">
-                  <span className="caption">duck</span>
-                  <Seg aria-label="Voice ducking" value={sayKind} options={SAY_KINDS} onChange={setSayKind} />
-                </div>
-              </PromptInputTools>
-              <PromptInputSubmit
-                status={sayStatus}
-                variant="accent"
-                size="sm"
-                disabled={!!busy || !sayText.trim()}
-                className="w-full rounded-none px-3"
-              >
-                {sayStatus === 'ready' ? 'Send to air →' : undefined}
-              </PromptInputSubmit>
-            </PromptInputFooter>
-          </PromptInput>
-        </Card>
-      </div>
-
-      {/* The joins, and the booth's own account beside them: the log takes the
-          tape's height and scrolls inside it, so it never leaves a gap. With
-          no seam read (an older station) the log has the band to itself. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4 [&:has(>:only-child)]:grid-cols-1">
-        <SeamCard tz={tz} locale={locale} />
+        <TalkDesk
+          suggestions={saySuggestions}
+          refreshing={refreshSuggestionsMutation.isPending}
+          onRefresh={() => { void refreshSuggestions(); }}
+          busy={!!busy}
+          onSend={async line => !!(await act('say', '/dj/say', { ...line }, 'manual voice'))?.ok}
+        />
         <BoothLogCard turns={booth} tz={tz} locale={locale} />
       </div>
 
@@ -925,32 +647,34 @@ export default function DashPanel() {
           segment, or pin a show. */}
       <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
       {/* Side by side at one height (the row stretches both). */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
+      <div className={PAIRED_ROW}>
         <SteerCard tz={tz} locale={locale} />
         <TakeoverCard tz={tz} locale={locale} />
       </div>
 
-      {/* The audience, each across the page: what they asked for, then who
-          is in the room. */}
-      <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
-      <ListenersCard conns={conns} err={connErr} />
+      {/* Who runs the station, and who is in the room: neither fills the page
+          alone. */}
+      <div className={PAIRED_ROW}>
+        <BroadcastCard
+          mode={q.mode}
+          modeRecord={modeRecord ?? null}
+          autoPick={!!q.autoPick}
+          autoLink={!!q.autoLink}
+          busy={busy}
+          ready={!!status}
+          onMode={next => { void act('mode', '/dj/mode', { mode: next }, `${next} mode`); }}
+          onAutoPick={() => { void act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick'); }}
+          onAutoLink={() => { void act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link'); }}
+          onRefresh={() => { void act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh'); }}
+          tz={tz}
+          locale={locale}
+        />
+        <ListenersCard conns={conns} err={connErr} />
+      </div>
 
-      {/* Master control: who runs the station, one strip across, last on
-          the page: it is set and then left alone. */}
-      <BroadcastCard
-        mode={q.mode}
-        modeRecord={modeRecord ?? null}
-        autoPick={!!q.autoPick}
-        autoLink={!!q.autoLink}
-        busy={busy}
-        ready={!!status}
-        onMode={next => { void act('mode', '/dj/mode', { mode: next }, `${next} mode`); }}
-        onAutoPick={() => { void act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick'); }}
-        onAutoLink={() => { void act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link'); }}
-        onRefresh={() => { void act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh'); }}
-        tz={tz}
-        locale={locale}
-      />
+      <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
+
+      <AppsCard />
 
       {!status && !err && <div className="text-muted italic">connecting…</div>}
 

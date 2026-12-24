@@ -67,10 +67,55 @@
 #       off. Also sends one burst through the washout and counts its tail:
 #       fifteen falling repeats, then silence, and bounds its worst case, a
 #       tone that repeats exactly at the tap (+5.0 dB, allowed +6).
+#   scripts/fx-render-test.sh safelate
+#       Regression check — a Hot Mix track whose planned partner does not
+#       arrive (a coast track, or a pick naming another seam) takes the safe
+#       transition from its fallback stamps inside the mix-lead buffer: the
+#       incoming track at full on the outgoing bar line, the outgoing bass pot
+#       cut, the outgoing alone and dry until then, no stretch on the incoming;
+#       the planned partner still gets the mix seam. Lifts the cross stamps,
+#       dj_transition and hot_mix_tempo from radio.liq, and proves it sees the
+#       bug by rendering the lifted block with the partner-missing rule off.
+#   scripts/fx-render-test.sh hotmix
+#       Regression check — a Hot Mix seam places the incoming downbeat on the
+#       outgoing beat grid: click tracks with a known grid, B within 1 ms of A's
+#       beats at x1.0 and within 5 ms median when stretched (x0.96). Lifts the
+#       cross stamps, dj_transition and hot_mix_tempo from radio.liq.
+#   scripts/fx-render-test.sh hmbypass
+#       Regression check — the tempo stretch at x1.0 (unstamped tracks, and a
+#       stamp no predecessor names) is transparent: lag 0 at every track
+#       boundary, float rounding only (soundtouch is not bit-exact at 1.0).
+#   scripts/fx-render-test.sh hmpots
+#       Regression check — the DESK BASS POT is the 70 Hz shelf to -26 dB with
+#       no dip at any level, and the dry track at level 1.
+#   scripts/fx-render-test.sh stembeats
+#       Measurement of the Stem Beats handoff (X -> lead clip -> entry clip ->
+#       Y, as queue.ts writes it, every URI from the controller's own writers)
+#       through the lifted cross_stamps and dj_transition: each seam's
+#       placement against what its millisecond cues predict, and what each
+#       clip loses after a delayed seam (savonet/liquidsoap#5717).
+#       STEMBEATS_EXPECT=present (the default for the stock image only) or
+#       absent, as for subframe. Needs controller/node_modules.
+#   scripts/fx-render-test.sh hmoff
+#       Regression check — with liquidsoap_hotmix.txt absent, every seam (each
+#       gesture, jingles, a clip seam, a show cut, a bed, a pair carrying Hot
+#       Mix stamps, a track carrying safe-out stamps) renders bit-identical to
+#       the last radio.liq without Hot Mix (HMOFF_BASE overrides it); the file
+#       saying true must differ.
+#   scripts/fx-render-test.sh subframe
+#       Measurement of savonet/liquidsoap#5717 — after a delayed seam (a Hot
+#       Mix seam here, through the lifted cross_stamps and dj_transition) the
+#       NEXT seam's outgoing track loses round(wait x 44100) mod 882 samples
+#       on stock 2.4.6. Sweeps whole-frame, under-a-frame and sub-frame waits
+#       plus a seam with no delay, and finds the outgoing track's samples in
+#       the render. SUBFRAME_EXPECT=present (the default for the stock image
+#       only) passes on the documented loss, absent on no loss at all: set it
+#       for any other LIQ_IMAGE, the patched build in docker/liquidsoap/.
 #   scripts/fx-render-test.sh orphans
-#       Regression check — jingle seams must not leave never-started clocks
-#       behind (a_source/b_source built but unused on a jingle seam leaked ~3
-#       clocks per jingle on air). Lifts the a_source / b_source / seam blocks
+#       Regression check — jingle seams, Hot Mix safe-out seams and linear
+#       bass-move seams must not leave never-started clocks behind (a_source/
+#       b_source built but unused on a jingle seam leaked ~3 clocks per jingle
+#       on air). Lifts the a_source / b_source / seam blocks
 #       from radio.liq, plays tracks and jingles for ORPHANS_SECS (default 60 s,
 #       capped at 0.5 CPU) and counts `ticks: 0` clocks over the telnet.
 #
@@ -174,8 +219,8 @@ LIQ
 # cross_stamps reads a verified whole-track grid (verified_grid), so any mode
 # that lifts the cross stamps from radio.liq needs these three with them. No
 # handoff in a harness carries a grid probe, so each lookup answers no_grid.
-grid_helpers() {
-  local radio="$HERE/../liquidsoap/radio.liq"
+grid_helpers() { # grid_helpers [radio.liq], default this tree's
+  local radio="${1:-$HERE/../liquidsoap/radio.liq}"
   grep -m1 '^subhttp_grid_proofs = ' "$radio"
   grep -m1 '^no_grid = ' "$radio"
   awk '/^def verified_grid\(m, fname\) =$/{on=1} on{print} on&&/^end$/{exit}' "$radio"
@@ -718,6 +763,7 @@ gestures_lift() {
   local radio="$HERE/../liquidsoap/radio.liq"
   {
     grid_helpers
+    hot_mix_ref
     awk '/^cross_prev_end = ref/{on=1} /^# The PRE-cross handle/{on=0} on' "$radio"
   } > "$WORK/gest-mixer.liq"
   grep -q '^def dj_transition(a, b) =$' "$WORK/gest-mixer.liq" && grep -q '^def equal_power_fade' "$WORK/gest-mixer.liq" \
@@ -910,6 +956,13 @@ LIQ
   echo "XDUR PASS — the outgoing track owns its stamped end-of-track buffer"
 }
 
+# The lifted cross-stamp region reads radio.liq's Hot Mix switch, a top-level
+# ref outside it: define it at radio.liq's own default (stretch not built), and
+# only when radio.liq declares it, so an older mixer gets nothing extra.
+hot_mix_ref() {
+  grep -m1 -E '^hot_mix_stretch = ref\((true|false)\)$' "$HERE/../liquidsoap/radio.liq" || true
+}
+
 xchain() {
   # Do cross's buffers follow each track's OWN stamp along a chain? Two tracks
   # (xdur) cannot see it: the 2.4.5 lag only shows from the third transition on,
@@ -924,7 +977,7 @@ xchain() {
   for f in 1 2 3 4 5; do
     [ -f "$WORK/x$f.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=$((220 + f * 110)):duration=30" -af volume=-12dB -ar 44100 -ac 2 "$WORK/x$f.wav"
   done
-  { grid_helpers; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/xchain-stamps.liq"
+  { grid_helpers; hot_mix_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/xchain-stamps.liq"
   grep -q "def strip_cross_stamps" "$WORK/xchain-stamps.liq" \
     || { echo "XCHAIN FAIL — could not lift cross_stamps/strip_cross_stamps out of radio.liq"; return 1; }
   cat > "$WORK/xchain.liq" <<'LIQ'
@@ -1038,13 +1091,24 @@ jingleseam() {
   # rewrite are LIFTED from radio.liq so the harness cannot drift from the
   # mixer; each seam logs what it armed.
   gen_tones
-  { grid_helpers; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/jseam-stamps.liq"
+  { grid_helpers; hot_mix_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/jseam-stamps.liq"
   grep -E '^  (boundary_fading|jingle_out|washing|looping|sweeping|dissolving|chopping|blending) = ' \
     "$HERE/../liquidsoap/radio.liq" > "$WORK/jseam-arming.liq"
   local mark
   mark=$(grep -m1 -oE 'metadata\.map\(update=true, fun \(_\) -> \[\("subwave_jingle", "true"\)\]' "$HERE/../liquidsoap/radio.liq")
   [ "$(wc -l < "$WORK/jseam-arming.liq")" = 8 ] && [ -n "$mark" ] && grep -q "def cross_stamps" "$WORK/jseam-stamps.liq" \
     || { echo "JINGLESEAM FAIL — could not lift the arming lines / jingle mark / cross stamps from radio.liq"; return 1; }
+  # Since Hot Mix every arming line stands down on a mixed seam (`not mixed`,
+  # read from the seam's liq_mix stamps). These tones carry none, so no seam
+  # here is mixed; defined only when radio.liq has it.
+  if grep -qE '^  mixed = ' "$HERE/../liquidsoap/radio.liq"; then
+    { echo "  mixed = false"; cat "$WORK/jseam-arming.liq"; } > "$WORK/jseam-arming.tmp" && mv "$WORK/jseam-arming.tmp" "$WORK/jseam-arming.liq"
+  fi
+  # Likewise the safe transition (`not safe_on`, read from liq_safe_* stamps
+  # these tones do not carry); defined only when radio.liq has it.
+  if grep -qE '^  safe_on = ' "$HERE/../liquidsoap/radio.liq"; then
+    { echo "  safe_on = false"; cat "$WORK/jseam-arming.liq"; } > "$WORK/jseam-arming.tmp" && mv "$WORK/jseam-arming.tmp" "$WORK/jseam-arming.liq"
+  fi
   {
     cat <<'LIQ'
 settings.log.stdout := true
@@ -1190,6 +1254,11 @@ eqpower() {
     awk '/^  def flagged\(m, k\)/{on=1} on{print} on&&/liq_blend"\)$/{exit}' "$radio"; } > "$WORK/eqp-rule.liq"
   grep -q 'equal_power_seam =' "$WORK/eqp-rule.liq" \
     || { echo "EQPOWER FAIL — could not lift the equal_power_seam rule out of radio.liq"; return 1; }
+  # The rule stands down on a safe-transition seam (`not safe_on`, read from
+  # liq_safe_* stamps no case here carries); defined only when radio.liq has it.
+  if grep -qE '^  safe_on = ' "$radio"; then
+    { echo "  safe_on = false"; cat "$WORK/eqp-rule.liq"; } > "$WORK/eqp-rule.tmp" && mv "$WORK/eqp-rule.tmp" "$WORK/eqp-rule.liq"
+  fi
 
   [ -f "$WORK/eqp-a.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=11:amplitude=0.25" -t 16 -ar 44100 -ac 2 "$WORK/eqp-a.wav"
   [ -f "$WORK/eqp-b.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=97:amplitude=0.25" -t 16 -ar 44100 -ac 2 "$WORK/eqp-b.wav"
@@ -1462,6 +1531,8 @@ duck_voice = ref($p)
 $(cat "$WORK/duck-def.liq")
 # Fade out now (S7) rides the voice duck's normal side: 1 outside a fade.
 def fade_out_gain() = 1. end
+# Stop speech (#2759) rides its special side: 1 outside a stop.
+def speech_stop_gain() = 1. end
 music_bus = once(single("/work/duck-music.wav"))
 # The voice becomes available at 5 s of the clock, as a pushed voice_queue
 # clip does, and unavailable when it ends.
@@ -1580,6 +1651,821 @@ LIQ
   return "$fail"
 }
 
+safelate() {
+  # A planned Hot Mix seam X -> Y whose partner Y does not arrive in time: the
+  # coast (or another pick) follows X instead. X carries its mix plan
+  # (liq_mix_out/liq_mix_lead, which cross_stamps sizes the buffer from) and
+  # the safe fallback measured to its cut (liq_safe_out/liq_safe_lead). The
+  # mixer must take the safe transition inside that buffer, never a plain
+  # crossfade over the whole lead. A = 40 s of 50 Hz (its bass) + 3 kHz,
+  # B = 20 s of 880 Hz, each -12 dB; A's bar 2 s, its lead to the cut 2 s, so B
+  # enters at full at 38.0 s (A's end less the lead) and A plays dry until its
+  # pot cut just before.
+  local rl="$HERE/../liquidsoap/radio.liq" fail=0
+  umask 022
+  [ -f "$WORK/sl-a.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=50:duration=40" -f lavfi -i "sine=frequency=3000:duration=40" \
+    -filter_complex "[0][1]amix=inputs=2:normalize=0,volume=-12dB" -ar 44100 -ac 2 "$WORK/sl-a.wav"
+  [ -f "$WORK/sl-b.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=880:duration=20" -af volume=-12dB -ar 44100 -ac 2 "$WORK/sl-b.wav"
+  { grid_helpers "$rl"; awk '/^cross_prev_end = |^# CLIP SEAM SLACK/{on=1} on{print} on&&/^  strip_cross_stamps\(seam\)$/{getline; print; exit}' "$rl"; } > "$WORK/sl-cross.liq"
+  awk '/^def hot_mix_tempo\(s\) =/{on=1} on{print} on&&/^end$/{exit}' "$rl" > "$WORK/sl-tempo.liq"
+  grep -q 'def dj_transition' "$WORK/sl-cross.liq" && grep -q 'def cross_stamps' "$WORK/sl-cross.liq" \
+    && grep -q 'soundtouch' "$WORK/sl-tempo.liq" \
+    || { echo "SAFELATE FAIL — could not lift cross_stamps / dj_transition / hot_mix_tempo from radio.liq"; return 1; }
+  # The control: the same block with the partner-missing rule switched off
+  # (only where radio.liq has it), which must fail the check below.
+  sed -E 's/^  late_partner = .*/  late_partner = false/' "$WORK/sl-cross.liq" > "$WORK/sl-cross-off.liq"
+  local variant
+  for variant in on off; do
+    local cross_file="sl-cross.liq"; [ "$variant" = off ] && cross_file="sl-cross-off.liq"
+    cat > "$WORK/sl-$variant.liq" <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+equal_power_crossfade = ref(false)
+hot_mix_stretch = ref(true)
+%include "/work/$cross_file"
+%include "/work/sl-tempo.liq"
+a = once(single(environment.get("A_URI")))
+b = once(single(environment.get("B_URI")))
+music = sequence([a, b])
+music = amplify(override="liq_amplify", 1., music)
+music = hot_mix_tempo(music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, "/work/" ^ environment.get("OUT"), fallible=true, music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+  done
+  local A_URI='annotate:liq_mix_out="pz",liq_mix_lead="16.0000",liq_safe_out="2.0000",liq_safe_lead="2.0000",liq_cross_duration="16":/work/sl-a.wav'
+  local coast='annotate:liq_cross_duration="10":/work/sl-b.wav'
+  local other='annotate:liq_mix_in="other",liq_mix_tempo="1.040000",liq_mix_hold="8.0000",liq_mix_glide="4.0000",liq_cross_duration="10":/work/sl-b.wav'
+  local partner='annotate:liq_mix_in="pz",liq_mix_tempo="1.000000",liq_mix_hold="16.0000",liq_mix_glide="0.0000",liq_cross_duration="10":/work/sl-b.wav'
+  band() { # band <wav> <start> <dur> <filter> → RMS dB of that band
+    ffmpeg -hide_banner -nostats -ss "$2" -t "$3" -i "$1" -af "$4,astats=metadata=0:reset=0" -f null - 2>&1 \
+      | awk '/Overall/{o=1} o && /RMS level dB/{print $NF; exit}'
+  }
+  # check <variant> <case> <B uri>: prints one line, returns 1 on a miss.
+  check() {
+    local v="$1" c="$2" b_uri="$3" out="sl-$1-$2.wav" log
+    log=$(liq "sl-$v.liq" -e A_URI="$A_URI" -e B_URI="$b_uri" -e OUT="$out") || { echo "$log" | tail -20; return 2; }
+    echo "$log" > "$WORK/sl-$v-$c.log"
+    local w="$WORK/$out" bp="bandpass=f=880:width_type=q:width=8" lp="lowpass=f=100,lowpass=f=100"
+    local b_pre b_before b_after b_steady a_dry a_line a_cut len
+    b_pre=$(band "$w" 30 7.5 "$bp"); b_before=$(band "$w" 37.85 0.12 "$bp"); b_after=$(band "$w" 38.03 0.12 "$bp")
+    b_steady=$(band "$w" 45 2 "$bp")
+    a_dry=$(band "$w" 5 5 "$lp"); a_line=$(band "$w" 35 2.5 "$lp"); a_cut=$(band "$w" 38.2 0.6 "$lp")
+    len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$w")
+    local missing=0 safeline=0 mixline=0
+    grep -q 'safe out (planned partner missing): buffered' <<<"$log" && safeline=1
+    grep -qE '\[hotmix:3\] buffered ' <<<"$log" && mixline=1
+    echo "  $v/$c: safe-missing line $safeline, mix line $mixline; B band before 37.5 s $b_pre dB, at 37.85 $b_before dB, at 38.03 $b_after dB, steady $b_steady dB; A bass dry $a_dry dB, 35-37.5 s $a_line dB, after the cut $a_cut dB; length $len s"
+    awk -v pre="$b_pre" -v bef="$b_before" -v aft="$b_after" -v st="$b_steady" -v dry="$a_dry" -v line="$a_line" -v cut="$a_cut" -v len="$len" -v sl="$safeline" -v ml="$mixline" -v c="$c" 'BEGIN{
+      if (c == "partner") exit !(ml == 1 && sl == 0)
+      ok = (sl == 1 && ml == 0)
+      ok = ok && pre < -40 && bef < -40            # B silent before the bar line
+      ok = ok && aft > st - 1.5 && aft < st + 1.5  # B at full on the bar line
+      ok = ok && line > dry - 1.5                  # A alone and dry up to it
+      ok = ok && cut < line - 15                   # A bass pot cut
+      ok = ok && len > 57.85 && len < 58.05        # B unstretched from 38.0 s (x1.04 would end ~0.4 s early; the stretch drops ~70 ms at stream end)
+      exit !ok }' || missing=1
+    return $missing
+  }
+  local r
+  for c in coast other partner; do
+    local uri; case "$c" in coast) uri="$coast" ;; other) uri="$other" ;; partner) uri="$partner" ;; esac
+    r=0; check on "$c" "$uri" || r=$?
+    [ "$r" = 2 ] && { echo "SAFELATE FAIL — the lifted mixer did not run ($c)"; return 1; }
+    [ "$r" = 0 ] || { echo "    ^ miss"; fail=1; }
+  done
+  if grep -qE '^  late_partner = ' "$WORK/sl-cross.liq"; then
+    r=0; check off coast "$coast" || r=$?
+    [ "$r" = 2 ] && { echo "SAFELATE FAIL — the control mixer did not run"; return 1; }
+    [ "$r" = 1 ] || { echo "SAFELATE FAIL — the check cannot see the bug: the partner-missing rule off still passes"; return 1; }
+    echo "    ^ control (rule off): fails as it must"
+  fi
+  [ "$fail" = 0 ] || { echo "SAFELATE FAIL — a planned Hot Mix seam whose partner did not arrive is not the safe transition on the outgoing bar line"; return 1; }
+  echo "SAFELATE PASS — a missing partner takes the safe transition inside the mix lead (incoming at full on the bar line, outgoing bass cut, no stretch); the partner keeps the mix seam"
+}
+
+# The Hot Mix checks below lift the mixer region (cross stamps, bass pots,
+# dj_transition) and the tempo stretch from radio.liq into a small mixer:
+# A then B through amplify, the stretch, cross_stamps and cross, as in radio.liq.
+# hm_lift <radio.liq> <prefix>: writes <prefix>-cross.liq and <prefix>-tempo.liq.
+hm_lift() {
+  { grid_helpers "$1"; awk '/^cross_prev_end = |^# CLIP SEAM SLACK/{on=1} on{print} on&&/^  strip_cross_stamps\(seam\)$/{getline; print; exit}' "$1"; } > "$2-cross.liq"
+  awk '/^def hot_mix_tempo\(s\) =/{on=1} on{print} on&&/^end$/{exit}' "$1" > "$2-tempo.liq"
+  grep -q 'def dj_transition' "$2-cross.liq" && grep -q 'def cross_stamps' "$2-cross.liq"
+}
+
+# hm_mixer <out.liq> <cross.liq> <tempo.liq or ""> <stretch true|false>: the
+# two-track mixer. A_URI, B_URI and OUT come from the environment.
+hm_mixer() {
+  local stretch_line="music = music"
+  [ -n "$3" ] && stretch_line="music = hot_mix_tempo(music)"
+  {
+    cat <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+equal_power_crossfade = ref(false)
+hot_mix_stretch = ref($4)
+%include "/work/$(basename "$2")"
+LIQ
+    [ -n "$3" ] && echo "%include \"/work/$(basename "$3")\""
+    cat <<LIQ
+music = sequence([once(single(environment.get("A_URI"))), once(single(environment.get("B_URI")))])
+music = amplify(override="liq_amplify", 1., music)
+$stretch_line
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, "/work/" ^ environment.get("OUT"), fallible=true, music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+  } > "$1"
+}
+
+hotmix() {
+  # A Hot Mix seam with a known grid. A = 40 s of 1 kHz clicks every 0.5 s
+  # (120 BPM), B = clicks at 3 kHz from its first sample, every 0.5 s (x1.0)
+  # or every 0.48 s (125 BPM, stamped to start at x0.96, held over the 8 s
+  # overlap, then gliding back). The controller planned B's first sample, a
+  # downbeat, to play `liq_mix_lead` = 8 s before A ends, i.e. on A's beat at
+  # 32.0 s. Each side renders on its own (the other side a silent file of the
+  # same length, same stamps), and every B click in the overlap is matched to
+  # the nearest A click: within 1 ms each at x1.0, within 5 ms median through
+  # the stretch (soundtouch's splices move a click by a few ms).
+  local rl="$HERE/../liquidsoap/radio.liq"
+  umask 022
+  mkdir -p "$WORK"
+  hm_lift "$rl" "$WORK/hm" && grep -q 'soundtouch' "$WORK/hm-tempo.liq" \
+    || { echo "HOTMIX FAIL — could not lift cross_stamps / dj_transition / hot_mix_tempo from radio.liq"; return 1; }
+  hm_mixer "$WORK/hm.liq" "$WORK/hm-cross.liq" "$WORK/hm-tempo.liq" true
+  click() { # click <out> <seconds> <period> <Hz>
+    [ -f "$WORK/$1" ] || ffmpeg -v error -y -f lavfi -i "aevalsrc='if(lt(mod(n,$(awk -v p="$3" 'BEGIN{printf "%d", p*44100}')),441),0.5*sin(2*PI*$4*t),0)':s=44100:d=$2" -ac 2 "$WORK/$1"
+  }
+  click hm-a.wav 40 0.5 1000; click hm-b1.wav 30 0.5 3000; click hm-b2.wav 30 0.48 3000
+  [ -f "$WORK/hm-a0.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 40 "$WORK/hm-a0.wav"
+  [ -f "$WORK/hm-b0.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 30 "$WORK/hm-b0.wav"
+  local a_meta='liq_mix_out="hm1",liq_mix_lead="8.0000",liq_cross_duration="8"'
+  local b1_meta='liq_mix_in="hm1",liq_mix_tempo="1.000000",liq_mix_hold="8.0000",liq_mix_glide="0.0000",liq_cross_duration="10"'
+  local b2_meta='liq_mix_in="hm1",liq_mix_tempo="0.960000",liq_mix_hold="8.0000",liq_mix_glide="4.0000",liq_cross_duration="10"'
+  local r out a b log
+  for r in a b1 b2; do
+    case "$r" in
+      a)  a="hm-a.wav";  b="annotate:$b1_meta:/work/hm-b0.wav" ;;
+      b1) a="hm-a0.wav"; b="annotate:$b1_meta:/work/hm-b1.wav" ;;
+      b2) a="hm-a0.wav"; b="annotate:$b2_meta:/work/hm-b2.wav" ;;
+    esac
+    ( liq hm.liq -e A_URI="annotate:$a_meta:/work/$a" -e B_URI="$b" -e OUT="hm-out-$r.wav" > "$WORK/hm-$r.log" 2>&1 ) &
+  done
+  wait
+  for r in a b1 b2; do
+    [ -s "$WORK/hm-out-$r.wav" ] || { tail -20 "$WORK/hm-$r.log"; echo "HOTMIX FAIL — the lifted mixer did not run ($r)"; return 1; }
+    grep -qE '\[hotmix:3\] buffered .*incoming waits [0-9.]+s' "$WORK/hm-$r.log" \
+      || { grep -E 'hotmix' "$WORK/hm-$r.log" | tail -5 || true; echo "HOTMIX FAIL — the seam was not aligned as a Hot Mix seam ($r)"; return 1; }
+  done
+  grep -m1 'incoming waits' "$WORK/hm-b1.log" | sed 's/^.*\[hotmix:3\]/  x1.0:/'
+  local prc=0
+  python3 - "$WORK" <<'PY' || prc=$?
+import array, statistics, sys, wave
+work = sys.argv[1]
+def onsets(name, thr=0.002):  # the other side is digital silence; both sides fade over the lead
+    w = wave.open(f"{work}/{name}")
+    x = array.array('h', w.readframes(w.getnframes()))[0::2]
+    t, quiet, out = int(thr * 32767), 0, []
+    for i, v in enumerate(x):
+        if abs(v) > t:
+            if quiet >= 2205: out.append(i)
+            quiet = 0
+        else:
+            quiet += 1
+    return out
+a = onsets("hm-out-a.wav")
+ok = True
+for case, tol, stat in (("b1", 1.0, "max"), ("b2", 5.0, "median")):
+    # B's first click enters at the fade's zero: matched from its second on.
+    b = [i for i in onsets(f"hm-out-{case}.wav") if 32 * 44100 + 4410 <= i < 40 * 44100 - 2205]
+    errs = [(i - min(a, key=lambda j: abs(j - i))) / 44.1 for i in b]
+    if len(errs) < 14:
+        print(f"  {case}: only {len(errs)} incoming clicks in the overlap"); ok = False; continue
+    mags = [abs(e) for e in errs]
+    v = max(mags) if stat == "max" else statistics.median(mags)
+    first = b[0] / 44100
+    print(f"  {'x1.0' if case == 'b1' else 'x0.96'}: incoming second click at {first:.4f} s (planned 32.5000), {len(errs)} clicks, "
+          f"offset to the outgoing grid median {statistics.median(errs):+.2f} ms, max |{max(mags):.2f}| ms ({stat} limit {tol} ms)")
+    ok = ok and v <= tol
+sys.exit(0 if ok else 1)
+PY
+  [ "$prc" = 0 ] || { echo "HOTMIX FAIL — the incoming track is not placed on the outgoing beat grid"; return 1; }
+  echo "HOTMIX PASS — a Hot Mix seam lands the incoming downbeat on the outgoing grid (x1.0 within 1 ms, stretched within 5 ms median)"
+}
+
+hmbypass() {
+  # The tempo stretch at x1.0 (every unstamped track, and a stamped one whose
+  # predecessor does not name it) must leave the audio where it was: no lag at
+  # the start or at any track boundary, nothing but float rounding (within 11
+  # LSB of 16-bit, as radio.liq states; soundtouch is not bit-exact at 1.0,
+  # which is why the stretch is built only while a show has Hot Mix on), and
+  # only the stream's very end may be lost (< 50 ms). Three tracks of pink
+  # noise, the second stamped with liq_mix_in that no liq_mix_out names.
+  local rl="$HERE/../liquidsoap/radio.liq"
+  umask 022
+  mkdir -p "$WORK"
+  awk '/^def hot_mix_tempo\(s\) =/{on=1} on{print} on&&/^end$/{exit}' "$rl" > "$WORK/hb-tempo.liq"
+  grep -q 'soundtouch' "$WORK/hb-tempo.liq" || { echo "HMBYPASS FAIL — could not lift hot_mix_tempo from radio.liq"; return 1; }
+  local s
+  for s in 1 2 3; do
+    [ -f "$WORK/hb-$s.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=$((s + 40)):amplitude=0.25" -t 10 -ar 44100 -ac 2 "$WORK/hb-$s.wav"
+  done
+  local v
+  for v in dry st; do
+    cat > "$WORK/hb-$v.liq" <<LIQ
+settings.log.level := 3
+%include "/work/hb-tempo.liq"
+s = sequence([once(single("/work/hb-1.wav")),
+  once(single("annotate:liq_mix_in=\"nobody\",liq_mix_tempo=\"1.040000\",liq_mix_hold=\"6.0000\",liq_mix_glide=\"2.0000\":/work/hb-2.wav")),
+  once(single("/work/hb-3.wav"))])
+$( [ "$v" = st ] && echo 's = hot_mix_tempo(s)' )
+clock.assign_new(sync="none", [s])
+o = output.file(%wav, fallible=true, "/work/hb-$v.wav", s)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+    ( liq "hb-$v.liq" > "$WORK/hb-$v.log" 2>&1 ) &
+  done
+  wait
+  [ -s "$WORK/hb-dry.wav" ] && [ -s "$WORK/hb-st.wav" ] || { tail -20 "$WORK/hb-st.log"; echo "HMBYPASS FAIL — a render did not run"; return 1; }
+  local prc=0
+  python3 - "$WORK" <<'PY' || prc=$?
+import array, sys, wave
+work = sys.argv[1]
+def pcm(name):
+    w = wave.open(f"{work}/{name}")
+    return array.array('h', w.readframes(w.getnframes()))
+d, s = pcm("hb-dry.wav"), pcm("hb-st.wav")
+lost = (len(d) - len(s)) // 2
+n = min(len(d), len(s))
+def worst(lag):  # worst |stretched shifted by lag - dry| over the second around each boundary
+    w = 0
+    for b in (0, 882000, 1764000):  # track starts at 0, 10 and 20 s (interleaved stereo)
+        for i in range(max(b - 44100, 4), min(b + 44100, n - 4)):
+            w = max(w, abs(s[i + 2 * lag] - d[i]))
+    return w
+at0 = max(abs(s[i] - d[i]) for i in range(n))
+near = {lag: worst(lag) for lag in (-2, -1, 1, 2)}
+print(f"  x1.0 stretch vs dry: worst |diff| {at0} LSB over {n // 2} frames at lag 0 "
+      f"(lags -2..2 around each boundary: {', '.join(f'{k:+d}: {v}' for k, v in sorted(near.items()))}), "
+      f"{lost} frames ({lost / 44.1:.1f} ms) lost at the stream end")
+ok = at0 <= 11 and all(v > 11 for v in near.values()) and 0 <= lost < 2205
+sys.exit(0 if ok else 1)
+PY
+  [ "$prc" = 0 ] || { echo "HMBYPASS FAIL — the x1.0 stretch moves or colours the audio"; return 1; }
+  echo "HMBYPASS PASS — the stretch at x1.0 is transparent (lag 0 at every boundary, rounding only); an unmatched stamp stays at x1.0"
+}
+
+hmpots() {
+  # The DESK BASS POT shape: two cascaded first-order low shelves at 70 Hz,
+  # -26 dB at the minimum. Steady sines from 10 Hz to 10 kHz through
+  # bass_pot at level 0 (the minimum), 0.5 and 1: at 0 the gain is the shelf
+  # (-26 dB floor, -13 dB at its 70 Hz centre, 0 dB in the highs) within
+  # 0.5 dB of the analogue prototype; at 0 and 0.5 it never dips (rises with
+  # frequency, never under the floor: the old blend into a high-pass dug a
+  # notch); at 1 it is the dry track (within 1 LSB).
+  local rl="$HERE/../liquidsoap/radio.liq"
+  umask 022
+  mkdir -p "$WORK"
+  awk '/^bass_pot_floor_db = /{on=1} on{print} on&&/^def bass_pot\(~level, s\) =/{p=1} p&&/^end$/{exit}' "$rl" > "$WORK/hp-pot.liq"
+  grep -q 'def bass_pot(~level' "$WORK/hp-pot.liq" && grep -q 'def bass_pot_min' "$WORK/hp-pot.liq" \
+    || { echo "HMPOTS FAIL — could not lift the DESK BASS POT from radio.liq"; return 1; }
+  local freqs="10 20 30 40 50 70 100 150 200 300 500 1000 2000 5000 10000" f i=0 parts=""
+  if [ ! -f "$WORK/hp-tones.wav" ]; then
+    for f in $freqs; do
+      ffmpeg -v error -y -f lavfi -i "sine=frequency=$f:duration=2" -af volume=-12dB -ar 44100 -ac 2 "$WORK/hp-t$i.wav"
+      parts="$parts -i $WORK/hp-t$i.wav"; i=$((i + 1))
+    done
+    # shellcheck disable=SC2086
+    ffmpeg -v error -y $parts -filter_complex "concat=n=$i:v=0:a=1" "$WORK/hp-tones.wav"
+    rm -f "$WORK"/hp-t[0-9]*.wav
+  fi
+  local v
+  for v in dry 0 0.5 1; do
+    local chain='s'
+    case "$v" in 0) chain='bass_pot(level={0.}, s)' ;; 0.5) chain='bass_pot(level={0.5}, s)' ;; 1) chain='bass_pot(level={1.}, s)' ;; esac
+    cat > "$WORK/hp-$v.liq" <<LIQ
+settings.log.level := 3
+%include "/work/hp-pot.liq"
+s = once(single("/work/hp-tones.wav"))
+s = $chain
+clock.assign_new(sync="none", [s])
+o = output.file(%wav, fallible=true, "/work/hp-$v.wav", s)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+    ( liq "hp-$v.liq" > "$WORK/hp-$v.log" 2>&1 ) &
+  done
+  wait
+  for v in dry 0 0.5 1; do
+    [ -s "$WORK/hp-$v.wav" ] || { tail -20 "$WORK/hp-$v.log"; echo "HMPOTS FAIL — the pot render did not run ($v)"; return 1; }
+  done
+  local prc=0
+  python3 - "$WORK" "$freqs" <<'PY' || prc=$?
+import array, math, sys, wave
+work, freqs = sys.argv[1], [float(f) for f in sys.argv[2].split()]
+def pcm(name):
+    w = wave.open(f"{work}/{name}")
+    return array.array('h', w.readframes(w.getnframes()))[0::2]
+dry = pcm("hp-dry.wav")
+def gains(name):
+    x, out = pcm(name), []
+    for k in range(len(freqs)):  # each tone 2 s; read its last second (filters settled)
+        a, b = (2 * k + 1) * 44100, (2 * k + 2) * 44100
+        r = lambda y: math.sqrt(sum(v * v for v in y[a:b]) / (b - a))
+        out.append(20 * math.log10(r(x) / r(dry)))
+    return out
+g = 10 ** (-26 / 40)
+fc = 70 / math.sqrt(g)
+def shelf(f):  # analogue prototype of one stage, squared for the cascade
+    w = 2 * math.pi * f; wc = 2 * math.pi * fc
+    return 2 * 20 * math.log10(abs(complex(0, w) + g * wc) / abs(complex(0, w) + wc))
+ok = True
+for name in ("0", "0.5"):
+    gs = gains(f"hp-{name}.wav")
+    print(f"  level {name}: " + " ".join(f"{int(f)}:{v:.1f}" for f, v in zip(freqs, gs)))
+    ok = ok and all(b >= a - 0.1 for a, b in zip(gs, gs[1:])) and min(gs) >= -26.3
+    if name == "0":
+        dev = max(abs(v - shelf(f)) for f, v in zip(freqs, gs))
+        at70 = gs[freqs.index(70)]
+        print(f"  minimum: {at70:.2f} dB at 70 Hz, {gs[0]:.2f} dB at 10 Hz, {gs[-1]:.2f} dB at 10 kHz; worst deviation from the shelf {dev:.2f} dB")
+        ok = ok and dev <= 0.5 and gs[0] <= -24.5 and gs[-1] >= -0.2
+one = pcm("hp-1.wav")
+diff = max(abs(a - b) for a, b in zip(one, dry))
+print(f"  level 1 vs dry: worst |diff| {diff} LSB, lengths {len(one)} / {len(dry)}")
+ok = ok and diff <= 1 and len(one) == len(dry)
+sys.exit(0 if ok else 1)
+PY
+  [ "$prc" = 0 ] || { echo "HMPOTS FAIL — the bass pot is not the -26 dB 70 Hz shelf, dips, or is not dry at 1"; return 1; }
+  echo "HMPOTS PASS — the bass pot is a monotonic 70 Hz shelf to -26 dB, and dry at level 1"
+}
+
+subframe() {
+  # savonet/liquidsoap#5717 on this mixer: after a seam whose incoming side
+  # waited a delay that is not a whole number of frames (every aligned Hot Mix
+  # seam, and a clip seam), the NEXT seam's outgoing track loses
+  # round(wait x 44100) mod 882 samples on stock 2.4.6, when the wait is at
+  # least one frame (measured here: a wait under one frame loses nothing). A -> B is a Hot Mix seam through the lifted cross_stamps and
+  # dj_transition (no soundtouch: hot_mix_stretch is true but the stretch is
+  # not built, so nothing else touches the samples); B's liq_mix_cue_late moves
+  # the wait across whole frames and sub-frame remainders. B -> C is a plain
+  # seam. A and C are digital silence and B is white noise, so B's position in
+  # the render is found sample-exact before the B -> C seam (an exact match)
+  # and inside its fade (cross-correlation): their difference is what B lost.
+  # A plain A -> B seam is the negative control. Expectation is per binary and
+  # never guessed: SUBFRAME_EXPECT=present (the documented loss, the default
+  # only for the stock image) or absent (every case loses nothing).
+  local rl="$HERE/../liquidsoap/radio.liq" expect="${SUBFRAME_EXPECT:-}"
+  if [ -z "$expect" ]; then
+    [ "$IMAGE" = "savonet/liquidsoap:v2.4.6" ] && expect=present \
+      || { echo "SUBFRAME FAIL — set SUBFRAME_EXPECT=present or absent for $IMAGE"; return 1; }
+  fi
+  case "$expect" in present|absent) ;; *) echo "SUBFRAME FAIL — SUBFRAME_EXPECT must be present or absent"; return 1 ;; esac
+  umask 022
+  mkdir -p "$WORK"
+  hm_lift "$rl" "$WORK/sf" || { echo "SUBFRAME FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  [ -f "$WORK/sf-a12.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 12 -c:a pcm_s16le "$WORK/sf-a12.wav"
+  [ -f "$WORK/sf-c.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 6 -c:a pcm_s16le "$WORK/sf-c.wav"
+  [ -f "$WORK/sf-b20.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=white:seed=5717:amplitude=0.5" -t 20 -ar 44100 -ac 2 -c:a pcm_s16le "$WORK/sf-b20.wav"
+  cat > "$WORK/sf.liq" <<'LIQ'
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+equal_power_crossfade = ref(false)
+hot_mix_stretch = ref(true)
+%include "/work/sf-cross.liq"
+music = sequence([once(single(environment.get("A_URI"))), once(single(environment.get("B_URI"))),
+  once(single("/work/sf-c.wav"))])
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, "/work/" ^ environment.get("OUT"), fallible=true, music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+  # Cases are lead:late. With a 2 s lead the buffer lands 0.08 s (3528
+  # samples, four frames) past the lead, so the wait is 0.08 + late.
+  # 0.093991 s is the wait the #2633 review measured on its Hot Mix seam (617
+  # samples lost). Whole frames, waits under one frame, and sub-frame
+  # remainders past one frame; "plain" is a seam with no delay.
+  local cases="plain:0:0" w
+  for w in 0.093991 0.04 0.06 0.08 0.10 0.12 0.14 0.005 0.0125 0.019 0.0301 0.0511 0.0713 0.0971 0.1198 0.1736 0.2; do
+    cases="$cases w$w:2:$(awk -v w="$w" 'BEGIN{printf "%.6f", w - 0.08}')"
+  done
+  local c name rest lead late_v a_uri b_uri n=0
+  for c in $cases; do
+    name=${c%%:*}; rest=${c#*:}; lead=${rest%%:*}; late_v=${rest#*:}
+    if [ "$name" = plain ]; then
+      a_uri="annotate:liq_cross_duration=\"2\":/work/sf-a12.wav"
+      b_uri="annotate:liq_cross_duration=\"2\":/work/sf-b20.wav"
+    else
+      a_uri="annotate:liq_mix_out=\"sf\",liq_mix_lead=\"$lead\":/work/sf-a12.wav"
+      b_uri="annotate:liq_mix_in=\"sf\",liq_mix_tempo=\"1.000000\",liq_mix_cue_late=\"$late_v\",liq_cross_duration=\"2\":/work/sf-b20.wav"
+    fi
+    ( liq sf.liq -e A_URI="$a_uri" -e B_URI="$b_uri" -e OUT="sf-out-$name.wav" > "$WORK/sf-$name.log" 2>&1 ) &
+    n=$((n + 1)); [ $((n % 4)) = 0 ] && wait
+  done
+  wait
+  local names=""
+  for c in $cases; do
+    name=${c%%:*}
+    [ -s "$WORK/sf-out-$name.wav" ] || { tail -20 "$WORK/sf-$name.log"; echo "SUBFRAME FAIL — the lifted mixer did not run ($name)"; return 1; }
+    if [ "$name" != plain ]; then
+      grep -qE '\[hotmix:3\] buffered .*incoming waits [0-9.e-]+s' "$WORK/sf-$name.log" \
+        || { grep hotmix "$WORK/sf-$name.log" | tail -3; echo "SUBFRAME FAIL — the A -> B seam was not delayed ($name)"; return 1; }
+    fi
+    names="$names $name"
+  done
+  local prc=0
+  python3 - "$WORK" "$expect" $names <<'PY' || prc=$?
+import array, re, sys, wave
+work, expect, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+def left(path):
+    w = wave.open(path)
+    x = array.array('h', w.readframes(w.getnframes()))
+    return x[0::2]
+b = left(f"{work}/sf-b20.wav")
+FRAME = 882
+def exact_lag(out, j0, n=64):
+    # out[i] == b[i - lag] on the steady stretch, to the float round trip's
+    # 1 LSB (16-bit -> float -> 16-bit scales by 32767/32768).
+    want = b[j0:j0 + n]
+    for i in range(len(out) - n):
+        if abs(out[i] - want[0]) <= 2 and all(abs(out[i + k] - want[k]) <= 2 for k in range(n)):
+            return i - j0
+    return None
+def corr_lag(out, i0, lag0, n=1024):
+    best, best_lag = None, None
+    seg = out[i0:i0 + n]
+    for s in range(-64, 2 * FRAME):
+        lag = lag0 - s
+        j = i0 - lag
+        if j < 0 or j + n > len(b): continue
+        v = sum(p * q for p, q in zip(seg, b[j:j + n]))
+        if best is None or v > best: best, best_lag = v, lag
+    return best_lag
+ok, rows = True, []
+for name in names:
+    out = left(f"{work}/sf-out-{name}.wav")
+    log = open(f"{work}/sf-{name}.log").read()
+    m = re.search(r"\[hotmix:3\] buffered ([0-9.e-]+)s.*incoming waits ([0-9.e-]+)s", log)
+    wait = float(m.group(2)) if m else 0.
+    # B's 10th second is past the A -> B overlap; B -> C starts 2 s before B ends.
+    lag0 = exact_lag(out, 10 * 44100)
+    if lag0 is None:
+        print(f"  {name}: B not found sample-exact in its steady stretch"); ok = False; continue
+    seam = len(b) - 2 * 44100 + lag0   # where B -> C would start with nothing lost
+    lags = [corr_lag(out, seam + int(t * 44100), lag0) for t in (0.25, 0.75, 1.25)]
+    lost = [lag0 - l for l in lags]
+    samples = round(wait * 44100)
+    # Measured on stock 2.4.6: a wait of a frame or more loses its remainder
+    # past the last whole frame; a wait under one frame loses nothing.
+    predicted = samples % FRAME if name != "plain" and samples >= FRAME else 0
+    steady = len(set(lost)) == 1
+    want = predicted if expect == "present" else 0
+    good = steady and abs(lost[0] - want) <= 1
+    ok = ok and good
+    rows.append((name, wait, samples, predicted, lost, good))
+print(f"  {'case':<16}{'wait s':>11}{'samples':>9}{'mod 882':>9}   B lost at B -> C (0.25/0.75/1.25 s in)   expect {expect}")
+for name, wait, samples, predicted, lost, good in rows:
+    print(f"  {name:<16}{wait:>11.6f}{samples:>9}{predicted:>9}   {'/'.join(str(v) for v in lost):<38} {'ok' if good else 'MISMATCH'}")
+sys.exit(0 if ok else 1)
+PY
+  if [ "$prc" != 0 ]; then
+    echo "SUBFRAME FAIL — B's loss at the B -> C seam is not what $expect expects"; return 1
+  fi
+  if [ "$expect" = present ]; then
+    echo "SUBFRAME PASS — bug present, as documented: after a delay of a frame or more the next outgoing track loses round(wait x 44100) mod 882 samples, and nothing under one frame ($IMAGE)"
+  else
+    echo "SUBFRAME PASS — bug absent: no case loses a sample at the next seam ($IMAGE)"
+  fi
+}
+
+hmoff() {
+  # With liquidsoap_hotmix.txt absent the mixer must render exactly what the
+  # mixer before Hot Mix did, on every seam: each gesture, a jingle either
+  # side, a clip seam, a show-change cut, a bed, a pair carrying Hot Mix
+  # stamps, alone and with a sweep flag, and a track carrying safe-out stamps
+  # (all ignored while the stretch is not built: the sweep must still arm).
+  # The mixer region of this
+  # radio.liq, with its own switch read from an empty state dir and its own
+  # stretch line, against the same region of the last radio.liq without Hot Mix
+  # (HMOFF_BASE, default: the parent of the commit that added
+  # `hot_mix_stretch`), md5 for md5. As a control, the same Hot Mix pair and
+  # the same safe-out track with the file saying "true" must each differ.
+  local rl="$HERE/../liquidsoap/radio.liq" base="${HMOFF_BASE:-}"
+  umask 022
+  mkdir -p "$WORK/hmoff-state-off" "$WORK/hmoff-state-on"
+  echo true > "$WORK/hmoff-state-on/liquidsoap_hotmix.txt"
+  if [ -z "$base" ]; then
+    base=$(git -C "$HERE/.." log --format=%H -S'hot_mix_stretch = ref(false)' -- liquidsoap/radio.liq | tail -1)
+    [ -n "$base" ] && base="$base^"
+  fi
+  [ -n "$base" ] && git -C "$HERE/.." show "$base:liquidsoap/radio.liq" > "$WORK/ho-base-radio.liq" 2>/dev/null \
+    || { echo "HMOFF FAIL — no radio.liq without Hot Mix to compare with (set HMOFF_BASE)"; return 1; }
+  ! grep -q 'hot_mix_stretch' "$WORK/ho-base-radio.liq" || { echo "HMOFF FAIL — the base $base already has Hot Mix"; return 1; }
+  hm_lift "$WORK/ho-base-radio.liq" "$WORK/ho-base" && hm_lift "$rl" "$WORK/ho-new" \
+    || { echo "HMOFF FAIL — could not lift the mixer region from radio.liq or the base"; return 1; }
+  awk '/^hot_mix_stretch = ref\(false\)$/{on=1} on{print} on&&/^log\(label="hotmix"/{exit}' "$rl" > "$WORK/ho-switch.liq"
+  local stretch_line
+  stretch_line=$(grep -m1 -E '^music = if hot_mix_stretch\(\) then hot_mix_tempo\(music\) else music end$' "$rl")
+  grep -q 'file.exists' "$WORK/ho-switch.liq" && [ -n "$stretch_line" ] \
+    || { echo "HMOFF FAIL — could not lift the liquidsoap_hotmix.txt switch / the stretch line from radio.liq"; return 1; }
+  local tree eqp
+  for tree in base new on; do for eqp in false true; do
+    {
+      echo 'settings.log.stdout := true'
+      echo 'settings.log.level := 3'
+      echo 'crossfade_duration = ref(6.)'
+      echo "equal_power_crossfade = ref($eqp)"
+      if [ "$tree" = base ]; then
+        echo '%include "/work/ho-base-cross.liq"'
+      else
+        echo "state_dir = \"/work/hmoff-state-$( [ "$tree" = on ] && echo on || echo off )\""
+        echo '%include "/work/ho-switch.liq"'
+        echo '%include "/work/ho-new-cross.liq"'
+        echo '%include "/work/ho-new-tempo.liq"'
+      fi
+      echo 'music = sequence([once(single(environment.get("A_URI"))), once(single(environment.get("B_URI")))])'
+      echo 'music = amplify(override="liq_amplify", 1., music)'
+      [ "$tree" = base ] || echo "$stretch_line"
+      echo 'music = metadata.map(update=true, strip=true, cross_stamps, music)'
+      echo 'music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)'
+      echo 'clock.assign_new(sync="none", [music])'
+      echo 'o = output.file(%wav, "/work/" ^ environment.get("OUT"), fallible=true, music)'
+      echo 'o.on_stop(synchronous=true, shutdown)'
+    } > "$WORK/ho-$tree-$eqp.liq"
+  done; done
+  [ -f "$WORK/ho-a.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=21:amplitude=0.25" -t 16 -ar 44100 -ac 2 "$WORK/ho-a.wav"
+  [ -f "$WORK/ho-b.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=22:amplitude=0.25" -t 16 -ar 44100 -ac 2 "$WORK/ho-b.wav"
+  local mix_a='liq_mix_out="ho1",liq_mix_lead="4.0000",liq_safe_out="",liq_mix_bass="build",liq_mix_build="1.0000",liq_cross_duration="6"'
+  local mix_b='liq_mix_in="ho1",liq_mix_tempo="1.030000",liq_mix_hold="4.0000",liq_mix_glide="2.0000",liq_mix_punch="2.0000"'
+  local safe_a='liq_safe_out="0.5000",liq_safe_lead="0.7500",liq_cross_duration="6"'
+  # name|eqp|A stamps|B stamps
+  local cases="plain|false||
+eqpower|true||
+sweep|false||liq_sweep=\"true\"
+washout|false|liq_washout=\"true\",liq_washout_delay=\"0.3\"|
+loop|false|liq_loop=\"true\",liq_loop_bar=\"2.0\"|
+dissolve|false||liq_dissolve=\"true\"
+chop|false||liq_chop=\"true\",liq_chop_period=\"0.5\"
+blend|false||liq_blend=\"true\"
+blend_eqp|true||liq_blend=\"true\"
+loop_eqp|true|liq_loop=\"true\",liq_loop_bar=\"2.0\"|
+jingle_in|false||subwave_jingle=\"true\"
+jingle_out|false|subwave_jingle=\"true\"|
+clip|false||subwave_clip=\"1\",liq_clip_lead=\"3.0\"
+showfade|true|liq_show_fade=\"true\"|
+bed|true||subwave_kind=\"bed\"
+hotmix|false|$mix_a|$mix_b
+hotmix_eqp|true|$mix_a|$mix_b
+hotmix_sweep|false|$mix_a|$mix_b,liq_sweep=\"true\"
+safeout|false|$safe_a|
+safeout_eqp|true|$safe_a|"
+  local name e am bm uri_a uri_b
+  while IFS='|' read -r name e am bm; do
+    uri_a="/work/ho-a.wav"; [ -n "$am" ] && uri_a="annotate:$am:/work/ho-a.wav"
+    uri_b="/work/ho-b.wav"; [ -n "$bm" ] && uri_b="annotate:$bm:/work/ho-b.wav"
+    for tree in base new; do
+      ( liq "ho-$tree-$e.liq" -e A_URI="$uri_a" -e B_URI="$uri_b" -e OUT="ho-$tree-$name.wav" > "$WORK/ho-$tree-$name.log" 2>&1 ) &
+    done
+    if [ "$name" = hotmix ] || [ "$name" = safeout ]; then
+      ( liq "ho-on-$e.liq" -e A_URI="$uri_a" -e B_URI="$uri_b" -e OUT="ho-on-$name.wav" > "$WORK/ho-on-$name.log" 2>&1 ) &
+    fi
+    while [ "$(jobs -rp | wc -l)" -ge "${HMOFF_JOBS:-6}" ]; do sleep 0.2; done
+  done <<<"$cases"
+  wait
+  local fail=0 n=0 mb mn
+  while IFS='|' read -r name e am bm; do
+    [ -s "$WORK/ho-base-$name.wav" ] && [ -s "$WORK/ho-new-$name.wav" ] \
+      || { tail -5 "$WORK/ho-new-$name.log"; echo "HMOFF FAIL — a render did not run ($name)"; return 1; }
+    mb=$(md5sum < "$WORK/ho-base-$name.wav" | cut -c1-12); mn=$(md5sum < "$WORK/ho-new-$name.wav" | cut -c1-12)
+    n=$((n + 1))
+    if [ "$mb" = "$mn" ]; then echo "  $name: identical ($mb)"; else echo "  $name: DIFFERS (base $mb, this tree $mn)"; fail=1; fi
+  done <<<"$cases"
+  grep -q 'tempo stretch: off' "$WORK/ho-new-plain.log" || { echo "HMOFF FAIL — the switch did not read the empty state dir as off"; return 1; }
+  [ -s "$WORK/ho-on-hotmix.wav" ] && grep -q 'tempo stretch: built' "$WORK/ho-on-hotmix.log" \
+    || { tail -5 "$WORK/ho-on-hotmix.log"; echo "HMOFF FAIL — the control (file says true) did not run"; return 1; }
+  [ "$(md5sum < "$WORK/ho-on-hotmix.wav")" != "$(md5sum < "$WORK/ho-base-hotmix.wav")" ] \
+    || { echo "HMOFF FAIL — the check cannot see Hot Mix: the file saying true renders the base too"; return 1; }
+  echo "  control: the Hot Mix pair with the file saying true differs, as it must"
+  [ -s "$WORK/ho-on-safeout.wav" ] && grep -q 'safe out: buffered' "$WORK/ho-on-safeout.log" \
+    || { tail -5 "$WORK/ho-on-safeout.log"; echo "HMOFF FAIL — the safe-out control (file says true) did not arm the safe out"; return 1; }
+  [ "$(md5sum < "$WORK/ho-on-safeout.wav")" != "$(md5sum < "$WORK/ho-base-safeout.wav")" ] \
+    || { echo "HMOFF FAIL — the check cannot see the safe out: the file saying true renders the base too"; return 1; }
+  echo "  control: the safe-out track with the file saying true differs, as it must"
+  [ "$fail" = 0 ] || { echo "HMOFF FAIL — with liquidsoap_hotmix.txt absent a seam renders differently from the mixer without Hot Mix ($base)"; return 1; }
+  echo "HMOFF PASS — with liquidsoap_hotmix.txt absent all $n seams render bit-identical to the mixer without Hot Mix"
+}
+
+stembeats() {
+  # The Stem Beats handoff on this mixer: X -> lead clip -> entry clip -> Y, the
+  # three URIs queue.ts handoffUri writes as one bundle and radio.liq poll_queue
+  # pushes into dj_queue, then Y. Every URI comes from the controller's own
+  # writers (controller/scripts/stem-beats-chain-fixture.ts, cues from
+  # clipSeamCues, Y's cue-in landing probed) and every seam goes through the
+  # lifted cross_stamps and dj_transition. The pieces are cut from one
+  # white-noise reference R the way stem_beats_audition.py cuts its render:
+  # the lead clip starts at the blend start b0 in X (X cued out 0.3 s later),
+  # it overlaps the entry clip by 13230 samples from e0, and the entry clip
+  # ends where Y resumes (Y, a FLAC, cued in 0.3 s before). Each case moves b0,
+  # e0 and the resume point by a different number of samples, so the seams'
+  # waits land at different frame phases. Two renders silence alternate
+  # pieces, so inside each seam's overlap the outgoing and the incoming copy
+  # are each found alone in R: the incoming's lag less the outgoing's is that
+  # seam's placement error (0 = the two copies coincide, + = the incoming is
+  # late), and the outgoing's lag inside the overlap less its lag before the
+  # seam is what it lost there (savonet/liquidsoap#5717).
+  # Two expectations, each judged against what it predicts:
+  #   placement: the cues are written to the millisecond (clipSeamCues), so
+  #     X's cue-out and Y's cue-in move each end seam by up to 22 samples; a
+  #     seam must sit within STEMBEATS_TOLERANCE (samples, default 2) of what
+  #     that rounding predicts, the lead -> entry seam within it of 0.
+  #   loss: STEMBEATS_EXPECT=present (the default for the stock image only)
+  #     expects each clip to lose the previous seam's wait past its last whole
+  #     frame (nothing for a wait under a frame, fx-render-test.sh subframe),
+  #     absent expects nothing lost anywhere. Set it for any other LIQ_IMAGE.
+  # STEMBEATS_REPORT=1 prints the table without judging it.
+  local rl="$HERE/../liquidsoap/radio.liq" root tsx expect="${STEMBEATS_EXPECT:-}"
+  if [ -z "$expect" ]; then
+    [ "$IMAGE" = "savonet/liquidsoap:v2.4.6" ] && expect=present \
+      || { echo "STEMBEATS FAIL — set STEMBEATS_EXPECT=present or absent for $IMAGE"; return 1; }
+  fi
+  case "$expect" in present|absent) ;; *) echo "STEMBEATS FAIL — STEMBEATS_EXPECT must be present or absent"; return 1 ;; esac
+  root="$(cd "$HERE/.." && pwd)"; tsx="$root/controller/node_modules/.bin/tsx"
+  [ -x "$tsx" ] || { echo "STEMBEATS FAIL — needs controller/node_modules (npm ci in controller/)"; return 1; }
+  grep -q 'Stem Beats handoff bundle' "$rl" || { echo "STEMBEATS FAIL — this radio.liq takes no Stem Beats bundle"; return 1; }
+  umask 022
+  local sb="$WORK/stembeats"
+  mkdir -p "$sb"
+  hm_lift "$rl" "$WORK/sb" || { echo "STEMBEATS FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  # name:b0:e0:resume offsets in samples from R 11.7 s, 20.0 s and 28.3 s.
+  local cases="${STEMBEATS_CASES:-c0:0:0:0 c1:1:1:1 c2:221:441:661 c3:441:881:1 c4:661:220:440 c5:881:661:221 c6:300:300:700 c7:37:519:803}"
+  python3 - "$sb" $cases <<'PY'
+import array, os, random, sys, wave
+sb, SR, cases = sys.argv[1], 44100, sys.argv[2:]
+rng = random.Random(2598)
+r = array.array('h', (rng.randint(-14000, 14000) for _ in range(46 * SR)))
+def write(name, mono):
+    st = array.array('h', bytes(4 * len(mono)))
+    st[0::2] = mono; st[1::2] = mono
+    w = wave.open(f"{sb}/{name}", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+    w.writeframes(st.tobytes()); w.close()
+def both(name, mono):
+    write(f"{name}.wav", mono); write(f"{name}0.wav", array.array('h', bytes(2 * len(mono))))
+with open(f"{sb}/r.raw", "wb") as f: f.write(r.tobytes())
+both("x", r[0:15 * SR]); both("y", r[16 * SR:46 * SR])
+write("p.wav", array.array('h', bytes(2 * 6 * SR)))
+for c in cases:
+    name, d1, d2, d3 = c.split(":")
+    b0, e0, res = int(11.7 * SR) + int(d1), 20 * SR + int(d2), int(28.3 * SR) + int(d3)
+    both(f"lead-{name}", r[b0:e0 + 13230]); both(f"entry-{name}", r[e0:res])
+    with open(f"{sb}/case-{name}.txt", "w") as f: f.write(f"{b0} {e0} {res}\n")
+PY
+  local v
+  for v in y y0; do ffmpeg -v error -y -i "$sb/$v.wav" -c:a flac "$sb/$v.flac"; done
+  local curve
+  curve=$(grep -m1 -E '^equal_power_crossfade = ref\((true|false)\)$' "$rl" || true)
+  local c name b0 e0 res variant uris n=0
+  for c in $cases; do
+    name=${c%%:*}
+    read -r b0 e0 res < "$sb/case-$name.txt"
+    # Y's file starts at R 16 s.
+    STATE_DIR="$sb/state" MUSIC_LIBRARY_PATH="$sb" "$tsx" "$root/controller/scripts/stem-beats-chain-fixture.ts" \
+      "$(awk -v s="$b0" 'BEGIN{printf "%.9f", s / 44100}')" "$(awk -v s="$res" 'BEGIN{printf "%.9f", s / 44100 - 16}')" y.flac \
+      > "$sb/fixture-$name.json" || { echo "STEMBEATS FAIL — the fixture did not run ($name)"; return 1; }
+    for variant in even odd; do
+      uris=$(python3 - "$sb/fixture-$name.json" "$name" "$variant" <<'PY'
+import json, sys
+fx, name, variant = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+silent = {"even": ("lead", "y"), "odd": ("x", "entry")}[variant]
+out = []
+for u in fx["uris"]:
+    u = u.replace(fx["libraryPath"], "/work/stembeats")
+    u = u.replace("/lead.wav", f"/lead-{name}.wav").replace("/entry.wav", f"/entry-{name}.wav")
+    for piece, ext in (("x", "wav"), (f"lead-{name}", "wav"), (f"entry-{name}", "wav"), ("y", "flac")):
+        if piece.split("-")[0] in silent: u = u.replace(f"/{piece}.{ext}", f"/{piece}0.{ext}")
+    out.append(json.dumps(u))
+print(", ".join(out))
+PY
+)
+      cat > "$WORK/sb-$name-$variant.liq" <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+$curve
+hot_mix_stretch = ref(false)
+%include "/work/sb-cross.liq"
+# The bundle's three requests and Y, in dj_queue's order.
+music = sequence(list.map(fun (u) -> once(single(u)), [$uris]))
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+def seam_name(m) =
+  if m["subwave_clip"] == "1" then m["title"] ^ " clip" else m["title"] end
+end
+def seam_transition(a, b) =
+  log("STEMBEATS seam: " ^ seam_name(a.metadata) ^ " -> " ^ seam_name(b.metadata))
+  dj_transition(a, b)
+end
+music = cross(duration=crossfade_duration(), persist_override=true, seam_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, fallible=true, "/work/stembeats/sb-$name-$variant.wav", music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+      ( liq "sb-$name-$variant.liq" > "$sb/sb-$name-$variant.log" 2>&1 ) &
+      n=$((n + 1)); [ $((n % 4)) = 0 ] && wait
+    done
+  done
+  wait
+  local names=""
+  for c in $cases; do
+    name=${c%%:*}
+    for variant in even odd; do
+      [ -s "$sb/sb-$name-$variant.wav" ] || { tail -20 "$sb/sb-$name-$variant.log"; echo "STEMBEATS FAIL — the lifted mixer did not run ($name $variant)"; return 1; }
+    done
+    [ "$(grep -c 'clip\.seam:3\] buffered .*incoming waits' "$sb/sb-$name-even.log")" = 3 ] \
+      || { grep -E 'STEMBEATS seam|clip\.seam' "$sb/sb-$name-even.log"; echo "STEMBEATS FAIL — the chain did not take three aligned clip seams ($name)"; return 1; }
+    names="$names $name"
+  done
+  local prc=0
+  python3 - "$sb" "${STEMBEATS_TOLERANCE:-2}" "${STEMBEATS_REPORT:-0}" "$IMAGE" "$expect" $names <<'PY' || prc=$?
+import array, json, re, sys, wave
+sb, tol, report, image, expect, names = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4], sys.argv[5], sys.argv[6:]
+SR, FRAME = 44100, 882
+r = array.array('h'); r.frombytes(open(f"{sb}/r.raw", "rb").read())
+def left(path):
+    w = wave.open(path); return array.array('h', w.readframes(w.getnframes()))[0::2]
+def exact_lag(out, j0, n=64):
+    want = r[j0:j0 + n]
+    for i in range(len(out) - n):
+        if abs(out[i] - want[0]) <= 2 and all(abs(out[i + k] - want[k]) <= 2 for k in range(n)):
+            return i - j0
+    return None
+def corr_lag(out, j_mid, lag0, span=1000, n=2048):
+    best, best_lag = None, None
+    j = j_mid - n // 2
+    ref = r[j:j + n]
+    for lag in range(lag0 - span, lag0 + span + 1):
+        i = j + lag
+        if i < 0 or i + n > len(out): continue
+        v = sum(p * q for p, q in zip(out[i:i + n], ref))
+        if best is None or v > best: best, best_lag = v, lag
+    return best_lag
+ok = True
+print(f"  {'case':<5}{'seam':<15}{'wait s':>10}{'mod 882':>8}{'lost':>6}{'want':>6}{'placed':>8}{'cue rounding':>13}")
+for name in names:
+    b0, e0, res = map(int, open(f"{sb}/case-{name}.txt").read().split())
+    fx = json.load(open(f"{sb}/fixture-{name}.json"))
+    renders = {v: left(f"{sb}/sb-{name}-{v}.wav") for v in ("even", "odd")}
+    log = open(f"{sb}/sb-{name}-even.log").read()
+    waits = [float(w) for w in re.findall(r"\[clip\.seam:3\] buffered .*?incoming waits ([0-9.e-]+)s", log)]
+    # What the millisecond cues predict: X playing past b0 + 0.3 s makes the
+    # lead late; Y cued in past its resume less 0.3 s makes Y early.
+    rounding = [round((fx["outCue"] - (b0 / SR + 0.3)) * SR, 1), 0.0,
+                round(-(fx["inCue"] - ((res - 13230) / SR - 16)) * SR, 1)]
+    # (label, outgoing render, outgoing steady R sample, incoming render, overlap R start)
+    seams = [("X -> lead", "even", 8 * SR, "odd", b0),
+             ("lead -> entry", "odd", (b0 + e0) // 2, "even", e0),
+             ("entry -> Y", "even", (e0 + res) // 2, "odd", res - 13230)]
+    for k, (label, ov, steady_j, iv, ostart) in enumerate(seams):
+        steady = exact_lag(renders[ov], steady_j)
+        if steady is None:
+            print(f"  {name:<5}{label:<15}  outgoing not found in its steady stretch"); ok = False; continue
+        mid = ostart + 6615
+        out_lag = corr_lag(renders[ov], mid, steady)
+        in_lag = corr_lag(renders[iv], mid, out_lag)
+        lost, place = steady - out_lag, in_lag - out_lag
+        prev = round(waits[k - 1] * SR) if k else 0   # X follows a plain seam
+        want = prev % FRAME if expect == "present" and prev >= FRAME else 0
+        good = abs(lost - want) <= 1 and abs(place - rounding[k]) <= tol
+        ok = ok and good
+        print(f"  {name:<5}{label:<15}{waits[k]:>10.6f}{round(waits[k] * SR) % FRAME:>8}{lost:>6}{want:>6}{place:>+8}{rounding[k]:>+13.1f}"
+              + ("" if good else "   <-- MISMATCH"))
+print(f"  ({image}, expect {expect}; samples at 44.1 kHz. lost: what the outgoing piece lost at this seam, want: the expectation,")
+print("   placed: the incoming copy's lag less the outgoing's inside the overlap, + = late; cue rounding: what the ms cues predict)")
+sys.exit(0 if (ok or report) else 1)
+PY
+  if [ "$prc" != 0 ]; then
+    echo "STEMBEATS FAIL — a Stem Beats seam is placed off its cues or loses what $expect does not expect ($IMAGE)"; return 1
+  fi
+  if [ "${STEMBEATS_REPORT:-0}" = 1 ]; then
+    echo "STEMBEATS REPORT — measured, not judged ($IMAGE)"
+  else
+    if [ "$expect" = present ]; then
+      echo "STEMBEATS PASS — every seam placed within ${STEMBEATS_TOLERANCE:-2} samples of its cues; bug present, as documented: each clip loses the previous wait's sub-frame remainder ($IMAGE)"
+    else
+      echo "STEMBEATS PASS — every seam placed within ${STEMBEATS_TOLERANCE:-2} samples of its cues; bug absent: nothing lost at any seam ($IMAGE)"
+    fi
+  fi
+}
+
 orphans() {
   # Liquidsoap 2.4.6 never frees an operator that was built and never wired in:
   # it stays as its own never-started clock (`ticks: 0` in `clock.dump`) and the
@@ -1609,6 +2495,29 @@ orphans() {
     && grep -q 'def equal_power_fade' "$WORK/orph-eqfade.liq" && grep -q 'equal_power_seam =' "$WORK/orph-eqrule.liq" \
     && grep -q "fade.in" "$WORK/orph-b.liq" && grep -q "jingle_in" "$WORK/orph-seam.liq" \
     || { echo "ORPHANS FAIL — could not lift the arming lines / a_source / b_source / seam blocks from radio.liq"; return 1; }
+  # The arming lines and the equal-power rule also stand down on a Hot Mix
+  # seam (`not mixed`) and a safe transition (`not safe_on`), and the first
+  # a_source block reads `bass_moving`, all from stamps these tones do not
+  # carry; defined only when radio.liq has them.
+  if grep -qE '^  mixed = ' "$rl"; then
+    { echo "  mixed = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
+  fi
+  if grep -qE '^  safe_on = ' "$rl"; then
+    { echo "  safe_on = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
+  fi
+  if grep -qE '^  bass_moving = ' "$rl"; then
+    { echo "  bass_moving = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
+  fi
+  # The clip seam's own fader (`aligned`, `clip_fade`) is read by both
+  # a_source and b_source blocks. These tones carry no clip lead, so it never
+  # arms; the fader is lifted as written, and only when radio.liq has it.
+  : > "$WORK/orph-clip.liq"
+  if grep -qE '^  aligned = ' "$rl"; then
+    { echo "  aligned = false"
+      awk '/^  def clip_fade\(/{on=1} on{print} on&&/^  end$/{exit}' "$rl"; } > "$WORK/orph-clip.liq"
+    grep -q 'def clip_fade' "$WORK/orph-clip.liq" \
+      || { echo "ORPHANS FAIL — could not lift clip_fade from radio.liq"; return 1; }
+  fi
   {
     cat <<'LIQ'
 settings.log.stdout := true
@@ -1632,6 +2541,7 @@ def t(a, b) =
   a_fade = d
   b_fade = d
   b_delay = 0.
+%include "/work/orph-clip.liq"
 %include "/work/orph-eqgest.liq"
 %include "/work/orph-a.liq"
 %include "/work/orph-b.liq"
@@ -1647,14 +2557,14 @@ LIQ
   } > "$WORK/orph.liq"
   cat > "$WORK/orph-probe.sh" <<'PROBE'
 #!/usr/bin/env bash
-# runs INSIDE the liquidsoap container: orph-probe.sh <seconds>
-liquidsoap /work/orph.liq > /work/orph.log 2>&1 &
+# runs INSIDE the liquidsoap container: orph-probe.sh <seconds> [mixer.liq]
+liquidsoap "/work/${2:-orph.liq}" > "/work/${2:-orph.liq}.log" 2>&1 &
 P=$!
 q() { exec 3<>/dev/tcp/127.0.0.1/1234; printf '%s\nquit\n' "$1" >&3; timeout 20 cat <&3; exec 3>&-; }
 sleep "$1"
 q runtime.gc.full_major >/dev/null; sleep 2
 D=$(q clock.dump)
-echo "ORPHANS_RESULT jingle_seams=$(q jseams | head -1) clocks=$(grep -c 'ticks: ' <<<"$D") orphans=$(grep -c 'source.dynamic.*ticks: 0,' <<<"$D")"
+echo "ORPHANS_RESULT seams=$(q jseams | head -1) clocks=$(grep -c 'ticks: ' <<<"$D") orphans=$(grep -c 'source.dynamic.*ticks: 0,' <<<"$D")"
 kill $P
 PROBE
   # The leak is probabilistic (an unused operator is only left behind some of the
@@ -1665,18 +2575,82 @@ PROBE
     out=$(docker run --rm --cpus 0.5 --user "$(id -u):$(id -g)" -v "$WORK":/work --entrypoint bash "$IMAGE" /work/orph-probe.sh "$secs" 2>&1) || { echo "$out"; return 1; }
     echo "round $r: $(grep ORPHANS_RESULT <<<"$out")"
     n=$(sed -n 's/.*orphans=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
-    js=$(sed -n 's/.*jingle_seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+    js=$(sed -n 's/.*seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
     [ "${js:-0}" -ge 20 ] || { echo "ORPHANS FAIL — only ${js:-0} jingle seams played in ${secs}s, the check did not exercise the leak"; return 1; }
     total=$((total + js))
     [ "${n:-1}" = 0 ] || leaked=$((leaked + n))
   done
   [ "$leaked" = 0 ] || { echo "ORPHANS FAIL — ${leaked} never-started clock(s) left behind after ${total} jingle seams in ${rounds} rounds (a jingle seam builds an operator it never uses)"; return 1; }
   echo "ORPHANS PASS — ${total} jingle seams over ${rounds} rounds left no orphaned clocks"
+  # The Hot Mix seams that replace the outgoing fader: the safe out and the
+  # bass move each rebuild a_source from the raw a.source, so the first
+  # a_source block must not build a fader for them (#2372 again: before the
+  # fix a safe-out round left 5 to 152 clocks, a linear bass-move round 3 to
+  # 5). These run the whole lifted dj_transition (hm_lift, the stretch switch
+  # on, no stretch built: the stamps sit at x1.0), only when radio.liq has them.
+  grep -qE '^  safe_on = ' "$rl" || return 0
+  hm_lift "$rl" "$WORK/orph-hm" || { echo "ORPHANS FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  printf 'annotate:liq_safe_out="0.5",liq_safe_lead="0.75":/work/ot.wav\n' > "$WORK/orph-safe.m3u"
+  printf 'annotate:liq_mix_out="x",liq_mix_in="x",liq_mix_lead="1.0",liq_mix_bass="hold",liq_mix_punch="0.5":/work/ot.wav\n' > "$WORK/orph-bass.m3u"
+  local kind eqp armed hm_fail=0
+  for kind in safe bass; do
+    eqp=true; [ "$kind" = bass ] && eqp=false  # equal-power builds no fader to leak on the bass move
+    cat > "$WORK/orph-$kind.liq" <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+settings.server.telnet := true
+settings.server.telnet.bind_addr := "127.0.0.1"
+settings.server.telnet.port := 1234
+crossfade_duration = ref(2.)
+equal_power_crossfade = ref($eqp)
+hot_mix_stretch = ref(true)
+%include "/work/orph-hm-cross.liq"
+jseams = ref(0)
+def t(a, b) =
+  jseams := jseams() + 1
+  dj_transition(a, b)
+end
+music = playlist(mode="normal", reload_mode="never", "/work/orph-$kind.m3u")
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, t, music)
+output.dummy(fallible=true, music)
+clock.assign_new(sync="none", [music])
+server.register("jseams", fun (_) -> string(jseams()))
+LIQ
+    total=0 leaked=0
+    for r in $(seq 1 "$rounds"); do
+      out=$(docker run --rm --cpus 0.5 --user "$(id -u):$(id -g)" -v "$WORK":/work --entrypoint bash "$IMAGE" /work/orph-probe.sh "$secs" "orph-$kind.liq" 2>&1) || { echo "$out"; return 1; }
+      echo "$kind round $r: $(grep ORPHANS_RESULT <<<"$out")"
+      n=$(sed -n 's/.*orphans=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+      js=$(sed -n 's/.*seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+      [ "${js:-0}" -ge 20 ] || { echo "ORPHANS FAIL — only ${js:-0} $kind seams played in ${secs}s, the check did not exercise the leak"; return 1; }
+      total=$((total + js))
+      [ "${n:-1}" = 0 ] || leaked=$((leaked + n))
+    done
+    # The last round's log must show the seam armed, or the round proved nothing.
+    armed='safe out: buffered'; [ "$kind" = bass ] && armed='bass move: outgoing bass'
+    grep -q "$armed" "$WORK/orph-$kind.liq.log" || { echo "ORPHANS FAIL — the $kind seam never armed (no '$armed' in orph-$kind.liq.log)"; return 1; }
+    if [ "$leaked" = 0 ]; then
+      echo "ORPHANS PASS — ${total} $kind seams over ${rounds} rounds left no orphaned clocks"
+    else
+      echo "ORPHANS FAIL — ${leaked} never-started clock(s) left behind after ${total} $kind seams in ${rounds} rounds (the first a_source block built a fader the $kind seam replaces)"
+      hm_fail=1
+    fi
+  done
+  return "$hm_fail"
 }
 
 case "${1:-}" in
   probe)  probe ;;
   orphans) orphans ;;
+  safelate) safelate ;;
+  stembeats) stembeats ;;
+  hotmix) hotmix ;;
+  hmbypass) hmbypass ;;
+  hmpots) hmpots ;;
+  hmoff) hmoff ;;
+  subframe) subframe ;;
   render) shift; render "$@" ;;
   loopcheck) loopcheck ;;
   loopgaps) loopgaps ;;
@@ -1690,5 +2664,5 @@ case "${1:-}" in
   xdur)   xdur ;;
   gestures) gestures ;;
   xchain) xchain ;;
-  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | gestures | orphans | xdur | xchain"; exit 2 ;;
+  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | gestures | orphans | safelate | hotmix | hmbypass | hmpots | hmoff | xdur | xchain"; exit 2 ;;
 esac

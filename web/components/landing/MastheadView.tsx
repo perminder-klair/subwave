@@ -1,115 +1,145 @@
 'use client';
 
 import Link from 'next/link';
-import { AnimatedLink } from '@/components/ui/animated-link';
+import { usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import Chapters from './Chapters';
 import CommunityMenu from './CommunityMenu';
-import { useClock } from '../../lib/hooks';
+import Wordmark from './Wordmark';
+import { UNFOLDED, stepFold } from './headerFold';
+import { useOnAir } from './onAir';
+import styles from './landing.module.css';
 
-const LAUNCH_DATE = new Date('2026-01-01T00:00:00Z');
+const LINKS = [
+  { href: '/studio', label: 'Studio' },
+  { href: '/manual', label: 'Manual' },
+  { href: '/setup', label: 'Setup' },
+] as const;
 
-function issueNo(d: Date): number {
-  return Math.max(1, Math.floor((d.getTime() - LAUNCH_DATE.getTime()) / 86400000));
+// The chip at the end of the bar: what is on air on this station, and the way
+// in to it from any page. Before the first read, and when the station is off
+// air or unreachable, it is a plain Listen button. On a phone it draws in to
+// its play key while the bar is naming a section (the stylesheet's `.chip`).
+function OnAirChip() {
+  const onAir = useOnAir();
+  return (
+    <Link
+      href="/listen"
+      className={styles.chip}
+      aria-label={onAir ? `On air now: ${onAir.title}${onAir.artist ? ` by ${onAir.artist}` : ''}. Listen` : 'Listen'}
+    >
+      <span className={styles.dot} aria-hidden="true" />
+      <span className={styles.chipText}>
+        {onAir ? (
+          <>
+            {onAir.title}
+            {onAir.artist ? <span className={styles.chipArtist}> · {onAir.artist}</span> : null}
+          </>
+        ) : (
+          'Listen'
+        )}
+      </span>
+      <span aria-hidden="true">▶</span>
+    </Link>
+  );
 }
 
-// NEXT_PUBLIC_APP_VERSION can arrive as `git describe` output
-// ("1.2.0-33-geae57592"), so keep only the semver head. Falls back to the roman
-// numeral so the masthead never renders a bare "VOL. ".
-const VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || '').split('-')[0] || 'I';
+// `scrolled` lights the dial along the bar's lower edge once the page has left
+// its top. `folded` puts the sections away while the reader scrolls down
+// (headerFold.ts has the rule). One read per frame, and a render only when one
+// of the two flips.
+const SCROLLED_AT = 8;
 
-// The client half of the masthead (it ticks a clock). Server pages render it
-// through Masthead.tsx, which decides `cloud` from the runtime SITE_URL; a
-// client caller (app/error.tsx) imports this directly and gets no Cloud link,
-// since SITE_URL never reaches the browser bundle.
-export default function MastheadView({ cloud = false }: { cloud?: boolean }) {
-  const now = useClock();
+function useHeaderScroll() {
+  const [scrolled, setScrolled] = useState(false);
+  const [folded, setFolded] = useState(false);
+
+  useEffect(() => {
+    let fold = { ...UNFOLDED, y: window.scrollY };
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const y = window.scrollY;
+      fold = stepFold(fold, y, document.documentElement.scrollHeight - window.innerHeight);
+      setScrolled(y > SCROLLED_AT);
+      setFolded(fold.folded);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(read);
+    };
+    read();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return { scrolled, folded };
+}
+
+// The site header, shared by every public page: the nameplate, the sections,
+// and the on-air chip. The nameplate and the chip are always on screen; only
+// the sections fold. Server pages render it through Masthead.tsx, which decides
+// `cloud` from the runtime SITE_URL; a client caller (app/error.tsx) imports
+// this directly and gets no Cloud link, since SITE_URL never reaches the
+// browser bundle. `dock` is the landing page's: it has chapters to name, and
+// they take the sections' place while the page is being read.
+export default function MastheadView({
+  cloud = false,
+  dock = false,
+}: {
+  cloud?: boolean;
+  dock?: boolean;
+}) {
+  const pathname = usePathname() ?? '';
+  const current = (href: string) =>
+    pathname === href || pathname.startsWith(`${href}/`) ? 'page' : undefined;
+  const { scrolled, folded } = useHeaderScroll();
 
   return (
-    // The dropdown needs an unlayered bs- rule to override .bs-paper stacking; Tailwind z-*
-    // utilities lose to globals.css.
-    <header className="bs-paper bs-masthead-lift pt-7 !pb-4">
-      <div className="bs-rule-double" />
+    <header
+      className={styles.header}
+      data-scrolled={scrolled ? 'true' : undefined}
+      data-folded={folded ? 'true' : undefined}
+    >
+      {/* The bar's ground. A real element with a background-color of its own:
+          Safari reads the colour behind the clock and the battery from it. */}
+      <span className={styles.plate} aria-hidden="true" />
 
-      <div className="bs-masthead-head">
-        <div className="bs-caption bs-masthead-meta flex items-center gap-[10px] text-muted">
-          <span className="bs-masthead-issue text-[10px] tracking-[0.3em] uppercase">
-            VOL.&nbsp;{VERSION} &nbsp;·&nbsp; NO.&nbsp;{now ? issueNo(now) : '—'}
-          </span>
-        </div>
+      <Wordmark size="small" />
 
-        <Link
-          href="/"
-          aria-label="SUB/WAVE home"
-          className="bs-wordmark bs-wordmark-plate bs-masthead-mark text-ink no-underline"
-        >
-          SUB
-          <span className="bs-wordmark-slash">
-            <span className="bs-wordmark-slash-glyph text-vermilion">/</span>
-            <span className="bs-wordmark-disc" aria-hidden="true">
-              <span className="bs-wordmark-disc-face" />
-            </span>
-          </span>
-          WAVE
+      <nav aria-label="Primary" className={styles.nav}>
+        {LINKS.map((l) => (
+          <Link key={l.href} href={l.href} className={styles.navLink} aria-current={current(l.href)}>
+            {l.label}
+          </Link>
+        ))}
+        <CommunityMenu triggerClassName={styles.navLink} />
+        <Link href="/news" className={styles.navLink} aria-current={current('/news')}>
+          News
         </Link>
-
-        <div className="bs-masthead-status flex items-center gap-2 text-[11px] font-bold tracking-[0.3em] uppercase">
-          <span className="bs-live-dot" aria-hidden="true" />
-          <span className="text-vermilion">ON&nbsp;AIR</span>
-        </div>
-      </div>
-
-      <div className="bs-masthead-motto">
-        <span aria-hidden="true">✦</span>
-        <span className="bs-masthead-motto-text">
-          No skips&nbsp;·&nbsp;No shuffle&nbsp;·&nbsp;Just radio
-        </span>
-        <span aria-hidden="true">✦</span>
-      </div>
-
-      {/* Attach separators to items so wrapped rows cannot start with a dot. Keep them outside
-          links to avoid underlining them. */}
-      <nav aria-label="Primary" className="bs-masthead-nav">
-        <span className="bs-masthead-item">
-          <AnimatedLink href="/listen" className="bs-masthead-link">
-            Listen
-          </AnimatedLink>
-        </span>
-        <span className="bs-masthead-item">
-          <AnimatedLink href="/manual" className="bs-masthead-link">
-            Manual
-          </AnimatedLink>
-        </span>
-        <span className="bs-masthead-item">
-          <AnimatedLink href="/setup" className="bs-masthead-link">
-            Setup
-          </AnimatedLink>
-        </span>
-        <span className="bs-masthead-item bs-masthead-community">
-          <CommunityMenu />
-        </span>
-        <span className="bs-masthead-item">
-          <AnimatedLink href="/news" className="bs-masthead-link">
-            News
-          </AnimatedLink>
-        </span>
         {cloud && (
-          <span className="bs-masthead-item">
-            <AnimatedLink href="/cloud" className="bs-masthead-link">
-              Cloud
-            </AnimatedLink>
-          </span>
+          <Link href="/cloud" className={styles.navLink} aria-current={current('/cloud')}>
+            Cloud
+          </Link>
         )}
-        <span className="bs-masthead-item">
-          <AnimatedLink
-            href="https://github.com/perminder-klair/subwave"
-            variant="arrow"
-            className="bs-masthead-link"
-          >
-            GitHub
-          </AnimatedLink>
-        </span>
+        <a
+          href="https://github.com/perminder-klair/subwave"
+          target="_blank"
+          rel="noreferrer"
+          className={styles.navLink}
+        >
+          GitHub <span aria-hidden="true">↗</span>
+        </a>
       </nav>
 
-      <div className="bs-rule-double" />
+      {dock && <Chapters folded={folded} />}
+      <OnAirChip />
+
+      <span className={styles.edge} aria-hidden="true">
+        <span className={styles.gauge} />
+      </span>
     </header>
   );
 }

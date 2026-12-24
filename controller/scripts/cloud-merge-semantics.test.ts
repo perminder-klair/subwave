@@ -92,7 +92,7 @@ try {
     for (const provider of ['openai', 'elevenlabs', 'fish-audio', 'openai-compatible']) {
       await assert.rejects(
         () => patch({ provider, model: '' }),
-        /tts\.cloud\.model must be 1-100 chars/,
+        /tts\.cloud\.model must be 1-\d+ chars/,
         `${provider} must reject a blank model`,
       );
     }

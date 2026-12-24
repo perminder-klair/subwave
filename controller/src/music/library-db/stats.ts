@@ -59,10 +59,9 @@ export function invalidateStats(): void {
 // scans. stats() above expires after 5 s and picks are minutes apart, so every
 // pick paid the whole dashboard bill on the synchronous DB thread (4.6 s on a
 // 76k-track library, measured with trace.phase). These only move when the
-// library is walked or tagged, and they size recency windows and gate show
-// locks, so a few minutes of staleness is harmless. The tagged total and
-// distinct artists come from a partial index; the coverage checks stop at the
-// first matching row.
+// library is walked or tagged, and they size recency windows and gate mood
+// tools, so a few minutes of staleness is harmless. The tagged total and
+// distinct artists come from a partial index.
 const PICK_STATS_TTL_MS = 10 * 60 * 1000;
 
 export interface PickStats {
@@ -71,8 +70,6 @@ export interface PickStats {
   distinctArtists: number;    // among tagged tracks
   withEmbedding: number;      // text vectors (tool registration + notes)
   withAudioEmbedding: number; // CLAP vectors
-  hasMoodCoverage: boolean;
-  hasEnergyCoverage: boolean;
   // Tagged tracks per mood, as stats().byMood: the picker registers a mood tool
   // only for covered moods (#1687's moodWildcard reads it), so leaving it out
   // silently drops that tool from every live pick.
@@ -115,8 +112,6 @@ export function pickStats(): PickStats {
       distinctArtists: s.distinctArtists,
       withEmbedding: s.withEmbedding,
       withAudioEmbedding: s.withAudioEmbedding,
-      hasMoodCoverage: Object.keys(s.byMood ?? {}).length > 0,
-      hasEnergyCoverage: Object.keys(s.byEnergy ?? {}).length > 0,
       byMood: { ...(s.byMood ?? {}) },
     };
     pickStatsCache = { at: now, value };
@@ -273,8 +268,7 @@ function computePickStats(): PickStats {
   // The per-mood counts are one grouped pass over the moods JSON: the one scan
   // pickStats keeps, because a pick-time tool gate needs the counts, not just
   // a yes/no. It runs at most once per TTL and off the pick path after the
-  // first call. Mood coverage follows from it; energy still stops at the
-  // first hit.
+  // first call.
   const byMood: Record<string, number> = {};
   for (const r of d
     .prepare(
@@ -284,10 +278,7 @@ function computePickStats(): PickStats {
     .all() as Array<{ mood: string; n: number }>) {
     byMood[r.mood] = r.n;
   }
-  const hasMoodCoverage = Object.keys(byMood).length > 0;
-  // stats().byEnergy counts tagged rows only (#1732); coverage must agree.
-  const hasEnergyCoverage = !!d.prepare(`SELECT 1 FROM tracks WHERE energy IS NOT NULL AND ${SQL_HAS_MOODS} LIMIT 1`).get();
-  return { total, mirrorTotal, distinctArtists, withEmbedding, withAudioEmbedding, hasMoodCoverage, hasEnergyCoverage, byMood };
+  return { total, mirrorTotal, distinctArtists, withEmbedding, withAudioEmbedding, byMood };
 }
 
 // `fresh` skips the TTL, never the token, so the value is never older than the

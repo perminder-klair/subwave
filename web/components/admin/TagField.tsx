@@ -6,6 +6,7 @@ import type { ChangeEvent } from 'react';
 import { useState } from 'react';
 import { cn } from '../../lib/cn';
 import { X } from 'lucide-react';
+import FoldChips from './FoldChips';
 
 export interface TagFieldProps {
   /** Current tags, already lowercase. */
@@ -72,8 +73,8 @@ export function TagField({
           anywhere in it lands in the input. */}
       <label
         className={cn(
-          'flex min-h-10 cursor-text flex-wrap items-center gap-1.5 border border-ink/50 bg-[var(--ink-soft)] px-2 py-1.5 transition-colors',
-          'focus-within:border-ink',
+          'flex min-h-10 cursor-text flex-wrap items-center gap-1.5 border border-input bg-field px-2 py-1.5 transition-colors hover:border-ink',
+          'focus-within:border-ring',
           err && 'border-vermilion',
           disabled && 'cursor-default opacity-60',
         )}
@@ -83,14 +84,14 @@ export function TagField({
             key={t}
             className="inline-flex items-stretch border border-ink bg-ink text-[11px] font-bold tracking-[0.04em] text-bg"
           >
-            <span className="px-2 py-[3px]"><span className="font-medium opacity-60">#</span>{t}</span>
+            <span className="flex items-center px-2 py-[3px]"><span className="font-medium opacity-60">#</span>{t}</span>
             <button
               type="button"
               disabled={disabled}
               onClick={() => onChange(value.filter(x => x !== t))}
               title={`Remove tag “${t}”`}
               aria-label={`Remove tag ${t}`}
-              className="flex items-center border-l border-bg/25 px-1.5 text-bg/70 transition-colors hover:bg-vermilion hover:text-white disabled:pointer-events-none"
+              className="flex items-center border-l border-bg/25 px-1.5 text-bg/70 transition-colors hover:bg-vermilion hover:text-white disabled:pointer-events-none max-sm:min-h-8 max-sm:px-2.5"
             >
               <X className="size-3" strokeWidth={2.5} aria-hidden />
             </button>
@@ -131,8 +132,11 @@ export function TagField({
       </label>
       {err && <div role="alert" className="text-[11px] text-vermilion">{err}</div>}
       {unused.length > 0 && !full && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase">already in use</span>
+        <FoldChips
+          className="gap-1.5"
+          noun="tags"
+          lead={<span className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase max-sm:w-full">already in use</span>}
+        >
           {unused.map(t => (
             <button
               key={t}
@@ -140,12 +144,12 @@ export function TagField({
               disabled={disabled}
               onClick={() => add(t)}
               title={`Add tag “${t}”`}
-              className="border border-dashed border-ink/40 px-1.5 py-[2px] text-[11px] text-muted transition-colors hover:border-solid hover:border-ink hover:text-ink disabled:pointer-events-none"
+              className="border border-dashed border-ink/40 px-1.5 py-[2px] text-[11px] text-muted transition-colors hover:border-solid hover:border-ink hover:text-ink disabled:pointer-events-none max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px]"
             >
               + {t}
             </button>
           ))}
-        </div>
+        </FoldChips>
       )}
     </div>
   );

@@ -450,8 +450,7 @@ class StdioWorker:
         claims the worker, new requests route to another available member — or,
         when this IS the only member (the ANALYZE_CONCURRENCY=1 default), queue
         in _acquire_worker until the respawn re-readies it. Either way a racing
-        request runs against the new worker instead of 500ing, which is what
-        holding the request lock across the respawn used to buy."""
+        request runs against the new worker instead of 500ing."""
         while True:
             await asyncio.sleep(60)
             if not self.ready or not self._idle_expired(idle_s):
@@ -555,11 +554,8 @@ class AnalyzerWorkerPool:
         selectable → it depends on why: a member that is merely RECYCLING is
         being respawned and will re-ready (or time out) within recycle_loop's
         own 180s budget, and its `finally` always clears the claim, so waiting
-        here is bounded and the request is served by the fresh worker. This is
-        what the single worker's request lock used to do implicitly — it was
-        held across the respawn precisely so a racing request queued and then
-        ran against the new worker instead of 500ing, and at the default
-        ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
+        here is bounded and the request is served by the fresh worker. At the
+        default ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
 
         Nothing ready and nothing recycling is the boot/crash case, where
         blocking would help no one: fail fast so the controller falls through
@@ -595,7 +591,7 @@ class AnalyzerWorkerPool:
                 # Selection itself failing (worker is still None) is the pool's
                 # considered verdict that nothing is ready and nothing is coming
                 # back — retrying would spin on the same answer, so it rides out
-                # to the caller as the single worker's "not ready" always did.
+                # to the caller.
                 if worker is None:
                     raise
                 # Past selection, readiness can still change before the worker
@@ -743,6 +739,9 @@ async def health():
         # Whole-file loudness answers carry the short-term loudness curve
         # (`loudness_curve`). None on older workers, which never emit the key.
         "analyze_loudness_curve_capable": analyzer_pool.capability("loudness_curve_capable", "whole_file"),
+        # They also carry the 25 ms level series (`fine_levels`, loudness v3).
+        # None on older workers, which never emit the key.
+        "analyze_fine_levels_capable": analyzer_pool.capability("fine_levels_capable", "whole_file"),
         # Tail answers carry the tail's short-term loudness curve (tail v3).
         # None on older workers, which never emit the key.
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
@@ -802,6 +801,7 @@ class AnalyzeRequest(BaseModel):
     # persists the Demucs stems it already computes as FLAC into this dir —
     # implies the separation pass even when `vocal` wasn't requested.
     stems_dir: str | None = None
+    stem_cache_gate: str | None = None
     # Write stems only when the stems root (stems_dir's parent) carries the
     # .subwave-stems marker, so an unmounted share on this machine is not
     # written to as if it were the cache.
@@ -821,6 +821,10 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    stem_beats_grid: dict[str, Any] | None = None
+    stem_beats_window: dict[str, Any] | None = None
+    # Render or audition from already extracted stem windows.
+    stem_beats_audition: dict[str, Any] | None = None
     # Facet requests only: a tail measured without the vocal/stems facets also
     # carries the outro's vocal ranges (Demucs on the tail window only).
     tail_vocals: bool = False
@@ -838,6 +842,7 @@ class AnalyzeRequest(BaseModel):
     # Untyped here: the worker's parse_stems_windows judges it, and a malformed
     # value separates both windows there rather than a 422 refusing the request.
     stems_windows: Any = None
+    stems_device: Literal["cpu"] | None = None
     # With stems_dir: the library's size for the file, which the worker stamps
     # on the stem windows it writes (#2238). Untyped like stems_windows: the
     # worker judges it, and a bad value stamps unknown rather than a 422.
@@ -846,6 +851,7 @@ class AnalyzeRequest(BaseModel):
 
 @app.post("/analyze")
 async def analyze(req: AnalyzeRequest):
+    facets = getattr(req, "facets", None)
     if req.path:
         # A controller can reach this sidecar over HTTP without sharing its
         # state mount. Name that boundary failure before handing it to the
@@ -862,6 +868,9 @@ async def analyze(req: AnalyzeRequest):
         payload: dict[str, Any] = {"id": "1", "path": req.path}
     elif req.url:
         payload = {"id": "1", "url": req.url}
+    elif facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
+        # The worker validates and reads the two extracted windows.
+        payload = {"id": "1"}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
     if req.compare_librosa_tempos:
@@ -882,6 +891,8 @@ async def analyze(req: AnalyzeRequest):
         payload["complete"] = req.complete
     if req.stems_dir is not None:
         payload["stems_dir"] = req.stems_dir
+    if req.stem_cache_gate is not None:
+        payload["stem_cache_gate"] = req.stem_cache_gate
     if req.stems_require_marker is not None:
         payload["stems_require_marker"] = req.stems_require_marker
     if req.stems_dir is not None and req.source_size is not None:
@@ -896,19 +907,26 @@ async def analyze(req: AnalyzeRequest):
         payload["tail_window"] = req.tail_window
         if req.stream_url and "url" not in payload:
             payload["stream_url"] = req.stream_url
-    facets = getattr(req, "facets", None)
     if facets is not None:
         payload["facets"] = facets
         if facets == ["beat_grid"] and req.beat_grid_source is not None:
             payload["beat_grid_source"] = req.beat_grid_source
         if facets == ["beat_grid"] and req.beat_grid_device is not None:
             payload["beat_grid_device"] = req.beat_grid_device
-        if facets in (["beat_grid"], ["beat_grid_source"]) and req.whole_beat_grid_opt_in:
+        if facets == ["stem_beats_window"] and req.stem_beats_window is not None:
+            payload["stem_beats_window"] = req.stem_beats_window
+        if facets == ["stem_beats_cues"] and req.stem_beats_grid is not None:
+            payload["stem_beats_grid"] = req.stem_beats_grid
+        if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
+            payload["stem_beats_audition"] = req.stem_beats_audition
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True
         if req.stream_url and "url" not in payload:
             payload["stream_url"] = req.stream_url
+        if req.stems_device is not None:
+            payload["stems_device"] = req.stems_device
         if req.stems_windows is not None:
             payload["stems_windows"] = req.stems_windows
     if facets and all(f in WHOLE_FILE_FACETS for f in facets):
@@ -951,6 +969,10 @@ class RenderTransitionRequest(BaseModel):
     out_dir: str
     clip_name: str | None = None
     target_lufs: float | None = None
+    stem_cache_gate: str | None = None
+    # The controller's own timeout for this render: the clip verifier spends
+    # only what is left of it (clip_qa.budget_for), and nothing without it.
+    answer_within_ms: float | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -971,18 +993,32 @@ async def render_transition(req: RenderTransitionRequest):
         payload["clip_name"] = req.clip_name
     if req.target_lufs is not None:
         payload["target_lufs"] = req.target_lufs
+    if req.stem_cache_gate is not None:
+        payload["stem_cache_gate"] = req.stem_cache_gate
+    if req.answer_within_ms is not None:
+        payload["answer_within_ms"] = req.answer_within_ms
     msg = await analyzer_pool.request(payload)
     if not msg.get("ok"):
         # A clean miss (stems absent, degenerate grids) is an expected
         # outcome, not a server fault — pass the reason through as 200 so the
         # controller can distinguish fallback from failure.
         return {"ok": False, "error": msg.get("error") or "render failed"}
+    # The clip verifier's reading (#2636, log only) passes through as the
+    # worker wrote it, and only when it wrote one: absent means not measured,
+    # never a null the controller would have to tell from a reading.
+    qa = {"qa": msg["qa"]} if isinstance(msg.get("qa"), dict) else {}
     return {
+        **qa,
         "ok": True,
         "path": msg.get("path"),
         "blend_start_sec": msg.get("blend_start_sec"),
         "in_cue_sec": msg.get("in_cue_sec"),
         "clip_sec": msg.get("clip_sec"),
+        "outgoing_drums_fade_start_sec": msg.get("outgoing_drums_fade_start_sec"),
+        "incoming_drums_at_sec": msg.get("incoming_drums_at_sec"),
+        "outgoing_drum_loop_start_sec": msg.get("outgoing_drum_loop_start_sec"),
+        "outgoing_drum_loop_end_sec": msg.get("outgoing_drum_loop_end_sec"),
+        "gains_db": msg.get("gains_db"),
     }
 
 

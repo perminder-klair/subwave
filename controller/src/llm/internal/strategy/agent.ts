@@ -16,7 +16,7 @@ import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
 import { attemptInFailoverPair, firstAnswerWatch, timedOutResendBarred } from '../core/retry-policy.js';
 import { FIRST_ANSWER_SHARE } from '../core/failover-policy.js';
-import { markFirstAnswerCut, stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
+import { markFirstAnswerCut, stripThinking, extractJson, leakedToolCallArgs, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
 import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
 import type { Leg } from '../provider/legs.js';
@@ -642,8 +642,8 @@ export async function djAgent({
             console.log(`[${kind}] recovery also stopped without calling done — collapsing to a single-turn terminal call`);
             recordAgentRetry();
             lastVia = 'ai-sdk:agent:terminal';
+            const prompt = renderTerminalPrompt(messages, discoveryTrail);
             try {
-              const prompt = renderTerminalPrompt(messages, discoveryTrail);
               const t = await runDeadlinedCall(deadlineAt, kind, 'agent terminal collapse',
                 (signal) => objectViaToolCall(leg, {
                   system, prompt, schema, temperature, maxOutputTokens, signal, meter,
@@ -657,8 +657,18 @@ export async function djAgent({
               // Text salvage below still gets a shot, then the caller's pool
               // fallback, so log and carry on rather than throwing past both.
               const why = (e as Error)?.message || String(e);
-              console.log(`[${kind}] terminal collapse failed (${why}) — falling through to text salvage`);
-              declinedAttempts.push(`[terminal] ${why}`);
+              // The forced `emit` itself, written as text (Gemma 4, #2575).
+              const leaked = leakedToolCallArgs(stripThinking(String((e as { text?: unknown })?.text || '')), 'emit');
+              const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
+              if (answer?.success) {
+                terminalObject = answer.data;
+                terminalPrompt = prompt;
+                lastVia = `${lastVia}:text`;
+                steps += 1;
+              } else {
+                console.log(`[${kind}] terminal collapse failed (${why}) — falling through to text salvage`);
+                declinedAttempts.push(`[terminal] ${why}`);
+              }
             }
           }
         }
@@ -684,10 +694,12 @@ export async function djAgent({
             object = terminalObject;
           } else {
             // Salvage: some models end the forced loop emitting the answer as
-            // text/JSON instead of a `done` call. Parse and Zod-validate before
-            // giving up; only throw when there is no usable JSON either.
+            // text/JSON instead of a `done` call, or the call itself as text
+            // in the model's own syntax (Gemma 4, #2575). Parse and
+            // Zod-validate before giving up; only throw when neither is usable.
             try {
-              object = schema!.parse(JSON.parse(extractJson(stripThinking(result.text || ''))));
+              const reply = stripThinking(result.text || '');
+              object = schema!.parse(JSON.parse(leakedToolCallArgs(reply, 'done') ?? extractJson(reply)));
               lastVia = `${lastVia}:text`;
             } catch {
               const err = new Error('agent did not call the done tool before stopping') as AgentFailureError;
@@ -737,6 +749,10 @@ export async function djAgent({
     undefined,
     timeLeftMs,
   );
+}
+
+function parseOrUndefined(json: string): unknown {
+  try { return JSON.parse(json); } catch { return undefined; }
 }
 
 // A leg's budget: `timeoutMs` (falsy: no deadline), capped by the caller's

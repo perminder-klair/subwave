@@ -78,7 +78,7 @@ function DjActivity({ djLog, transitions, onTransitions }: {
         {djLog.byKind.length === 0 ? <Hint>no booth-log events yet</Hint> : djLog.byKind.map(d => (
           <div
             key={d.kind}
-            className="grid grid-cols-[minmax(0,96px)_auto_minmax(0,1fr)_34px] items-center gap-3 text-[12px]"
+            className="grid grid-cols-[minmax(64px,96px)_minmax(0,auto)_minmax(0,1fr)_34px] items-center gap-3 text-[12px]"
           >
             <span className="truncate font-mono text-[11px]" title={d.kind}>{d.kind}</span>
             <Leds frac={Math.max(d.count / max, 1 / LADDER)} n={LADDER} />

@@ -166,7 +166,9 @@ test('liquidsoap/radio.liq: the three ducks run on the bus track, under one muxe
   // pins). The 2.5 stdlib's `on_select`/`to_special({starting})` form passes
   // 2.4.6's --check but is not what 2.4.6 runs, so it must not creep in
   // until the image moves to 2.5.
-  assert.ok(def.includes('special = fade.scale(c(special_volume), special)'), 'the special gain is the stdlib fade.scale');
+  // `special_gain` (Stop speech) is multiplied into that one gain: a source-level
+  // amplify of its own around each speech layer would double the walk below it.
+  assert.ok(def.includes('special_level = c(special_volume)\n  special = fade.scale(fun () -> special_level() * special_gain(), special)'), 'the special gain is the stdlib fade.scale');
   assert.ok(def.includes('transitions=[to_special, to_blank],'), 'the ramps run as the fallback transitions');
   assert.ok(def.includes('[special, blank()]'), 'the blank() fallthrough keeps the special leg ready');
   assert.ok(!def.includes('on_select'), 'not the 2.5 stdlib on_select form');
@@ -188,4 +190,20 @@ test('liquidsoap/radio.liq: the gesture curve follows the equal-power switch and
   // Decided after the delay and the arming lines it reads.
   assert.ok(radio.indexOf('  eq_gesture =') > radio.indexOf('  b_delay ='));
   assert.ok(radio.indexOf('  eq_blend =') > radio.indexOf('  blending = b.metadata["liq_blend"]'));
+});
+
+test('liquidsoap/radio.liq: the DESK BASS POT is built on tracks', () => {
+  const radio = code(join(repo, 'liquidsoap', 'radio.liq'));
+  const pot = radio.slice(radio.indexOf('def bass_pot_stage_t('), radio.indexOf('def dj_transition('));
+  assert.ok(pot.includes('def bass_pot(~level, s) ='), 'the four defs sit together, before dj_transition');
+  assert.ok(pot.includes('source.tracks(filter.iir.butterworth.low(frequency=bass_pot_corner_hz, order=1, source({audio = x}))).audio'),
+    'one metadata-free source per low-pass');
+  for (const def of ['bass_pot_min', 'bass_pot_lows', 'bass_pot']) {
+    const at = pot.indexOf(`def ${def}(`);
+    const body = pot.slice(at, pot.indexOf('\nend', at));
+    assert.ok(body.includes('t = source.tracks(s)'), `${def} takes the tracks once`);
+    assert.ok(body.includes('source(t.{audio = '), `${def}: one muxer for the metadata`);
+  }
+  assert.doesNotMatch(pot, SOURCE_LEVEL, 'no source-level amplify left in the pot');
+  assert.doesNotMatch(pot, /(^|[^.\w])add\(/m, 'no source-level add left in the pot');
 });

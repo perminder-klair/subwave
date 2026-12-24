@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 
 // Shared chrome for the /stations directory: the broadsheet masthead, the page
 // body in the single full-width broadsheet column, and the station footer.
@@ -12,8 +12,8 @@ export default function StationsShell({ children }: { children: ReactNode }) {
       <Masthead />
       <main className="bs-paper">
         {children}
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }

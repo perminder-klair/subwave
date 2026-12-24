@@ -15,7 +15,7 @@ import { isDjTurn } from '@/lib/sessionFeed';
 import type { TrackLyrics } from '@/components/skins/lyrics';
 import LyricsSettings, { usePopoverDismiss } from '@/components/skins/LyricsSettings';
 import type { NowPlayingTrack, QueueEntry, SessionTurn } from '@/lib/types';
-import { coverPressAction } from './coverZoom';
+import { coverPressAction } from './coverZoomPolicy';
 import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 /** Seconds before the end of the track that the "up next" tease fades in. The

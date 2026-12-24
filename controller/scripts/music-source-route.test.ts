@@ -226,6 +226,30 @@ test('secrets stay in the process; a blank secret keeps the stored one', async (
   assert.equal(stored.config.url, jfUrl, 'nothing saved');
 });
 
+// Switching away used to drop the source's settings, API key included, and
+// the page had no way back short of typing them again.
+test('a switch keeps the source it leaves on file, and coming back needs no key', async () => {
+  let res = await call('POST', '/settings/music-source', { mode: 'router', sources: [{ plugin: 'mock', config: {} }] });
+  assert.equal(res.body.ok, true, JSON.stringify(res.body));
+  assert.deepEqual(res.body.previous, { mode: 'router', merge: false, plugins: ['jellyfin'] });
+  const kept = res.body.remembered.find((r: any) => r.plugin === 'jellyfin');
+  assert.equal(kept.config.url, jfUrl);
+  assert.deepEqual(kept.secretsSet, ['apiKey']);
+  assert.ok(!JSON.stringify(res.body).includes(JF_KEY));
+  const routerConfig = readFileSync(path.join(routerDir, 'config.json'), 'utf8');
+  assert.ok(!routerConfig.includes(JF_KEY), 'a source the station left is not handed to the router');
+
+  // A Test of the remembered source borrows its key too, for the same server.
+  const tested = await call('POST', '/settings/music-source/test', { plugin: 'jellyfin', config: { url: jfUrl, apiKey: '' } });
+  assert.equal(tested.body.ok, true, JSON.stringify(tested.body));
+
+  res = await call('POST', '/settings/music-source', { mode: 'router', sources: [{ plugin: 'jellyfin', config: { url: jfUrl, apiKey: '', user: 'radio' } }] });
+  assert.equal(res.body.ok, true, JSON.stringify(res.body));
+  assert.deepEqual(res.body.previous, { mode: 'router', merge: false, plugins: ['mock'] });
+  assert.ok(!res.body.remembered.some((r: any) => r.plugin === 'jellyfin'), 'live again, so no longer only remembered');
+  assert.equal(ms.readSelection(await setupConfig.loadSetupConfig()).sources[0]!.config.apiKey, JF_KEY);
+});
+
 // The manifest check only proves the form is filled in. A wrong key used to
 // save, point the station at a source that answered 401, and starve it at the
 // next track; now the source must answer before it goes live.
@@ -281,6 +305,42 @@ test('rescan picks up a plugin dropped into state/router/plugins', async () => {
   const res = await call('POST', '/settings/music-source/rescan');
   assert.equal(res.status, 200);
   assert.ok(res.body.router.plugins.some((p: any) => p.name === 'good' && p.error === null && !p.builtin));
+});
+
+test('the plugin install routes: admin-only, GitHub links only, and off where installs are off', async () => {
+  assert.equal((await fetch(`${base}/settings/music-source/plugins`)).status, 401);
+  const view = await call('GET', '/settings/music-source/plugins');
+  assert.equal(view.body.enabled, true);
+  assert.deepEqual(view.body.pending, []);
+  // The plugin the rescan test dropped in by hand is listed as installed.
+  assert.ok(view.body.installed.some((p: any) => p.name === 'good' && p.onAir === false));
+
+  let res = await call('POST', '/settings/music-source/plugins/fetch', { url: 'https://example.com/acme/plugin' });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error, /only https:\/\/github\.com/);
+  res = await call('POST', '/settings/music-source/plugins/good/install', { sha256: 'nope' });
+  assert.equal(res.status, 400);
+  res = await call('POST', '/settings/music-source/plugins/good/install', { sha256: 'a'.repeat(64) });
+  assert.equal(res.status, 404, 'nothing pending under that name');
+  res = await call('DELETE', '/settings/music-source/plugins/good/pending');
+  assert.equal(res.status, 404);
+
+  process.env.MUSIC_PLUGIN_INSTALL = 'off';
+  try {
+    res = await call('POST', '/settings/music-source/plugins/fetch', { url: 'https://github.com/acme/plugin' });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'plugin-install-off');
+    assert.equal((await call('DELETE', '/settings/music-source/plugins/good')).status, 403);
+    assert.equal((await call('GET', '/settings/music-source/plugins')).body.enabled, false);
+  } finally {
+    delete process.env.MUSIC_PLUGIN_INSTALL;
+  }
+
+  // Removing an installed plugin the station does not play from.
+  res = await call('DELETE', '/settings/music-source/plugins/good');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(!res.body.installed.some((p: any) => p.name === 'good'));
+  assert.ok(!existsSync(path.join(routerDir, 'plugins', 'good')));
 });
 
 test('switching back to Navidrome restores the stored connection and idles the router', async () => {

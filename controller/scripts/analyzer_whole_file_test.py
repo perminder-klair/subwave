@@ -295,7 +295,7 @@ def t_both_facets_share_one_decode():
     assert calls == [("http://navi/stream", True, True)], calls
     assert out["loudness"] == {"status": "ok", "data": {
         "loudness_lufs": -12.3, "peak_db": 0.3, "sample_peak_db": -0.4, "lra_lu": 6.1,
-        "loudness_curve_unavailable": "no-frames", "loudness_version": aw.WHOLE_FILE_LOUDNESS_VERSION}}, out
+        "loudness_curve_unavailable": "no-frames", "fine_levels_unavailable": "not-measured", "loudness_version": aw.WHOLE_FILE_LOUDNESS_VERSION}}, out
     assert out["edges"] == {"status": "ok", "data": {
         "edge_lead_ms": 500, "edge_tail_ms": 1000, "decoded_duration_ms": 200000}}, out
 
@@ -454,6 +454,117 @@ def t_real_ffmpeg_judges_a_mono_files_edges_as_it_airs():
     assert edges(aw.SILENCE_DBFS + 1.5, 2) == (None, None, 4000)
     upmixed = edges(aw.SILENCE_DBFS + 4.5, 2)
     assert upmixed[2] == 4000 and abs(upmixed[0] - lead) <= 1 and abs(upmixed[1] - tail) <= 1, (upmixed, lead, tail)
+
+
+# ── the fine levels (25 ms RMS, loudness v3) ────────────────────────────────
+
+def fine_of(buf, sr, chunk=None):
+    f = aw.FineLevels(sr)
+    for i in range(0, len(buf), chunk or max(1, len(buf))):
+        f.feed(buf[i:i + (chunk or len(buf))])
+    return f.result()
+
+
+def bytes_of(fine):
+    import base64
+    return base64.b64decode(fine["data"])
+
+
+def level_byte(dbfs):
+    return int(np.clip(round((dbfs + 80) * 255 / 80), 0, 255))
+
+
+def t_fine_levels_read_known_signals():
+    sr = 48000
+    n = sr // 40
+    # A square wave's RMS is its amplitude; one frame at each level.
+    sq = np.where(np.arange(n) % 2 == 0, 1.0, -1.0)
+    levels = [0.0, -6.0, -20.0, -41.0, -79.0]
+    parts = [np.repeat(sq * amp_db(v), 2) for v in levels]
+    parts += [np.zeros(2 * n), np.repeat(sq * amp_db(-95.0), 2), np.repeat(sq * 2.0, 2)]
+    got = fine_of(np.concatenate(parts).astype(np.float32), sr)
+    assert got["frameMs"] == 25 and got["encoding"] == "rms-u8" and got["floorDb"] == -80, got
+    assert list(bytes_of(got)) == [level_byte(v) for v in levels] + [0, 0, 255], list(bytes_of(got))
+
+
+def t_fine_levels_take_both_channels():
+    # One side silent is half the power: 3.01 dB under the same tone in both.
+    one = np.zeros(2 * 1200, dtype=np.float32)
+    one[0::2] = 0.5
+    both = np.full(2 * 1200, 0.5, dtype=np.float32)
+    # Out of phase is as loud as in phase: the channels are never summed first.
+    anti = both.copy()
+    anti[1::2] *= -1
+    db = 20 * math.log10(0.5)
+    assert list(bytes_of(fine_of(one, 48000))) == [level_byte(db - 3.0103)]
+    assert bytes_of(fine_of(both, 48000)) == bytes_of(fine_of(anti, 48000)) == bytes([level_byte(db)])
+
+
+def t_fine_levels_do_not_depend_on_the_chunks_or_drift():
+    # 44.1 kHz does not divide by 25 ms (1102.5 samples).
+    sr = 44100
+    rng = np.random.default_rng(7)
+    buf = (rng.standard_normal(2 * sr * 10) * np.repeat(rng.random(sr * 10 // 441), 882)).astype(np.float32) * 0.3
+    whole = fine_of(buf, sr)
+    assert len(bytes_of(whole)) == 400, len(bytes_of(whole))
+    for chunk in (3, 1001, 2205, 131072):
+        assert fine_of(buf[:2 * sr] if chunk == 3 else buf, sr, chunk) == \
+            (fine_of(buf[:2 * sr], sr) if chunk == 3 else whole), chunk
+    # A click late in the file sits in the frame its time names.
+    late = np.zeros(2 * sr * 100, dtype=np.float32)
+    late[2 * int(99.9875 * sr)] = 1.0
+    b = bytes_of(fine_of(late, sr, 65536))
+    assert [i for i, v in enumerate(b) if v] == [3999], [i for i, v in enumerate(b) if v]
+
+
+def t_fine_levels_edges_and_damage():
+    # A short last frame is measured over what it holds; nothing gives nothing.
+    b = bytes_of(fine_of(np.full(2 * 1300, 0.5, dtype=np.float32), 48000))
+    assert list(b) == [level_byte(20 * math.log10(0.5))] * 2, list(b)
+    assert fine_of(np.zeros(0, dtype=np.float32), 48000) is None
+    bad = np.zeros(2 * 2400, dtype=np.float32)
+    bad[10], bad[2500] = np.nan, np.inf
+    assert list(bytes_of(fine_of(bad, 48000))) == [0, 255]
+
+
+def t_fine_levels_stop_past_a_day():
+    with Patched(_FINE_MAX_FRAMES=10):
+        f = aw.FineLevels(1000)
+        for _ in range(5):
+            f.feed(np.full(2 * 100, 0.5, dtype=np.float32))
+        assert f.too_long and f.result() is None and not f._levels
+
+
+def t_a_missing_fine_series_is_said():
+    loud = {"loudness_lufs": -12.3, "lra_lu": 6.1, "sample_peak_db": -0.4, "true_peak_db": 0.3,
+            "fine_levels": None, "fine_levels_unavailable": "too-long"}
+    with Patched(measure_whole_file=fake_measure([], loud=loud)):
+        data = aw.whole_file_facets("/x.flac", ["loudness"])["loudness"]["data"]
+    assert data["fine_levels_unavailable"] == "too-long" and "fine_levels" not in data, data
+
+
+def t_real_ffmpeg_gives_the_levels_with_or_without_the_edges():
+    # A loudness-only request streams the PCM too, and neither choice moves a
+    # loudness figure. Mono is read at the level it airs (0.707 a side).
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        print("      (skipped: no ffmpeg/ffprobe on PATH)")
+        return
+    sr = 44100
+    t = np.arange(4 * sr, dtype=np.float64) / sr
+    tone = 0.5 * np.sin(2 * np.pi * 440.0 * t) * (np.mod(t, 0.5) < 0.1)
+    with tempfile.TemporaryDirectory() as d:
+        for channels, rms_db in ((1, -9.03 - 3.01), (2, -9.03), (6, None)):
+            path = os.path.join(d, f"{channels}.wav")
+            write_wav(path, np.repeat(tone, channels), sr, channels=channels)
+            both = aw.measure_whole_file(path, loudness=True, edges_wanted=True, timeout_s=60)
+            alone = aw.measure_whole_file(path, loudness=True, edges_wanted=False, timeout_s=60)
+            assert alone["loudness"] == both["loudness"], (channels, alone, both)
+            assert alone["edges"] is None and both["edges"][2] == 4000, both["edges"]
+            b = bytes_of(alone["loudness"]["fine_levels"])
+            assert len(b) == 160 and "fine_levels_unavailable" not in alone["loudness"], len(b)
+            assert b[10] == 0 and b[1] > 150, list(b[:20])
+            if rms_db is not None:
+                assert abs(b[1] - level_byte(rms_db)) <= 1, (channels, b[1], level_byte(rms_db))
 
 
 # ── the loudness curve (ebur128 per-frame short-term) ──────────────────────

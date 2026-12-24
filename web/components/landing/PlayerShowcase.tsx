@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { m } from 'motion/react';
+import Link from 'next/link';
 import PlayerApp from '../PlayerApp';
 import {
   DEFAULT_STATION_ORIGIN,
@@ -9,7 +9,10 @@ import {
   originForStation,
 } from '@/lib/stationOrigin';
 import type { ShowcaseStation } from '@/lib/stations';
+import styles from './landing.module.css';
 
+// The live player in a receiver's face: a line saying what it is tuned to, a
+// bank of numbered preset keys (one per station on air), and the screen.
 // Contained PlayerApp portals overlays into the frame. Changing stations remounts it to reset feed,
 // audio, and tune-in state.
 
@@ -64,77 +67,73 @@ export default function PlayerShowcase({ stations = [] }: PlayerShowcaseProps) {
     !active || active.isLocal ? DEFAULT_STATION_ORIGIN : originForStation(active.url);
 
   return (
-    <div className="bs-frame">
-      {visible.length > 1 && (
-        <div className="bs-frame-tabs" role="tablist" aria-label="Stations">
-          {visible.map((s, i) => {
-            const selected = s.slug === active?.slug;
-            return (
-              <button
-                key={s.slug}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                className="bs-frame-tab"
-                data-active={selected || undefined}
-                onClick={() => setActiveSlug(s.slug)}
-                onKeyDown={(e) => {
-                  // Roving-tabindex tablist: arrows move between station tabs,
-                  // selection follows focus (each tab swap is cheap — a remount
-                  // of the embedded player).
-                  const delta =
-                    e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-                  const next =
-                    delta !== 0
-                      ? (i + delta + visible.length) % visible.length
-                      : e.key === 'Home'
-                        ? 0
-                        : e.key === 'End'
-                          ? visible.length - 1
-                          : null;
-                  const target = next === null ? undefined : visible[next];
-                  if (next === null || !target) return;
-                  e.preventDefault();
-                  setActiveSlug(target.slug);
-                  const tabs =
-                    e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
-                      '[role="tab"]',
-                    );
-                  tabs?.[next]?.focus();
-                }}
-                title={s.genre || s.name}
-              >
-                <span className="bs-frame-tab-dot" aria-hidden="true" />
-                <span className="bs-frame-tab-name">{s.name}</span>
-              </button>
-            );
-          })}
+    <div className={styles.rx}>
+      <div className={styles.rxHead}>
+        <p className={styles.rxTuned}>
+          <span className={styles.rxLabel}>Tuned to</span>
+          <span className={styles.rxName}>{active?.name ?? 'This station'}</span>
+          {active?.genre ? <span className={styles.rxLabel}>{active.genre}</span> : null}
+        </p>
+        <span className={styles.rxHost}>{active ? hostLabel(active.url) : 'getsubwave.com'}</span>
+        <span className={styles.rxLive} aria-hidden="true">
+          <span className={styles.dot} />
+          Live
+        </span>
+      </div>
+
+      {/* Up from the start when there are stations to try: it used to arrive with
+          the first answer and push the page down under a reader. */}
+      {stations.length > 1 && (
+        <div className={styles.rxBank}>
+          <div className={styles.rxKeys} role="tablist" aria-label="Stations">
+            {visible.map((s, i) => {
+              const selected = s.slug === active?.slug;
+              return (
+                <button
+                  key={s.slug}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  className={styles.rxKey}
+                  onClick={() => setActiveSlug(s.slug)}
+                  onKeyDown={(e) => {
+                    // Roving-tabindex tablist: arrows move between the preset
+                    // keys, selection follows focus (each swap is cheap — a
+                    // remount of the embedded player).
+                    const delta =
+                      e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+                    const next =
+                      delta !== 0
+                        ? (i + delta + visible.length) % visible.length
+                        : e.key === 'Home'
+                          ? 0
+                          : e.key === 'End'
+                            ? visible.length - 1
+                            : null;
+                    const target = next === null ? undefined : visible[next];
+                    if (next === null || !target) return;
+                    e.preventDefault();
+                    setActiveSlug(target.slug);
+                    const tabs =
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
+                        '[role="tab"]',
+                      );
+                    tabs?.[next]?.focus();
+                  }}
+                  title={s.genre || s.name}
+                >
+                  <i aria-hidden="true">{String(i + 1).padStart(2, '0')}</i>
+                  {s.name}
+                </button>
+              );
+            })}
+          </div>
+          <Link href="/stations" className={styles.rxAll}>
+            All stations <span aria-hidden="true">→</span>
+          </Link>
         </div>
       )}
-
-      <div className="bs-frame-bar">
-        <div className="bs-frame-dots" aria-hidden="true">
-          <span className="bs-frame-dot" data-tone="r" />
-          <span className="bs-frame-dot" data-tone="y" />
-          <span className="bs-frame-dot" data-tone="g" />
-        </div>
-        <div className="bs-frame-url">
-          <span className="text-muted">https://</span>
-          <span>{active ? hostLabel(active.url) : 'getsubwave.com'}</span>
-          <span className="text-muted">/listen</span>
-        </div>
-        <m.div
-          className="bs-frame-live"
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.6, ease: [0.2, 0.7, 0.2, 1] }}
-          aria-hidden="true"
-        >
-          <span className="bs-live-dot" />
-          <span>LIVE</span>
-        </m.div>
-      </div>
 
       <div className="bs-frame-screen">
         <StationOriginProvider value={origin}>

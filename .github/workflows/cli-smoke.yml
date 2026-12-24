@@ -4,7 +4,8 @@ name: CLI smoke
 # smoke-update-pin.sh (#2196, #2203: the binary reading the working directory's
 # .env) and smoke-tty-prompt.sh (#2262: Linux prompts that crash on the first
 # key; a Bun 1.4.4 build cancelled them on Enter). These bugs only exist in a
-# compiled binary, so a `tsx` run can't catch them. smoke-darwin compiles the
+# compiled binary, so a `tsx` run can't catch them. smoke-update-exit.sh (#2205)
+# checks that a failed `subwave update` exits non-zero. smoke-darwin compiles the
 # macOS binary, signs it as the release does (sign-macos.sh) and checks that
 # codesign accepts it: macOS 27 kills a binary whose signature doesn't match.
 #
@@ -70,6 +71,9 @@ jobs:
 
       - name: Smoke test the first update
         run: cli/scripts/smoke-update-pin.sh cli/dist/subwave-linux-x64
+
+      - name: Smoke test update exit codes
+        run: cli/scripts/smoke-update-exit.sh cli/dist/subwave-linux-x64
 
       - name: Smoke test prompts under a pty
         # util-linux `script`, which the hosted Ubuntu runner ships, gives the

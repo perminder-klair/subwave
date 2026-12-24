@@ -13,11 +13,9 @@
 // scheduled file IS the record of the last run, and a failed run leaves nothing
 // claiming success.
 
-import { clampBackupKeep, type BackupCadence } from '../schemas/settings.js';
-
 // Vocabulary, bound and clamp live in the mirrored schema, never a copy — the
 // save path, the browser pre-flight and this module must agree.
-export type { BackupCadence };
+import { clampBackupKeep } from '../schemas/settings.js';
 
 // The one spelling of the name; both patterns below anchor it rather than
 // restating it, since the sweep keys on one and the prune on the other.
@@ -33,7 +31,7 @@ export const SCHEDULED_BACKUP_RE = new RegExp(`^${SCHEDULED_BACKUP_STEM}$`);
  * other `*.tmp` in the state dir (settings.json, session.json) belongs to another
  * writer and must never be swept.
  */
-export const SCHEDULED_BACKUP_TMP_RE =
+const SCHEDULED_BACKUP_TMP_RE =
   new RegExp(String.raw`^${SCHEDULED_BACKUP_STEM}\.[0-9a-f]+\.tmp$`);
 
 const DAY_MS = 86_400_000;

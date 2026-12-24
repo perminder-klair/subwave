@@ -9,13 +9,24 @@
 # chains (~30 operators) peg a core and stall the stream clock at every
 # crossfade ("Latency is too high" → dead-air source resets); 2.4.5 made clock
 # propagation push-based/O(1). 2.4.5 in turn grows unifier reference chains
-# without bound on a long-running station (#5257, until now backported here
-# from source), and its `sequence` drops the first partial frame of the
-# incoming source after a `cross` transition (#5296), which put up to 20 ms of
-# beat error on every stem-blend clip seam whose outgoing track ends mid-frame.
-# Stock upstream release, pinned by manifest digest. Keep this stage identical
-# in both Dockerfiles (CI compares the two executables); see docker/liquidsoap/.
+# without bound on a long-running station (#5257), and its `sequence` drops the
+# first partial frame of the incoming source after a `cross` transition (#5296),
+# which put up to 20 ms of beat error on every stem-blend clip seam whose
+# outgoing track ends mid-frame.
+# Rebuild the same release with the partial frame fix in docker/liquidsoap.
+# Keep this stage identical in both Dockerfiles. CI compares the executables.
+FROM ghcr.io/savonet/liquidsoap:ci-debian_trixie-4.14.2@sha256:c4050605ce61b27d7d2e289c7bb6e74e235d70cb77d2c4db3fba20a5bcfbf67d AS liquidsoap-build
+USER opam
+COPY --chown=opam:opam docker/liquidsoap/compile.sh docker/liquidsoap/cross.patch /patch/
+RUN sh /patch/compile.sh
+RUN strip --strip-debug -o /tmp/liquidsoap-release /tmp/liquidsoap-bin
+
 FROM savonet/liquidsoap:v2.4.6@sha256:1d4ecfc1b53851c5f018d1ada430302a0678f789a6e96f6de5264255f679689c AS liquidsoap
+COPY --from=liquidsoap-build /tmp/liquidsoap-release /usr/bin/liquidsoap
+USER root
+RUN rm -rf /var/cache/liquidsoap/*
+USER liquidsoap
+RUN liquidsoap --cache-stdlib
 
 FROM liquidsoap AS runtime
 

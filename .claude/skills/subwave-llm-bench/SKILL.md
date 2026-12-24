@@ -64,11 +64,10 @@ controller's configured model is never touched.
 
 ## Running llm-bench
 
-Runs on the **host from a repo clone** (it imports TS source via `tsx`; prod
-containers ship only compiled `dist/`). The running stack is not required —
-keys resolve from `state/secrets.env` and `controller/.env` automatically
-(existing env vars win). If a key exists only inside a prod container's env,
-copy it out first: `export OPENROUTER_API_KEY=$(docker exec sub-wave-controller printenv OPENROUTER_API_KEY)`.
+Runs on the **host from a repo clone** (it imports TS source via `tsx`). The running stack is not required —
+keys resolve from `state/secrets.env` automatically, and from a legacy
+`controller/.env` if one exists (existing env vars win). A key set only in the
+root `.env` is not read; copy it out of the container first: `export OPENROUTER_API_KEY=$(docker exec sub-wave-controller printenv OPENROUTER_API_KEY)`.
 
 The run never writes to `state/`. It copies the station's `settings.json`,
 `schedule.json` and `secrets.env` into a temp `STATE_DIR` and works there. On a
@@ -207,6 +206,3 @@ silent).
   the live `state/`, so it appends to the station's event log
   (`state/logs/events-*.jsonl`), and `assess-models.sh` reads its failure
   strings from there.
-- The docs page mapping every call kind to its code lives at
-  `docs/llm-calls.md`; the harness design spec at
-  `docs/superpowers/specs/2026-07-09-llm-bench-design.md`.

@@ -107,7 +107,7 @@ export const queueBlockSchema = z
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
 
 /**
- * Why a targeted skip skipped nothing (#2017), the `reason` of its 409.
+ * Why a skip skipped nothing (#2017), the `reason` of its 409.
  *
  *   * `track-changed` — now-playing no longer names the track the caller
  *     meant: it ended, during the commit wait or before the request arrived.
@@ -122,8 +122,14 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  *     mixer has since placed a bed or a pause-and-talk break after it.
  *     Neither rewrites now-playing, so the name is stale and a skip would cut
  *     the item, not the song.
+ *
+ * And why any skip, targeted or not, skipped nothing:
+ *
+ *   * `programme-paused` — the programme is frozen, idle-paused with nobody
+ *     listening or off air. The mixer would skip the silence it is serving, and
+ *     the track would still be there when the programme resumes.
  */
-export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
+export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air', 'programme-paused'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
@@ -193,8 +199,7 @@ export const fadeBodySchema = skipBodySchema;
 export type FadeBody = SkipBody;
 
 /**
- * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
- * four, and
+ * Why a fade faded nothing (the `reason` of its 409/503): the skip's own, and
  *   * `ending`: the track ends on its own sooner than a fade would (it is
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
@@ -205,3 +210,12 @@ export type FadeBody = SkipBody;
  */
 export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
+
+/**
+ * Why `POST /dj/speech/stop` stopped nothing (the `reason` of its 409/503):
+ *   * `no-speech`: nothing is being said;
+ *   * `programme-paused`: nobody is listening, or the station is off air;
+ *   * `mixer-too-old`: the mixer has no `speech_stop` (an older broadcast image).
+ */
+export const STOP_SPEECH_REFUSAL_REASONS = ['no-speech', 'programme-paused', 'mixer-too-old'] as const;
+export type StopSpeechRefusalReason = (typeof STOP_SPEECH_REFUSAL_REASONS)[number];

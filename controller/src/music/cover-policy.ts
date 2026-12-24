@@ -53,10 +53,10 @@ export const MISSING_TTL_MS = 30_000;
 /** The pause before asking again about an answer that says "no art". */
 export const ASK_AGAIN_DELAY_MS = 250;
 
-export const IMAGE_CACHE_CONTROL = 'public, max-age=86400, immutable';
-export const MISSING_CACHE_CONTROL = `public, max-age=${MISSING_TTL_MS / 1000}`;
+const IMAGE_CACHE_CONTROL = 'public, max-age=86400, immutable';
+const MISSING_CACHE_CONTROL = `public, max-age=${MISSING_TTL_MS / 1000}`;
 /** A miss answered during or just after a library scan: nobody keeps it. */
-export const DOUBTFUL_MISSING_CACHE_CONTROL = 'no-store';
+const DOUBTFUL_MISSING_CACHE_CONTROL = 'no-store';
 /** Set to `1` on every "no art" answer, whatever picture is served for it. */
 export const COVER_MISSING_HEADER = 'X-Cover-Missing';
 
@@ -79,7 +79,7 @@ export function isImageType(contentType: string | null | undefined): boolean {
 }
 
 /** A Subsonic error answer (JSON or XML, still HTTP 200), not a picture. */
-export function isErrorDocument(contentType: string | null | undefined): boolean {
+function isErrorDocument(contentType: string | null | undefined): boolean {
   return /^(application\/(json|xml)|text\/)/i.test(String(contentType ?? ''));
 }
 

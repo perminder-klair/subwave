@@ -31,6 +31,10 @@ export const dashKeys = {
   // The admin seam read (GET /dj/seam). A queue edit or a transition ask
   // invalidates it: either can change what is armed.
   seam: () => ['dash', 'seam'] as const,
+  // The desk's per-row readiness (GET /now-playing/queue-status), polled. The
+  // controller measures it in the background and answers only for pairs still
+  // adjacent, so a queue edit needs no invalidation.
+  queueStatus: () => ['dash', 'queue-status'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,
   // for the auto-return clock (DashPanel).
@@ -54,11 +58,22 @@ async function degradedJson<T>(request: Promise<T>): Promise<T | null> {
   }
 }
 
+/** The booth feed with the lines the operator stopped in it. A controller from
+ *  before that read answers 404, and its public feed has everything. */
+async function fetchBooth(fetcher: AdminFetch, signal: AbortSignal): Promise<{ messages?: SessionTurn[] } | null> {
+  try {
+    return await adminJson<{ messages?: SessionTurn[] }>(fetcher, '/dj/session', undefined, signal);
+  } catch (error) {
+    if (!(error instanceof AdminResponseError) || error.status !== 404) throw error;
+    return adminJson<{ messages?: SessionTurn[] }>(fetcher, '/session', undefined, signal);
+  }
+}
+
 export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal): Promise<DashStatus> {
   const [nowPlaying, state, session] = await Promise.all([
     degradedJson(adminJson<Partial<DashStatus>>(fetcher, '/now-playing', undefined, signal)),
     degradedJson(adminJson<QueueState>(fetcher, '/state', undefined, signal)),
-    degradedJson(adminJson<{ messages?: SessionTurn[] }>(fetcher, '/session', undefined, signal)),
+    degradedJson(fetchBooth(fetcher, signal)),
   ]);
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
 }

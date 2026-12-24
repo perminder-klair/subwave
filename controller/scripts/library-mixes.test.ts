@@ -29,8 +29,16 @@ await blocklist.load();
 const held = await import('../src/music/held-rows.js');
 const likes = await import('../src/broadcast/likes.js');
 const mix = await import('../src/music/mix.js');
-const { FIT_FLOORS, CLOSE_ENOUGH_FIT, byFit, fitOf, isCloseEnough, mixFit, mixMissing, tempoWindows } = await import('../src/music/mix-fit.js');
+const { FIT_FLOORS, CLOSE_ENOUGH_FIT, byFit, fitOf, isCloseEnough, mixMissing, mixScorer, tempoWindows, whyOf } = await import('../src/music/mix-fit.js');
 const { router } = await import('../src/routes/library/mixes.js');
+
+// One pair's fit and reason, as the Mixes list (library-mixes.ts) answers them.
+type Analysis = Parameters<typeof mixScorer>[0];
+function mixFit(cur: Analysis, next: Analysis) {
+  const score = mixScorer(cur)?.(next.bpm, mix.seamKeys(cur, next).to) ?? null;
+  return score && { ...score, why: whyOf(score) };
+}
+
 type MixesAnswer = import('../src/music/library-mixes.js').MixesAnswer;
 type MixRow = import('../src/music/library-mixes.js').MixRow;
 type Failure = { error: string };

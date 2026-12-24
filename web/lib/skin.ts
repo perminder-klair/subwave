@@ -14,9 +14,11 @@ export const DEFAULT_SKIN_ID = 'classic';
 
 /** Retired ids resolve to their successor so a saved setting survives an
  *  upgrade. */
-export const LEGACY_SKIN_ALIASES: Record<string, string> = {
+const LEGACY_SKIN_ALIASES: Record<string, string> = {
   terminal: 'tty',
   spool: 'unit',
+  // Subamp was retired for Glass.
+  subamp: 'glass',
 };
 
 export function canonicalSkinId(id: string | null | undefined): string | null {

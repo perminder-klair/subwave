@@ -16,6 +16,7 @@ import type {
 } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { CSS } from '@dnd-kit/utilities';
+import FoldChips from '../FoldChips';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { cn } from '../../../lib/cn';
 import type { BoardDensity } from '../../../lib/adminView';
@@ -300,8 +301,13 @@ export default function Board({
       </div>
 
       <div className="mx-5 mb-3.5 border border-ink bg-[var(--page-bg)] sm:mx-[30px]">
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-          <span className="eyebrow mr-1 flex-none text-ink">The shelf</span>
+        <FoldChips
+          className="gap-2 px-3 py-2.5"
+          limit={6}
+          noun="shows"
+          keep={i => shows[i]?.id === armedShowId}
+          lead={<span className="eyebrow mr-1 flex-none text-ink">The shelf</span>}
+        >
           {shows.length === 0 && (
             <Mu className="text-[9px] normal-case">
               No shows yet —{' '}
@@ -329,19 +335,19 @@ export default function Board({
                   ? `“${s.name}” is armed — click hours on the board to book it, or click here to put the brush down`
                   : `Click to arm “${s.name}” as a brush, or drag it onto the board`}
                 className={cn(
-                  'flex min-h-9 flex-none cursor-grab items-center gap-1.5 border px-2.5 py-1.5 active:cursor-grabbing sm:min-h-0',
+                  'flex min-h-9 max-w-full flex-none cursor-grab items-center gap-1.5 border px-2.5 py-1.5 active:cursor-grabbing sm:min-h-0',
                   armed
                     ? 'border-ink bg-[var(--ink-soft)] outline-2 -outline-offset-2 outline-[var(--accent)]'
                     : 'border-separator-strong bg-[var(--card-bg)] hover:border-ink',
                 )}
               >
                 <ColorChip color={colorOf(s.id)} />
-                <span className="text-[11.5px] font-semibold whitespace-nowrap text-ink">{s.name}</span>
+                <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink">{s.name}</span>
                 <Mu className="text-[8px]">{hoursOf(s.id)}h</Mu>
               </button>
             );
           })}
-        </div>
+        </FoldChips>
       </div>
 
       <Mu className="mb-1.5 flex items-center gap-1.5 px-5 tracking-[0.08em] sm:hidden">

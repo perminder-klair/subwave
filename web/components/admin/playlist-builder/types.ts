@@ -1,7 +1,7 @@
 'use client';
 
 
-import { SHOW_ENERGY } from '@/lib/schemas.generated';
+import { SHOW_ENERGY, type PlaylistStore } from '@/lib/schemas.generated';
 
 export const API = (process.env.NEXT_PUBLIC_API_URL as string | undefined) || '/api';
 
@@ -54,6 +54,9 @@ export interface DraftTrack {
   // Set when the never-play list holds this track: it stays in the deck (the
   // saved playlist holds it too) but the station will not air it.
   blocked?: string | null;
+  // A station playlist's track the music source does not serve now. It stays in
+  // the deck so a save keeps its place.
+  missing?: boolean;
 }
 
 // How one deck track mixes into the next: the station's own five-step fit
@@ -67,6 +70,8 @@ export interface SeedChip { id: string; title: string; artist: string }
 export interface PlaylistSummary {
   id: string;
   name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: PlaylistStore;
   songCount: number;
   durationSec?: number;
   public?: boolean;
@@ -95,6 +100,7 @@ export interface RawTrackRow {
   bpm?: number | null;
   key?: string | null;
   blockedBy?: { kind?: string; name?: string | null; label?: string } | null;
+  missing?: boolean;
 }
 
 export function rowToDraft(s: RawTrackRow): DraftTrack {
@@ -112,6 +118,7 @@ export function rowToDraft(s: RawTrackRow): DraftTrack {
     bpm: typeof s.bpm === 'number' && s.bpm > 0 ? s.bpm : null,
     key: s.key ?? null,
     blocked: s.blockedBy ? (s.blockedBy.label || s.blockedBy.name || 'never-play list') : null,
+    missing: s.missing === true,
   };
 }
 

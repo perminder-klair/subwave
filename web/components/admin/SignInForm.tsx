@@ -44,7 +44,7 @@ export default function SignInForm({ onSubmit, lockedUntil = null }: SignInFormP
     // aria-busy lives here, on the element that owns the pending state, rather
     // than being duplicated into every gate that renders this form.
     <form onSubmit={submit} aria-busy={busy} className="mx-auto max-w-[420px] border border-ink">
-      <div className="border-b border-ink px-4 py-2">
+      <div className="border-b border-ink bg-bar px-4 py-2">
         <span className="v3-eyebrow text-[11px]">Admin sign-in</span>
       </div>
       <div className="p-5">

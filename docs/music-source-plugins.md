@@ -12,9 +12,11 @@ my-source/
   index.mjs             # export default (ctx) => ({ ...ops })
 ```
 
+From the admin page: Admin → Music source → Source tab → **Install a plugin** (the button on the source cards, and the last tile among them). Paste the plugin's GitHub link (a public repository, or a `…/tree/<ref>/<path>` folder link) and press **Fetch for review**. Nothing fetched can run: it sits in `router/plugins/.pending/`, which the loader skips, while the page shows its name, version, files, the commit to read on GitHub and one digest of its content. **Install** makes it live and asks the router to rescan; a plugin the router refuses is taken out again and the copy it replaced is put back. It needs the admin password itself, never an operator token, and `MUSIC_PLUGIN_INSTALL=off` in the root `.env` turns it off. So that a station can install your plugin this way, keep `subwave-source.json` at the top of the repository (or of the folder you link to) and commit the built module: nothing is built or installed on the station.
+
 On a compose install, the CLI does the whole install: `subwave source add <folder | git URL | archive URL>` shows the manifest and the files, asks, copies the plugin in as root, rescans, and reports whether the router loaded it, putting things back as they were if it didn't. A GitHub folder link (`…/tree/<ref>/<path>`) works as is; `--ref` and `--path` cover anything else. `subwave source list` shows what's installed with any load errors, and `subwave source remove <name>` removes a plugin that isn't selected.
 
-By hand, install it by copying the folder into the station's `router/plugins/` folder and pressing **Rescan plugins** in Admin → Music source (Source tab → *Don't see your server?*). It then appears as a card in the source picker, tagged *installed*, with a settings form drawn from your manifest. That folder belongs to root, so plugin code can never rewrite a plugin; copy as root. Where it is:
+By hand, install it by copying the folder into the station's `router/plugins/` folder and pressing **Rescan plugins** in Admin → Music source (Source tab → **Install a plugin**). It then appears as a card in the source picker, tagged *installed*, with a settings form drawn from your manifest. That folder belongs to root, so plugin code can never rewrite a plugin; copy as root. Where it is:
 
 | Install | Plugins folder |
 | --- | --- |
@@ -74,7 +76,7 @@ The default export is a factory the router calls with a context whenever the ope
 | `log` | `info` / `warn` / `error`, prefixed with your plugin name in the router log. |
 | `dataDir` | A writable folder only you use (`state/router/data/<name>`). |
 
-Keep the factory cheap: no network calls in it. Build state lazily on first use, and implement `close()` if you start timers.
+Keep the factory cheap: no network calls in it. Build state lazily on first use, and implement `close()` if you start timers. When the operator saves or rescans, the router builds the new instance first and closes yours once the requests using it have finished.
 
 ### Two rules that make plugins simple
 
@@ -89,12 +91,12 @@ Keep the factory cheap: no network calls in it. Build state lazily on first use,
 | `album(id)` | `{ album, songs }` or `undefined` |
 | `artist(id)` | `{ artist, albums }` or `undefined` |
 | `genres()` | `[{ name, songCount?, albumCount? }]` |
-| `albumList(type, size, offset)` | `Album[]`; `type` is `alphabeticalByName`, `newest`, `frequent` or `random`. The library walk pages this to the end, so it must page correctly. |
+| `albumList(type, size, offset)` | `Album[]`; `type` is `alphabeticalByName`, `newest`, `frequent` or `random`. The library walk pages this to the end, so honour `offset`. If your backend caps its page size, return what it gives: the router asks again from where you stopped, until a page comes back empty. |
 | `songsByGenre(genre, count, offset)` | `Song[]` |
 | `randomSongs(size, { genre?, fromYear?, toYear? })` | `Song[]` — the station's fallback; never return an empty list from a non-empty library. |
 | `search(query, { artistCount, albumCount, songCount })` | `{ artists, albums, songs }`; an empty query may return everything. |
 | `stream(id, { range })` | see below |
-| `coverArt(id, size)` | `{ contentType, data }` or `{ url, headers? }`, or `undefined`. Asked with a song id **or** an album id. |
+| `coverArt(id, size)` | `{ contentType, data }` or `{ url, headers? }`, or `undefined` for no picture. Asked with a song id **or** an album id. A `url` that answers 404, 410 or 400 means no picture; any other error is reported as your backend failing. |
 
 Return `undefined` for an id that does not exist. **Throw** for real failures (server down, bad credentials) — the router reports a throw as *unreachable*, and a wrong password must not look like an empty library.
 
@@ -122,9 +124,9 @@ Leave any of these out and the station degrades instead of failing — the admin
 | `topSongs(artistName, count)` | an artist's most-played tracks |
 | `lyrics(id)` | `{ lines }`, `null` for "no lyrics", `undefined` for "no such song" |
 | `starred()` / `starredSongs()` / `star(ids)` / `unstar(ids)` | favourites both ways |
-| `playlists()` / `playlist(id)` / `createPlaylist` / `overwritePlaylist` / `updatePlaylist` / `deletePlaylist` | playlists both ways |
+| `playlists()` / `playlist(id)` / `createPlaylist` / `overwritePlaylist` / `updatePlaylist` / `deletePlaylist` | playlists both ways. `playlists()` is called often, so when your backend lists playlists with their totals, return `songCount` and `duration` (seconds) with `songs: []` and skip reading each one; `playlist(id)` must always carry the songs |
 | `scrobble(id, { submission, time })` | play counts on your backend |
-| `scanStatus()` | `{ scanning }` — the station holds library pruning while your backend rescans |
+| `scanStatus()` | `{ scanning, count? }` — the station holds library pruning while your backend rescans. If your first read of a library can take longer than ten seconds (a long playlist, a slow index), report `scanning: true` and the tracks read so far as `count` while it runs: the admin's connection test then waits and shows the progress instead of reporting no answer. Share that read across instances (a module-level map), because every press of Test builds a new one |
 | `stats()` | library counts, and the router's health probe |
 | `capabilities.sonicSimilarity` | advertise the OpenSubsonic `sonicSimilarity` extension (served by `similarSongs`) |
 

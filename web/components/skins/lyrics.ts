@@ -33,7 +33,7 @@ const LYRICS_PREF_KEY = 'subwave:lyrics';
 // How long a skin stays laid out for lyrics after they stop showing. Between
 // two tracks that both have them the new lines take a moment to load, and
 // dropping out of the lyrics layout for that moment would flick the page.
-export const LYRICS_LAYOUT_HOLD_MS = 1500;
+const LYRICS_LAYOUT_HOLD_MS = 1500;
 
 // Backoff for a station that did not answer: 5s, 10s, 20s, 40s, then every
 // 60s while the panel stays open. Never sooner than the station's Retry-After.

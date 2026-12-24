@@ -164,7 +164,8 @@ is `false`, `POST /request` answers `503 { "success": false, "message" }` with
 the same `message`, before it looks anything up. The reverse does **not** make
 every request succeed: `POST /request` can still answer `503` while `/state`
 says open, when nobody is tuned in (the DJ is on autopilot and the request
-line reopens the moment someone listens). That pause is left out of
+line reopens the moment someone listens), or while the operator has the station
+off air. That pause is left out of
 `requests` on purpose: the client asking is often the first listener, and
 showing them a closed line would be wrong the moment they tune in. Handle a
 `503` from `POST /request` by showing its `message`, whatever `/state` said.
@@ -262,7 +263,8 @@ needs the station password.
 }
 ```
 
-- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives:
+- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives
+  when it names no range (its close view, `scale: "rms"`, is never answered here):
   `n` bars (default 200, 1–2000) from 0 to 1 across the **whole file**, 0 to
   `durationMs`. `scale: "loudness"` means a bar is short-term loudness as an
   amplitude against the track's own loudest point, so it shows the track's
@@ -288,9 +290,9 @@ needs the station password.
   `Cache-Control: private, no-cache`, so fetch it once when the track changes,
   not on every poll; a repeat with `If-None-Match` gets a `304`.
 
-## Suspect BPM review (admin)
+## BPM Analysis review (admin)
 
-The Library's **Suspect BPM** tab re-measures a track's Track, Head and Tail
+The Library's **BPM Analysis** tab re-measures a track's Track, Head and Tail
 tempos and lets the operator choose what to save
 (`docs/internals/music.md`, Track, Head and Tail BPM). Every route needs
 `admin`. Bodies are JSON, validated by `controller/src/schemas/bpm-review.ts`,
@@ -298,12 +300,13 @@ and a malformed one gets a `400` with one request-level `error`.
 
 | Route | Body / query | Answer |
 | --- | --- | --- |
-| `GET /library/suspect-bpm` | `offset`, `limit` (1–100, default 50), `reviewed=1` for decided rows, `view=all\|review\|eligible` | `{ total, rows, trust, job }`: `trust` is each correction kind's listening evidence and the bar it must clear |
-| `POST /library/suspect-bpm/availability` | `{ limit, ids? }` | `{ canApply }`: whether the scope holds a preview that apply would save |
-| `POST /library/suspect-bpm/scan` | `{ mode: "preview"\|"apply", limit, ids? }` | `202 { job }`; `409` when maintenance or another run is going, or, for `apply`, nothing in scope is eligible |
+| `GET /library/suspect-bpm` | `offset`, `limit` (1–100, default 50), `reviewed=1` for decided rows, `view=all\|review\|eligible\|no-beat` | `{ total, rows, trust, job, history, noBeat? }`: `trust` is each correction kind's listening evidence and the bar it must clear |
+| `POST /library/suspect-bpm/availability` | `{ limit, ids? }` | `{ canApply, count, token }`: whether the scope holds a preview that apply would save |
+| `POST /library/suspect-bpm/scan` | `{ mode: "preview"\|"apply"\|"upgrade"\|"remeasure", limit, ids?, approvalToken? }` | `202 { job }`; `409` when maintenance or another run is going, or, for `apply`, nothing in scope is eligible |
 | `POST /library/suspect-bpm/cancel` | — | `{ job }`; `409` with no run going |
 | `POST /library/suspect-bpm/decision` | `{ id, accept, bpm, proposed, token?, choices? }` | `{ ok: true }`; `409` when the track or its preview changed |
 | `POST /library/suspect-bpm/undo` | `{ id, bpm, token?, releaseOnly? }` | `{ ok: true }`; `409` when the track changed |
+| `POST /library/suspect-bpm/undo-scan` | `{ batch }` | Restore matching changes from the latest eligible batch |
 
 - `limit` is a whole number, `0` for no limit. `ids` is 1–10,000 track ids;
   absent or `null` means the library in its usual order.
@@ -315,7 +318,7 @@ and a malformed one gets a `400` with one request-level `error`.
   saved preview, so a client never sends a BPM to save.
 - `releaseOnly: true` clears a decision a later analysis made stale without
   rewriting any tempo.
-- A preview never writes `tracks`. A scan runs in the background; poll
+- Apply requires the current availability token as `approvalToken`. A preview never writes `tracks`. A scan runs in the background; poll
   `GET /library/suspect-bpm` for `job` (`status`, counters, `waiting` while it
   yields to library maintenance, an analyzer job or Quiet times).
 

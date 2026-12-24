@@ -50,6 +50,17 @@ test('each key target sits over its own label', () => {
   }
 });
 
+test('the volume slider lies over the meter, between its two keys', () => {
+  for (const [cols, rows] of [[160, 50], [56, 56]] as const) {
+    const { layout } = render({}, cols, rows);
+    const v = layout.volume;
+    const at = (id: TargetId) => layout.targets.find(t => t.id === id)!.rect;
+    assert.ok(v, `no slider at ${cols} columns`);
+    assert.equal(v.y, at('vol-down').y);
+    assert.ok(at('vol-down').x < v.x && v.x + v.columns <= at('vol-up').x);
+  }
+});
+
 test('the pictures get blank rects inside their panes', () => {
   const { screen, layout } = render({ instrument: 'electric' });
   assert.ok(layout.cover && layout.scope);

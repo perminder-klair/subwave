@@ -34,7 +34,7 @@
     width: 100%;
     aspect-ratio: 1;
     border: 2px solid var(--ink);
-    box-shadow: 12px 12px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
 }
 .spotOnAir {
     position: absolute;
@@ -203,10 +203,10 @@
 }
 .pass:hover {
     transform: translateY(-3px);
-    box-shadow: 6px 6px 0 var(--ink);
+    box-shadow: 0 0 0 3px var(--ink);
 }
 .pass:target {
-    box-shadow: 8px 8px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
 }
 /* The lanyard slot. */
 .punch {

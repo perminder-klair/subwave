@@ -52,6 +52,14 @@ test('the internal API needs the router credentials', async () => {
   assert.match((byName.get('old-api') as any).error, /plugin API v99/);
 });
 
+test('GET /internal/serving says what is served, and needs the credentials', async () => {
+  r.writeConfig(configWith([{ plugin: 'mock' }]));
+  await reload();
+  assert.equal((await fetch(`${r.base}/internal/serving`)).status, 401);
+  const res = await r.internal('/serving');
+  assert.deepEqual(await res.json(), { sources: 1, playlists: true });
+});
+
 test('Subsonic auth: wrong credentials are code 40, wrong user too', async () => {
   const resp = await fetch(`${r.base}/rest/ping?${r.auth('subwave', 'wrong-password-xxxxxxxx')}`);
   const body = ((await resp.json()) as any)['subsonic-response'];
@@ -289,4 +297,31 @@ test('merge: two sources answer as one library, each id routed to its owner', as
   assert.ok(hits.includes('good-s1'));
   const genres = (await r.rest('getGenres')).genres.genre.map((g: any) => g.value);
   assert.ok(genres.includes('Test') && genres.includes('Synthwave'));
+});
+
+test('going back to the running selection clears the error of the one that failed', async () => {
+  const { configError, reloadConfig } = await import('../src/host/registry.js');
+  const good_ = configWith([{ plugin: 'mock' }]);
+  r.writeConfig(good_);
+  await reload();
+  r.writeConfig(configWith([{ plugin: 'does-not-exist' }]));
+  await reloadConfig();
+  assert.match(configError() ?? '', /does-not-exist/);
+  r.writeConfig(good_);
+  await reloadConfig();
+  assert.equal(configError(), undefined);
+});
+
+// A save rebuilds the running source, and a track can be mid-download then.
+test('a swapped-out source is closed only once its requests have finished', async () => {
+  const log: string[] = ((globalThis as any).__closing = []);
+  r.writeConfig(configWith([{ plugin: 'closing' }]));
+  await reload();
+  const body = fetch(`${r.base}/rest/stream?${r.auth()}&id=cls-s1`).then((resp) => resp.arrayBuffer());
+  for (let i = 0; i < 40 && !log.includes('stream'); i++) await new Promise((ok) => setTimeout(ok, 10));
+  r.writeConfig(configWith([{ plugin: 'mock' }]));
+  await reload();
+  assert.equal((await body).byteLength, 8);
+  for (let i = 0; i < 40 && !log.includes('close'); i++) await new Promise((ok) => setTimeout(ok, 10));
+  assert.deepEqual(log, ['stream', 'streamed', 'close']);
 });

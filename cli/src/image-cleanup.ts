@@ -56,7 +56,7 @@ export function stationProject(file: ComposeFile): string | null {
   return null;
 }
 
-export interface Inventory {
+interface Inventory {
   images: ImageFacts[];
   containers: ContainerUse[];
 }
@@ -121,8 +121,13 @@ export function planCleanup(req: Omit<PruneRequest, 'images' | 'containers'>): P
   return selectImages({ ...req, ...inv });
 }
 
+// Bounded, because it is only for the "freed" line: docker also sizes every
+// container, volume and build-cache entry to answer, which took 19 s cold on a
+// busy host. Past the limit the line falls back to "up to".
+const DF_TIMEOUT_MS = 5_000;
+
 function imagesDiskBytes(): number | null {
-  const r = docker(['system', 'df', '--format', '{{json .}}']);
+  const r = docker(['system', 'df', '--format', '{{json .}}'], DF_TIMEOUT_MS);
   return r.ok ? imagesSizeFromDf(r.stdout) : null;
 }
 
@@ -148,7 +153,7 @@ export function removeCandidates(cands: PruneCandidate[]): number {
   }
   if (gone.length === 0) return 0;
   const n = `${gone.length} image${gone.length === 1 ? '' : 's'}`;
-  const after = imagesDiskBytes();
+  const after = before === null ? null : imagesDiskBytes();
   if (before !== null && after !== null && before > after) {
     ok(`freed ${formatBytes(before - after)} (${n})`);
   } else {

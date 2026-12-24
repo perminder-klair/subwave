@@ -21,17 +21,15 @@ import { detectCompose, getComposeFiles, type ComposeFile } from './compose.ts';
 import { composeFileArgs } from './docker.ts';
 import { getRootEnv, getSubwaveHome, have, readEnvValue } from './util.ts';
 
-export const MANIFEST = 'subwave-source.json';
+const MANIFEST = 'subwave-source.json';
 
 /** The folder a plugin installs into is its manifest name. This only decides
  *  whether the CLI can safely create that folder; the router's loader still
  *  judges the manifest (and refuses the same names, MUSIC_PLUGIN_NAME_RE). */
-export const PLUGIN_FOLDER_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const PLUGIN_FOLDER_RE = /^[a-z][a-z0-9-]{1,31}$/;
 
 /** Where the state folder is mounted inside the controller container. */
 const CONTAINER_STATE = '/var/sub-wave';
-
-// ---- where plugins live ----------------------------------------------------
 
 /** state/router/plugins on the host, following compose's `${STATE_DIR:-./state}`:
  *  a shell export wins over the install's .env, and a relative path is the
@@ -42,13 +40,7 @@ export function hostPluginsDir(): string {
   return join(state, 'router', 'plugins');
 }
 
-export function hostDataDir(name: string): string {
-  return join(hostPluginsDir(), '..', 'data', name);
-}
-
-// ---- what to fetch ----------------------------------------------------------
-
-export type PluginSource =
+type PluginSource =
   | { kind: 'dir'; path: string }
   | { kind: 'git'; url: string; ref?: string; subdir?: string }
   | { kind: 'archive'; url: string; format: 'tgz' | 'zip'; subdir?: string };
@@ -102,7 +94,7 @@ function within(root: string, sub: string | undefined): string {
   return dir;
 }
 
-export interface Fetched {
+interface Fetched {
   /** The plugin folder, holding its manifest. */
   dir: string;
   /** A temporary folder to delete afterwards; undefined for a local folder. */
@@ -151,9 +143,7 @@ export async function fetchPlugin(src: PluginSource): Promise<Fetched> {
   }
 }
 
-// ---- what is in it ----------------------------------------------------------
-
-export interface PluginFile {
+interface PluginFile {
   rel: string;
   size: number;
 }
@@ -225,8 +215,6 @@ export function installedFolders(): string[] {
     return [];
   }
 }
-
-// ---- writing as root, through the controller image ----------------------------
 
 /** The compose file to run the one-off container from: the live one, else the
  *  first the install has. */
@@ -308,8 +296,6 @@ export function rootOp(
     });
   });
 }
-
-// ---- small formatting ---------------------------------------------------------
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;

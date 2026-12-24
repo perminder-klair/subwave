@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SUB/WAVE all-in-one supervisor — runs icecast2 + liquidsoap (the broadcast
-# pair), the controller, the web UI, and Caddy in ONE container
-# (docker/Dockerfile.aio). Everything shares localhost + /var/sub-wave, so the
+# pair), the controller, the music router, the web UI, and Caddy in ONE
+# container (docker/Dockerfile.aio). Everything shares localhost + /var/sub-wave, so the
 # file-based IPC works unchanged; only *_HOST/*_URL overrides repoint loopback.
 #
 # Each service runs in its own restart loop, so a web or controller crash does
@@ -67,10 +67,7 @@ export ROUTER_UID="${ROUTER_UID:-4534}" ROUTER_GID="${ROUTER_GID:-4534}"
 # 10); scripts/state-bootstrap.test.ts drives both through one table, because
 # them drifting apart is how the bug returns.
 #
-# Nothing here is fatal. This script runs under `set -u` (not -e), so its copy
-# of the old bulk chmod merely printed a raw `chmod:` line naming no cause;
-# the entrypoint's identical block ran under `set -eu` and aborted the
-# container outright.
+# Nothing here is fatal.
 # ---------------------------------------------------------------------------
 state_warn() { log "WARNING $*"; }
 state_log() { log "$*"; }
@@ -826,36 +823,26 @@ resolve_max_clients() {
 #   $3.. = the candidate addresses (may be empty — a DNS lookup that resolved
 #          nothing is the documented first-cold-boot case).
 #
-# Besides the fragment this writes $STATE_DIR/trusted-proxies.json — the count,
-# the addresses, the source that produced them and anything dropped. Until
-# #1613 the operator's only signal was one stderr line in this container,
-# three layers away from the admin table showing one repeated private address,
-# so the setting that fixes it was undiscoverable from where the symptom shows.
-# The marker is rewritten on EVERY render, so it describes the config icecast is
-# running unless that write failed, which leaves the last render's marker in
-# place and is never fatal — same rule as the state bootstrap above.
+# It also writes $STATE_DIR/trusted-proxies.json (count, addresses, source,
+# dropped) so admin can explain what icecast trusted (#1613). Rewritten on EVERY
+# render, so it describes the config icecast is running unless that write
+# failed, which leaves the last render's marker in place and is never fatal,
+# same rule as the state bootstrap above.
 #
 # docker/broadcast-entrypoint.sh carries the same function and the same messages;
 # scripts/trusted-proxies.test.ts drives both from one table.
 
-# A dropped entry is operator input on its way into JSON, so it is reduced to a
-# safe token first: address / CIDR / hostname characters only, length capped. A
-# quote or backslash here would produce a marker the controller cannot parse,
-# which is the one failure that would take the hint down along with the config
-# it exists to explain.
+# A dropped entry is operator input on its way into JSON, so reduce it to a safe
+# token first: address / CIDR / hostname characters only, length capped. A quote
+# or backslash would produce a marker the controller cannot parse.
 trusted_proxy_token() {
 	printf '%s' "$1" | tr -cd '0-9A-Za-z.:/_-' | cut -c1-48
 }
 
-# True when $1 has the SHAPE of an address icecast can match. A character class
-# is not enough and that is measured: `''|*[!0-9a-fA-F.:]*` — the test both
-# copies carried — accepts every hex-only word, so `cafe`, `beef`, `ace`, `ff`
-# and a bare `a` were written into icecast.xml while `caddy` and `localhost`
-# were dropped. Each one is an <x-forwarded-for> entry that no peer can ever
-# equal, so it changed nothing on air; what makes it worth fixing is the count
-# now in front of the operator, which would report three proxies trusted when
-# one of them cannot match. A hint that lies is worse than the silence it
-# replaced.
+# True when $1 has the SHAPE of an address icecast can match. A bare character
+# class (`''|*[!0-9a-fA-F.:]*`) is NOT enough: it accepts every hex-only word,
+# so `cafe`, `beef`, `ff` and a bare `a` pass while `caddy` is dropped, and the
+# operator-facing count then claims proxies that can never match.
 #
 # Shape only, deliberately: whether the address is the RIGHT one is the
 # operator's to know, and this must keep dropping rather than repairing.
@@ -909,12 +896,9 @@ render_trusted_proxies() {
 	shift 2
 	local ip names="" kept="" dropped="" count=0
 	: > "$xml" 2>/dev/null || true
-	# Candidates arrive already word-split, so an operator who wrote prose
-	# ("not a host") sees each WORD dropped separately rather than the phrase.
-	# Left alone on purpose: the list has always been space-separated — it is
-	# how the DNS path returns several addresses for one name, and how
-	# ICECAST_TRUSTED_PROXY_IPS="1.2.3.4 5.6.7.8" has always been accepted —
-	# and every one of those words is genuinely something that was not used.
+	# Candidates arrive already word-split, so prose is dropped word by word.
+	# Left alone: the list has always been space-separated
+	# (ICECAST_TRUSTED_PROXY_IPS="1.2.3.4 5.6.7.8" is accepted).
 	for ip in "$@"; do
 		if ! trusted_proxy_valid "$ip"; then
 			state_warn "ignoring malformed trusted proxy '$ip' — icecast matches an exact IP, so a CIDR, a hostname or anything else that is not an address never matches"
@@ -936,7 +920,6 @@ render_trusted_proxies() {
 }
 
 render_icecast() {
-	# Concurrent-listener ceiling — see resolve_max_clients above.
 	local MAX_CLIENTS_LINE
 	MAX_CLIENTS_LINE="$(resolve_max_clients)"
 	ICECAST_MAX_CLIENTS="${MAX_CLIENTS_LINE%% *}"
@@ -955,10 +938,7 @@ render_icecast() {
 		log "listener auth ON — mounts require credentials via $AUTH_URL"
 	fi
 
-	# One <mount> block per stream mount, each burst sized for its own bitrate
-	# (the global <limits> value only fits MP3), and the bitrates handed to
-	# liquidsoap — see render_stream_mounts above. Its globals land in these
-	# locals.
+	# render_stream_mounts' globals land in these locals.
 	local STREAM_BITRATE BUFFER_SECONDS OPUS_BITRATE AAC_BITRATE FLAC_BITRATE_EST
 	local ICECAST_BURST_SIZE ICECAST_QUEUE_SIZE
 	local MOUNTS_XML=/etc/icecast2/stream-mounts.xml

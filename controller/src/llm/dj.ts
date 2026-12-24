@@ -4,6 +4,7 @@
 
 export { djSystem, lengthMode, lengthPhrase } from './internal/prompts/system.js';
 export { onAirLocationGrounding } from './internal/prompts/grounding.js';
+export { NO_REQUEST_CLAUSE, NO_INVENTED_REQUESTER_CLAUSE } from './internal/prompts/requester-grounding.js';
 export {
   buildContextLines,
   CONTEXT_FIELDS,

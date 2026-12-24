@@ -13,7 +13,7 @@ export function mulberry32(a: number) {
   };
 }
 
-export function gauss(rng: () => number): number {
+function gauss(rng: () => number): number {
   // Box-Muller
   let u = 0;
   let v = 0;
@@ -95,15 +95,6 @@ export function embeddingVector(seed: number, dim: number): number[] {
     out[i] = Math.max(-1, Math.min(1, v));
   }
   return out;
-}
-
-// Scale a real embedding to [-1,1] by peak magnitude; raw cosine-normalised
-// vectors cluster near 0 and show no contrast.
-export function normaliseFingerprint(vec: number[]): number[] {
-  let max = 0;
-  for (const v of vec) max = Math.max(max, Math.abs(v));
-  if (max === 0) return vec;
-  return vec.map((v) => Math.max(-1, Math.min(1, v / max)));
 }
 
 // Chromatic tonic -> hue for the SONG SHAPE key bands; major lighter, minor

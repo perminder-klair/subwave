@@ -299,7 +299,10 @@ const CAPS: Record<string, ProviderCapabilities> = {
   // and forced-tool legs get a separate reasoning-disabled instance. A request
   // the routed model refuses to run with reasoning off ("Reasoning is mandatory
   // for this endpoint") is retried once at minimal effort by registry.ts
-  // openRouterFetch (#2092).
+  // openRouterFetch (#2092). So is one the routed model refuses because it sets
+  // top_p itself ("top_p is controlled by reasoning_effort", #2632): sent again
+  // once without top_p, the answer marked with DROPPED_TOP_P_HEADER so the call
+  // record leaves out the top_p the model never got.
   openrouter: {
     objectStrategy: 'native',
     repeatPenaltyApplies: false,
@@ -389,7 +392,7 @@ export function thinkingMandatoryGeminiModel(modelId: string): boolean {
 // no generation number (gemini-exp-1206) counts too, which also sends nothing.
 const CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE = /(?:^|\/)gemini-(?![12][.-])/i;
 
-export function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
+function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
   return CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE.test(String(modelId || ''));
 }
 
@@ -616,7 +619,7 @@ export function samplingWithLocalKnobs(cfg: any, sampling: any): any {
 // The level this leg asks for while reasoning is on: llm.reasoningEffort where
 // the leg can express one (the same predicate the admin picker uses), else
 // 'default'. A level saved for another provider is kept but never read here.
-export function effectiveReasoningEffort(cfg: any): ReasoningEffort {
+function effectiveReasoningEffort(cfg: any): ReasoningEffort {
   const rule = openaiCompatibleGateway(cfg?.provider)?.openaiCompatible.reasoning;
   return reasoningEffortOffered(cfg, rule) ? normalizeReasoningEffort(cfg?.reasoningEffort) : 'default';
 }
@@ -727,4 +730,13 @@ export function embeddingSharesChatCredential(
     default:
       return false;
   }
+}
+
+// Set by registry.ts openRouterFetch on an answer it got only by sending the
+// request again without top_p (#2632). The SDK passes response headers through
+// (lowercased), so a strategy can tell the top_p it asked for never arrived.
+export const DROPPED_TOP_P_HEADER = 'x-subwave-dropped-top-p';
+
+export function topPDropped(headers: Record<string, string> | undefined): boolean {
+  return headers?.[DROPPED_TOP_P_HEADER] === '1';
 }

@@ -141,6 +141,9 @@ test('playlists: create, overwrite, append, remove, rename, delete', async () =>
   const created = await subsonic.createPlaylist('Contract test', songs.slice(0, 2));
   assert.ok(created.id);
   await subsonic.addToPlaylist(created.id, [songs[2]]);
+  assert.deepEqual([...(await subsonic.missingFromPlaylist(created.id, [songs[0], songs[2], 'not-a-song']))!], ['not-a-song']);
+  assert.equal(await subsonic.missingFromPlaylist('mock-pl-gone', [songs[0]]), null, 'unreadable is "not known"');
+  await assert.rejects(subsonic.getPlaylist('mock-pl-gone'), subsonic.isNotFound, 'what a playlist sync skips on');
   await subsonic.removeFromPlaylist(created.id, [0]);
   await subsonic.updatePlaylistMeta(created.id, { name: 'Contract test (renamed)', comment: 'c' });
   // getPlaylist returns the entries; the name lives on the getPlaylists row.

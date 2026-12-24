@@ -200,6 +200,11 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // Alias of voiceDir, kept for older UI builds.
         chatterboxVoiceDir: voiceDir,
         pocketTtsVoices: settings.POCKET_TTS_VOICES,
+        pocketTtsLanguages: settings.POCKET_TTS_LANGUAGES.map(id => ({
+          id,
+          label: settings.POCKET_TTS_LANGUAGE_LABELS[id],
+        })),
+        pocketTtsVoiceLanguages: settings.POCKET_TTS_VOICE_LANGUAGES,
         pocketTtsCustomVoices: customVoices,
         cloudProviders: settings.TTS_CLOUD_PROVIDERS,
         frequencies: settings.FREQUENCIES,

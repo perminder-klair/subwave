@@ -100,6 +100,9 @@ export interface SubPlaylist {
   owner: string;
   created: string;
   changed: string;
+  songCount: number;
+  duration: number;
+  /** Empty in a listing whose source gave counts alone; read one playlist for its songs. */
   songs: SubSong[];
 }
 
@@ -185,8 +188,7 @@ export interface HostSource {
   lyrics(id: string): Promise<SubLyrics | null | undefined>;
 
   scrobble(id: string, opts: { submission: boolean; time?: number }): Promise<void>;
-  /** null = the source cannot say. */
-  /** `count` is the song total when the backend reports one; absent means unknown, never 0. */
+  /** null = the source cannot say. `count` is the song total when the backend reports one; absent means unknown, never 0. */
   scanStatus(): Promise<{ scanning: boolean; count?: number } | null>;
   stats(): Promise<Stats>;
 

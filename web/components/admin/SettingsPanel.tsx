@@ -25,6 +25,9 @@ import { cn } from '../../lib/cn';
 import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
+import StemCacheUsageCard from './StemCacheUsageCard';
+import { STEM_CACHE_CONFIRM, StemCacheField, stemCacheWrite } from './settings/StemCacheField';
+import StemCacheCleanupPanel from './StemCacheCleanupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
 import DbMaintenancePanel from './DbMaintenancePanel';
 import {
@@ -32,7 +35,7 @@ import {
   SETTINGS_MP3_BITRATES,
   SETTINGS_OPUS_BITRATES,
 } from '@/lib/schemas.generated';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronDown } from 'lucide-react';
 import {
   SectionHeader, SaveBar, SettingsFieldError, NowBanner,
   type FormState, type FormUpdater, type SettingsData, type SaveSettings,
@@ -61,7 +64,8 @@ import {
   useSettingsQuery,
   useStemUsageQuery,
 } from './settings/queries';
-import { fmtGb, fmtMeasured, pickTimeOvershoot, stemBudgetImpact, usageCaveat } from './settings/stem-budget';
+import { fmtGb, pickTimeOvershoot, stemBudgetImpact } from './settings/stem-budget';
+import { needsStemGridOptIn, optInToStemGrids } from './settings/stem-grid-opt-in';
 import {
   cloudSaveSnapshot, cloudSaveReadReady, rebaselineSavedPatch, reconcileSavedCloud,
   adoptServerPaths, committedReadReady, LLM_SWAP_FORM_KEYS,
@@ -145,7 +149,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   const err = settingsQuery.error ? errorMessage(settingsQuery.error) : null;
   // The stem cache's stored size, for the budget field's "cache used"
   // line and the lowered-budget warning. The snapshot, never a walk.
-  const stemUsageResponse = useStemUsageQuery({ adminFetch, enabled: hydrated && !needsAuth }).data;
+  const stemUsageQuery = useStemUsageQuery({ adminFetch, enabled: hydrated && !needsAuth });
+  const stemUsageResponse = stemUsageQuery.data;
   const stemUsage = stemUsageResponse?.usage ?? null;
   const [confirmStemBudget, setConfirmStemBudget] = useState(false);
   const [commandBusy, setBusy] = useState(false);
@@ -158,9 +163,15 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   // a read that reflects it (see the hydration effect).
   const [pendingSwapRead, setPendingSwapRead] = useState<PendingCommittedRead | null>(null);
   const [pendingRestart, setPendingRestart] = useState(false);
+  const [confirmStemCache, setConfirmStemCache] = useState(false);
+  const [gridOptIn, setGridOptIn] = useState<'style' | 'enable' | 'save' | null>(null);
+  const [gridOptedIn, setGridOptedIn] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>('station');
+  // Below lg: the section list is a menu that folds into one row. Left open it
+  // is taller than the screen, and picking a section changes nothing in sight.
+  const [navOpen, setNavOpen] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const lengthModeAria = fieldAria('max-track-length-mode',
     fieldErrors.maxTrackLengthMode ? { message: fieldErrors.maxTrackLengthMode } : undefined);
@@ -383,16 +394,46 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   const saveStems = () => {
     if (form) saveBlock(stemsSavePayload(form));
   };
+  const hasWholeTrackGrids = gridOptedIn || data?.values?.audio?.wholeTrackBeatGrids === true;
+  const confirmStemGridOptIn = async () => {
+    const intent = gridOptIn;
+    setBusy(true);
+    try {
+      await optInToStemGrids(adminFetch);
+      setGridOptedIn(true);
+      await refresh();
+      if (intent === 'style' || intent === 'enable') {
+        setForm(f => f ? {
+          ...f,
+          transitions: { ...f.transitions, stemsStyle: 'new-style', ...(intent === 'enable' ? { stemsEnabled: true } : {}) },
+        } : f);
+      }
+      notify.ok('Whole-track Beat This grids enabled');
+      if (intent === 'save') {
+        if (stemBudgetCut) setConfirmStemBudget(true);
+        else saveStems();
+      }
+    } catch (e) {
+      notify.err(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   // The budget's save path: a budget lowered under what the cache holds
   // makes the next hourly sweep delete the difference, so that save asks
   // first. An unchanged budget (even one already under the cache) and a
   // raised one save straight through.
   const stemBudgetCut = form
+    && form.transitions.stemsEnabled
     && formBaselineRef.current
     && Number(form.transitions.stemCacheGb) < Number(formBaselineRef.current.transitions.stemCacheGb)
     ? stemBudgetImpact(stemUsage, Number(form.transitions.stemCacheGb))
     : null;
   const saveStemsGuarded = () => {
+    if (form?.transitions.stemsEnabled && needsStemGridOptIn(form.transitions.stemsStyle, hasWholeTrackGrids)) {
+      setGridOptIn('save');
+      return;
+    }
     if (stemBudgetCut) setConfirmStemBudget(true);
     else saveStems();
   };
@@ -483,12 +524,39 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
       setAdvOpen(prev => ({ ...prev, [activeSection]: open })),
   }), [saveSlot, reportDirty, advOpen, activeSection]);
 
+  const ActiveIcon = activeSpec?.icon;
+  const anyDirty = hasLocalDirty || sections.some(s => dirtyPaths(form, baseline, s.formKeys).length > 0);
+
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="grid min-w-0 gap-3.5 lg:sticky lg:top-6">
+        <button
+          type="button"
+          aria-expanded={navOpen}
+          aria-controls="settings-sections"
+          onClick={() => setNavOpen(o => !o)}
+          className="flex cursor-pointer items-center gap-2.5 border border-ink bg-ink px-3 py-2.5 text-left font-[inherit] text-bg lg:hidden"
+        >
+          {ActiveIcon && <ActiveIcon className="size-4 shrink-0 opacity-80" strokeWidth={2} aria-hidden />}
+          <span className="grid min-w-0 flex-1 gap-1">
+            <span className="text-[11px] font-bold tracking-[0.2em] uppercase">{activeSpec?.label}</span>
+            <span className="text-[9px] tracking-[0.18em] uppercase opacity-70">
+              {navOpen ? 'pick a section' : 'change section'}
+            </span>
+          </span>
+          {anyDirty && (
+            <span className="size-1.5 shrink-0 bg-vermilion" title="unsaved changes" aria-label="unsaved changes" />
+          )}
+          <ChevronDown
+            className={cn('size-4 shrink-0 transition-transform', navOpen && 'rotate-180')}
+            strokeWidth={2}
+            aria-hidden
+          />
+        </button>
+        <div id="settings-sections" className={cn('grid gap-3.5', !navOpen && 'max-lg:hidden')}>
         {SECTION_GROUPS.map(group => (
-          <div key={group} className="grid gap-1">
-            <span className="caption pb-1">{group}</span>
+          <div key={group} className="grid grid-cols-2 gap-1 lg:grid-cols-1">
+            <span className="caption col-span-full pb-1">{group}</span>
             {sections.filter(s => s.group === group).map(s => {
               const isActive = activeSection === s.id;
               const Icon = s.icon;
@@ -501,7 +569,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               return (
                 <button
                   key={s.id}
-                  onClick={() => setActiveSection(s.id)}
+                  onClick={() => { setActiveSection(s.id); setNavOpen(false); }}
+                  aria-current={isActive ? 'page' : undefined}
                   className={cn(
                     'flex cursor-pointer items-center gap-2.5 border border-ink px-3 py-2.5 text-left font-[inherit] transition-colors',
                     isActive ? 'bg-ink text-bg' : 'bg-[var(--ink-soft)] text-ink hover:bg-ink/10',
@@ -509,10 +578,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 >
                   <Icon className="size-4 shrink-0 opacity-80" strokeWidth={2} aria-hidden />
                   <span className="grid min-w-0 flex-1 gap-1">
-                    <span className="text-[11px] font-bold tracking-[0.2em] uppercase">
+                    <span className="text-[11px] font-bold tracking-[0.12em] uppercase lg:tracking-[0.2em]">
                       {s.label}
                     </span>
-                    <span className="text-[9px] tracking-[0.18em] uppercase opacity-70">
+                    <span className="hidden text-[9px] tracking-[0.18em] uppercase opacity-70 lg:block">
                       {s.hint}
                     </span>
                   </span>
@@ -528,6 +597,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             })}
           </div>
         ))}
+        </div>
       </aside>
 
       <div className="grid min-w-0 grid-cols-1 gap-4">
@@ -558,7 +628,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         {!data && !err && <SkeletonForm fields={5} />}
 
         {sectionDirty && (
-          <div className="sticky top-[3.25rem] z-30 grid gap-2.5 border border-vermilion bg-bg p-3 shadow-drawer">
+          <div className="sticky top-[calc(env(safe-area-inset-top)_+_57px)] z-30 grid gap-2.5 border border-vermilion bg-bg p-3 shadow-drawer sm:top-[3.25rem]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="size-2 shrink-0 bg-vermilion" aria-hidden />
               <span className="text-[11px] font-bold tracking-[0.2em] uppercase">
@@ -757,16 +827,61 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
           <>
             <SectionHeader
               eyebrow="stems"
-              title="The Demucs side of the station."
-              sub="The stem cache, the rendered-blend seam, and what happens to cached dirs when their track leaves the library. Everything here applies live; no mixer restart."
+              title="Choose how the station uses stems."
+              sub="New Style Stems processes the audio it needs when a track is picked. It works with the cache off, so there’s no need to store a large stem library."
               metrics={[
-                { n: data?.values?.audio?.stemCache ? 'on' : 'off', l: 'stem cache', accent: data?.values?.audio?.stemCache === true },
+                { n: form?.transitions.stemsEnabled ? (form.transitions.stemsStyle === 'new-style' ? 'new style' : 'legacy') : 'off', l: 'stems', accent: form?.transitions.stemsEnabled === true },
               ]}
             />
 
             {form && (
-              <Card title="Stem transitions" sub="pair-aware scheduling + rendered blends">
+              <Card title="Stems" sub="The first switch controls the feature; the second chooses its behavior.">
                 <div className="grid gap-3">
+                  <div className="field">
+                    <Label>Stems</Label>
+                    <div className="flex items-center gap-2">
+                      <Seg
+                        options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                        value={form.transitions.stemsEnabled ? 'on' : 'off'}
+                        onChange={id => {
+                          if (id === 'on' && needsStemGridOptIn(form.transitions.stemsStyle, hasWholeTrackGrids)) {
+                            setGridOptIn('enable');
+                            return;
+                          }
+                          setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, stemsEnabled: id === 'on' },
+                          } : f);
+                        }}
+                      />
+                    </div>
+                    <div className="field-hint">
+                      Off disables stem preparation and stem transitions while keeping your selected mode and settings.
+                      Applies live.
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <Label>Legacy / New Style</Label>
+                    <div className="flex items-center gap-2">
+                      <Seg
+                        options={[{ id: 'legacy', label: 'Legacy' }, { id: 'new-style', label: 'New Style' }]}
+                        value={form.transitions.stemsStyle}
+                        onChange={id => {
+                          if (id === 'new-style' && needsStemGridOptIn(id, hasWholeTrackGrids)) {
+                            setGridOptIn('style');
+                            return;
+                          }
+                          setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, stemsStyle: id as 'legacy' | 'new-style' },
+                          } : f);
+                        }}
+                      />
+                    </div>
+                    <div className="field-hint">Legacy keeps the upstream options below. New Style uses shared Beat This grids for Stem Blend and Stem Beats.</div>
+                  </div>
+
                   <div className="field">
                     <Label>Pair-aware transitions</Label>
                     <div className="flex items-center gap-2">
@@ -785,110 +900,144 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <div className="field-hint">
                       Holds each pick until the next one is known, so a DJ-mode crossfade is sized for the real
-                      pair. Off hands each pick over at once. Applies live.
+                      pair. Off hands each pick over at once. Every stem transition, Legacy or New Style, needs it:
+                      with it off they stand down to the normal transition. Applies live.
                     </div>
                   </div>
 
-                  <div className="field">
-                    <Label>Stem cache</Label>
-                    <div className="flex items-center gap-2">
+                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
+                    <div className="field">
+                      <Label>Stem Blend</Label>
+                      <div className="flex items-center gap-2">
+                        <Seg
+                          options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                          value={form.transitions.newStyleStemBlends ? 'on' : 'off'}
+                          onChange={id => setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, newStyleStemBlends: id === 'on' },
+                          } : f)}
+                        />
+                      </div>
+                      <div className="field-hint">Blends instruments across compatible tracks using shared Beat This grids. When both options are on, Stem Beats gets the first attempt.</div>
+                    </div>
+                  )}
+
+                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
+                    <div className="field">
+                      <Label>Stem Beats</Label>
+                      <div className="flex items-center gap-2">
+                        <Seg
+                          options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                          value={form.transitions.newStyleStemBeats ? 'on' : 'off'}
+                          onChange={id => setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, newStyleStemBeats: id === 'on' },
+                          } : f)}
+                        />
+                      </div>
+                      <div className="field-hint">Uses compatible prepared tracks for beat-matched transitions. Prepare or refresh transition data in Library → Stems.</div>
+                    </div>
+                  )}
+
+                  {form.transitions.stemsEnabled && (
+                    <div className="field">
+                      <Label>Pick-time</Label>
                       <Seg
-                        options={[
-                          { id: 'on', label: 'On' },
-                          { id: 'off', label: 'Off' },
-                        ]}
-                        value={form.transitions.stemCache ? 'on' : 'off'}
-                        onChange={id =>
-                          setForm(f =>
-                            f ? { ...f, transitions: { ...f.transitions, stemCache: id === 'on' } } : f,
-                          )
-                        }
+                        aria-label="Pick-time"
+                        options={[{ id: 'cpu', label: 'CPU' }, { id: 'gpu', label: 'GPU (CUDA)' }]}
+                        value={form.transitions.beatGridPickTimeDevice}
+                        onChange={id => setForm(f => f ? {
+                          ...f,
+                          transitions: { ...f.transitions, beatGridPickTimeDevice: id === 'gpu' ? 'gpu' : 'cpu' },
+                        } : f)}
                       />
+                      <div className="field-hint">
+                        CPU keeps pick-time grid processing and stem extraction off CUDA, even with a GPU analyzer.
+                        GPU uses CUDA when available. Allow about 1.3 GiB of free GPU memory for extraction. Quiet-only analysis pauses automatic pick-time processing for either choice.
+                      </div>
+                      {data?.values?.audio?.analyzeQuietOnly === true && (
+                        <div className="field-hint text-destructive" role="status">
+                          Quiet-only analysis is on in Library settings. Pick-time processing is paused.
+                        </div>
+                      )}
                     </div>
-                    <div className="field-hint">
-                      Keeps the drum, bass, vocal and other stems the heavy analyzer separates (13&ndash;25&nbsp;MB
-                      a track, oldest evicted past the budget). Needs the heavy analyzer image (Demucs). Turning it
-                      on also backfills: later analysis runs separate tracks that have no stems yet.
-                    </div>
-                  </div>
+                  )}
 
-                  <div className="field">
-                    <Label>Stem cache budget</Label>
-                    <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-                      <Input
-                        className="mono-num w-28"
-                        aria-label="Stem cache budget (GB)"
-                        type="number"
-                        step={1}
-                        min={1}
-                        max={1000}
-                        value={form.transitions.stemCacheGb}
-                        onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                          setForm(f =>
-                            f
-                              ? { ...f, transitions: { ...f.transitions, stemCacheGb: e.target.value } }
-                              : f,
-                          )
-                        }
-                      />
-                      <span className="text-sm opacity-70">
-                        GB &middot; holds ~
-                        {/* Track counts use the controller's 25 MB ceiling and the measured 13 MB average. */}
-                        {Math.floor(
-                          ((Number(form.transitions.stemCacheGb) || 15) * 1024) / 25,
-                        ).toLocaleString('en-GB')}
-                        &ndash;
-                        {Math.floor(
-                          ((Number(form.transitions.stemCacheGb) || 15) * 1024) / 13,
-                        ).toLocaleString('en-GB')}{' '}
-                        tracks
-                      </span>
-                    </div>
-                    {(() => {
-                      if (!stemUsage) {
+                  <StemCacheField
+                    stemsEnabled={form.transitions.stemsEnabled}
+                    transitions={form.transitions}
+                    onChange={id => {
+                      if (id === 'on') setConfirmStemCache(true);
+                      else setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, false) } : f);
+                    }}
+                  />
+
+                  {form.transitions.stemsEnabled && (
+                    <div className="field">
+                      <Label>Stem cache budget</Label>
+                      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                        <Input
+                          className="mono-num w-28"
+                          aria-label="Stem cache budget (GB)"
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={1000}
+                          value={form.transitions.stemCacheGb}
+                          onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                            setForm(f =>
+                              f
+                                ? { ...f, transitions: { ...f.transitions, stemCacheGb: e.target.value } }
+                                : f,
+                            )
+                          }
+                        />
+                        <span className="text-sm opacity-70">
+                          GB &middot; holds ~
+                          {/* Track counts use the controller's 25 MB ceiling and the measured 13 MB average. */}
+                          {Math.floor(
+                            ((Number(form.transitions.stemCacheGb) || 15) * 1024) / 25,
+                          ).toLocaleString('en-GB')}
+                          &ndash;
+                          {Math.floor(
+                            ((Number(form.transitions.stemCacheGb) || 15) * 1024) / 13,
+                          ).toLocaleString('en-GB')}{' '}
+                          tracks
+                        </span>
+                      </div>
+                      {(() => {
+                        if (!stemUsage) return null;
+                        const impact = stemBudgetImpact(stemUsage, Number(form.transitions.stemCacheGb));
+                        const pickTimeOver = pickTimeOvershoot(stemUsageResponse, Number(form.transitions.stemCacheGb));
                         return (
-                          <div className="field-hint">
-                            Cache used: not measured yet (the hourly sweep records it).
-                          </div>
+                          <>
+                            {pickTimeOver !== null ? (
+                              <div className="field-hint" role="status">
+                                Pick-time stems has taken the cache{' '}
+                                <span className="mono-num">{fmtGb(pickTimeOver)}</span> over this budget,
+                                as it may; the next hourly sweep trims it back, lowest stem priority
+                                first.
+                              </div>
+                            ) : impact && (
+                              <div className="field-hint text-destructive" role="status">
+                                This budget is below what the cache holds: the next hourly sweep
+                                deletes about <strong>{fmtGb(impact.deleteBytes)}</strong>, the stems
+                                of ~{impact.deleteTracks.toLocaleString('en-GB')} tracks (lowest
+                                stem priority first), keeping ~{impact.keepTracks.toLocaleString('en-GB')}.
+                              </div>
+                            )}
+                          </>
                         );
-                      }
-                      const impact = stemBudgetImpact(stemUsage, Number(form.transitions.stemCacheGb));
-                      // Pick-time stems runs the cache over its budget between
-                      // sweeps by design: not a fault while it stays inside that.
-                      const pickTimeOver = pickTimeOvershoot(stemUsageResponse, Number(form.transitions.stemCacheGb));
-                      const at = fmtMeasured(stemUsage.measuredAt);
-                      return (
-                        <>
-                          <div className="field-hint">
-                            Cache used: <span className="mono-num">{fmtGb(stemUsage.bytes)}</span>
-                            {' '}&middot; {stemUsage.dirs.toLocaleString('en-GB')} tracks
-                            {at ? ` (measured ${at}${usageCaveat(stemUsage)})` : ''}
-                          </div>
-                          {pickTimeOver !== null ? (
-                            <div className="field-hint" role="status">
-                              Pick-time stems has taken the cache{' '}
-                              <span className="mono-num">{fmtGb(pickTimeOver)}</span> over this budget,
-                              as it may; the next hourly sweep trims it back, lowest stem priority
-                              first.
-                            </div>
-                          ) : impact && (
-                            <div className="field-hint text-destructive" role="status">
-                              This budget is below what the cache holds: the next hourly sweep
-                              deletes about <strong>{fmtGb(impact.deleteBytes)}</strong>, the stems
-                              of ~{impact.deleteTracks.toLocaleString('en-GB')} tracks (lowest
-                              stem priority first), keeping ~{impact.keepTracks.toLocaleString('en-GB')}.
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                    <div className="field-hint">
-                      Disk the stem cache may use before the oldest entries go (1&ndash;1,000&nbsp;GB). A blend
-                      needs both tracks of a pair cached, so a budget far below your library leaves most seams as
-                      plain crossfades. The backfill stops when the budget is full.
+                      })()}
+                      <div className="field-hint">
+                        Shared disk budget for Legacy and New Style stems (1&ndash;1,000&nbsp;GB). Legacy entries
+                        may be removed by the hourly sweep. New Style skips retention when there is no room
+                        and continues using temporary windows.
+                      </div>
                     </div>
-                  </div>
+                  )}
 
+                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'legacy' && <>
                   <div className="field">
                     <Label>Stem-blend seams</Label>
                     <div className="flex items-center gap-2">
@@ -936,19 +1085,20 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       keeps its memory in use. Not recommended below about 4 CPU cores: watch for dropouts. Needs
                       stem-blend seams and the stem cache, and only works on tracks already analysed.
                     </div>
-                    {form.transitions.pickTimeStems && data?.values?.audio?.analyzeQuietOnly === true && (
-                      <div className="field-hint text-destructive" role="status">
-                        Quiet-only analysis is on (Library), so nothing is separated at pick time.
-                      </div>
-                    )}
                   </div>
+                  </>}
                 </div>
               </Card>
             )}
 
-            <OrphanStemsPanel />
+            <StemCacheUsageCard response={stemUsageResponse} loading={stemUsageQuery.isLoading} unavailable={stemUsageQuery.isError} />
+            {baseline && <StemCacheCleanupPanel
+              key={baseline.transitions.stemsStyle}
+              style={baseline.transitions.stemsStyle === 'legacy' ? 'new-style' : 'legacy'}
+            />}
+            {baseline?.transitions.stemsEnabled && baseline.transitions.stemsStyle === 'new-style' && <OrphanStemsPanel />}
             <SaveBar
-              note="Stem cache, budget and blend settings apply to the next pick — no restart."
+              note="Mode and stem settings apply to future picks and preparation."
               busy={busy}
               onSave={saveStemsGuarded}
               saveLabel="Save stems"
@@ -1530,7 +1680,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     <div className="field-hint">
                       Off by default. Only Chrome and Edge listeners use Opus (Safari, iOS and Firefox stay on
                       MP3): equal or better quality at about half the bandwidth, for a second encoder and a
-                      44.1→48 kHz resample. <code>/stream.mp3</code> serves everyone either way.
+                      44.1→48 kHz resample. Track metadata travels as chained Ogg tags.{' '}
+                      <code>/stream.mp3</code> serves everyone either way.
                     </div>
                   </div>
                   <div className="field">
@@ -1614,38 +1765,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
                     (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
                     mobile players never pick it. Track metadata travels as chained Ogg tags.
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            {form && (
-              <Card title="Ogg metadata" sub="Opus ICY compatibility; FLAC tags are automatic">
-                <div className="field">
-                  <div className="flex items-center gap-2">
-                    <Label>Push ICY track titles on the Opus mount</Label>
-                    <Pill tone="ink">restart required</Pill>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Seg
-                      options={[
-                        { id: 'on', label: 'On' },
-                        { id: 'off', label: 'Off' },
-                      ]}
-                      value={form.stream.oggIcyMetadata ? 'on' : 'off'}
-                      onChange={id =>
-                        setForm(f =>
-                          f ? { ...f, stream: { ...f.stream, oggIcyMetadata: id === 'on' } } : f,
-                        )
-                      }
-                    />
-                  </div>
-                  <SettingsFieldError path="stream.oggIcyMetadata" errors={fieldErrors} />
-                  <div className="field-hint">
-                    On by default. Out-of-band ICY updates on <code>/stream.opus</code> only.{' '}
-                    <code>/stream.flac</code> always carries metadata as chained Ogg tags, so a missing{' '}
-                    <code>Icy-MetaInt</code> header there is expected. Receiver support varies, and this does not
-                    carry artwork. MP3 and AAC are unaffected.
                   </div>
                 </div>
               </Card>
@@ -1930,11 +2049,29 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
       </div>
 
       <V3AlertDialog
+        open={gridOptIn !== null}
+        onOpenChange={open => { if (!open) setGridOptIn(null); }}
+        title="Enable whole-track Beat This grids?"
+        description="New Style Stems needs whole-track beat grids to match transitions. The analyzer can prepare grids in the background, using CPU or GPU resources. You can pause background preparation or turn grids off again in Library settings, and manage transition preparation in Library → Stems. While grids are off, New Style Stems stand down to the normal transition."
+        confirmLabel="Enable grids"
+        cancelLabel="Cancel"
+        onConfirm={() => { void confirmStemGridOptIn(); }}
+      />
+      <V3AlertDialog
+        open={confirmStemCache}
+        onOpenChange={setConfirmStemCache}
+        title={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].title}
+        description={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].description}
+        confirmLabel="Enable cache"
+        cancelLabel="Cancel"
+        onConfirm={() => setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, true) } : f)}
+      />
+      <V3AlertDialog
         open={confirmStemBudget}
         onOpenChange={setConfirmStemBudget}
         title="Lower the stem cache budget"
         description={stemBudgetCut
-          ? `The cache holds ${fmtGb(stemUsage?.bytes ?? 0)}. At ${form?.transitions.stemCacheGb} GB, the next hourly sweep deletes about ${fmtGb(stemBudgetCut.deleteBytes)}: the stems of ~${stemBudgetCut.deleteTracks.toLocaleString('en-GB')} tracks, lowest stem priority first. Re-separating them later takes hours of analysis.`
+          ? `The cache holds ${fmtGb(stemUsage?.bytes ?? 0)}. At ${form?.transitions.stemCacheGb} GB, the next hourly sweep deletes about ${fmtGb(stemBudgetCut.deleteBytes)} of Legacy stems: the stems of ~${stemBudgetCut.deleteTracks.toLocaleString('en-GB')} tracks, lowest stem priority first. Re-separating them later takes hours of analysis.`
           : ''}
         confirmLabel="save and delete"
         danger
@@ -1947,6 +2084,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         description="Restart the mixer to apply pending settings? The broadcast will drop for roughly 3–5 seconds."
         confirmLabel="restart mixer"
         danger
+        slideToConfirm
         onConfirm={restartMixer}
       />
       <V3AlertDialog
@@ -1956,6 +2094,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         description="Take the station off air? The Icecast mount disconnects. Every current listener is dropped and new listeners get nothing until you start the stream again."
         confirmLabel="stop stream"
         danger
+        slideToConfirm
         onConfirm={stopStream}
       />
     </div>

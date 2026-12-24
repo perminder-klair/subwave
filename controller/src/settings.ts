@@ -47,6 +47,8 @@ import {
   LoudnessSource,
   MOOD_PERIODS,
   PERIOD_MOOD_DEFAULTS,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_RE,
   POCKET_TTS_VOICE_RE,
   SEARCH_PROVIDERS,
   TTS_CLOUD_PROVIDERS,
@@ -108,7 +110,8 @@ import {
   type SettingPath,
 } from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
-import { normalizeCallModels } from './schemas/llm-call-models.js';
+import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
+import { FISH_AUDIO_ID_MAX } from './schemas/onboarding.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -137,6 +140,7 @@ import {
   type JingleRotateOwner,
   type TtsPatch,
   stripSecretControlChars,
+  ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
@@ -151,6 +155,7 @@ import {
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
   normalizeMicMaxSeconds,
+  normalizeYearRetryDays,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -186,8 +191,6 @@ import {
 // ── public surface ─────────────────────────────────────────────────────────
 // Re-exported so every existing `from './settings.js'` import keeps working.
 export {
-  AAC_BITRATES,
-  AVATAR_FILENAME_RE,
   DEFAULT_DJ_PROMPT_TEMPLATE,
   DIAL_NEUTRAL,
   DJ_SOULS,
@@ -205,13 +208,14 @@ export {
   MOODS_LIMIT,
   MOOD_DEFAULTS,
   MOOD_PERIODS,
-  MP3_BITRATES,
-  OPUS_BITRATES,
   OVERRIDE_MAX_MINUTES,
   OVERRIDE_MIN_MINUTES,
   PERIOD_MOOD_DEFAULTS,
   PERSONA_LIMIT,
   POCKET_TTS_VOICES,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_LABELS,
+  POCKET_TTS_VOICE_LANGUAGES,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -221,25 +225,19 @@ export {
   SHOW_MOODS,
   SHOW_TOPIC_MAX,
   SOUL_MAX,
-  TONE_DIALS,
-  TRANSITION_EFFECTS,
   TTS_CLOUD_PROVIDERS,
   TTS_CORRECTIONS_LIMIT,
   TTS_ENGINES,
   TTS_GAIN_CLAMP_DB,
   TTS_SPEED_DEFAULT,
-  TTS_SPEED_MAX,
-  TTS_SPEED_MIN,
   WEATHER_CONDITIONS,
   WEATHER_MOOD_DEFAULTS,
   clampMaxOutputTokens,
-  clampDiscoverySteps,
   clampEffectiveTtsSpeed,
   clampTtsGain,
   clampTtsSpeed,
   composeTtsControlSpeeds,
   coerceShowVocals,
-  normalizeDial,
   normalizeTtsCorrections,
   personaToneDirectives,
 } from './settings/vocab.js';
@@ -276,7 +274,6 @@ export {
   effectiveTrackLengthLimits,
   effectiveMinTrackSec,
   effectsActive,
-  getActivePersona,
   getEffectivePersona,
   getOnAirRoster,
   activeSteer,
@@ -301,12 +298,9 @@ export {
 export { writeLiquidsoapSettings } from './settings/liquidsoap.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
-  DjPromptEntry,
   EraWindow,
-  LoudnessSource,
   NormalizedShow,
   ScheduleOverride,
-  Webhook,
 } from './settings/vocab.js';
 
 // Where uploaded persona avatars live. One file per persona, basename =
@@ -586,14 +580,8 @@ export async function load() {
         typeof stored.stream?.bitrate === 'number' && MP3_BITRATE_SET.has(stored.stream.bitrate)
           ? stored.stream.bitrate
           : DEFAULTS.stream.bitrate,
-      // Legacy wire/storage key: it now controls only Opus. Preserve every
-      // stored boolean; FLAC's native metadata policy lives in radio.liq.
-      oggIcyMetadata:
-        typeof stored.stream?.oggIcyMetadata === 'boolean'
-          ? stored.stream.oggIcyMetadata
-          : DEFAULTS.stream.oggIcyMetadata,
       // Bounded against the SAME constant the save path checks
-      // (schemas/settings.ts streamSchema), so a value update() accepted always
+      // (schemas/settings.ts streamPatchSchema), so a value update() accepted always
       // survives a restart. Omitting this line is what made the setting revert
       // to 22 on every cold load — the mixer handoff file got the string
       // "undefined" and the entrypoint fell back, while /now-playing advertised
@@ -616,7 +604,7 @@ export async function load() {
           ? stored.stream.idleAfterMinutes
           : DEFAULTS.stream.idleAfterMinutes,
       // Same shape and the same shared constant as bufferSeconds above: the
-      // load path must bound against exactly what streamSchema accepts, or a
+      // load path must bound against exactly what streamPatchSchema accepts, or a
       // saved value silently reverts on the next cold start and the handoff
       // file hands the entrypoint a figure the operator never chose.
       maxListeners:
@@ -941,6 +929,14 @@ export async function load() {
             || CHATTERBOX_VOICE_RE.test(stored.tts.pocketTts.voice))
             ? stored.tts.pocketTts.voice
             : DEFAULTS.tts.pocketTts.voice,
+        // Empty = no override: the speaking persona's language picks the model
+        // (audio/pocket-tts-language.ts).
+        lang:
+          typeof stored.tts?.pocketTts?.lang === 'string' &&
+          (!stored.tts.pocketTts.lang.trim() ||
+            POCKET_TTS_LANGUAGE_RE.test(stored.tts.pocketTts.lang.trim().toLowerCase()))
+            ? stored.tts.pocketTts.lang.trim().toLowerCase()
+            : DEFAULTS.tts.pocketTts.lang,
       },
       gemini: {
         model:
@@ -1331,6 +1327,8 @@ export async function load() {
           typeof stored.embedding?.enrichment?.originalYear === 'boolean'
             ? stored.embedding.enrichment.originalYear
             : DEFAULTS.embedding.enrichment.originalYear,
+        originalYearRetryDays:
+          normalizeYearRetryDays(stored.embedding?.enrichment?.originalYearRetryDays),
       },
     },
     skills: {
@@ -1366,8 +1364,13 @@ export async function load() {
         : DEFAULTS.audio.analyzeQuietMinutes,
     },
     transitions: {
+      stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
+      stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
+      newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
       pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
       fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
@@ -1690,7 +1693,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
-      'oggIcyMetadata',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
@@ -2071,6 +2073,13 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         }
         next.tts.pocketTts.voice = v;
       }
+      if (pt.lang !== undefined) {
+        const v = String(pt.lang).trim().toLowerCase();
+        if (v && !POCKET_TTS_LANGUAGE_RE.test(v)) {
+          throw new Error(`tts.pocketTts.lang must be empty or one of: ${POCKET_TTS_LANGUAGES.join(', ')}`);
+        }
+        next.tts.pocketTts.lang = v;
+      }
     }
     if (t.gemini !== undefined) {
       const gm = t.gemini || {};
@@ -2148,10 +2157,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         }
         next.tts.cloud.provider = c.provider;
       }
-      if (c.model !== undefined) {
-        const v = String(c.model).trim();
-        if (v.length < 1 || v.length > 100 || /[\r\n]/.test(v)) {
-          throw new Error('tts.cloud.model must be 1-100 chars with no line breaks');
+      // A patch that names Fish Audio without a model keeps the saved one, which
+      // may be longer than its client sends, so that is judged too.
+      const isFish = next.tts.cloud.provider === 'fish-audio';
+      if (c.model !== undefined || (isFish && c.provider !== undefined)) {
+        const v = String(c.model !== undefined ? c.model : next.tts.cloud.model).trim();
+        const max = isFish ? FISH_AUDIO_ID_MAX : MODEL_ID_MAX;
+        if (v.length < 1 || v.length > max || /[\r\n]/.test(v)) {
+          throw new Error(`tts.cloud.model must be 1-${max} chars with no line breaks`);
         }
         next.tts.cloud.model = v;
       }
@@ -2477,7 +2490,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     }
     if (e.model !== undefined) {
       const v = String(e.model).trim();
-      if (v.length > 100) throw new Error('embedding.model must be 0-100 chars');
+      if (v.length > MODEL_ID_MAX) throw new Error(`embedding.model must be 0-${MODEL_ID_MAX} chars`);
       next.embedding.model = v;
     }
     // Dedicated embedding endpoint (issue #405). Empty → inherit settings.llm.
@@ -2617,6 +2630,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (en.originalYear !== undefined) {
         next.embedding.enrichment.originalYear = !!en.originalYear;
       }
+      if (en.originalYearRetryDays !== undefined) {
+        const { min, max } = ORIGINAL_YEAR_RETRY_DAYS_BOUNDS;
+        const v = Number(en.originalYearRetryDays);
+        if (en.originalYearRetryDays === null || en.originalYearRetryDays === '' || !Number.isInteger(v) || v < min || v > max) {
+          throw new Error(`embedding.enrichment.originalYearRetryDays must be an integer ${min}-${max} (0 = never)`);
+        }
+        next.embedding.enrichment.originalYearRetryDays = v;
+      }
     }
   }
   // Re-derive the embedding leg's flat baseUrl on EVERY update, not just when
@@ -2682,7 +2703,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),

@@ -77,7 +77,7 @@ export const IN_FLIGHT_MS = 3600_000;
  * filled (a reset, a scan still running) reads like mass deletion, and a
  * nightly pass must not act on that reading by itself.
  */
-export const AUTO_MAX_SHARE = 0.2;
+const AUTO_MAX_SHARE = 0.2;
 export const AUTO_MAX_MIN_DIRS = 100;
 
 /** Pure: does an automatic pass's plan exceed its ceiling? */

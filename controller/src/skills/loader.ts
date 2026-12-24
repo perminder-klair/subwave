@@ -67,8 +67,6 @@ import { FEED_CONFIG_FIELDS, makeFeedTool, resolveFeedConfig, unreadFeedKeys } f
 import { declaredBool } from './abstain-policy.js';
 import {
   SKILL_SLUG_RE,
-  SKILL_TAG_RE,
-  TAGS_PER_SKILL_LIMIT,
   normalizeSkillTags,
 } from '../schemas/skill.js';
 import { normalizeSkillVoice } from '../schemas/skill-server.js';
@@ -77,7 +75,7 @@ import { normalizeSkillVoice } from '../schemas/skill-server.js';
 // under both dev (tsx on bind-mounted src) and prod (tsx on the COPYd src). This
 // is NOT a runtime load root — it is read only by the seeder + reset route
 // (scaffold.js). Exported so those can resolve template files.
-export const BUILTINS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), 'builtins');
+const BUILTINS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), 'builtins');
 // The COMMUNITY skill catalog is no longer shipped in the image — it's fetched
 // live from the `community` repo. listCommunitySkills / readCommunitySkill
 // (re-exported below) delegate to community/registry.ts; every route + admin-UI
@@ -215,9 +213,8 @@ function parseContextFields(raw: string | undefined): string[] | undefined {
 // Freeform organisation tags (`tags: late-night, factual`) — operator vocabulary
 // for filtering the admin skill list. Lowercase slugs, deduped, capped; invalid
 // entries are dropped (lenient, like every other frontmatter field). The rules
-// and the lenient parse both live in the shared skill schema now, beside the
+// and the lenient parse both live in the shared skill schema, beside the
 // strict form-side `skillTagsSchema` that refuses what this one drops.
-export { SKILL_TAG_RE as TAG_RE, TAGS_PER_SKILL_LIMIT };
 export const parseTags = normalizeSkillTags;
 
 // A shipped built-in template, read on demand by the seeder / reset route /
@@ -245,11 +242,8 @@ export async function readTemplate(kind: string): Promise<SkillTemplate | null> 
   return { kind, skillMd, data, body, toolPath };
 }
 
-// The community skill catalog now lives in the `community` repo and is
-// fetched live (community/registry.ts). `CommunitySkill` + the list/read
-// accessors are re-exported here unchanged so routes/dj.ts + routes/public.ts +
-// the admin UI keep importing them from this module.
-export type { CommunitySkill } from '../community/registry.js';
+// The community skill catalog lives in the `community` repo and is fetched live
+// (community/registry.ts); routes/dj.ts and routes/public.ts read it from here.
 export { communitySkills as listCommunitySkills, readCommunitySkill } from '../community/registry.js';
 
 // Discover the shipped kinds from the template dir names and (re)build the
