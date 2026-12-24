@@ -27,7 +27,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '../ui/sidebar';
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../ui/sidebar';
+import { STILL_TURN } from './page-turn';
 import { useStationsQuery, type StationRow } from './operations-queries';
 
 const PRODUCT = 'SUB / WAVE';
@@ -109,6 +110,7 @@ export default function StationSwitcher({
   adminFetch: AdminFetch;
   onNavigate?: () => void;
 }) {
+  const { isMobile } = useSidebar();
   const stationsQuery = useStationsQuery(adminFetch);
   const data = stationsQuery.data ?? null;
   const [confirmLive, setConfirmLive] = useState<StationRow | null>(null);
@@ -141,6 +143,7 @@ export default function StationSwitcher({
         <SidebarMenuItem className="flex flex-col gap-1.5">
           <Link
             href="/admin/dash"
+            transitionTypes={isMobile ? STILL_TURN : undefined}
             onClick={onNavigate}
             aria-label="Go to the Dash"
             title="Dash"
@@ -201,7 +204,7 @@ export default function StationSwitcher({
               ))}
               <DropdownMenuSeparator />
               <DropdownMenuItem asChild>
-                <Link href="/admin/stations" onClick={onNavigate}>
+                <Link href="/admin/stations" transitionTypes={isMobile ? STILL_TURN : undefined} onClick={onNavigate}>
                   <Plus className="size-4" />
                   New / manage stations
                 </Link>
