@@ -15,6 +15,7 @@ import * as playlistStore from '../music/playlists.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as dj from '../llm/dj.js';
 import * as library from '../music/library.js';
+import { checkLibraryFile } from '../music/library-file-watch.js';
 import * as likes from './likes.js';
 import { onCacheChange } from '../settings/store.js';
 import { applyKnownTrackCeiling } from '../music/track-duration.js';
@@ -1347,6 +1348,16 @@ async function cleanup() {
     library.checkpoint();
   } catch (err) {
     queue.log('error', `Library WAL checkpoint failed: ${err.message}`);
+  }
+  // Is library.db at its path still the file this controller has open? Said once
+  // in the booth log when it is not, and again only after it clears and recurs
+  // (music/library-file-watch.ts). Reports only, and never stops the cleanup.
+  try {
+    const file = checkLibraryFile();
+    if (file.announce) queue.log('error', file.announce);
+    if (file.cleared) console.log('[library] library.db on disk is the file the controller has open again');
+  } catch (err) {
+    console.warn(`[library] library file check failed: ${err.message}`);
   }
   // Drop event day-files past the retention horizon.
   try {

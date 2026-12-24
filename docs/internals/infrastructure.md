@@ -366,6 +366,27 @@ file timestamps or reintroduce an indefinite environment fallback.
 Duplication omits music credentials, the library database and playlist recipes,
 and clears show playlist IDs in both current and legacy settings storage.
 
+## The library file
+
+**Only the controller creates `library.db`.** better-sqlite3 makes a missing file on open, so every process that opened the library could make one, and one did. A checkout was removed while its stack ran, and the removal deleted the controller's open `library.db`. The controller went on serving the deleted inode, now the only copy of the library. The next day the original-year child found no file at the path, created and migrated an empty library there and wrote its lookups into it. A restart would have opened that, with no error, and the real library would have gone with the old process. Now `open()` (`library-db/lifecycle.ts`) asks one rule, `music/library-create-policy.ts`. A process that claimed creation (`library-db/creator.ts`) opens or creates as before; any other opens the file that is there, with `fileMustExist`, or throws `LibraryMissingError`, whose message says why and to download a backup before restarting a controller.
+
+Three kinds of process claim, each once at its entry:
+
+- the controller (`server.ts`), so a first boot, a station it boots into and the reopen after a reset all create;
+- a test process (`scripts/test-utils/state-dir.ts`, which owns its own empty state dir). A CLI a test spawns is not preloaded and refuses, as on a station, so a test that runs one against a fresh dir makes the file first (`test-utils/library-file.ts`);
+- a bench and `test:embed`, which seed scratch libraries in their own temp dirs.
+
+Every other opener refuses: the tagger and Reconcile (`tag-library.ts`), Analyse (`analyze-library.ts`), the original-year child (`year-lookups.ts`), the map projection child (`project-map.ts`), and the `facets`, `curve-ab` and `beat-grid-encoding` CLIs. The database maintenance CLI and its report worker, the id-rotation journal and `discogs-tags-dryrun.mjs` already opened with `fileMustExist`. A claim is module state, so it is per process and per worker thread and is never inherited. What stays open: the controller's boot still creates a library when the file is missing, because it cannot tell a new station from one whose file was lost.
+
+**The controller notices when the file at the path is not the one it has open** (`music/library-file-watch.ts`, rules in `library-file-policy.ts`). `open()` records the file's device and inode number (`library-db/handle.ts`). The scheduler's hourly cleanup compares the path against it, beside the WAL checkpoint. A missing or replaced file raises an alarm. It is said once in the booth log and as a doctor failure (Music library → database file), both asking for a backup BEFORE a restart: the backup (`GET /backup/export`) is taken through the open handle, so it still reads the real library, and a restart opens whatever is at the path. It is said again only after a check finds the file back and a later one loses it. The watch only reports: it opens, moves, deletes and rewrites nothing, and it never throws.
+
+- A reset and a restore close the handle and reopen it, and the new file is recorded, so neither reads as a change. A closed handle judges nothing.
+- The conversion to multi-station renames the open file into `stations/main` before its switch exit, so `POST /stations` holds the check from before anything moves, and releases it unless a switch follows.
+- A filesystem that reports no inode numbers (0) cannot tell, and the doctor says so (skip).
+- Changed numbers are believed only against what the process holds open, from Linux `/proc/self/fd`. An open file pins its inode, so on a filesystem whose numbers drift, the path still resolves to the numbers the open file reports, and that reads as the same file. Where the OS does not list open files, the recorded numbers are trusted.
+
+Pinned by `scripts/library-db-orphan-guard.test.ts` and `scripts/startup-readiness.test.ts`.
+
 ## Database maintenance
 
 `npm run db-maintenance` (`controller/src/music/db-maintenance-cli.ts`, decisions in `music/db-maintenance-policy.ts`, pinned by `scripts/db-maintenance.test.ts`) looks after any SQLite file in the active station's state dir: `library.db` by default, `--db <name>` for another file there (a path or link leading outside the state dir is refused). It opens the file with the controller's own better-sqlite3 build and the sqlite-vec extension, never through `library-db`'s `open()`, so a maintenance run never migrates the schema it measures.
