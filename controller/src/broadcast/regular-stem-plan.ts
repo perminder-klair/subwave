@@ -5,7 +5,7 @@ import { musicEndMs } from '../music/curve-ending.js';
 import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
 import { tempoMatch, TEMPO_LOCKED_SHARE } from '../music/mix.js';
 import { gridBeatsPerBar } from '../music/bar-metre.js';
-import { fitBeatLine, tempoMatchMap, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
+import { fitBeatLine, tempoMatchMap, TEMPO_MATCH_MAX_SHARE, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
 
 const SAMPLE_RATE = 44_100;
 const STYLES = ['drums-late', 'rhythm-late', 'vocals-late'] as const;
@@ -106,7 +106,7 @@ export function planRegularStemBlend(
   const outBpm = windowBpm(outGrid.beatsMs, tail.startMs, tail.endMs);
   const inBpm = windowBpm(inGrid.beatsMs, head.startMs, head.endMs);
   const tempo = tempoMatch(outBpm, inBpm);
-  if (!tempo || tempo.share > TEMPO_LOCKED_SHARE) return no(tooFarApart(outBpm, inBpm));
+  if (!tempo || tempo.share > TEMPO_LOCKED_SHARE) return no(tooFarApart(outBpm, inBpm, TEMPO_LOCKED_SHARE));
 
   const toSample = (ms: number) => Math.round(ms * SAMPLE_RATE / 1000);
   const tailStart = toSample(tail.startMs);
@@ -124,8 +124,8 @@ export function planRegularStemBlend(
   };
 }
 
-const tooFarApart = (out: number | null, inn: number | null) =>
-  `the tempos are too far apart (${tempoGapText(out, inn)}, at most ${TEMPO_LOCKED_SHARE * 100}% allowed)`;
+const tooFarApart = (out: number | null, inn: number | null, most: number) =>
+  `the tempos are too far apart (${tempoGapText(out, inn)}, at most ${most * 100}% allowed)`;
 const OUTSIDE = 'the eight-bar windows run outside the recordings or the renderer\'s limits';
 
 // How much music a tempo-matched blend may step over to find a steady window:
@@ -187,8 +187,8 @@ function planTempoMatched(
   if (!inn) return no(noSteady('start', 'incoming'));
   if (inn.metre !== out.metre) return no(`the tracks have different metres (${out.metre} beats a bar into ${inn.metre})`);
   const tempo = tempoMatch(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs);
-  if (!tempo || tempo.factor !== octave || tempo.share > TEMPO_LOCKED_SHARE) {
-    return no(tooFarApart(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs));
+  if (!tempo || tempo.factor !== octave || tempo.share > TEMPO_MATCH_MAX_SHARE) {
+    return no(tooFarApart(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs, TEMPO_MATCH_MAX_SHARE));
   }
 
   const outMs = out.bars * out.metre * out.line.beatMs;

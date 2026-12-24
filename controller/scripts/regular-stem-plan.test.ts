@@ -71,7 +71,7 @@ function playsAt(stretch: readonly (readonly [number, number])[], source: number
 }
 
 test('the tempo match puts every true outgoing beat on an incoming one, off grids rounded to 20 ms', () => {
-  for (const [outBpm, inBpm] of [[124, 122], [122, 124.9], [120, 120], [97.3, 99.1], [174, 171]]) {
+  for (const [outBpm, inBpm] of [[124, 122], [122, 124.9], [120, 120], [97.3, 99.1], [174, 171], [120, 127], [128, 120.5], [84, 88.8]]) {
     const plan = matched(framed(outBpm, { firstMs: 333 }), framed(inBpm, { firstMs: 471 }));
     assert.ok(plan?.stretch, `${outBpm} into ${inBpm}`);
     const outLength = plan.outgoing.endSample - plan.outgoing.startSample;
@@ -83,8 +83,10 @@ test('the tempo match puts every true outgoing beat on an incoming one, off grid
       const source = Math.round((0.333 + (first + k) * outBeat) * 44_100) - plan.outgoing.startSample;
       const lands = playsAt(plan.stretch, Math.max(0, source)) / 44_100;
       const beat = 0.471 + k * 60 / inBpm - plan.incoming.startSample / 44_100;
-      // The first bar still carries what the native-speed opening cost.
-      assert.ok(Math.abs(lands - beat) < (k < 4 ? 0.018 : 0.012), `${outBpm} into ${inBpm}, beat ${k}: ${((lands - beat) * 1000).toFixed(1)} ms`);
+      // The first bar still carries what the 0.35 s native-speed opening cost,
+      // while the incoming side is 25 dB down or more.
+      const opening = k < 4 ? 0.35 * Math.abs(outBpm / inBpm - 1) : 0;
+      assert.ok(Math.abs(lands - beat) < 0.012 + opening, `${outBpm} into ${inBpm}, beat ${k}: ${((lands - beat) * 1000).toFixed(1)} ms`);
     }
   }
 });
@@ -107,7 +109,7 @@ test('the tempo match carries eight outgoing bars onto four or sixteen incoming 
 });
 
 test('the tempo match blends nothing it cannot lock', () => {
-  assert.equal(matched(framed(120), framed(125)), null, 'past the 3% gate');
+  assert.equal(matched(framed(120), framed(128)), null, 'past the 6% gate');
   assert.equal(matched(framed(120, { wander: 60 }), framed(120)), null, 'an outgoing tempo that wanders');
   assert.equal(matched(framed(120), framed(120, { wander: 60 })), null, 'an incoming tempo that wanders');
   assert.equal(matched(framed(120), framed(120, { metre: 3 })), null, 'another metre');
@@ -172,7 +174,10 @@ test('a refused pair is told the one thing that stopped it, and an accepted one 
   };
   const steady = framed(120);
   assert.equal(why(steady, steady), undefined);
-  assert.match(why(steady, framed(125))!, /too far apart \(120\.0 into 125\.0 BPM, 4\.2% apart, at most 3% allowed\)/);
+  assert.equal(why(steady, framed(126.5)), undefined, 'stretched, 5.4% apart still blends');
+  assert.match(why(steady, framed(128))!, /too far apart \(120\.0 into 128\.0 BPM, 6\.6% apart, at most 6% allowed\)/);
+  // Nothing is stretched with the match off, so its limit stays 3%.
+  assert.match(why(grid(500), grid(480), { matched: false })!, /4\.2% apart, at most 3% allowed/);
   assert.match(why(grid(500), grid(600), { matched: false })!, /too far apart \(120\.0 into 100\.0 BPM/);
   assert.match(why(framed(120, { wander: 60 }), steady)!, /no steady beat near the end of the outgoing track/);
   assert.match(why(steady, framed(120, { wander: 60 }))!, /no steady beat near the start of the incoming track/);

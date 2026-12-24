@@ -1041,7 +1041,7 @@ test('a Stem Blend that falls back names the pair, the cause and both tempos in 
     await settings.update({ transitions: { newStyleTempoMatch: false } });
   }
   assert.equal(said.length, 2);
-  assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 3% allowed\) · overall 100\.0 into 125\.0 BPM/);
+  assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
   assert.match(said[1], /fallback: "Slow" → "New": the incoming track has no usable beat grid$/);
 });
 

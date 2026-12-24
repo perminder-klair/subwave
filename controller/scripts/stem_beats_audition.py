@@ -130,6 +130,12 @@ def _levels(req):
     return 10 ** (out_gain / 20), 10 ** (in_gain / 20)
 
 
+# The most a stretch may bend the outgoing tempo. The controller blends pairs up
+# to 6% apart (stem-tempo-match.ts), and the first bar bends a little more: it
+# makes up the native opening, and the kick alignment too.
+MAX_TEMPO_BEND = .10
+
+
 def _stretch_points(req, frames, clip_frames):
     """The tempo match's time map (`stretch`, broadcast/stem-tempo-match.ts):
     (outgoing frame, clip frame) pairs from the window's start, the first the
@@ -144,8 +150,7 @@ def _stretch_points(req, frames, clip_frames):
     if points[0][0] != points[0][1] or points[0][0] < round(.3 * SR) or points[-1] != [frames, clip_frames]:
         raise ValueError("Regular Stem Blend tempo map does not match its windows")
     for (x1, y1), (x2, y2) in zip(points, points[1:]):
-        # The gate is 3%; making up the native opening adds under 1% more.
-        if x2 <= x1 or y2 <= y1 or abs((x2 - x1) / (y2 - y1) - 1) > .06:
+        if x2 <= x1 or y2 <= y1 or abs((x2 - x1) / (y2 - y1) - 1) > MAX_TEMPO_BEND:
             raise ValueError("Regular Stem Blend tempo map is outside supported bounds")
     return points
 
@@ -185,7 +190,7 @@ def _kick_shift(out_drums, in_drums, points, clip_frames, bars_sec, beats_per_ba
     shift = round(late / 1000 * SR)
     # The first bar makes the shift up. Never bend it further than a map may.
     (x1, y1), (x2, y2) = points[0], points[1]
-    if y2 + shift <= y1 or abs((x2 - x1) / (y2 + shift - y1) - 1) > .06:
+    if y2 + shift <= y1 or abs((x2 - x1) / (y2 + shift - y1) - 1) > MAX_TEMPO_BEND:
         return 0
     return shift
 

@@ -98,14 +98,17 @@ class TempoMatchRenderTests(unittest.TestCase):
         unmatched, _, _ = self.render(122.4, 120, False)
         self.assertGreater(unmatched["qa"]["kick_drift_unmatched_segments"], 8, unmatched["qa"])
         self.assertGreater(abs(unmatched["qa"]["kick_drift_ms"]), 60)
-        for out_bpm in (122.4, 117.6):
+        # 2% either way, then the widest the controller sends (6%).
+        for out_bpm in (122.4, 117.6, 127.2, 113.3):
             result, audio, _ = self.render(out_bpm, 120, True)
             self.assertEqual(result["clip_sec"], 16)
             self.assertEqual(len(audio), 16 * SR)
             qa = result["qa"]
             self.assertEqual(qa["kick_drift_unmatched_segments"], 0, qa)
             self.assertLessEqual(abs(qa["kick_drift_median_ms"]), 3, qa)
-            self.assertLess(abs(qa["kick_drift_ms"]), 20, qa)
+            # The worst beat is the first after the native-speed opening, which
+            # is off by the gap over those 0.35 s.
+            self.assertLess(abs(qa["kick_drift_ms"]), max(20, 350 * abs(out_bpm / 120 - 1) + 4), qa)
 
     def test_kicks_off_their_grid_are_brought_together(self):
         for late in (.025, -.025):
@@ -182,6 +185,7 @@ class TempoMapTests(unittest.TestCase):
             [], "x", [[native, native]],
             [[native, native + 1], *good[1:]],          # not native speed at the seam
             [[100, 100], *good[1:]],                    # shorter than the overlap
+            [good[0], [round(out / 8 * 1.12), clip // 8], good[2]],  # bends too far
             good[:-1] + [[out, clip - 5]],              # another clip's length
             [good[0], [out // 8, clip // 16], good[2]],  # a lurch
             [good[0], [out // 8, float(clip // 8)], good[2]],
