@@ -427,6 +427,9 @@ draws from at most 60 tracks, because the best eight of a mood's two thousand
 would all share one tempo; and `tracksByMood`'s energy preference still leads.
 A source-ordered list and the request path never lean. The anchor is the
 predecessor's own tempo, never a mix run's target, which sits about 6 BPM away.
+Both sides are read by `leanBpmOf`: the whole-track beat grid's tempo, which the
+blend is planned on, else the library's. The library's comes in steps of 4 to
+5%, and on 1,238 songs holding both it was more than 6% out on 198.
 With it off no track is scored. Pinned by `scripts/pick-tempo-lean.test.ts`.
 
 Energy inside `tracksByMood` is a soft preference: eligible matches lead, then
