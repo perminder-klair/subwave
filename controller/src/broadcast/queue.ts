@@ -4593,9 +4593,11 @@ class Queue {
     // would put the whole segment ducked over the song's head. Keep the slot
     // for the next push to arm, and nudge the drain in case a pick is waiting.
     // Bounded (pause-talk.ts): past it the break is given up out loud and the
-    // clip falls through to ordinary boundary delivery below.
+    // clip falls through to ordinary boundary delivery below. A segment about
+    // a track never holds (#2756): the check above has just shown that track
+    // is the one ending, so this change is the only one it may air at.
     if (p.pauseTalk && !p.pauseId) {
-      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries) === 'hold') {
+      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries, { aboutEndingTrack: !!p.about }) === 'hold') {
         p.pauseUnarmedBoundaries = (p.pauseUnarmedBoundaries ?? 0) + 1;
         this.log('scheduler',
           `Holding ${p.kind} — its pause-and-talk break has no silence ahead of this track yet; the next pushed track can arm it`);
@@ -4603,8 +4605,9 @@ class Queue {
         return;
       }
       p.pauseTalk = false;
-      this.log('scheduler',
-        `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
+      this.log('scheduler', p.about
+        ? `Pause-and-talk ${p.kind} falling back to ducked boundary speech — it is about the track that just ended, and a later break would follow a later one`
+        : `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
     }
     // This boundary already speaks. The track's own line is tied to THIS song
     // and can't be moved; the ident is generic, so it keeps its slot and takes

@@ -4,7 +4,8 @@
 // and back-announce an older song. It is now dropped there, and a held segment
 // about no track is untouched. A pause-and-talk break, which follows whichever
 // track plays ahead of the item it is armed before, is only taken when that is
-// the dig's own track.
+// the dig's own track, and a dig that reaches its own change with no break
+// armed airs there ducked rather than waiting for one.
 // Run: `npm test -- held-track-line`.
 
 import assert from 'node:assert/strict';
@@ -155,4 +156,45 @@ test('a pause-and-talk segment about no track is never stopped by it', async () 
   assert.equal(await queue.maybePushPauseTalk(item), false);
   assert.ok(!logs.some(l => /would follow a later track/.test(l)), logs.join('\n'));
   assert.ok(logs.some(l => /listener request owns this seam/.test(l)), logs.join('\n'));
+});
+
+// A break is armed only when the track after the boundary is pushed, so a
+// segment held after that track was already sent reaches the change unarmed.
+// #2440 holds an ordinary one for the next push to arm. A dig held so would
+// meet the check above at that push (the break would follow a later track)
+// and be dropped at the next change: it never aired. It falls back to ducked
+// speech at its own change instead.
+test('a pause-and-talk dig held after the next track was sent airs ducked at its own change', async () => {
+  reset();
+  onAir(HBHG);
+  q.upcoming = [row(BULLET, { sent: true })];
+  const about = { id: HBHG.id, title: HBHG.title, artist: HBHG.artist };
+  assert.equal(queue.holdForNextTrack('now-playing-dig', [clip()], { about, pauseTalk: true }), true);
+  await q.drainToLiquidsoap();
+  assert.equal(q._pendingVoice?.pauseId, undefined, 'nothing unsent was there to arm it');
+
+  await queue.airPendingVoice(np(BULLET));
+  await settle();
+  assert.equal(q._pendingVoice, null, 'it did not keep its slot for a later change');
+  assert.match(intro(), /dig\.wav/, 'it aired at the change out of its own track');
+  assert.ok(!logs.some(l => /Holding now-playing-dig — its pause-and-talk break has no silence/.test(l)), logs.join('\n'));
+  assert.ok(
+    logs.includes('Pause-and-talk now-playing-dig falling back to ducked boundary speech — it is about the track that just ended, and a later break would follow a later one'),
+    logs.join('\n'),
+  );
+});
+
+test('a pause-and-talk segment about no track held the same way still waits for a push to arm its break', async () => {
+  reset();
+  onAir(HBHG);
+  q.upcoming = [row(BULLET, { sent: true })];
+  assert.equal(queue.holdForNextTrack('news', [clip('Tonight’s headlines.')], { pauseTalk: true }), true);
+  await q.drainToLiquidsoap();
+
+  await queue.airPendingVoice(np(BULLET));
+  await settle();
+  assert.equal(q._pendingVoice?.kind, 'news', 'the #2440 hold is unchanged');
+  assert.equal(q._pendingVoice?.pauseTalk, true);
+  assert.equal(intro(), '', 'nothing aired ducked over the song');
+  assert.ok(logs.some(l => /Holding news — its pause-and-talk break has no silence/.test(l)), logs.join('\n'));
 });

@@ -17,11 +17,18 @@
 //   after   the line waits for the change out of the track.
 //
 // The one clock is queue.remainingSecOnAir() (the running-order walk's base),
-// never startedAt + duration. The lead is the longest a line takes from the
-// decision to the end of its clip: the segment deadline to write it, plus
-// RENDER_AND_LINE_SEC to render and speak it. A backup leg after a timed-out
-// primary can take longer (llm/internal/core/failover.ts); the lead does not
-// cover that.
+// never startedAt + duration. The lead is how long a line takes from the
+// decision to the end of its clip: the time to write it, plus
+// RENDER_AND_LINE_SEC to render and speak it. The writing time is the segment
+// deadline (llm.agentTimeoutMs), capped at its 45s default (MAX_WRITE_SEC), so
+// the lead is at most 65s. A shorter deadline gives a shorter lead. Uncapped,
+// a 300s deadline set for a slow homelab model made the lead 320s: the dig
+// was almost never offered, and every line written in a track's last five
+// minutes was told the track was ending although it usually landed with
+// minutes to go. The tradeoff runs the other way past the cap: a station whose
+// calls really take longer than 45s can still land a line worded mid-track
+// over the next song, as can a backup leg after a timed-out primary
+// (llm/internal/core/failover.ts).
 //
 // A pause-and-talk break is not a write-time fact: whether a segment takes one
 // is decided from its rendered length (pause-talk.ts wantsPauseTalk), after the
@@ -38,7 +45,10 @@
 //     link took that boundary, a vocal runway or an open mic held it, or the
 //     track changed while it was written, is dropped, so "That was …" is never
 //     said of an older song (#2275). A held segment that is about no track is
-//     never dropped here.
+//     never dropped here. On a pauseTalk show, one that reaches that change
+//     with no break armed airs there as ducked speech rather than holding for
+//     a later push to arm one (pause-talk.ts unarmedBreakAtBoundary): any
+//     later break would follow a later track.
 
 import type { TalkAir } from './talk-scheduler.js';
 import { sameTrack } from './queue/pure.js';
@@ -48,12 +58,16 @@ export type SegmentPosition = 'mid' | 'ending' | 'after';
 /** Seconds to render a line and speak it, on top of the time to write it. */
 export const RENDER_AND_LINE_SEC = 20;
 
-/** The longest a segment takes from the decision to the end of its clip on
- *  air: the segment deadline (`llm.agentTimeoutMs`) plus RENDER_AND_LINE_SEC.
- *  A missing or broken deadline counts as no writing time. */
+/** The most writing time the lead counts: `llm.agentTimeoutMs`'s default. */
+export const MAX_WRITE_SEC = 45;
+
+/** How long a segment takes from the decision to the end of its clip on air:
+ *  the segment deadline (`llm.agentTimeoutMs`), capped at MAX_WRITE_SEC, plus
+ *  RENDER_AND_LINE_SEC, so never more than 65s. A missing or broken deadline
+ *  counts as no writing time. */
 export function segmentLeadSec(writeBudgetMs: number | null | undefined): number {
   const writeSec = typeof writeBudgetMs === 'number' && Number.isFinite(writeBudgetMs) && writeBudgetMs > 0
-    ? writeBudgetMs / 1000
+    ? Math.min(writeBudgetMs / 1000, MAX_WRITE_SEC)
     : 0;
   return writeSec + RENDER_AND_LINE_SEC;
 }

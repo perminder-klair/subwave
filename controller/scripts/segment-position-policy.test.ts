@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const {
+  MAX_WRITE_SEC,
   RENDER_AND_LINE_SEC,
   TRACK_TIED_KINDS,
   aboutTrack,
@@ -20,14 +21,21 @@ const {
   trackLineOutOfPlace,
   trackTiedStandDown,
 } = await import('../src/broadcast/segment-position-policy.js');
+const { DEFAULTS } = await import('../src/settings/defaults.js');
 
 const HBHG = { id: 'hbhg', title: 'Hey Boy Hey Girl', artist: 'The Chemical Brothers' };
 const BULLET = { id: 'bullet', title: 'Bullet Proof', artist: 'Morcheeba' };
 
-test('the lead is the segment deadline plus the render-and-line allowance', () => {
+test('the lead is the segment deadline plus the render-and-line allowance, its writing time capped at the default deadline', () => {
   assert.equal(RENDER_AND_LINE_SEC, 20);
+  assert.equal(MAX_WRITE_SEC, 45);
+  assert.equal(MAX_WRITE_SEC * 1000, DEFAULTS.llm.agentTimeoutMs, 'the cap is the default deadline, so the default lead is unchanged');
+  assert.equal(segmentLeadSec(5_000), 25, 'the shortest deadline gives a shorter lead');
   assert.equal(segmentLeadSec(45_000), 65, 'the default 45s deadline');
-  assert.equal(segmentLeadSec(120_000), 140, 'a slower station that raised its deadline waits longer');
+  // A slow station that raised its deadline: uncapped, 140s and 320s, which
+  // told every line in a track's last minutes that the track was ending.
+  assert.equal(segmentLeadSec(120_000), 65, 'a 120s deadline is capped');
+  assert.equal(segmentLeadSec(300_000), 65, 'the longest deadline is capped');
   for (const broken of [null, undefined, Number.NaN, -1, 0]) {
     assert.equal(segmentLeadSec(broken), 20, `${broken} counts as no writing time`);
   }

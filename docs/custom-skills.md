@@ -572,11 +572,12 @@ playing, as it ends, or after it (with **Talk only between tracks** on, a line
 waits for the change into the next song). A line about the track is then worded
 as a back-announce when it lands at the end, rather than as an intro. The
 built-in `now-playing-dig` goes one step further. It isn't offered in a track's
-last minute or so (the LLM timeout plus 20 seconds), because its line would land
-over the next song. A dig waiting for a change airs only at the change out of
-the track it's about: if a link, or waiting for the singer to come in, pushed
-it to a later change, it's dropped. **Run now** still airs it, worded for where
-it lands.
+last minute or so (the LLM timeout plus 20 seconds, never more than 65 seconds),
+because its line would land over the next song. If your model often takes longer
+than 45 seconds, a line can still land later than planned. A dig waiting for a
+change airs only at the change out of the track it's about: if a link, or
+waiting for the singer to come in, pushed it to a later change, it's dropped.
+**Run now** still airs it, worded for where it lands.
 
 > **Security.** A `tool.mjs` runs operator-supplied code inside the controller
 > container, and `services` lets it spend your search-provider quota and read
