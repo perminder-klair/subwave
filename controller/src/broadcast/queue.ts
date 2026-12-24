@@ -157,7 +157,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { stemsEnabled, newStyleStandDown, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
 import * as pickStems from './pick-stems.js';
 import type {
   DjGestures,
@@ -7823,23 +7823,23 @@ class Queue {
   async maybePrepareQueuedBeatGrid(): Promise<void> {
     const audio = settings.get().audio;
     if (beatGridBackground.stationVeto({
-      enabled: !stemsEnabled() || wholeBeatGridEnabled(),
+      enabled: true,
       paused: audio.beatGridBackgroundPaused,
       queued: !!(this.upcoming[0] || this.current),
       quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),
       pickTimeStems: pickStems.mayClaimAnalyzer(),
     })) return cancelAnalyzerJobWait('pick-time-grid');
     const tracks = [this.upcoming[0]?.track, this.current?.track];
-    if (stemsEnabled()) prioritizeQueuedWholeBeatGrid(tracks);
+    if (wholeBeatGridEnabled()) prioritizeQueuedWholeBeatGrid(tracks);
     else cancelAnalyzerJobWait('pick-time-grid');
     const { tagger } = await import('./tagger.js');
     if (beatGridBackground.busyVeto({ taggerRunning: tagger.running, bulkPassRunning: bulkPassRunning() })) return cancelAnalyzerJobWait('pick-time-grid');
     if (settings.get().audio.beatGridBackgroundPaused) return cancelAnalyzerJobWait('pick-time-grid');
-    if (!stemsEnabled()) {
+    if (!wholeBeatGridEnabled()) {
       const { prepareQueuedLibrosa } = await import('../music/bpm-review.js');
       return prepareQueuedLibrosa(tracks.flatMap(t => t?.id ? [t.id] : []), () => {
         const current = settings.get().audio;
-        return !stemsEnabled() && !current.beatGridBackgroundPaused && !tagger.running
+        return !wholeBeatGridEnabled() && !current.beatGridBackgroundPaused && !tagger.running
           && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, current) && !bulkPassRunning();
       });
     }

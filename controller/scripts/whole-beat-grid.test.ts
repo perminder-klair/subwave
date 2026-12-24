@@ -304,6 +304,29 @@ test('early exits only move earlier within source coverage and the playable floo
   assert.equal(gridEarlyExitSec(playbackGrid, 121, 4, 90), null);
 });
 
+test('queued tracks get a whole beat grid with Stems off and Beat Grids on', async () => {
+  const settings = await import('../src/settings.js');
+  const { queue } = await import('../src/broadcast/queue.js');
+  const id = 'grid-without-stems';
+  const previous = queue.upcoming;
+  const { audio, transitions } = settings.get();
+  db.upsertTrackMeta(id, { ...file, duration: 120, filePath: 'Fixture/Grid.flac' });
+  try {
+    await settings.update({ transitions: { stemsEnabled: false }, audio: { wholeTrackBeatGrids: true } });
+    queue.upcoming = [{ track: { id, duration: 120 }, queuedAt: new Date().toISOString(), sent: false }];
+    const before = measured;
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(measured, before + 1);
+    assert.ok(cachedWholeBeatGrid(id));
+  } finally {
+    queue.upcoming = previous;
+    await settings.update({ transitions: { stemsEnabled: transitions.stemsEnabled },
+      audio: { wholeTrackBeatGrids: audio.wholeTrackBeatGrids } });
+    db.requireDb().prepare('DELETE FROM whole_track_beat_grids WHERE track_id=?').run(id);
+    db.requireDb().prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
 test('queue handoff runs during grid preparation and reuses the verified grid on a later pick', async () => {
   const settings = await import('../src/settings.js');
   const { config } = await import('../src/config.js');

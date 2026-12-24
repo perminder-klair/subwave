@@ -915,3 +915,23 @@ test('queued Librosa respects the station gate and only measures one due track p
     for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });
+
+test('default station measures queued BPM with Stems on and Beat Grids off', async () => {
+  const settings = await import('../src/settings.js');
+  const { queue } = await import('../src/broadcast/queue.js');
+  const id = 'default-queued-bpm';
+  const previous = queue.upcoming;
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  try {
+    assert.equal(settings.get().transitions.stemsEnabled, true);
+    assert.equal(settings.get().audio.wholeTrackBeatGrids, false);
+    queue.upcoming = [{ track: { id, duration: 200 }, queuedAt: new Date().toISOString(), sent: false }];
+    const before = pulseRequests;
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(pulseRequests, before + 1);
+    assert.equal(sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id), measured);
+  } finally {
+    queue.upcoming = previous;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});

@@ -1227,7 +1227,7 @@ librosa reads a track's tempo three times, and each reading answers a different 
 
 **Track** supplies the catalogue tempo. **Head** measures the opening for incoming transitions. **Tail** measures the musical ending for outgoing transitions. Missing edges do not invalidate a qualified Track. See [BPM measurement levels](bpm-measurement-levels.md) for fallback sources.
 
-**Library → BPM Analysis** upgrades eligible recordings. Preview first saves proposals for approval. Scan History supports undo of the latest eligible batch. Library re-scans preserve existing tempos during analysis and protect listening decisions. With Stems off, the queue watcher can also measure a due track in the background. See [admin routes](../api.md#bpm-analysis-admin).
+**Library → BPM Analysis** upgrades eligible recordings. Preview first saves proposals for approval. Scan History supports undo of the latest eligible batch. Library re-scans preserve existing tempos during analysis and protect listening decisions. With Beat Grids off (the default), the queue watcher can also measure a due track in the background. With Beat Grids on it prepares grids instead, regardless of the Stems master switch. See [admin routes](../api.md#bpm-analysis-admin).
 
 ## Mixes (Library): what plays well after a track
 

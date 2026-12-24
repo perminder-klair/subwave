@@ -33,6 +33,14 @@ is added here.
 
 **Settings and defaults**
 
+- **Automatic BPM updates at pick time.** After upgrading, stations with Beat Grids off
+  (the default) can have their saved BPMs corrected as tracks are queued or played.
+  The controller checks one eligible recording at a time using Full Librosa with
+  Basic Librosa fallback. Beat Grids on selects background grid preparation instead,
+  even with Stems off. The Stems master switch does not select the scanner.
+  Background pause, quiet-only analysis and analyzer availability still apply.
+  See Library → BPM Analysis → Scan History for saved upgrades and undo.
+
 - Legacy `llm.pickerAgent: false` → Track Shortlist.
 - The Lyrics panel with its LRCLIB fallback (`settings.lyrics`), which an upgrade turns on.
 - Four recommended settings (silence trim, equal-power crossfades, tail readings from the loudness curve, energy filled from the audio), which an upgrade turns on once for a running station, saved at boot, after which an operator's off sticks; voice levelling is on only for a station that has never saved (`settings/defaults-upgrade.ts`).
