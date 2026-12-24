@@ -217,7 +217,6 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   const djName = speaker?.name || 'your host';
   const stationName = settings.get().station;
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS });
   // Daypart only: an ident is generated at the cron tick but airs after
   // LLM + TTS + voice-queue latency — an exact "18:15" routinely lands on air
   // minutes late (issue #864). "Keep it loose, never the exact minutes" was
@@ -227,14 +226,22 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   // computed in code (context.clock.spokenDaypart, "in the afternoon") and
   // the hour is banned outright, not just the minutes.
   //
+  // Banning the hour while still showing it was not enough either (#2763):
+  // handed "Local time: 10:45 am" two lines above the ban, a 9B model aired
+  // "Ten minutes past ten" at 10:45. So the reading is withheld
+  // (clockReading: false keeps the tags, "after dark") and the ban says no
+  // time was supplied, the pairing a handoff has (handoffClockClause, #2724).
+  //
   // The nudge has to move with the field, not just alongside it: withholding
   // the Local time line while still telling the model to nod at the clock is
-  // how you get an invented one (broadcast/clock-policy.ts).
+  // how you get an invented one (broadcast/clock-policy.ts). With the clock
+  // switched off there is no nudge at all, as before.
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, clockReading: false });
   const daypart = context?.clock?.spokenDaypart;
   const clockNudge = speakClockAllowed()
     ? (daypart
-        ? ` If you nod to the clock, say only "${daypart}" — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).`
-        : ` If you nod to the clock, name only the part of the day (morning, afternoon, evening, night) — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).`)
+        ? ` If you mention the time, say only "${daypart}": never an hour, never minutes, because no clock time was supplied.`
+        : ' Do not state a clock time; none was supplied.')
     : '';
   const handover = context?.showHandover;
   const nextShow = handover?.phase === 'final-quarter-hour'
