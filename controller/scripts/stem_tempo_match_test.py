@@ -6,6 +6,10 @@ What is pinned:
     stay together through the last bar with it, by the clip verifier's reading;
   * the clip opens with the outgoing audio untouched for the seam overlap, so
     the mixer's crossfade into it never combs;
+  * kicks that sit a steady amount off their beat grid are brought together, and
+    kicks that say nothing clear move nothing;
+  * the drums are stretched on their own, in the short window that keeps their
+    attacks in place;
   * a map that does not fit its windows is refused, never rendered.
 
 Needs soundfile and the rubberband binary, which the analyzer images carry;
@@ -18,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -30,29 +35,35 @@ HAVE_SOUNDFILE = importlib.util.find_spec("soundfile") is not None
 HAVE_AUDIO = HAVE_SOUNDFILE and shutil.which("rubberband") is not None
 
 
-def stems(bpm, frames, root_hz):
+def kicks(bpm, frames, late=0.0, beats=range(BARS * 4)):
+    """A kick on each of `beats`, `late` seconds after the beat, as mono."""
     hit = np.arange(int(.15 * SR)) / SR
     kick = .5 * np.sin(2 * np.pi * 55 * hit) * np.exp(-hit / .04)
     drums = np.zeros(frames)
-    for beat in range(BARS * 4):
-        at = round(beat * 60 / bpm * SR)
+    for beat in beats:
+        at = round((beat * 60 / bpm + late) * SR)
         n = min(len(kick), frames - at)
-        if n > 0:
+        if at >= 0 and n > 0:
             drums[at:at + n] += kick[:n]
+    return drums
+
+
+def stems(bpm, frames, root_hz, late=0.0):
+    drums = kicks(bpm, frames, late)
     t = np.arange(frames) / SR
     parts = {"drums": drums, "bass": .08 * np.sin(2 * np.pi * root_hz * t),
              "other": .03 * np.sin(2 * np.pi * 440 * t), "vocals": np.zeros(frames)}
     return {name: np.stack([x, x], axis=1).astype(np.float32) for name, x in parts.items()}
 
 
-def request(root, out_bpm, in_bpm, stretch):
+def request(root, out_bpm, in_bpm, stretch, late=0.0):
     import soundfile as sf
 
     out_frames = round(BARS * 240 / out_bpm * SR)
     in_frames = round(BARS * 240 / in_bpm * SR)
     head_frames = in_frames if stretch else max(in_frames, out_frames)
     (root / ".subwave-stembeats").touch()
-    sides = {"tail": stems(out_bpm, out_frames, 82.4), "head": stems(in_bpm, head_frames, 98)}
+    sides = {"tail": stems(out_bpm, out_frames, 82.4), "head": stems(in_bpm, head_frames, 98, late)}
     for side, parts in sides.items():
         (root / side).mkdir()
         for name, data in parts.items():
@@ -73,12 +84,12 @@ def request(root, out_bpm, in_bpm, stretch):
 
 @unittest.skipUnless(HAVE_AUDIO, "needs soundfile and rubberband (the analyzer image has both)")
 class TempoMatchRenderTests(unittest.TestCase):
-    def render(self, out_bpm, in_bpm, stretch):
+    def render(self, out_bpm, in_bpm, stretch, late=0.0):
         import soundfile as sf
         from stem_beats_audition import render
 
         with tempfile.TemporaryDirectory() as folder:
-            req, tail = request(Path(folder), out_bpm, in_bpm, stretch)
+            req, tail = request(Path(folder), out_bpm, in_bpm, stretch, late)
             result = render(req)
             audio, _ = sf.read(result["path"], dtype="float32")
         return result, audio, tail
@@ -96,14 +107,66 @@ class TempoMatchRenderTests(unittest.TestCase):
             self.assertLessEqual(abs(qa["kick_drift_median_ms"]), 3, qa)
             self.assertLess(abs(qa["kick_drift_ms"]), 20, qa)
 
+    def test_kicks_off_their_grid_are_brought_together(self):
+        for late in (.025, -.025):
+            result, audio, _ = self.render(122.4, 120, True, late)
+            self.assertAlmostEqual(result["kick_shift_ms"], late * 1000, delta=3)
+            self.assertLessEqual(abs(result["qa"]["kick_drift_median_ms"]), 3, result["qa"])
+            self.assertEqual(len(audio), 16 * SR)
+
+    def test_drums_are_stretched_alone_in_the_short_window(self):
+        import stem_beats_audition as audition
+
+        seen = []
+        real = audition._stretch
+
+        def spy(parts, *args, short_window=False):
+            seen.append((sorted(parts), short_window))
+            return real(parts, *args, short_window=short_window)
+
+        with patch.object(audition, "_stretch", spy):
+            self.render(122.4, 120, True)
+        self.assertEqual(seen, [(["drums"], True), (["bass", "other", "vocals"], False)])
+
     def test_the_opening_is_the_outgoing_track_itself(self):
-        _, audio, tail = self.render(122.4, 120, True)
+        # With a shift too: only what follows the opening may move.
+        _, audio, tail = self.render(122.4, 120, True, .025)
         # The drums arrive at half way here and the incoming parts swell from
         # nothing, so over the first 50 ms past the edge ramp the clip is the
         # outgoing track, to within what has faded in.
         span = slice(round(.01 * SR), round(.06 * SR))
         source = sum(tail[name] for name in STEMS)[span]
         self.assertLess(float(np.max(np.abs(audio[span] - source))), .003)
+
+
+@unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
+class KickShiftTests(unittest.TestCase):
+    """_kick_shift: which kicks are clear enough to act on."""
+
+    def shift(self, late=.02, beats=range(BARS * 4), incoming=None, bars=True, metre=4):
+        from stem_beats_audition import _kick_shift
+
+        out, clip = round(BARS * 240 / 122.4 * SR), 16 * SR
+        native = round(.35 * SR)
+        points = [[native, native], [round(out / BARS), clip // BARS], [out, clip]]
+        head = kicks(120, clip, late, beats) if incoming is None else incoming
+        pair = [np.stack([x, x]).astype(np.float32) for x in (kicks(122.4, out), head)]
+        return _kick_shift(*pair, points, clip, [k * 2 for k in range(BARS + 1)] if bars else None, metre) / SR * 1000
+
+    def test_a_steady_gap_is_measured_with_its_sign(self):
+        for ms in (-30, -12, 12, 30):
+            self.assertAlmostEqual(self.shift(ms / 1000), ms, delta=2)
+
+    def test_unclear_kicks_move_nothing(self):
+        clip = 16 * SR
+        self.assertEqual(self.shift(beats=(8, 12, 16)), 0, "too few kicks met")
+        self.assertEqual(self.shift(.06), 0, "further than a grid's own error")
+        scattered = sum(kicks(120, clip, ms / 1000, [beat])
+                        for beat, ms in zip(range(4, 32), [-35, 30, 5, -20, 38, -8, 22] * 4))
+        self.assertEqual(self.shift(incoming=scattered), 0, "kicks that disagree")
+        self.assertEqual(self.shift(incoming=np.zeros(clip)), 0, "no kicks")
+        self.assertEqual(self.shift(bars=False), 0, "no grid")
+        self.assertEqual(self.shift(metre=None), 0, "no metre")
 
 
 @unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
