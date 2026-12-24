@@ -2629,6 +2629,41 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .card-body.tight {
     padding: 10px 14px;
 }
+/* FOLDING CARDS. A card given a `foldKey` (admin/ui.tsx) folds to its header on
+   a phone; wider screens never fold. The body is hidden, not unmounted, so a
+   half-written line or steer is still there when it opens. */
+@media (max-width: 639.98px) {
+    .admin-root .card-head:has(> [aria-expanded]) {
+        padding-right: 42px;
+    }
+    .admin-root .card-head > [data-over-fold] {
+        position: relative;
+        z-index: 1;
+        /* Its touch-sized links don't make this bar taller than the others. */
+        margin-block: -9px;
+        pointer-events: none;
+    }
+    .admin-root .card-head > [data-over-fold] :is(a, button) {
+        pointer-events: auto;
+    }
+    .admin-root .card[data-folded] > .card-head {
+        flex-wrap: nowrap;
+        border-bottom: 0;
+    }
+    .admin-root .card[data-folded] > .card-head > .title {
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-head > .sub {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-body {
+        display: none;
+    }
+}
 .admin-root .card-body.loose {
     padding: 18px;
 }

@@ -58,7 +58,7 @@ export function BroadcastCard({
   const manual = !!mode && mode.runsAs !== 'auto';
   const locked = !!busy || !ready || manual;
   return (
-    <Card title="Broadcast" sub="who runs the station" bodyClass="@container">
+    <Card title="Broadcast" foldKey="dash-broadcast" sub="who runs the station" bodyClass="@container">
       <div className="grid gap-4">
         {mode ? (
           <div className="grid content-start gap-2">

@@ -41,6 +41,7 @@ export function BoothLogCard({
   return (
     <Card
       title="Booth log"
+      foldKey="dash-booth-log"
       sub={`${turns.length} session turns${tz ? ` · times in ${tz}` : ''}`}
       className="flex min-h-0 flex-col"
       bodyClass="flex flex-1 flex-col min-h-0 gap-2.5"
@@ -68,7 +69,7 @@ export function BoothLogCard({
               </button>
             ))}
           </div>
-          <div className="relative min-h-[420px] flex-1">
+          <div className="relative min-h-[420px] flex-1 max-sm:min-h-[300px]">
             <div className="absolute inset-0">
               <div className="h-full overflow-y-auto" role="log" aria-live="polite">
                 {rows.length === 0 ? (

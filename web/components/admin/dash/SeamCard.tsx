@@ -219,7 +219,7 @@ export function SeamCard({
       <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
       {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
         title="Remove every upcoming track the mixer can give back"
-        className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
+        className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50 max-sm:min-h-9 max-sm:px-3">Clear</button>}
     </div>
   );
 

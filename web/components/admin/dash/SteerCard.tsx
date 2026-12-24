@@ -239,6 +239,8 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
   return (
     <Card
       title="Steer"
+      foldKey="dash-steer"
+      foldHold={!!live}
       sub={live ? undefined : 'lean the music and the talk for a while'}
       className={cn(live && 'shadow-[0_0_0_2px_color-mix(in_oklab,var(--accent)_28%,transparent)]')}
       right={live ? <Pill tone="accent" dot>steering</Pill> : undefined}

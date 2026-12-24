@@ -2,7 +2,10 @@
 
 
 import type { ReactNode, MouseEvent, Ref, AriaAttributes } from 'react';
+import { useId } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useFold } from '../../lib/adminView';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
 import { GlassLens } from '../liquid-glass/glass-lens';
@@ -44,22 +47,64 @@ export interface CardProps {
    * pass one explicitly when the title is not a plain string.
    */
   anchor?: string;
+  /** Lets the card fold to its header on a phone, remembered under this key. */
+  foldKey?: string;
+  /** Starts folded until the operator says otherwise. */
+  foldShut?: boolean;
+  /** Holds the card open: something in it is live. */
+  foldHold?: boolean;
 }
 
-export function Card({ title, sub, right, children, className, bodyClass, headClass, flat, anchor }: CardProps) {
+export function Card(props: CardProps) {
+  return props.foldKey ? <FoldingCard {...props} foldKey={props.foldKey} /> : <CardFrame {...props} />;
+}
+
+function FoldingCard(props: CardProps & { foldKey: string }) {
+  const [shut, toggle] = useFold(props.foldKey, !!props.foldShut);
+  // A live state is never folded away, and the button goes with it: pressing it
+  // would do nothing in sight.
+  return <CardFrame {...props} fold={props.foldHold ? undefined : { shut, toggle }} />;
+}
+
+function CardFrame({
+  title, sub, right, children, className, bodyClass, headClass, flat, anchor, fold,
+}: CardProps & { fold?: { shut: boolean; toggle: () => void } }) {
   // Only a plain-string title is slugged; an interpolated one would give a slug
   // that moves with the data.
   const slug = anchor ?? (typeof title === 'string' ? cardAnchor(title) : undefined);
+  const bodyId = useId();
   return (
-    <section data-card={slug} className={cn('card', flat && 'is-flat', className)}>
+    <section
+      data-card={slug}
+      data-folded={fold?.shut ? '' : undefined}
+      className={cn('card', flat && 'is-flat', className)}
+    >
       {(title || right) && (
-        <div className={cn('card-head', headClass)}>
+        <div className={cn('card-head', fold && 'relative', headClass)}>
           {title && <span className="title">{title}</span>}
           {sub && <span className="sub">{sub}</span>}
-          {right && <span className="right">{right}</span>}
+          {right && <span className="right" data-over-fold={fold ? '' : undefined}>{right}</span>}
+          {fold && (
+            /* The whole bar is the button on a phone; `data-over-fold` keeps the
+               header's own links and buttons on top of it. */
+            <button
+              type="button"
+              aria-expanded={!fold.shut}
+              aria-controls={bodyId}
+              aria-label={typeof title === 'string' ? title : 'Card'}
+              onClick={fold.toggle}
+              className="v3-focus absolute inset-0 flex cursor-pointer items-center justify-end border-0 bg-transparent pr-3.5 text-ink sm:hidden"
+            >
+              <ChevronDown
+                size={16}
+                aria-hidden
+                className={cn('transition-transform', !fold.shut && 'rotate-180')}
+              />
+            </button>
+          )}
         </div>
       )}
-      <div className={cn('card-body', bodyClass)}>{children}</div>
+      <div id={fold ? bodyId : undefined} className={cn('card-body', bodyClass)}>{children}</div>
     </section>
   );
 }
