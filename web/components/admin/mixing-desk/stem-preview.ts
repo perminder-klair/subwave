@@ -5,7 +5,7 @@ export const STEM_NAMES = ['vocals', 'drums', 'bass', 'other'] as const;
 export type StemName = typeof STEM_NAMES[number];
 export type StemLanes = Record<StemName, { outgoing: number[]; incoming: number[] }>;
 export type StemTransition = {
-  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number };
+  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][] };
   legacyTiming?: { outgoingDrumsFadeStartSec: number; incomingDrumsAtSec: number;
     outgoingDrumLoopStartSec: number; outgoingDrumLoopEndSec: number; gainsDb: [number, number] };
   version?: 1 | 2; transitionId?: string;
@@ -189,6 +189,17 @@ export function stemDetailVisible(transition: StemTransition, currentId: string 
     && track.startedAt + (track.playedSeconds ?? track.duration) * 1000 > nowMs - historySeconds * 1000);
 }
 
+/** Where in the outgoing window a tempo-matched clip is reading: straight lines
+ *  between the renderer's own (source, clip) points, in seconds. */
+function unstretched(stretch: [number, number][] | undefined, seconds: number): number {
+  let from: [number, number] = [0, 0];
+  for (const to of stretch ?? []) {
+    if (seconds < to[1]) return from[0]+(seconds-from[1])*(to[0]-from[0])/(to[1]-from[1]);
+    from = to;
+  }
+  return from[0]+seconds-from[1];
+}
+
 /** Source sample corresponding to a position in the rendered clip, loops included. */
 export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' | 'incoming', seconds: number, stem: StemName = 'drums'): number | null {
   if (seconds < 0 || seconds >= transition.durationSec) return null;
@@ -201,7 +212,10 @@ export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' |
   }
   const timing = transition.timing;
   const region = transition.sources?.[side];
-  if (transition.regular) return (side === 'outgoing' ? transition.regular.outgoingStartSec : transition.regular.incomingStartSec)+seconds;
+  if (transition.regular) {
+    if (side === 'incoming') return transition.regular.incomingStartSec+seconds;
+    return transition.regular.outgoingStartSec+unstretched(transition.regular.stretch, seconds);
+  }
   if (!timing) {
     const start = side === 'outgoing' ? (region?.endSec ?? transition.durationSec) - transition.durationSec : 0;
     return start + seconds;

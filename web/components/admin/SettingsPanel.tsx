@@ -922,6 +922,29 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                   )}
 
+                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style'
+                    && form.transitions.newStyleStemBlends && (
+                    <div className="field">
+                      <Label>Match tempo</Label>
+                      <div className="flex items-center gap-2">
+                        <Seg
+                          aria-label="Match tempo"
+                          options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                          value={form.transitions.newStyleTempoMatch ? 'on' : 'off'}
+                          onChange={id => setForm(f => f ? {
+                            ...f,
+                            transitions: { ...f.transitions, newStyleTempoMatch: id === 'on' },
+                          } : f)}
+                        />
+                      </div>
+                      <div className="field-hint">
+                        Stretches the end of the outgoing track to the next track&apos;s tempo, so the kicks stay
+                        together for the whole Stem Blend. Pairs without a steady beat get the normal transition.
+                        Off plays each track at its own tempo. Applies live.
+                      </div>
+                    </div>
+                  )}
+
                   {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
                     <div className="field">
                       <Label>Stem Beats</Label>

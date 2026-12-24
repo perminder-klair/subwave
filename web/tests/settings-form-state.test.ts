@@ -256,6 +256,12 @@ test('New Style stem retention is off by default and saves from the Stems page',
   assert.equal(stemsSavePayload(form).patch.transitions.cacheNewStyleStems, true);
 });
 
+test('the Stem Blend tempo match is off by default and saves from the Stems page', () => {
+  assert.equal(settingsForm({}).transitions.newStyleTempoMatch, false);
+  const form = settingsForm({ transitions: { newStyleTempoMatch: true } });
+  assert.equal(stemsSavePayload(form).patch.transitions.newStyleTempoMatch, true);
+});
+
 test('the Stems page loads and saves the pick-time Beat Grid device', () => {
   assert.equal(settingsForm({}).transitions.beatGridPickTimeDevice, 'cpu');
   const form = settingsForm({ audio: { beatGridPickTimeDevice: 'gpu' } });
@@ -268,7 +274,7 @@ test('the Stems save and the Broadcast save post disjoint fields, so neither com
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'pairDrain', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'newStyleTempoMatch', 'pairDrain', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCache', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   assert.equal('audio' in danger, false);

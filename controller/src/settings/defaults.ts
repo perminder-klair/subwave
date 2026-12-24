@@ -803,6 +803,10 @@ export const DEFAULTS = {
     stemsEnabled: true,
     stemsStyle: 'legacy' as 'legacy' | 'new-style',
     newStyleStemBlends: false,
+    // Stretch the outgoing side of a New Style Stem Blend onto the incoming
+    // tempo, and blend no pair it cannot lock (broadcast/stem-tempo-match.ts).
+    // Off until it has been heard on real music.
+    newStyleTempoMatch: false,
     cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
