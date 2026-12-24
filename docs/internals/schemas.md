@@ -40,6 +40,10 @@ is added here.
   even with Stems off. The Stems master switch does not select the scanner.
   Background pause, quiet-only analysis and analyzer availability still apply.
   See Library → BPM Analysis → Scan History for saved upgrades and undo.
+- A fading exit and a Legacy stem blend are now sized and judged on a song's Track
+  BPM, where they used the raw tempo measured at its ending (`outro.bpm`). A Head or
+  Tail reading counts only once the operator has reviewed it
+  (`library-db/playback-tempos.ts`, `music.md`).
 
 - Legacy `llm.pickerAgent: false` → Track Shortlist.
 - The Lyrics panel with its LRCLIB fallback (`settings.lyrics`), which an upgrade turns on.

@@ -161,13 +161,12 @@ export function pickStats(): PickStats {
 const STATS_INDEXES: Array<[name: string, sql: string]> = [
   ['idx_tracks_tagged_artist', 'CREATE INDEX IF NOT EXISTS idx_tracks_tagged_artist ON tracks(LOWER(TRIM(artist)), moods) WHERE moods IS NOT NULL'],
   ['idx_tracks_analysed', 'CREATE INDEX IF NOT EXISTS idx_tracks_analysed ON tracks(bpm) WHERE bpm IS NOT NULL'],
-  // The Library's Mixes ranking (mix-pool.ts) reads the entry tempo (the Head
-  // reading, else bpm) and key of every track within reach of a target's
-  // tempo, up to half the library, and this holds every column it reads, so no
-  // wide row is visited. Partial on both being measured, which the read's
+  // The Library's Mixes ranking (mix-pool.ts) reads the Track tempo and key of
+  // every track within reach of a target's tempo, up to half the library, and
+  // this holds every column it reads, so no wide row is visited but the few
+  // with a reviewed Head. Partial on both being measured, which the read's
   // range implies, so SQLite still walks it as a covering index. It replaced
   // idx_tracks_mix (bpm only), which RETIRED_STATS_INDEXES drops.
-  ['idx_tracks_mix_entry', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix_entry ON tracks(COALESCE(head_bpm, bpm), musical_key, id, head_bpm, bpm) WHERE COALESCE(head_bpm, bpm) IS NOT NULL AND musical_key IS NOT NULL'],
   ['idx_tracks_mix_track', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix_track ON tracks(COALESCE(track_bpm, bpm), id, musical_key, track_bpm, bpm) WHERE COALESCE(track_bpm, bpm) IS NOT NULL AND musical_key IS NOT NULL'],
   ['idx_tracks_vocal_measured', 'CREATE INDEX IF NOT EXISTS idx_tracks_vocal_measured ON tracks((vocal_ranges_json IS NOT NULL))'],
   ['idx_tracks_fail_count', 'CREATE INDEX IF NOT EXISTS idx_tracks_fail_count ON tracks(analyze_fail_count) WHERE analyze_fail_count IS NOT NULL'],
@@ -208,7 +207,7 @@ const STATS_INDEXES: Array<[name: string, sql: string]> = [
 // dropped once, on an open that finds it, so it stops costing a write on every
 // row update; with none left the one sqlite_master read below finds nothing
 // and no write lock is taken.
-const RETIRED_STATS_INDEXES = ['idx_tracks_mix'];
+const RETIRED_STATS_INDEXES = ['idx_tracks_mix', 'idx_tracks_mix_entry'];
 
 export function ensureStatsIndexes(): void {
   const d = requireDb();

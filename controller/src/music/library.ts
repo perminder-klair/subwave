@@ -200,8 +200,13 @@ export function realBpm(v: any): number | null {
 
 export function playbackBpm(track: any, side: 'track' | 'head' | 'tail'): number | null {
   const tempos = loaded && track?.id ? db.getQueueTempos(track.id) : null;
-  if (!tempos) return realBpm(track?.bpm);
-  return (side === 'head' ? tempos.head_bpm : side === 'tail' ? tempos.tail : null) ?? tempos.bpm;
+  const edge = side === 'head' ? tempos?.head_bpm : side === 'tail' ? tempos?.tail : null;
+  const bpm = edge ?? tempos?.bpm ?? null;
+  // A stored tempo that playback hides (no suitable beat) stays hidden: the
+  // track object may be carrying that same value.
+  if (bpm != null || realBpm(tempos?.stored_bpm) != null) return bpm;
+  // The file's own BPM tag, for a row with no tempo at all.
+  return realBpm(track?.bpm);
 }
 
 // {bpm, key} for a track: the analyzer's DB numbers first, then whatever the

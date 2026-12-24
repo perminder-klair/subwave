@@ -486,12 +486,15 @@ test('the target and every row carry likeCount and likedByOperator', async () =>
 
 // ── The read ────────────────────────────────────────────────────────────────
 
-test('the candidate read searches both tempo indexes', () => {
+test('the candidate read walks idx_tracks_mix_track and opens only reviewed rows', () => {
   const checkPlan = () => {
-    const plan = (d.prepare(`EXPLAIN QUERY PLAN ${db.MIX_POOL_SQL}`).all(100, 140, 100, 140, 100, 140) as Array<{ detail: string }>)
+    const plan = (d.prepare(`EXPLAIN QUERY PLAN ${db.MIX_POOL_SQL}`).all(100, 140, 100, 140) as Array<{ detail: string }>)
       .map(r => r.detail).join('\n');
-    assert.match(plan, /SEARCH tracks USING (?:COVERING )?INDEX idx_tracks_mix_entry/);
-    assert.match(plan, /SEARCH tracks USING (?:COVERING )?INDEX idx_tracks_mix_track/);
+    assert.match(plan, /SEARCH tracks USING COVERING INDEX idx_tracks_mix_track \(<expr>>\? AND <expr><\?\)/);
+    // The one read of a full row is by id, from the reviews.
+    assert.match(plan, /SEARCH t USING INDEX \w+ \(id=\?\)/);
+    assert.doesNotMatch(plan, /SCAN (?:t|tracks)\b/);
+    assert.match(plan, /bpm_upgrade_no_beat/);
   };
   checkPlan();
   d.exec('ANALYZE');
@@ -516,6 +519,7 @@ test('playback and Mixes ignore unreviewed edges and honour individual evidence'
       VALUES (?,?,?,'head','test',0,'proposed')`).run('edge-review', stamp, 'edge-token');
     assert.deepEqual(read(), [145, 122]);
     assert.ok(db.mixPool([{ min: 144, max: 146 }]).some(([id, bpm]) => id === 'edge-review' && bpm === 145));
+    assert.ok(!db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'), 'a reviewed Head replaces the Track tempo, never joins it');
     d.prepare(`INSERT INTO bpm_listening_evidence(track_id,stamp,token,reading,category,incorrect,choice)
       VALUES (?,?,?,'tail','test',0,'stored')`).run('edge-review', stamp, 'edge-token');
     assert.deepEqual(read(), [145, 135]);
@@ -524,9 +528,15 @@ test('playback and Mixes ignore unreviewed edges and honour individual evidence'
     d.prepare("UPDATE tracks SET file_size=999, track_bpm_estimate='legacy-head' WHERE id=?").run('edge-review');
     assert.deepEqual(read(), [122, 122], 'Basic Librosa survives stale edge reviews');
     assert.ok(db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'));
-    d.prepare("UPDATE tracks SET track_bpm_estimate='head-raw' WHERE id=?").run('edge-review');
-    assert.deepEqual(read(), [null, null], 'a raw fallback cannot stand in for Track');
-    assert.ok(!db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'));
+    for (const label of ['catalogue', 'tail', 'head-raw']) {
+      d.prepare('UPDATE tracks SET track_bpm_estimate=? WHERE id=?').run(label, 'edge-review');
+      assert.deepEqual(read(), [122, 122], `a ${label} estimate is still the song's tempo`);
+      assert.ok(db.mixPool([{ min: 121, max: 123 }]).some(([id]) => id === 'edge-review'));
+    }
+    d.prepare('UPDATE tracks SET bpm=NULL, track_bpm=NULL, track_bpm_estimate=NULL WHERE id=?').run('edge-review');
+    assert.deepEqual(read(), [null, null]);
+    assert.equal(library.bpmKeyFor({ id: 'edge-review', bpm: 96 }).bpm, 96, 'an unmeasured row uses the file tag');
+    assert.equal(library.bpmKeyFor({ id: 'edge-review', bpm: 0 }).bpm, null, 'a zero tag is no tempo');
   } finally {
     d.prepare('DELETE FROM tracks WHERE id=?').run('edge-review');
   }
@@ -534,13 +544,13 @@ test('playback and Mixes ignore unreviewed edges and honour individual evidence'
 
 test('without the index the answer is the same', async () => {
   const withIndex = ids((await get('/library/mixes?after=target&limit=200')).rows);
-  d.exec('DROP INDEX idx_tracks_mix_entry');
+  d.exec('DROP INDEX idx_tracks_mix_track');
   try {
     assert.deepEqual(ids((await get('/library/mixes?after=target&limit=200')).rows), withIndex);
   } finally {
     db.ensureStatsIndexes();
   }
-  const names = (d.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tracks_mix_entry'`).all() as Array<{ name: string }>);
+  const names = (d.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tracks_mix_track'`).all() as Array<{ name: string }>);
   assert.equal(names.length, 1, 'the next open builds it again');
 });
 

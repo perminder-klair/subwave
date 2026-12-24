@@ -1991,7 +1991,9 @@ function tempoBindings(id: string, result: { bpm?: number | null; trackBpm?: num
   return [reviewedBpm(id), track, head, track, head];
 }
 
-const queueTemposSql = `SELECT ${trackTempoSql()} AS bpm, t.musical_key,
+// `stored_bpm` is the raw catalogue value, set beside a null `bpm` when a scan
+// found no suitable beat and playback must not use it.
+const queueTemposSql = `SELECT ${trackTempoSql()} AS bpm, t.bpm AS stored_bpm, t.musical_key,
   ${reviewedEdgeSql('head')} AS head_bpm, ${reviewedEdgeSql('tail')} AS tail
   FROM tracks t WHERE t.id = ?`;
 let queueTemposStatement: ReturnType<ReturnType<typeof requireDb>['prepare']> | undefined;
@@ -2000,6 +2002,6 @@ export function getQueueTempos(id: string) {
   const db = requireDb();
   if (queueTemposStatement?.database !== db) queueTemposStatement = db.prepare(queueTemposSql);
   return queueTemposStatement.get(id) as {
-    bpm: number | null; head_bpm: number | null; musical_key: string | null; tail: number | null;
+    bpm: number | null; stored_bpm: number | null; head_bpm: number | null; musical_key: string | null; tail: number | null;
   } | undefined;
 }

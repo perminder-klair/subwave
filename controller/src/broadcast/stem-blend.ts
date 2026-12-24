@@ -267,7 +267,7 @@ async function renderLegacyBlend(
   if (opts.outTrimEndSec != null && opts.outTrimEndSec <= (out.outro.startMs ?? 0) / 1000) {
     return miss('the outgoing silence trim cuts the blend region');
   }
-  if (mix.bpmCompat(library.bpmKeyFor(outTrack, 'tail').bpm, library.bpmKeyFor(inTrack, 'head').bpm) < 0.7) {
+  if (mix.bpmCompat(library.playbackBpm(out, 'tail'), library.playbackBpm(inn, 'head')) < 0.7) {
     return miss('legacy acoustic tempos are incompatible');
   }
   // Cache-hit-only: both windows must already be separated.

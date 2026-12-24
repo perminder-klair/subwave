@@ -15,7 +15,7 @@ function bpmReviewWork(db: Database.Database): boolean {
     || !hasColumn('bpm_upgrade', 'deferred_json')
     || !has('table', 'bpm_review') || !hasColumn('bpm_review', 'preview_json')
     || !has('table', 'bpm_listening_evidence') || !hasColumn('bpm_listening_evidence', 'choice')
-    || !has('index', 'bpm_listening_token');
+    || !has('index', 'bpm_listening_token') || !has('index', 'bpm_upgrade_no_beat');
 }
 
 // Outside the user_version chain like the whole-track grid table. Never
@@ -37,7 +37,8 @@ export function ensureBpmReviewTable(db: Database.Database) {
         batch TEXT NOT NULL, outcome TEXT NOT NULL, revision TEXT, state TEXT NOT NULL,
         bpm REAL NOT NULL, prior TEXT, token TEXT
       );
-      CREATE INDEX IF NOT EXISTS bpm_upgrade_batch ON bpm_upgrade(batch)`);
+      CREATE INDEX IF NOT EXISTS bpm_upgrade_batch ON bpm_upgrade(batch);
+      CREATE INDEX IF NOT EXISTS bpm_upgrade_no_beat ON bpm_upgrade(track_id) WHERE outcome = 'unavailable'`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('bpm_upgrade') WHERE name='deferred_json'").get()) {
         db.exec('ALTER TABLE bpm_upgrade ADD COLUMN deferred_json TEXT');
       }

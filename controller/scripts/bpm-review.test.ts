@@ -54,6 +54,7 @@ assert.ok(addr && typeof addr !== 'string');
 process.env.ANALYZE_URL = `http://127.0.0.1:${addr.port}`;
 
 const db = await import('../src/music/library-db.js');
+const library = await import('../src/music/library.js');
 const review = await import('../src/music/bpm-review.js');
 const analyzer = await import('../src/music/analyzer.js');
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
@@ -974,6 +975,8 @@ test('No Suitable Beat suppresses a retained catalogue tempo only for the matchi
     await waitForJob();
     assert.equal(db.getTrack(id)?.bpm, 18);
     assert.equal(db.getQueueTempos(id)?.bpm, null);
+    await library.load();
+    assert.equal(library.bpmKeyFor(db.getTrack(id)).bpm, null, 'the row\'s own hidden value does not come back as a file tag');
     assert.equal(inPool(), false);
     assert.ok(review.listBpmReviews(0, 100, false, 'no-beat').noBeat?.some(row => row.id === id));
     sql.prepare('UPDATE tracks SET file_size=999 WHERE id=?').run(id);

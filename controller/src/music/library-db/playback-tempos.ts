@@ -1,20 +1,26 @@
-// Playback uses an edge only when that individual reading was reviewed.
+// Playback uses an edge only when that individual reading was reviewed. The
+// Track tempo is used whatever its estimate label: the label says which reading
+// to replace first, and a song with a rough tempo must not lose it on air.
 // Grid coordinates remain independent of these tempo labels.
 import { BPM_STAMP_SQL, currentUpgrade, noSuitableBeat } from './bpm-review.js';
 
 const positive = (value: string) => `CASE WHEN typeof(${value}) IN ('integer','real') AND ${value} > 0 THEN ${value} END`;
 
+// A scan that found no suitable beat keeps the old catalogue value for undo and
+// display. It is hidden from playback only while the recording, grid and saved
+// readings still match.
+const noBeatJoins = `LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+  LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}`;
+const noBeat = `u.outcome = 'unavailable' AND ${noSuitableBeat} AND ${currentUpgrade} AND r.track_id IS NULL`;
+
+/** The songs hidden that way, read from the scans and never from the library. */
+export const NO_BEAT_IDS_SQL = `SELECT t.id FROM bpm_upgrade u CROSS JOIN tracks t ON t.id = u.track_id
+  ${noBeatJoins} WHERE ${noBeat}`;
+
 export function trackTempoSql() {
-  // Basic Librosa is the original measurement, stored as legacy-head.
-  // An unavailable scan keeps the old catalogue value for undo and display.
-  // Only suppress it while the recording, grid and saved readings still match.
-  return `CASE WHEN t.track_bpm_estimate IS NULL OR t.track_bpm_estimate = 'legacy-head'
-    THEN COALESCE(${positive('t.track_bpm')}, CASE WHEN NOT EXISTS (
-      SELECT 1 FROM bpm_upgrade u
-      LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-      LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
-      WHERE u.track_id = t.id AND ${noSuitableBeat} AND ${currentUpgrade} AND r.track_id IS NULL
-    ) THEN ${positive('t.bpm')} END) END`;
+  return `COALESCE(${positive('t.track_bpm')}, CASE WHEN NOT EXISTS (
+    SELECT 1 FROM bpm_upgrade u ${noBeatJoins} WHERE u.track_id = t.id AND ${noBeat}
+  ) THEN ${positive('t.bpm')} END)`;
 }
 
 export function reviewedEdgeSql(side: 'head' | 'tail') {
@@ -31,8 +37,4 @@ export function reviewedEdgeSql(side: 'head' | 'tail') {
       AND e.reading = '${side}' AND e.choice IN ('stored','proposed','half','double')
       AND json_extract(CASE WHEN json_valid(${state}) THEN ${state} END, '$[${index}]') = ${column}
   ) THEN ${column} END`;
-}
-
-export function playbackTempoSql(side: 'head' | 'tail') {
-  return `COALESCE(${reviewedEdgeSql(side)}, ${trackTempoSql()})`;
 }
