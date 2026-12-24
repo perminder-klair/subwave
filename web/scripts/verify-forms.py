@@ -119,7 +119,7 @@ def api_write(method, path, body=None, ok_statuses=None):
 def new_page(pw):
     browser = pw.chromium.launch()
     ctx = browser.new_context()
-    # Before load: signing in through the form races a delayed /admin/dash push.
+    # Before load, so no check has to go through the sign-in form.
     ctx.add_init_script(
         f"localStorage.setItem('subwave_admin_auth', '{AUTH}')"
     )

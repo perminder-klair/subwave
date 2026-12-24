@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { useGlassOn } from '../../hooks/useGlassOn';
 import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
@@ -50,7 +50,6 @@ import {
 } from 'lucide-react';
 import AlexaIcon from './connect/AlexaIcon';
 import { useAdminAuth } from '../../lib/adminAuth';
-import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
 import PageTransition from './PageTransition';
@@ -58,7 +57,7 @@ import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
 import { useStationFeed } from '../../hooks/useStationFeed';
 import { useTalking } from '../../hooks/useTalking';
-import SignInForm from './SignInForm';
+import AdminSignIn from './AdminSignIn';
 import NavidromeBanner from './NavidromeBanner';
 import MusicStarvedBanner from './MusicStarvedBanner';
 import StationSwitcher from './StationSwitcher';
@@ -276,12 +275,14 @@ export interface AdminShellProps {
   // Resolved server-side from the `sidebar_state` cookie so the rail renders
   // collapsed/expanded on first paint without a hydration flash.
   defaultOpen?: boolean;
+  /** A station run by SUB/WAVE Cloud: its operator has no `.env` to look in. */
+  hosted?: boolean;
 }
 
 // Routes that take the whole inset — no max-width, no padding.
 const FULL_BLEED_ROUTES = ['/admin/shows/schedule'];
 
-export default function AdminShell({ children, defaultOpen = true }: AdminShellProps) {
+export default function AdminShell({ children, defaultOpen = true, hosted = false }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { auth, needsAuth, hydrated, lockedUntil, signIn, signOut, adminFetch } = useAdminAuth();
@@ -289,15 +290,6 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
   // Navidrome down raises the starve banner too; show only the specific one.
   const [navidromeOk, setNavidromeOk] = useState(true);
   const [musicStarved, setMusicStarved] = useState(false);
-
-  const handleSignIn = useCallback(
-    async (user: string, pass: string): Promise<SignInResult> => {
-      const res = await signIn(user, pass);
-      if (res?.ok && pathname !== '/admin/dash') router.push('/admin/dash');
-      return res;
-    },
-    [signIn, pathname, router],
-  );
 
   // First-run redirect into the wizard. Public endpoint, no auth needed.
   useEffect(() => {
@@ -321,8 +313,11 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
     return (
       <div className="admin-root paper min-h-screen">
         <SignedOutHeader />
-        <div className="mx-auto max-w-[1440px] px-7 py-12">
-          <SignInForm onSubmit={handleSignIn} lockedUntil={lockedUntil} />
+        {/* No redirect on success: the gate stands in for the page that was opened,
+            so signing in shows that page. `/admin` itself goes to the Dash. */}
+        {/* Hung from the top, not centred: a message under the fields must not move them. */}
+        <div className="px-5 pt-6 pb-10 sm:pt-[12vh]">
+          <AdminSignIn onSubmit={signIn} lockedUntil={lockedUntil} hosted={hosted} />
         </div>
       </div>
     );
