@@ -16,7 +16,7 @@ import * as mix from '../music/mix.js';
 import * as loudness from '../music/loudness.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
-import { planRegularStemBlend, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { gridBpm, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
 import { BEAT_LINE_MAX_OFF_MS } from './stem-tempo-match.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
@@ -95,27 +95,30 @@ async function renderRegularBlend(
 ): Promise<BlendPlan | null> {
   const outId = outTrack.id!;
   const inId = inTrack.id!;
-  const readPlan = () => {
+  const readPlan = (refused?: Refused) => {
     const sides = blendSides(outId, inId);
     const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
     const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
-    const plan = sides && outGrid && inGrid
-      ? planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec,
-        newStyleTempoMatchEnabled())
-      : null;
+    if (!sides || !outGrid || !inGrid) {
+      const missing = !sides ? 'library analysis is missing' : !outGrid && !inGrid ? 'neither track has a usable beat grid'
+        : `the ${outGrid ? 'incoming' : 'outgoing'} track has no usable beat grid`;
+      refused?.(missing);
+      return null;
+    }
+    // The pair's overall tempos follow every reason, whatever it was: most
+    // pairs are simply too far apart, and the log should show that at a glance.
+    const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec,
+      newStyleTempoMatchEnabled(), refused && (why => refused(
+        `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
     return plan && {
       ...plan,
       outgoing: { ...plan.outgoing, revision: outGrid?.revision },
       incoming: { ...plan.incoming, revision: inGrid?.revision },
     };
   };
-  const plan = readPlan();
-  if (!plan) {
-    opts.log?.(newStyleTempoMatchEnabled()
-      ? 'Regular Stem Blend fallback: no steady eight-bar windows the tempo match can lock in the current whole grids and acoustic evidence'
-      : 'Regular Stem Blend fallback: no compatible eight-bar windows in the current whole grids and acoustic evidence');
-    return null;
-  }
+  const plan = readPlan(why => opts.log?.(
+    `Regular Stem Blend fallback: "${outTrack.title ?? outId}" → "${inTrack.title ?? inId}": ${why}`));
+  if (!plan) return null;
   const { stretch } = plan;
   const evidence = JSON.stringify(plan);
   const stillCurrent = () => opts.pairStillAdjacent?.() !== false

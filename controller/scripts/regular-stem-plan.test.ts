@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planRegularStemBlend } from '../src/broadcast/regular-stem-plan.js';
+import { gridBpm, planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
 import { beatThisModelSha256, type WholeTrackBeatGrid } from '../src/schemas/beat-grid.js';
 
 function grid(beatMs = 500): WholeTrackBeatGrid {
@@ -160,4 +160,33 @@ test('with the tempo match off a plan says nothing about one', () => {
   const plan = planRegularStemBlend(evidence, { ...evidence, id: 'in' }, grid(), grid());
   assert.deepEqual(Object.keys(plan!).sort(), ['incoming', 'outgoing', 'sampleRate', 'style']);
   assert.deepEqual(planRegularStemBlend(evidence, { ...evidence, id: 'in' }, grid(), grid(), null, false), plan);
+});
+
+test('a refused pair is told the one thing that stopped it, and an accepted one nothing', () => {
+  const why = (out: WholeTrackBeatGrid, inn: WholeTrackBeatGrid, { matched: tempoMatched = true, trim = null as number | null, side = evidence } = {}) => {
+    const said: string[] = [];
+    const plan = planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim, tempoMatched, reason => said.push(reason));
+    assert.deepEqual(plan, planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim, tempoMatched));
+    assert.equal(said.length, plan ? 0 : 1, said.join(' / '));
+    return said[0];
+  };
+  const steady = framed(120);
+  assert.equal(why(steady, steady), undefined);
+  assert.match(why(steady, framed(125))!, /too far apart \(120\.0 into 125\.0 BPM, 4\.2% apart, at most 3% allowed\)/);
+  assert.match(why(grid(500), grid(600), { matched: false })!, /too far apart \(120\.0 into 100\.0 BPM/);
+  assert.match(why(framed(120, { wander: 60 }), steady)!, /no steady beat near the end of the outgoing track/);
+  assert.match(why(steady, framed(120, { wander: 60 }))!, /no steady beat near the start of the incoming track/);
+  assert.match(why(steady, framed(120, { metre: 3 }))!, /different metres \(4 beats a bar into 3\)/);
+  assert.match(why(steady, framed(120, { durationMs: 12_000 }))!, /incoming beat grid holds fewer than eight bars/);
+  assert.match(why(steady, steady, { trim: 160 })!, /trimmed inside the blend/);
+  assert.match(why(steady, steady, { side: { ...evidence, decodedDurationMs: 0 } })!, /no measured end/);
+});
+
+test('the tempos in the log are a grid\'s overall ones, folded to half and double time', () => {
+  for (const bpm of [84.2, 97.3, 124, 126.1, 174]) assert.ok(Math.abs(gridBpm(framed(bpm))! - bpm) < .1, `${bpm}`);
+  // One missing beat does not drag it.
+  assert.ok(Math.abs(gridBpm(stumble(framed(124), 'tail', 2))! - 124) < .1);
+  assert.equal(tempoGapText(140, 70.7), '140.0 into 70.7 BPM, 1.0% apart at double time');
+  assert.equal(tempoGapText(70, 141.4), '70.0 into 141.4 BPM, 1.0% apart at half time');
+  assert.equal(tempoGapText(null, 120), 'unknown into 120.0 BPM');
 });
