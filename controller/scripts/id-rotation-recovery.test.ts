@@ -3,6 +3,7 @@
 // and the filesystem interception used to hold an ordinary save before migration.
 
 import { createTempDir } from './test-utils/temp-dir.js';
+import { createLibraryFile } from './test-utils/library-file.js';
 import assert from 'node:assert/strict';
 import { deferred } from './test-utils/async.js';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +24,8 @@ const NEW_PL = '7rke2SAWaicSeSYzkhww6R';
 const self = fileURLToPath(import.meta.url);
 
 function child(mode: string, state: string, store?: string) {
+  // The library a station's controller made first: a child never creates it.
+  createLibraryFile(state);
   const result = spawnSync(process.execPath, ['--import', 'tsx', self, mode, ...(store ? [store] : [])], {
     env: { ...process.env, STATE_DIR: state }, encoding: 'utf8', timeout: store ? 15_000 : 30_000,
   });

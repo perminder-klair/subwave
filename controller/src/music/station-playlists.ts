@@ -110,6 +110,11 @@ export function close(): void {
   db = null;
 }
 
+/** Whether the store is open: the backup reads it from here even when its file is gone. */
+export function isOpen(): boolean {
+  return db !== null;
+}
+
 function required(): Database.Database {
   if (!db) throw new Error('station playlists are not loaded: call load() first');
   return db;
