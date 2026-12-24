@@ -46,6 +46,8 @@ export type RegularStemPlayback = {
   /** The outgoing window's time map, in seconds from its start (source, clip).
    *  Absent: it plays at its own tempo. */
   stretch?: [number, number][];
+  /** Clip second the outgoing singer hands over at. Absent: the vocals crossfade. */
+  vocalSwapSec?: number;
 };
 
 export type LegacyStemPlayback = NonNullable<analyzer.RenderTransitionResult['legacyTiming']>;
@@ -149,7 +151,7 @@ async function renderRegularBlend(
         ...(stretch ? { stretch } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown } | undefined;
       // A stretched clip lasts as long as its incoming bars. An analyzer older
       // than the stretch renders the outgoing length instead, and the length
       // check below turns that into the normal transition.
@@ -172,14 +174,19 @@ async function renderRegularBlend(
       const kickShift = clip.kick_shift_ms;
       const aligned = typeof kickShift === 'number' && Number.isFinite(kickShift)
         ? `, kicks moved ${kickShift > 0 ? '+' : '−'}${Math.abs(kickShift).toFixed(1)} ms` : '';
-      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}${aligned}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      // Absent: the singers barely meet, or an older analyzer.
+      const swap = clip.vocal_swap_sec;
+      const vocalSwapSec = typeof swap === 'number' && swap > 0 && swap < clipSec ? swap : undefined;
+      const swapped = vocalSwapSec === undefined ? '' : `, singers swap at ${vocalSwapSec.toFixed(1)}s`;
+      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
         ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
         regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
           outgoingStartSec: plan.outgoing.startSample / plan.sampleRate,
           incomingStartSec: plan.incoming.startSample / plan.sampleRate,
-          ...(stretch ? { stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]) } : {}) },
+          ...(stretch ? { stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]) } : {}),
+          ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }) },
         preview: { ...windows, directory: path.dirname(windows.outgoing.directory),
           outgoingTrackId: outId, incomingTrackId: inId },
       };

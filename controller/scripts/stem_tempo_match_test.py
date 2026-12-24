@@ -10,6 +10,8 @@ What is pinned:
     kicks that say nothing clear move nothing;
   * the drums are stretched on their own, in the short window that keeps their
     attacks in place;
+  * two singers who would clash are swapped at a breath, and singers who barely
+    meet keep the plain crossfade;
   * a map that does not fit its windows is refused, never rendered.
 
 Needs soundfile and the rubberband binary, which the analyzer images carry;
@@ -170,6 +172,66 @@ class KickShiftTests(unittest.TestCase):
         self.assertEqual(self.shift(incoming=np.zeros(clip)), 0, "no kicks")
         self.assertEqual(self.shift(bars=False), 0, "no grid")
         self.assertEqual(self.shift(metre=None), 0, "no metre")
+
+
+def sung(spans, frames, hz=300):
+    """A voice over `spans` (start, end seconds), silent elsewhere, as mono."""
+    voice = np.zeros(frames)
+    for start, end in spans:
+        a, b = round(start * SR), min(frames, round(end * SR))
+        voice[a:b] = .1 * np.sin(2 * np.pi * hz * np.arange(b - a) / SR)
+    return voice
+
+
+@unittest.skipUnless(HAVE_AUDIO, "needs soundfile and rubberband (the analyzer image has both)")
+class VocalSwapTests(unittest.TestCase):
+    def render(self, out_spans, in_spans, style="drums-late", stretch=True):
+        import soundfile as sf
+        from stem_beats_audition import render
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            req, _ = request(root, 122.4 if stretch else 120, 120, stretch)
+            req["regular_style"] = style
+            for side, spans, spec in (("tail", out_spans, "outgoing"), ("head", in_spans, "incoming")):
+                voice = sung(spans, req[spec]["endSample"], 300 if side == "tail" else 500)
+                sf.write(root / side / f"{side}-vocals.flac", np.stack([voice, voice], axis=1), SR, subtype="PCM_24")
+            result = render(req)
+            audio, _ = sf.read(result["path"], dtype="float32")
+        return result, audio.mean(axis=1)
+
+    def level(self, audio, hz, start, end):
+        part = audio[round(start * SR):round(end * SR)]
+        t = np.arange(len(part)) / SR
+        return abs(np.mean(part * np.exp(-2j * np.pi * hz * t))) * 2
+
+    def test_a_clash_becomes_one_singer_at_a_time_swapped_at_a_breath(self):
+        # Outgoing sings throughout bar a breath at 7.5-8.2 s (its own time, 2%
+        # faster); incoming sings throughout with a breath at 7.9-8.3 s.
+        for style in ("drums-late", "vocals-late"):
+            result, audio = self.render([(0, 7.36), (8.05, 15.6)], [(0, 7.9), (8.3, 16)], style)
+            self.assertTrue(7.4 < result["vocal_swap_sec"] < 8.4, result)
+            self.assertLessEqual(result["qa"]["vocal_overlap_sec"], .1)
+            self.assertGreater(self.level(audio, 300, 4, 6), 10 * self.level(audio, 500, 4, 6))
+            self.assertGreater(self.level(audio, 500, 10, 12), 10 * self.level(audio, 300, 10, 12))
+            self.assertGreater(self.level(audio, 500, 15, 15.9), .08, "the incoming singer closes the clip")
+
+    def test_singers_who_barely_meet_keep_the_crossfade(self):
+        for spans in (([(0, 6)], [(7, 16)]), ([(0, 16)], []), ([(0, 6.7)], [(6, 16)])):
+            self.assertNotIn("vocal_swap_sec", self.render(*spans)[0], spans)
+
+    def test_without_the_tempo_match_nothing_is_swapped(self):
+        result, _ = self.render([(0, 16)], [(0, 16)], stretch=False)
+        self.assertNotIn("vocal_swap_sec", result)
+        self.assertGreater(result["qa"]["vocal_overlap_sec"], 5)
+
+    def test_a_swap_that_fails_leaves_the_crossfade(self):
+        import stem_beats_audition as audition
+
+        with patch.object(audition, "_vocal_swap", side_effect=RuntimeError("x")):
+            result, _ = self.render([(0, 16)], [(0, 16)])
+        self.assertNotIn("vocal_swap_sec", result)
+        self.assertEqual(result["clip_sec"], 16)
 
 
 @unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
