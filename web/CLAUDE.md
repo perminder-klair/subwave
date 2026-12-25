@@ -81,6 +81,7 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - A loop on the landing page animates transform or opacity only, and `PageStage.tsx` pauses it while its section is off screen (`data-offstage`). A scroll-driven animation is exempted there by name, because a paused one comes back out of step.
 - The paper grain is laid on without its blend mode on any page with the site header; the blend was over half the GPU cost of a scroll.
 - A link to a section of the landing page from the page itself is a plain `#id` anchor. A routed `/landing#id` reloads it at the top when it is being served at `/`.
+- `/cloud` (`components/cloud/`) is the landing page's language on the project's own host only. Prices and allowances come from the portal's catalog (`lib/cloud.ts`), never a copy here, and the page stands without them; `stops.ts` holds only which parts each plan takes on. A claim about a plan is one the portal's own pricing, terms or refunds page makes.
 - The Observatory showcase's records are invented, so their sleeves are drawn (`observatory/Sleeve.tsx`), never fetched.
 
 ## Drawings

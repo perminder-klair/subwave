@@ -9,6 +9,8 @@
 const PORTAL_URL = 'https://my.getsubwave.com';
 export const PORTAL_PRICING_URL = `${PORTAL_URL}/pricing`;
 export const PORTAL_WAITLIST_URL = `${PORTAL_URL}/waitlist`;
+export const PORTAL_TERMS_URL = `${PORTAL_URL}/terms`;
+export const PORTAL_REFUNDS_URL = `${PORTAL_URL}/refunds`;
 
 export type CloudPlan = {
   tier: string;
@@ -20,7 +22,12 @@ export type CloudPlan = {
   listeningHours?: number;
 };
 
-export type CloudCatalog = { brain: CloudPlan[]; hosted: CloudPlan[] };
+export type CloudCatalog = {
+  brain: CloudPlan[];
+  hosted: CloudPlan[];
+  /** One extra hour of DJ voice, in USD. Absent when the catalog doesn't say. */
+  voiceHourUsd?: number;
+};
 
 const FETCH_TIMEOUT_MS = 3000;
 const REVALIDATE_S = 3600;
@@ -58,7 +65,12 @@ export async function getCloudCatalog(): Promise<CloudCatalog | null> {
   const brain = body.brain.filter(isPlan);
   const hosted = body.hosted.filter(isPlan);
   if (brain.length === 0 && hosted.length === 0) return null;
-  return { brain, hosted };
+  const extra = body.voiceHourOverageUsd;
+  return {
+    brain,
+    hosted,
+    ...(typeof extra === 'number' && extra > 0 ? { voiceHourUsd: extra } : {}),
+  };
 }
 
 // Whether a hosted checkout can start. Unknown counts as open, as the brain's
