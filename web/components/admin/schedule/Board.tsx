@@ -7,7 +7,7 @@ import type {
 } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CircleHelp, Clock, FoldHorizontal, GripVertical, Rows2, Rows4 } from 'lucide-react';
+import { CircleHelp, Clock, Copy, FoldHorizontal, GripVertical, Redo2, Rows2, Rows4, Undo2 } from 'lucide-react';
 import {
   DndContext, KeyboardSensor, MouseSensor, TouchSensor,
   useDraggable, useSensor, useSensors,
@@ -31,6 +31,7 @@ import {
 import { ScrollArea, ScrollBar } from '../../ui/scroll-area';
 import { Seg } from '../ui';
 import { ColorChip, Mu } from './bits';
+import { CopyDay } from './CopyDay';
 import type {
   Block, DragPlan, RunDragResult, RunPlacement, Schedule, ScheduleShow,
 } from './lib';
@@ -99,6 +100,17 @@ export interface BoardProps {
   density: BoardDensity;
   hourPx: number;
   onDensity: (d: BoardDensity) => void;
+  /** The edit each would take back or redo, in words. null = none. */
+  undoLabel: string | null;
+  redoLabel: string | null;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** The day the copy form starts from: the last one worked on. */
+  copyFrom: number;
+  onCopyDay: (from: number, to: number[]) => void;
+  /** A card is being dragged or resized. Undo waits: the gesture holds the week
+   *  it started from and would write over the undone one. */
+  onGesture: (active: boolean) => void;
 }
 
 export default function Board({
@@ -106,6 +118,7 @@ export default function Board({
   colorOf, hoursOf, onPick, onRemove, onResize, onDropShow, onDragRun,
   armedShowId, onArmShow, onFillDay, onFillHour,
   density, hourPx, onDensity,
+  undoLabel, redoLabel, onUndo, onRedo, copyFrom, onCopyDay, onGesture,
 }: BoardProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   useDynamicStyle(gridRef, { '--hour-px': `${hourPx}px` });
@@ -114,6 +127,8 @@ export default function Board({
   const silent = 168 - bookedHours(schedule);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpId = useId();
+  const [copyOpen, setCopyOpen] = useState(false);
+  const copyId = useId();
 
   // From sm up the board scrolls inside itself, and opens on the hour on air with
   // the page left at the top. A density change keeps the hour that was in view.
@@ -172,6 +187,7 @@ export default function Board({
     useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates }),
   );
   const endDrag = () => {
+    onGesture(false);
     activeDrag.current = null;
     keyboardSteps.current = 0;
     setDragRun(null);
@@ -243,6 +259,7 @@ export default function Board({
     keyboardSteps.current = 0;
     activeDrag.current = moving;
     setDragRun(moving);
+    onGesture(true);
   };
 
   const onRunDragMove = (event: DragMoveEvent) => {
@@ -296,7 +313,37 @@ export default function Board({
               ? `${silent} silent hour${silent === 1 ? '' : 's'} — press one to book a show`
               : 'Every hour of the week is booked'}
         </Mu>
-        <span className="ml-auto flex flex-none items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center gap-2 sm:flex-none sm:flex-nowrap">
+          <button
+            type="button"
+            disabled={!undoLabel}
+            onClick={onUndo}
+            aria-label="Undo"
+            title={undoLabel ? `Undo (Ctrl+Z): ${undoLabel}` : 'Nothing to undo'}
+            className={TOOL_BUTTON}
+          >
+            <Undo2 size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            disabled={!redoLabel}
+            onClick={onRedo}
+            aria-label="Redo"
+            title={redoLabel ? `Redo (Ctrl+Shift+Z): ${redoLabel}` : 'Nothing to redo'}
+            className={TOOL_BUTTON}
+          >
+            <Redo2 size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-expanded={copyOpen}
+            aria-controls={copyOpen ? copyId : undefined}
+            onClick={() => setCopyOpen(o => !o)}
+            className={cn(TOOL_BUTTON, copyOpen && 'border-ink text-ink')}
+          >
+            <Copy size={13} strokeWidth={1.75} aria-hidden />
+            Copy a day
+          </button>
           <button type="button" onClick={showNow} className={TOOL_BUTTON} title="Scroll to the hour on air">
             <Clock size={13} strokeWidth={1.75} aria-hidden />
             Now
@@ -342,6 +389,16 @@ export default function Board({
         </span>
       </div>
 
+      {copyOpen && (
+        <CopyDay
+          id={copyId}
+          schedule={schedule}
+          initialDay={copyFrom}
+          onCopy={onCopyDay}
+          onClose={() => setCopyOpen(false)}
+        />
+      )}
+
       <div id={helpId} hidden={!helpOpen} className="mx-5 mb-3 border border-separator-strong bg-[var(--page-bg)] p-4 sm:mx-[30px]">
         <dl className="grid grid-cols-1 gap-x-8 gap-y-2.5 text-[12px] leading-[1.5] text-ink sm:grid-cols-2">
           <HelpItem term="Book">Press a silent hour and choose a show, or drag one onto it from the shelf.</HelpItem>
@@ -350,6 +407,8 @@ export default function Board({
           <HelpItem term="Move">Drag a card by its grip, within its day. Drop it on another show and they change places.</HelpItem>
           <HelpItem term="Resize">Drag a card’s top or bottom edge.</HelpItem>
           <HelpItem term="Remove">Press the × on a card.</HelpItem>
+          <HelpItem term="Copy a day">Make other days the same as one, silent hours included.</HelpItem>
+          <HelpItem term="Undo">Ctrl+Z takes back the last edit and Ctrl+Shift+Z puts it back (⌘ on a Mac). It still works after a save; save again to put it on air.</HelpItem>
           <HelpItem term="Silent hours">The station runs itself and picks its own music.</HelpItem>
           <HelpItem term="Saving">Nothing changes on air until you save the week.</HelpItem>
         </dl>
@@ -472,6 +531,7 @@ export default function Board({
                 onPick={onPick}
                 onRemove={onRemove}
                 onResize={onResize}
+                onGesture={onGesture}
                 onDropShow={onDropShow}
                 dragRun={dragRun}
                 dragStart={d.key === dragDay ? (preview?.start ?? dragRun?.block.start ?? null) : null}
@@ -496,7 +556,7 @@ export default function Board({
 
 function DayColumn({
   label, name, today, nowMinute, blocks, colorOf, shows, density, hourPx, armedShowId, armedName,
-  onToggleFold, onFillDay, onPick, onRemove, onResize, onDropShow,
+  onToggleFold, onFillDay, onPick, onRemove, onResize, onGesture, onDropShow,
   dragRun, dragStart, domOrder,
   runPlacements,
   onRunNudge,
@@ -517,6 +577,7 @@ function DayColumn({
   onPick: (b: Block) => void;
   onRemove: (b: Block) => void;
   onResize: (b: Block, start: number, end: number) => void;
+  onGesture: (active: boolean) => void;
   onDropShow: (b: Block, showId: string) => void;
   dragRun: DragRun | null;
   dragStart: number | null;
@@ -596,6 +657,7 @@ function DayColumn({
                 onPick={onPick}
                 onRemove={onRemove}
                 onResize={onResize}
+                onGesture={onGesture}
                 onDropShow={onDropShow}
                 onRunNudge={onRunNudge}
               />
@@ -666,7 +728,7 @@ function FoldedRail({
 // gesture.
 function BoardCard({
   runKey, block, name, color, density, hourPx, previewing, dragOriginStart, runDragging,
-  onPick, onRemove, onResize, onDropShow, onRunNudge,
+  onPick, onRemove, onResize, onGesture, onDropShow, onRunNudge,
 }: {
   runKey: string;
   block: Block;
@@ -680,6 +742,7 @@ function BoardCard({
   onPick: (b: Block) => void;
   onRemove: (b: Block) => void;
   onResize: (b: Block, start: number, end: number) => void;
+  onGesture: (active: boolean) => void;
   onDropShow: (b: Block, showId: string) => void;
   onRunNudge: (b: Block, step: number) => void;
 }) {
@@ -730,6 +793,7 @@ function BoardCard({
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { edge, y0: e.clientY };
+      onGesture(true);
       setDraft({ start: block.start, end: blockEnd });
     },
     onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
@@ -743,9 +807,10 @@ function BoardCard({
       if (next) commit(next);
       drag.current = null;
       setDraft(null);
+      onGesture(false);
     },
     // A cancelled pointer abandons the draft rather than committing it.
-    onPointerCancel: () => { drag.current = null; setDraft(null); },
+    onPointerCancel: () => { drag.current = null; setDraft(null); onGesture(false); },
     onKeyDown: (e: KeyboardEvent) => {
       const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
       if (!step) return;
@@ -1017,7 +1082,7 @@ function NowTag({ minute }: { minute: number }) {
   );
 }
 
-const TOOL_BUTTON = 'flex min-h-9 cursor-pointer items-center gap-1.5 border border-separator-strong bg-transparent px-2.5 font-mono text-[9px] font-bold tracking-[0.12em] text-muted uppercase hover:border-ink hover:text-ink sm:min-h-7';
+const TOOL_BUTTON = 'flex min-h-9 cursor-pointer items-center gap-1.5 border border-separator-strong bg-transparent px-2.5 font-mono text-[9px] font-bold tracking-[0.12em] text-muted uppercase hover:border-ink hover:text-ink disabled:cursor-default disabled:opacity-40 disabled:hover:border-separator-strong disabled:hover:text-muted sm:min-h-7';
 
 function HelpItem({ term, children }: { term: string; children: ReactNode }) {
   return (
