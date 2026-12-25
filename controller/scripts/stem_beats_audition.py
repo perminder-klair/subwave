@@ -270,6 +270,54 @@ def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames):
     return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames)
 
 
+# Two basslines fading across each other blur into one low rumble, so past this
+# much of it the bass changes hands on one bar line. Both move together over the
+# fade and are done just before the beat, as Hot Mix's bass swap is (radio.liq):
+# a fade running across the kick blunts it.
+BASS_CLASH_MAX_SEC = 1.0
+BASS_FADE_SEC = .14
+BASS_LEAD_SEC = .01
+# A bass this far under the other neither muddies it nor fills in for it.
+BASS_FAINT = 10 ** (-10 / 20)
+# What a bar further from the middle costs, in seconds without a bassline.
+BASS_BAR_COST_SEC = .25
+
+
+def _bass_swap(out_bass, in_bass, out_part, in_part, bed, bars_sec, frames):
+    """The frame of the bar line where the outgoing bassline hands over to the
+    incoming one, or None when the crossfaded pair (`out_part`, `in_part`, over
+    `bed`) would hardly clash or no bar line is near the middle. It is the line
+    that leaves the least time on a silent or faint bass while the other one
+    plays, so a light incoming bass takes over late."""
+    import clip_qa
+
+    hop = clip_qa._gate_hop_sec(SR)
+    mix_rms = clip_qa._frame_rms(_mono(bed + out_part + in_part), SR)
+
+    def heard(part):
+        rms = clip_qa._frame_rms(_mono(part), SR)
+        return rms, clip_qa._gate(rms, mix_rms)
+
+    (a, a_on), (b, b_on) = heard(out_part), heard(in_part)
+    clash = a_on & b_on & (a > b * BASS_FAINT) & (b > a * BASS_FAINT)
+    if np.count_nonzero(clash) * hop <= BASS_CLASH_MAX_SEC:
+        return None
+    # The middle half, with room for a bar line that sits a hair past its edge.
+    lines = [b for b in bars_sec or [] if .23 <= b * SR / frames <= .77]
+    if not lines:
+        return None
+    (a, a_on), (b, b_on) = heard(out_bass), heard(in_bass)
+    out_missing, in_missing = b_on & (a < b * BASS_FAINT), a_on & (b < a * BASS_FAINT)
+    middle, bar = frames / SR / 2, float(np.median(np.diff(bars_sec)))
+
+    def cost(line):
+        k = round(line / hop)
+        empty = np.count_nonzero(out_missing[:k]) + np.count_nonzero(in_missing[k:])
+        return empty * hop + BASS_BAR_COST_SEC * abs(line - middle) / bar
+
+    return round(min(lines, key=cost) * SR)
+
+
 # The blend holds parts of both tracks back, so its middle sags against the
 # songs either side. It is lifted to within this much of a straight line from how
 # loud the clip opens to how loud it closes, and never by more than the second.
@@ -346,8 +394,9 @@ def _render_regular(req):
     out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)
     mix = np.zeros((2, frames), dtype=np.float32)
     placed = {"out": {}, "in": {}}  # mono copies for the verifier, never mixed
-    swap = None
-    for name in ("drums", "bass", "other", "vocals"):
+    swap = bass_swap = None
+    # The bass is judged against the rest of the bed, so it follows it there.
+    for name in ("drums", "other", "bass", "vocals") if stretch else ("drums", "bass", "other", "vocals"):
         ramp_start = delays[style].get(name, 0.0)
         ramp = np.clip((position - ramp_start) / (1.0 - ramp_start), 0.0, 1.0)
         in_gain = np.sin(ramp * (np.pi / 2)).astype(np.float32)
@@ -355,6 +404,18 @@ def _render_regular(req):
         # sum is bit-identical, the parts are kept for the verifier.
         out_part = (outgoing[name] * out_level) * out_gain
         in_part = (incoming[name][:, :frames] * in_level) * in_gain
+        if name == "bass" and stretch:
+            try:
+                bass_swap = _bass_swap(outgoing[name] * out_level, incoming[name][:, :frames] * in_level,
+                                       out_part, in_part, mix, _grid(req, in_spec["startSample"])[0], frames)
+            except Exception as e:  # noqa: BLE001 - the crossfade stands without it
+                _log(f"New Style Stem Blend: bass not swapped ({e})")
+            if bass_swap is not None:
+                # Each plays at full level: there is only ever one of them.
+                done = bass_swap - BASS_LEAD_SEC * SR
+                turn = np.clip((np.arange(frames, dtype=np.float32) - done) / (BASS_FADE_SEC * SR) + 1, 0, 1) * (np.pi / 2)
+                out_part = (outgoing[name] * out_level) * np.cos(turn).astype(np.float32)
+                in_part = (incoming[name][:, :frames] * in_level) * np.sin(turn).astype(np.float32)
         # Vocals come last, so `mix` is everything else. Tempo match only:
         # without it a render stays what it always was.
         if name == "vocals" and stretch:
@@ -412,6 +473,7 @@ def _render_regular(req):
     return {"ok": True, "path": output, "clip_sec": frames / SR,
             **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
             **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
+            **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {}),
             **({"qa": qa} if qa is not None else {})}
 
 

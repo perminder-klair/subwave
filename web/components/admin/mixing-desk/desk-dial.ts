@@ -19,7 +19,10 @@ export function deskSwaps(transition: StemTransition): StemSwaps {
     duration: durationSec,
     handover: timing ? timing.handoverFrame / timing.sampleRate : 0,
     beat: stemBeatPeriod(transition),
-    vocalsFirst: regular?.vocalSwapSec != null,
+    planned: [
+      ...(regular?.vocalSwapSec != null ? ['vocals' as const] : []),
+      ...(regular?.bassSwapSec != null ? ['bass' as const] : []),
+    ],
   });
 }
 
