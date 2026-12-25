@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { type AdminFetch } from '../../../lib/admin-query';
-import { STEM_NAMES, stemHandoverMarkers, stemStages, type StemName, type StemTransition } from './stem-preview';
+import { STEM_NAMES, stemHandoverMarkers, stemMoments, stemStages, type StemName, type StemTransition } from './stem-preview';
 import { StemWaveformRow } from './StemWaveformRow';
 import styles from './NowPlayingWaveform.module.css';
 
@@ -45,9 +45,9 @@ export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, admin
         : position >= duration ? 'Completed · ' : `${position.toFixed(0)}s / `}{duration.toFixed(1)}s</span>
     </div>
     <div className={styles.stageLegend}>
-      {markers.filter(stage => !handovers.some(marker => Math.abs(marker.at - stage.at) < .01)).map(stage => <span key={stage.label}>{stage.at.toFixed(1)}s {stage.label}</span>)}
-      {handovers.map(marker => <span key={marker.label} className={styles.handoverLabel}>
-        {marker.at.toFixed(1)}s {marker.label}
+      {stemMoments(transition).map(moment => <span key={`${moment.at}-${moment.label}`}
+        className={moment.handover ? styles.handoverLabel : undefined}>
+        {moment.at.toFixed(1)}s {moment.label}
       </span>)}
     </div>
     <div ref={chart} className={styles.expandedPlot} data-active={active}>

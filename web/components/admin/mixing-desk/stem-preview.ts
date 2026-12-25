@@ -36,7 +36,7 @@ export const MIX_STYLE = {
 };
 
 export const waveformKeys = {
-  events: (id: string | undefined) => ['now-playing', 'visual-events', id] as const,
+  events: (id: string | undefined, leadMs: number) => ['now-playing', 'visual-events', id, leadMs] as const,
   stems: (transition: StemTransition) => ['now-playing', 'stem-detail', transition.outgoingId, transition.incomingId,
     transition.kind, transition.regular, transition.timing, transition.sources, transition.durationSec] as const,
 };
@@ -108,6 +108,18 @@ export function stemHandoverMarkers(transition: StemTransition) {
     { at: transition.vocalSpacing.endSec, label: 'Vocal space ends' });
   return markers.filter(marker => marker.at > 0 && marker.at < transition.durationSec)
     .sort((a, b) => a.at - b.at);
+}
+
+/** Every named moment of the change once, in the order it happens. A stage at
+ *  the same moment as an exchange is that exchange, under its shorter name. */
+export function stemMoments(transition: StemTransition): { at: number; label: string; handover: boolean }[] {
+  const handovers = stemHandoverMarkers(transition);
+  return [
+    ...stemStages(transition)
+      .filter(stage => stage.label !== 'Outgoing lead' && !handovers.some(marker => Math.abs(marker.at - stage.at) < .01))
+      .map(stage => ({ ...stage, handover: false })),
+    ...handovers.map(marker => ({ ...marker, handover: true })),
+  ].sort((a, b) => a.at - b.at);
 }
 
 export function stemPhase(transition: StemTransition, seconds: number | null): string {
