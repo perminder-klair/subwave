@@ -985,6 +985,32 @@ export function pendingStemCueInSec(
   return Number.isFinite(cue) && cue > 0 ? cue : 0;
 }
 
+// What stem clips add to ITEM's time on air beyond its own file's span: the clip
+// it came in through, on air under its own title from its start stamp
+// (`headSec`), and the part of the clip it leaves in before the next song is
+// heard (`tailSec`). PRECEDING is the row that aired before it.
+export interface StemClips { headSec: number; tailSec: number }
+export function stemClips(
+  preceding: Parameters<typeof stemClipExtraSec>[0],
+  item: Pick<QueueItem, 'stemSeam' | 'stemBlend'>,
+  stationCrossSec: number,
+): StemClips {
+  return { headSec: stemClipExtraSec(preceding, item, stationCrossSec), tailSec: stemOutgoingLeadSec(item) };
+}
+
+// Seconds ITEM is on air from its start stamp, or null when no clip adds to its
+// playable span (or that is unknown). Published beside `duration`, never in
+// place of it: consoles add the clips to `duration` themselves.
+export function onAirSecWith(
+  playableSec: number | null | undefined,
+  item: Parameters<typeof pendingStemCueInSec>[0],
+  clips: StemClips,
+): number | null {
+  const extra = clips.headSec + clips.tailSec;
+  if (playableSec == null || !(extra > 0)) return null;
+  return Math.max(0, playableSec - pendingStemCueInSec(item)) + extra;
+}
+
 // When a track after a between-tracks jingle is first HEARD, as ms past its
 // start stamp (#2519). The mixer stamps the incoming track (now-playing.json,
 // and the watcher's `startedAt` a tick later) as the outgoing track's closing
