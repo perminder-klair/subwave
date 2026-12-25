@@ -324,7 +324,9 @@ overrides both — a scheduled slot is an explicit operator decision.
 There are two hearts, and they are not the same signal.
 
 - **The listener heart**, on the player. One like per apparent listener per
-  *airing* — the same song aired again later is likeable again. Listeners have
+  *airing* — the same song aired again later is likeable again. A player
+  names the song it is showing, so one that has just ended at the station, and
+  is still playing for the listener, takes its like. Listeners have
   no accounts, so "apparent listener" is an HMAC of the IP; the raw address is
   never stored, and everyone behind one NAT shares a key. It's lightweight
   dedup, not identity.

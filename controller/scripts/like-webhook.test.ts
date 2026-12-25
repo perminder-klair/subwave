@@ -106,8 +106,8 @@ type Hook = Awaited<ReturnType<typeof subscribe>>;
 
 // The on-air track as /like reads it: now-playing id plus the queue's own item.
 function onAir(id: string, startedAt = new Date().toISOString(), { artist = 'Massive Attack', album = 'Mezzanine' } = {}) {
-  (queue as any).getNowPlaying = async () => ({ subsonic_id: id, title: 'Teardrop', artist, startedAt });
-  (queue as any).current = { track: { id, title: 'Teardrop', artist, album } };
+  (queue as any).getNowPlaying = async () => ({ subsonic_id: id, title: 'Teardrop', artist, timestamp: Date.parse(startedAt) / 1000 });
+  (queue as any).current = { track: { id, title: 'Teardrop', artist, album }, startedAt };
 }
 
 let ipn = 0;

@@ -59,11 +59,11 @@ export interface PlayerActions {
   /** Poll a submitted request's outcome (null on network error, so drawers
    *  keep trying). */
   pollRequest: (requestId: string) => Promise<RequestResult | null>;
-  /** Like the currently playing track (#991). null on network error; error
+  /** Like the track the listener hears (#991). null on network error; error
    *  statuses come back as a LikeResult with `error`. */
   likeCurrent: (songId: string) => Promise<LikeResult | null>;
-  /** Liked-state + count for the current airing. null on network error. */
-  likeStatus: () => Promise<LikeStatus | null>;
+  /** Liked-state + count for that airing. null on network error. */
+  likeStatus: (songId: string) => Promise<LikeStatus | null>;
 }
 
 export type { PlayerFeed };
@@ -164,7 +164,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
       },
       pollRequest: requestId => client.requestStatus(requestId),
       likeCurrent: songId => client.likeCurrent(songId),
-      likeStatus: () => client.likeStatus(),
+      likeStatus: songId => client.likeStatus(songId),
     }),
     [setVolume, client],
   );

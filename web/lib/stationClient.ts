@@ -92,11 +92,11 @@ export interface StationClient {
   submitRequest(text: string, name: string): Promise<RequestResult>;
   /** 404 → status 'unknown'; network error → null so drawers keep polling. */
   requestStatus(requestId: string): Promise<RequestResult | null>;
-  /** `songId` is what the client believes is on air; the controller rejects a
-   *  stale tap. null on network error. */
+  /** `songId` is the song the listener hears, which may have just left the live
+   *  edge; the controller refuses one long gone. null on network error. */
   likeCurrent(songId: string): Promise<LikeResult | null>;
-  /** null on network error. */
-  likeStatus(): Promise<LikeStatus | null>;
+  /** For that same song. null on network error. */
+  likeStatus(songId: string): Promise<LikeStatus | null>;
   /** Lyrics for the track this listener is hearing (now-playing's
    *  `subsonic_id`). Never throws. */
   currentLyrics(songId: string): Promise<LyricsResult>;
@@ -162,9 +162,9 @@ export function createStationClient(origin: StationOrigin): StationClient {
         return null;
       }
     },
-    likeStatus: async () => {
+    likeStatus: async songId => {
       try {
-        const r = await fetch(`${api}/like`);
+        const r = await fetch(`${api}/like?songId=${encodeURIComponent(songId)}`);
         return await json<LikeStatus>(r);
       } catch {
         return null;

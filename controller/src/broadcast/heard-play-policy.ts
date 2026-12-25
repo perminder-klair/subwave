@@ -1,7 +1,7 @@
 // Which plays a listener may ask about by id, and where in the file each one's
-// clock runs. Shared by the listener reads that answer per track:
-// GET /lyrics/current (routes/lyrics.ts) and GET /now-playing/peaks
-// (routes/now-playing-peaks.ts).
+// clock runs. Shared by the listener routes that answer per track:
+// GET /lyrics/current (routes/lyrics.ts), GET /now-playing/peaks
+// (routes/now-playing-peaks.ts) and /like (routes/likes.ts).
 //
 // A listener hears the stream a buffer behind the live edge, so a player names
 // the track it is showing, and the station accepts the on-air track or one of
@@ -38,7 +38,9 @@ export function heardPlay<T extends PlayRecord>(
   history: readonly T[],
 ): T | null | undefined {
   if (songId === onAirId) return current?.track?.id === songId ? current : null;
-  return history.slice(0, RECENT_PLAYS).find((p) => p?.track?.id === songId);
+  // For the second or two before the queue looks again, the play the live edge
+  // has just left is still its `current`.
+  return [current, ...history.slice(0, RECENT_PLAYS)].find((p) => p?.track?.id === songId) ?? undefined;
 }
 
 export type ListenerPlayWhen = 'on-air' | 'recent' | 'next';
