@@ -9,11 +9,11 @@ const beats = (mixStyle: StemTransition['mixStyle']): StemTransition => ({
   timing: { sampleRate: 1000, outgoingStartSample: 0, incomingEntryFrame: 4000, handoverFrame: 12_000, outgoingEndFrame: 13_000,
     clipFrames: 16_000, incomingRate: 1, releaseStartFrame: 13_000, releaseEndFrame: 13_000, tempoPeriodSeconds: 0.5 },
 });
-const blend = (vocalSwapSec?: number): StemTransition => ({
+const blend = (vocalSwapSec?: number, bassSwapSec?: number): StemTransition => ({
   kind: 'stem-blend', durationSec: 16, incomingAtSec: 0, outgoingUntilSec: 16, gainsDb: [-6, 3],
-  regular: { id: 'x', gainsDb: [-6, 3], style: 'vocals-late', outgoingStartSec: 0, incomingStartSec: 0, vocalSwapSec },
+  regular: { id: 'x', gainsDb: [-6, 3], style: 'vocals-late', outgoingStartSec: 0, incomingStartSec: 0, vocalSwapSec, bassSwapSec },
 });
-const CASES = [beats('long-blend'), beats('short-exchange'), beats('bass-swap'), beats('drums-first'), blend(), blend(11)];
+const CASES = [beats('long-blend'), beats('short-exchange'), beats('bass-swap'), beats('drums-first'), blend(), blend(11), blend(11, 8)];
 
 test('every ring goes once, inside the clip, and no two together', () => {
   for (const change of CASES) {
@@ -30,8 +30,9 @@ test('a fader opened at song B’s entry is not a change: nothing goes before th
   }
 });
 
-test('a planned singer swap is kept to the moment, and a level match moves nothing', () => {
+test('a planned swap is kept to the moment, and a level match moves nothing', () => {
   assert.ok(Math.abs(deskSwaps(blend(11)).vocals - 11) < 0.05);
+  assert.ok(Math.abs(deskSwaps(blend(undefined, 8)).bass - 8) < 0.15);
   assert.deepEqual(deskSwaps(blend()), deskSwaps({ ...blend(), gainsDb: [0, 0] }));
 });
 

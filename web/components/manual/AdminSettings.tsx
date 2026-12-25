@@ -19,7 +19,8 @@ export default function AdminSettings() {
           <code className="bs-code-inline">ADMIN_PASS</code> set when the station was
           installed. In production those credentials are mandatory: the station won't
           start without them, because the admin surface reveals too much to leave open.
-          Signing in lands you on the Dash.
+          Signing in opens the page you asked for, and{' '}
+          <code className="bs-code-inline">/admin</code> on its own opens the Dash.
         </p>
       </section>
 

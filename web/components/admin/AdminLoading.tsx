@@ -22,7 +22,7 @@ export function AdminLoading({ href }: { href: string }) {
   return (
     <div id="admin-starting" className="admin-root paper flex min-h-screen items-center justify-center p-7">
       <div data-admin-loading suppressHydrationWarning className="grid justify-items-center gap-3">
-        <LoadingConsole />
+        <ConsoleDrawing inking className="w-[180px]" />
         <span className="caption">loading…</span>
       </div>
       <div data-admin-load-error hidden suppressHydrationWarning className="grid max-w-md gap-3">
@@ -36,13 +36,14 @@ export function AdminLoading({ href }: { href: string }) {
   );
 }
 
-/** The control desk, drawn while the console starts: a fader desk with its
- *  monitor, inking in and out. Plain SVG and CSS, so it draws from the server
- *  HTML before (or without) any client chunk. */
-function LoadingConsole() {
+/** The control desk: a fader desk with its monitor. In construction lines at
+ *  rest; `inking` runs the pen in and out, while the console starts or a sign-in
+ *  is being checked. Plain SVG and CSS, so it draws from the server HTML before
+ *  (or without) any client chunk. */
+export function ConsoleDrawing({ inking = false, className }: { inking?: boolean; className?: string }) {
   return (
-    <svg viewBox="-100 -96 200 150" className={cn(iso.sheet, 'block w-[180px] overflow-visible')} aria-hidden="true">
-      <g className={cn(iso.pen, iso.penOff, styles.pen)}>
+    <svg viewBox="-100 -96 200 150" className={cn(iso.sheet, 'block overflow-visible', className)} aria-hidden="true">
+      <g className={cn(iso.pen, iso.penOff, inking && styles.pen)}>
         <path d={hatchStrip(70, 88, -26, 30, 6)} strokeWidth={0.5} opacity={0.6} className={iso.solid} />
         <IsoBox
           x={-70}

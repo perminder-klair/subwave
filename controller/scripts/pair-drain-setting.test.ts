@@ -47,7 +47,7 @@ test('pairDrain off turns the held drain off under a DJ-mode persona', async () 
 });
 
 test('New Style Stems stand down with pair drain off, and say so once', async () => {
-  await settings.update({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, pairDrain: false } });
+  await settings.update({ transitions: { stemMixes: true, pairDrain: false } });
   assert.equal(newStyleStandDown(), 'pair-drain-off');
   const lines: Array<[string, string]> = [];
   const q = queue as any;
@@ -58,7 +58,7 @@ test('New Style Stems stand down with pair drain off, and say so once', async ()
     q.noteNewStyleStandDown();
     assert.equal(lines.length, 1, 'one line when the stand-down starts, not one per drain');
     assert.equal(lines[0][0], 'warn');
-    assert.match(lines[0][1], /New Style Stems stand down: Pair-aware transitions are off/);
+    assert.match(lines[0][1], /Stem mixes stand down: Pair-aware transitions are off/);
     await settings.update({ transitions: { pairDrain: true } });
     assert.equal(newStyleStandDown(), null);
     q.noteNewStyleStandDown();
@@ -67,21 +67,14 @@ test('New Style Stems stand down with pair drain off, and say so once', async ()
   } finally {
     q.log = log;
   }
-  // The legacy path and the new style switched off never stand down here.
-  await settings.update({ transitions: { stemsStyle: 'legacy', pairDrain: false } });
-  assert.equal(newStyleStandDown(), null);
-  await settings.update({ transitions: { stemsStyle: 'new-style', newStyleStemBeats: false, newStyleStemBlends: false } });
+  // Switched off, there is nothing to stand down.
+  await settings.update({ transitions: { stemMixes: false, pairDrain: false } });
   assert.equal(newStyleStandDown(), null);
   await settings.update({ transitions: { pairDrain: true } });
 });
 
-test('the doctor names stem transitions without pair drain, for both styles', () => {
-  assert.match(stemPairDrainFinding({ transitions: { stemBlends: true, pairDrain: false } })?.detail ?? '', /stem blends are on/);
-  assert.match(stemPairDrainFinding({ transitions: { stemsStyle: 'new-style', newStyleStemBeats: true, pairDrain: false } })?.detail ?? '',
-    /New Style Stems are on/);
-  assert.equal(stemPairDrainFinding({ transitions: { stemBlends: true, pairDrain: true } }), null);
-  assert.equal(stemPairDrainFinding({ transitions: { stemBlends: true } }), null, 'absent is on');
-  assert.equal(stemPairDrainFinding({ transitions: { stemBlends: true, pairDrain: false, stemsEnabled: false } }), null);
-  assert.equal(stemPairDrainFinding({ transitions: { stemsStyle: 'new-style', stemBlends: true, pairDrain: false } }), null,
-    'the legacy toggle is not read under the new style');
+test('the doctor names stem mixes without pair drain', () => {
+  assert.match(stemPairDrainFinding({ transitions: { stemMixes: true, pairDrain: false } })?.detail ?? '', /stem mixes are on/);
+  assert.equal(stemPairDrainFinding({ transitions: { stemMixes: true } }), null, 'absent is on');
+  assert.equal(stemPairDrainFinding({ transitions: { stemMixes: false, pairDrain: false } }), null);
 });

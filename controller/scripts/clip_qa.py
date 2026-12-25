@@ -2,15 +2,14 @@
 stem-blend clip, taken on the arrays the render already holds in memory.
 
 numpy is the ONLY dependency: no torch, no librosa, no scipy, no audio files.
-Every metric function is pure. The three stem renders call it through
-`measure_clip_guarded` (#2640 step 5: the legacy `render_transition`, New
-Style Stem Blend and Stem Beats), AFTER the clip is written, and only log what
+Every metric function is pure. The two stem renders call it through
+`measure_clip_guarded` (#2640 step 5: Stem Blend and Stem Beats), AFTER the clip is written, and only log what
 it returns (#2636 rollout step 1). The thresholds and the veto are later
 steps, in their own policy module. So this file states no pass/fail line: it
 measures, and nothing acts on the numbers yet.
 
 One definition of each metric (#2640, "One definition of each metric"): a kick
-offset from the legacy blend, New Style Stems or Hot Mix is the same number
+offset from a stem blend or Hot Mix is the same number
 when it comes from here.
 
 Contract:
@@ -55,7 +54,7 @@ The metrics (#2636's table plus the one its comment adds):
       `kick_drift_ms` is the worst confident beat's lag and `_median_ms` the
       median; the worst grows with the number of beats, so compare medians
       across paths with different carry lengths.
-      SIGN, the one convention for every path (legacy blend, New Style Stems
+      SIGN, the one convention for every path (stem blends
       and Hot Mix, #2640): incoming minus outgoing, B - A, in ms. Positive
       means the INCOMING kick lands LATE against the outgoing one (equally,
       the outgoing kick is early). It is the sign #2633's `fx-render-test.sh
@@ -95,8 +94,7 @@ The metrics (#2636's table plus the one its comment adds):
       exemption forgave.
   limit_db
       The deepest gain the render applied to fit its ceiling, in dB, never
-      positive. For the legacy blend (its incoming-alone scale and its 0.995
-      backstop) and New Style (its -1 dBFS normalisation) that gain is one
+      positive. For Stem Blend (its -1 dBFS normalisation) that gain is one
       scale over the whole clip. Stem Beats' overlap fit rides a gain over
       the overlap alone, two beats at a time, so its `limit_db` is that
       gain's deepest point and the rest of the clip took less or none. 0.0
@@ -568,7 +566,7 @@ def limit_metrics(limit_scale):
 def kick_drift_metrics(sr, n, loop, in_drums_ref, in_bars_sec, beats_per_bar):
     """`loop`: the borrowed loop as placed (out_placed['drums']). `in_drums_ref`:
     the incoming HEAD window's drum stem on the clip timeline, whether or not
-    the clip plays it there (the legacy blend mutes it until the drop)."""
+    the clip plays it there (a render may mute it until a drop)."""
     if loop is None or not _finite(loop) or in_bars_sec is None or len(in_bars_sec) == 0:
         return {}
     if not _valid_beats_per_bar(beats_per_bar):

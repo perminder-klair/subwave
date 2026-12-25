@@ -165,9 +165,7 @@ class StdioWorker:
         # Monotonic time of the last completed request of any kind. The recycle
         # clock: a lean bpm/key pass loads no models but still leaves ~500MB of
         # librosa/numba scratch resident, and only a respawn returns it. Every
-        # op counts, render-transition included, so a worker serving stem
-        # blends is not recycled between them (its respawn re-pays the torch
-        # import, which would land on a live transition render).
+        # op counts.
         self.last_use: float | None = None
         self.models_resident = False
         self.recycles = 0
@@ -379,8 +377,7 @@ class StdioWorker:
     @staticmethod
     def _wants_models(payload: dict[str, Any]) -> bool:
         """Whether this request can load/use CLAP or Demucs. Texts always force
-        CLAP; a render_transition mixes already-cached stems (no model); an
-        analyze counts when it opts in per-request OR the worker's env default
+        CLAP; an analyze counts when it opts in per-request OR the worker's env default
         flags opt every request in."""
         if payload.get("texts") is not None:
             return True
@@ -937,68 +934,6 @@ async def analyze(req: AnalyzeRequest):
     if "audio_embedding" in msg:
         out["audio_embedding"] = msg["audio_embedding"]
     return out
-
-
-class RenderTransitionRequest(BaseModel):
-    # Stem-blend transition render. The controller supplies per-track
-    # alignment data straight from library.db — the worker never re-detects.
-    # Cache-hit-only: missing stems → ok=false.
-    out: dict[str, Any]
-    in_: dict[str, Any] = Field(alias="in")
-    out_dir: str
-    clip_name: str | None = None
-    target_lufs: float | None = None
-    stem_cache_gate: str | None = None
-    # The controller's own timeout for this render: the clip verifier spends
-    # only what is left of it (clip_qa.budget_for), and nothing without it.
-    answer_within_ms: float | None = None
-
-    model_config = {"populate_by_name": True}
-
-
-@app.post("/render-transition")
-async def render_transition(req: RenderTransitionRequest):
-    """Mix a pre-rendered transition WAV from two tracks' cached stems onto
-    the shared volume. Fast (a mix, not a separation) and bounded by the same
-    pool, so an idle member can serve it without waiting behind every bulk job."""
-    payload: dict[str, Any] = {
-        "id": "1",
-        "op": "render_transition",
-        "out": req.out,
-        "in": req.in_,
-        "out_dir": req.out_dir,
-    }
-    if req.clip_name is not None:
-        payload["clip_name"] = req.clip_name
-    if req.target_lufs is not None:
-        payload["target_lufs"] = req.target_lufs
-    if req.stem_cache_gate is not None:
-        payload["stem_cache_gate"] = req.stem_cache_gate
-    if req.answer_within_ms is not None:
-        payload["answer_within_ms"] = req.answer_within_ms
-    msg = await analyzer_pool.request(payload)
-    if not msg.get("ok"):
-        # A clean miss (stems absent, degenerate grids) is an expected
-        # outcome, not a server fault — pass the reason through as 200 so the
-        # controller can distinguish fallback from failure.
-        return {"ok": False, "error": msg.get("error") or "render failed"}
-    # The clip verifier's reading (#2636, log only) passes through as the
-    # worker wrote it, and only when it wrote one: absent means not measured,
-    # never a null the controller would have to tell from a reading.
-    qa = {"qa": msg["qa"]} if isinstance(msg.get("qa"), dict) else {}
-    return {
-        **qa,
-        "ok": True,
-        "path": msg.get("path"),
-        "blend_start_sec": msg.get("blend_start_sec"),
-        "in_cue_sec": msg.get("in_cue_sec"),
-        "clip_sec": msg.get("clip_sec"),
-        "outgoing_drums_fade_start_sec": msg.get("outgoing_drums_fade_start_sec"),
-        "incoming_drums_at_sec": msg.get("incoming_drums_at_sec"),
-        "outgoing_drum_loop_start_sec": msg.get("outgoing_drum_loop_start_sec"),
-        "outgoing_drum_loop_end_sec": msg.get("outgoing_drum_loop_end_sec"),
-        "gains_db": msg.get("gains_db"),
-    }
 
 
 class EmbedTextRequest(BaseModel):

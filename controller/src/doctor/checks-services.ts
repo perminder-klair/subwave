@@ -35,6 +35,8 @@ import type { Finding, StationSettings } from './types.js';
 import { isSchemaFailure } from './util.js';
 import { settingsAgentRoutes } from '../schemas/settings.js';
 import { modelClassConcern } from './agent-fit.js';
+import { libraryFileStatus } from '../music/library-file-watch.js';
+import { libraryFileFinding } from '../music/library-file-policy.js';
 
 // ---------------------------------------------------------------------------
 // Sections
@@ -271,6 +273,10 @@ export async function checkNavidrome(): Promise<Finding[]> {
   // Router mode: the router answering says nothing about the library behind
   // it, so each source reports its own health (#692).
   if (routerMode) out.push(...(await checkMusicRouter()));
+
+  // Whether library.db on disk is still the file the controller has open, from
+  // the hourly check (music/library-file-watch.ts): read here, never re-checked.
+  out.push(libraryFileFinding(libraryFileStatus(), Date.now()));
 
   // Recent call error rate across all endpoints.
   try {

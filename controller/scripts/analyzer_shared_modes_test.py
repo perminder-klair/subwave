@@ -9,9 +9,7 @@ delete inside a 755 folder. So shared folders are 777, the state bootstrap's
 rule for its folders, and shared files 666 to match, whatever the process umask.
 A refused chmod, on a folder or a file, never stops the write (the
 entrypoint's rule too), and a failed write leaves no partial .tmp behind.
-soundfile is stubbed, so no audio is decoded. numpy is real, because
-render_transition is array arithmetic, and a missing one fails rather than skips
-(analyzer_silence_test.py beside it): npm test installs it.
+soundfile is stubbed, so no audio is decoded.
 """
 
 import atexit
@@ -224,58 +222,6 @@ def t_planted_tmp_not_followed():
     assert mode(os.path.join(d, "tail-drums.flac")) == 0o666
 
 
-def render_clip(out):
-    # The real render, cached stems to published clip.
-    sr = aw.DEMUCS_SR
-    stems = {name: Stem() for name in ("drums", "bass", "other", "vocals")}
-    out_stems = os.path.join(root, "stems", "track-out")
-    in_stems = os.path.join(root, "stems", "track-in")
-    aw.write_stems(stems, "tail", out_stems)
-    aw.write_tail_meta(out_stems, 170.0, 200.0)
-    aw.write_stems(stems, "head", in_stems)
-    audio = np.full((4 * sr, 2), 0.1, dtype=np.float32)
-    with patch.object(sf, "read", lambda path, **_: (audio, sr), create=True):
-        res = aw.render_transition({
-            "out": {"stems_dir": out_stems, "gain_db": 0.0,
-                    "outro": {"bars": [171000, 172000, 173000], "start_ms": 195000}},
-            "in": {"stems_dir": in_stems, "gain_db": 0.0, "bars": [500 * i for i in range(8)]},
-            "out_dir": out, "clip_name": "clip.wav",
-        })
-    assert res.get("ok"), res
-    assert res["path"] == os.path.join(out, "clip.wav"), res
-    assert mode(res["path"]) == 0o666, oct(mode(res["path"]))
-    assert os.listdir(out) == ["clip.wav"], os.listdir(out)
-
-
-def t_transition_output():
-    # A folder the render makes itself comes out open, so the controller's clip
-    # sweep can delete inside it. It starts missing: pre-setting 777 here would
-    # pass with a plain makedirs at the umask's 755.
-    out = os.path.join(root, "transitions-made-here")
-    render_clip(out)
-    assert mode(out) == 0o777, oct(mode(out))
-
-
-def t_transition_refused_chmod():
-    # transitions/ is created root-owned 777, so its chmod is refused on every
-    # render, silently.
-    out = os.path.join(root, "transitions")
-    os.makedirs(out)
-    os.chmod(out, 0o777)
-    real = os.chmod
-
-    def deny(path, m, *a, **k):
-        if path == out:
-            raise PermissionError(1, "Operation not permitted", path)
-        return real(path, m, *a, **k)
-
-    err = io.StringIO()
-    with patch.object(aw, "_shared_chmod_logged", False), patch("os.chmod", deny), \
-            contextlib.redirect_stderr(err):
-        render_clip(out)
-    assert "could not set mode" not in err.getvalue(), err.getvalue()
-
-
 print("analyzer_shared_modes_test.py")
 test("stems folder 777 and stem files 666 under umask 022", t_stems)
 test("tail-meta.json 666", t_tail_meta)
@@ -286,6 +232,4 @@ test("a file it cannot chmod is still published, logged once", t_file_chmod_refu
 test("a refused chmod on a writable folder is silent, a stuck one still logs", t_writable_refusal_is_silent)
 test("a failed write leaves no partial .tmp", t_failed_write_leaves_no_tmp)
 test("a link planted at the temp name is not followed", t_planted_tmp_not_followed)
-test("render_transition writes its folder and clip shared", t_transition_output)
-test("render_transition in a root-owned 777 folder refuses silently", t_transition_refused_chmod)
 sys.exit(1 if failures else 0)

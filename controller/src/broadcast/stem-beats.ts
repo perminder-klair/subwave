@@ -10,11 +10,9 @@ import * as loudness from '../music/loudness.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { stemPreparationTiming, withStemBeatsWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
-import { separationInFlight } from './pick-stems.js';
-import { renderStandsDown } from './pick-stems-policy.js';
 import { STEM_BEATS_MIN_BUDGET_SEC, stemBeatsRenderBudgetMs, stemBeatsSpliceConflicts } from './stem-beats-prep-policy.js';
 import { clipSeamCues } from './stem-seam.js';
-import { claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
+import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
 import { cachedStemBeatsCues } from '../music/whole-beat-grid.js';
 import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 import { verifierGrid } from '../music/bar-metre.js';
@@ -40,10 +38,7 @@ export async function maybeRenderStemBeats(
       || !settings.getEffectivePersona()?.djMode
       || !outgoing.id || !incoming.id || remainingSec == null || bulkPassRunning()) return null;
   const pairLabel = `${outgoing.title || outgoing.id} → ${incoming.title || incoming.id}`;
-  if (renderStandsDown({
-    separating: separationInFlight(), backend: analyzer.backendLabel(),
-    concurrency: config.analyzer.concurrency, sidecarConcurrency: analyzer.sidecarConcurrency(),
-  })) {
+  if (analyzerJobActive('pick-time-stems')) {
     log?.('warn', `Stem Beats fallback: analyzer is busy for ${pairLabel}`);
     return null;
   }

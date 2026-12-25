@@ -158,8 +158,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { newStyleStandDown, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
-import * as pickStems from './pick-stems.js';
+import { newStyleStandDown, regularStemBlendsEnabled, stemBeatsEnabled } from './regular-stem-mode.js';
 import type {
   DjGestures,
   DjLogEntry,
@@ -686,7 +685,6 @@ class Queue {
   // The background render's recheck reads the pair's plan through this seam,
   // so scripts/stem-beats-background.test.ts can arm a stubbed render.
   _planStemBeats = planStemBeatsPair;
-  _pickStems = pickStems.maybeSeparateAtPick;
   // A render may run while the drain prepares speech and other handoff data.
   // Queue items identify occurrences, including repeated tracks.
   private _backgroundBeats = new WeakMap<QueueItem, {
@@ -2503,11 +2501,11 @@ class Queue {
     const reason = newStyleStandDown();
     if (reason === this.newStyleStandDownLogged) return;
     if (reason === 'pair-drain-off') {
-      this.log('warn', 'New Style Stems stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
+      this.log('warn', 'Stem mixes stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
     } else if (reason === 'grids-off') {
-      this.log('warn', 'New Style Stems stand down: whole-track beat grids are off, so no grid or prepared cue is read. Seams use the normal transition until grids are back on.');
+      this.log('warn', 'Stem mixes stand down: whole-track beat grids are off, so no grid or prepared cue is read. Seams use the normal transition until grids are back on.');
     } else if (this.newStyleStandDownLogged) {
-      this.log('mix', 'New Style Stems can run again.');
+      this.log('mix', 'Stem mixes can run again.');
     }
     this.newStyleStandDownLogged = reason;
   }
@@ -3128,7 +3126,6 @@ class Queue {
                 delete item.track.loopBar;
                 item.track.crossSec = stemBlend.CLIP_SEAM_CROSS_SEC;
                 item.stemBlend = { ...blend, kind: beats ? 'stem-beats' : 'stem-blend',
-                  mode: regularStemWorkingMode() ? 'new-style' : 'legacy',
                   incomingTrackId: successor.track.id, originalExit: originalExit ? Object.fromEntries(
                   STEM_BLEND_EXIT_KEYS.filter(key => key in originalExit)
                     .map(key => [key, originalExit[key]]),
@@ -3145,7 +3142,7 @@ class Queue {
                 // distributions #2636's thresholds will be set from can be
                 // read back (the booth log keeps its last 200 lines in memory).
                 logEvent('stemBlend.clipQa', {
-                  kind: item.stemBlend.kind, mode: item.stemBlend.mode,
+                  kind: item.stemBlend.kind,
                   outgoingId: item.track.id, incomingId: successor.track.id,
                   clipSeconds: blend.clipSec ?? null, measured: blend.qa != null, ...(blend.qa ?? {}),
                 });
@@ -3381,30 +3378,6 @@ class Queue {
         // evaporated. Fire-and-forget — it sleeps between reads and must not
         // hold the sender mutex.
         void this.verifyPushResolved(item);
-
-        // Pick-time stems (#2197, broadcast/pick-stems.ts): the seam into the
-        // successor is rendered (or not) and committed above, so the analyzer
-        // worker is free, and the successor now waits behind this whole track
-        // — time enough for its tail stems to land before the seam out of it
-        // renders. Only a successor the drain will now hold qualifies, asked
-        // of the same policy the next turn of this loop will ask: one with its
-        // own successor is sent at once, and one already past the deadline
-        // drains without a pair. Fire-and-forget: the drain never waits on a
-        // separation.
-        if (successor && this.upcoming.includes(successor) && !successor.sent) {
-          const held = !force
-            && this.upcoming[this.upcoming.length - 1] === successor
-            && drainAction({
-              pairDrain: this.pairDrainActive(),
-              hasSuccessor: false,
-              remainingSec: this.remainingUntilItemAirs(successor),
-            }) === 'hold';
-          void this._pickStems(successor.track, {
-            pairDrainActive: this.pairDrainActive(),
-            held,
-            log: (kind, message) => this.log(kind, message),
-          });
-        }
 
         // writeHandoff already waited for Liquidsoap's poll to consume the
         // file before returning, so no extra sleep needed here.
@@ -7862,7 +7835,6 @@ class Queue {
       paused: audio.beatGridBackgroundPaused,
       queued: !!(this.upcoming[0] || this.current),
       quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),
-      pickTimeStems: pickStems.mayClaimAnalyzer(),
     })) return cancelAnalyzerJobWait('pick-time-grid');
     const tracks = [this.upcoming[0]?.track, this.current?.track];
     prioritizeQueuedWholeBeatGrid(tracks);

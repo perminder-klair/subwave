@@ -5,6 +5,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLibraryFile } from './test-utils/library-file.js';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -239,6 +240,8 @@ if (process.argv[2]) {
   ]) {
     test(name, { timeout: 30_000 }, () => {
       const state = mkdtempSync(join(tmpdir(), 'rotation-maintenance-'));
+      // The library a station's controller made first: a child never creates it.
+      createLibraryFile(state);
       try {
         const result = spawnSync(process.execPath, ['--import', 'tsx', self, mode], {
           env: { ...process.env, STATE_DIR: state }, encoding: 'utf8', timeout: 25_000,

@@ -412,7 +412,7 @@ Unfinished reads coalesce only for callers with the same cancellation signal;
 a request and a live pick with different deadlines fetch independently. Completed
 pools remain shared, and cancelled results cannot publish a cooldown.
 
-**Tempo lean** (`music/tempo-lean.ts`, only while New Style Stem Blend can run:
+**Tempo lean** (`music/tempo-lean.ts`, only while stem mixes can run:
 `regular-stem-mode.ts` `pickTempoLeanEnabled`). A blend needs two tempos within
 6%, and most fallbacks were pairs further apart. The songs were there: over
 1,246 real picks from one station, a similarity search found 13 to 16 close

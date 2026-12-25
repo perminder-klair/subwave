@@ -834,7 +834,7 @@ export default function NowPlayingWaveform({ children }: {
       <div className={styles.stemDescription} role="status">
         <strong>{stemStyle(stemTransition)}</strong>
         <span>{stemStartConfirmed ? stemPhase(stemTransition, mixPosition) : 'Planned · awaiting mixer start'}</span>
-        {!stemTransition.timing && !stemTransition.regular && !stemTransition.legacyTiming && <span>Timing estimated</span>}
+        {!stemTransition.timing && !stemTransition.regular && <span>Timing estimated</span>}
       </div>
       <LiveStemPreview key={pairKey}
         transition={stemTransition} startAt={confirmedStemStartAt} nowMs={clockMs} syncOffsetMs={syncOffsetMs} adminFetch={adminFetch} colors={stemColors}
