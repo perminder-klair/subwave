@@ -28,7 +28,7 @@ const SKINS = [
   },
   {
     name: 'Unit SW-9',
-    blurb: 'A tabletop receiver — milled aluminium, soft-touch keys, weighted knobs, and every live fact on one glowing dot-matrix window.',
+    blurb: 'A tabletop receiver — milled aluminium, soft-touch keys, weighted knobs, and every live fact on one glowing dot-matrix window. Slide the fader (or press D) to pick what the window shows: levels, the wave or the lyrics. When the DJ talks, their words take over the window and the speaker glows.',
   },
   {
     name: 'Drift',
