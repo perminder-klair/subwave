@@ -128,6 +128,7 @@ import {
   shouldDeadlinePick,
   DEADLINE_PICK_COOLDOWN_SEC,
   STEM_BEATS_PICK_LEAD_SEC,
+  shouldPickAhead,
 } from './drain-policy.js';
 import {
   abandonedRenderWaitable,
@@ -192,6 +193,7 @@ import {
   pickLeadSec,
   pickLinkInterval,
   playAlreadyRecorded,
+  PICK_SHOW_LOOKAHEAD_SEC,
   pickShowDate,
   requestIntroSeesRow,
   shouldDropCrossSessionLink,
@@ -6383,8 +6385,10 @@ class Queue {
         // here and the :00 cron won it mid-song, airing the changeover track
         // (already picked under the incoming brief) BEFORE anyone handed over.
         // With one date there is no second date to disagree with.
+        // A pick made ahead (maybeDeadlinePick) has a track waiting between the
+        // on-air one and its anchor, and that track's length counts too.
         const leadSec = pickLeadSec(
-          this.remainingSecOnAir(),
+          pickAnchorItem ? this.remainingUntilItemAirs(pickAnchorItem) : this.remainingSecOnAir(),
           // 0 (unknown) keeps pickLeadSec's "held, length unknown → no
           // look-ahead"; null would read as "no held anchor" instead.
           pickAnchorItem ? (this.heldPlayableSec(pickAnchorItem) ?? 0) : null,
@@ -6460,7 +6464,7 @@ class Queue {
           wantLink: wantLink && !finalTrackHandoff,
           showAt,
           pickAnchor: pickAnchorItem?.track ?? null,
-          anchorPrior: pickAnchorItem ? (this.current?.track ?? null) : null,
+          anchorPrior: pickAnchorItem ? this.trackBefore(pickAnchorItem) : null,
         });
       } catch (err) {
         this.log('error', `DJ track event failed: ${(err as Error).message}`);
@@ -6484,15 +6488,23 @@ class Queue {
   // pick cycle for that successor — the push() it ends in re-runs the drain
   // loop, which then sends the held item pair-aware.
   //
-  // Fires ONLY for the item airing immediately after the on-air track (head of
-  // `upcoming` unsent, and the only unsent item). Without that condition every
-  // tick would pick another track and run the pipeline ahead unbounded; with it,
-  // the fresh pick becomes the new held tail whose own deadline is a full track
-  // away. Past the hard deadline the window closes and drainToLiquidsoap's
+  // Fires ONLY for the one unsent item, the tail of `upcoming`. Without that
+  // condition every tick would pick another track and run the pipeline ahead
+  // unbounded; with it, the fresh pick becomes the new held tail whose own
+  // deadline is a full track away. The tail is normally the next track to air.
+  // With Stem Beats on it may also have one waiting ahead of it that the mixer
+  // already holds: a short one, whose start would leave the tail's own render
+  // too little time (shouldPickAhead). Past the hard deadline the window closes and drainToLiquidsoap's
   // intrinsic path owns the endgame.
   maybeDeadlinePick() {
     if (this.pickerBusy || this.pickGateClosed()) return;
     if (!this.pairDrainActive()) return;
+    if (this.pickAheadDue()) {
+      const tail = this.upcoming.at(-1)!;
+      this._deadlinePickAt = Date.now();
+      this.runPickCycle({ isAutonomous: !tail.requestedBy, pickAnchorItem: tail });
+      return;
+    }
     const rem = this.remainingSecOnAir();
     const leadSec = this.upcoming.length > 0 && stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC : undefined;
     if (!shouldDeadlinePick(rem, leadSec)) return;
@@ -6517,6 +6529,31 @@ class Queue {
     // track-start path's source check.
     this._deadlinePickAt = Date.now();
     this.runPickCycle({ isAutonomous: !head.requestedBy, pickAnchorItem: head });
+  }
+
+  // Whether the held tail's successor is due now, with the track ahead of the
+  // tail sent and still waiting to air. Same attempt cooldown as above.
+  private pickAheadDue(): boolean {
+    const tail = this.upcoming.at(-1);
+    if (this.upcoming.length < 2 || !tail || tail.sent || !stemBeatsEnabled()) return false;
+    if (this.upcoming.slice(0, -1).some(item => !item.sent)) return false;
+    const nowMs = Date.now();
+    if (nowMs - this._deadlinePickAt < DEADLINE_PICK_COOLDOWN_SEC * 1000) return false;
+    // A handoff waiting for its final track owns the next seams.
+    if (session.pendingHandoff()) return false;
+    return shouldPickAhead({
+      untilTailSec: this.remainingUntilItemAirs(tail),
+      tailSec: this.heldPlayableSec(tail),
+      nowMs,
+      boundaryMs: () => showBoundary.nextShowBoundaryMs(nowMs, 6 * 3600),
+      lookaheadSec: PICK_SHOW_LOOKAHEAD_SEC,
+    });
+  }
+
+  // The track ITEM follows: the row ahead of it, else the one on air.
+  private trackBefore(item: QueueItem): Track | null {
+    const idx = this.upcoming.indexOf(item);
+    return (idx > 0 ? this.upcoming[idx - 1].track : this.current?.track) ?? null;
   }
 
   // Did the pick we just pushed actually become a playable request? (#1405)
