@@ -15,7 +15,7 @@ import { useZodForm, applyServerFieldErrors } from '@/lib/form';
 import { TextField } from '@/lib/form-fields';
 import { Card, Btn, Pill, Seg } from '../ui';
 import { ColorChip, SlotMenu } from '../schedule/bits';
-import { SHOW_COLORS } from '../schedule/lib';
+import { showColorAt } from '../schedule/lib';
 // The pin's shape and its minute bounds come from the shared schema, and POST
 // /schedule/override runs the same rule at the route.
 import {
@@ -119,10 +119,7 @@ export function TakeoverCard({ tz, locale }: { tz?: string; locale?: StationLoca
   }, []);
 
   // Same index-into-the-roster colour the board and the shows page paint with.
-  const colorOf = (id: string): string => {
-    const idx = shows.findIndex(s => s.id === id);
-    return idx >= 0 ? (SHOW_COLORS[idx % SHOW_COLORS.length] ?? 'transparent') : 'transparent';
-  };
+  const colorOf = (id: string): string => showColorAt(shows.findIndex(s => s.id === id));
   const showById = (id: string) => shows.find(s => s.id === id) ?? null;
 
   const live = override && override.expiresAt > now ? override : null;

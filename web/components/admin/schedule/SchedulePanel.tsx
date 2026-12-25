@@ -25,9 +25,9 @@ import type { EditorLine, Suggestion } from './EditorBand';
 import { ColorChip, Mu } from './bits';
 import type { Block, DragPlan, Schedule, ScheduleShow } from './lib';
 import {
-  DAYS, SHOW_COLORS, applyRunDrag, blockAhead, blockAt, bookedHours, cloneWeek, dayBlocks,
+  DAYS, applyRunDrag, blockAhead, blockAt, bookedHours, cloneWeek, dayBlocks,
   dayName, diffCells, diffRanges, emptyWeek, fillDayToggle, fillHourToggle,
-  hhmm, resizeBlock, setRange, showHours, weekOrders,
+  hhmm, occupants, resizeBlock, setRange, showColorAt, showHours, toggleDay, weekOrders,
 } from './lib';
 import { settingsKeys, useSettingsQuery } from '../settings/queries';
 import { scheduleKeys, useScheduleOverrideQuery } from './queries';
@@ -175,10 +175,8 @@ export default function SchedulePanel() {
     }
   }, [now, tz]);
 
-  const colorOf = (id: string | null | undefined): string => {
-    const idx = id ? shows.findIndex(s => s.id === id) : -1;
-    return idx >= 0 ? (SHOW_COLORS[idx % SHOW_COLORS.length] ?? 'transparent') : 'transparent';
-  };
+  const colorOf = (id: string | null | undefined): string =>
+    showColorAt(id ? shows.findIndex(s => s.id === id) : -1);
   const showById = (id: string | null) => shows.find(s => s.id === id) ?? null;
   const personaName = (id: string) => personas.find(p => p.id === id)?.name || '—';
   // Bare values only — "Saaya · night · low", no field labels.
@@ -259,6 +257,12 @@ export default function SchedulePanel() {
     if (!schedule) return;
     const days = lineDays.includes(line.day) ? lineDays : [...lineDays, line.day];
     setSchedule(setRange(schedule, days, line.start, line.end, value));
+  };
+
+  // The order's own day must stay inside the set, or `applyLine` re-adds it.
+  const chooseDays = (days: number[]) => {
+    setLineDays(days);
+    if (!days.includes(line.day)) setLine(cur => ({ ...cur, day: days[0] ?? cur.day }));
   };
 
   // Toasts here are the live region, so every booking must confirm like its siblings.
@@ -497,32 +501,34 @@ export default function SchedulePanel() {
     ? null
     : pinnedShow ? colorOf(pinnedShow.id) : curBlock.showId ? colorOf(curBlock.showId) : null;
 
-  const clockLabel = `${now.toLocaleDateString(locale, {
-    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-    timeZone: tz || undefined,
-  })} · ${now.toLocaleTimeString(locale, { timeZone: tz || undefined })}`;
   const zoneLabel = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const editedRanges = serverSchedule ? diffRanges(schedule, serverSchedule) : [];
-  const lineCurrent = blockAt(schedule, line.day, line.start);
+  const orderDays = lineDays.includes(line.day) ? lineDays : [...lineDays, line.day];
+  const held = occupants(schedule, orderDays, line.start, line.end);
+  const heldNames = held.map(id => showById(id)?.name).filter(Boolean);
+  const heldLabel = heldNames.length === 0
+    ? 'is silent now'
+    : held.length === 1
+      ? `is ${heldNames[0]} now`
+      : `holds ${heldNames.slice(0, 2).join(', ')}${heldNames.length > 2 ? ` +${heldNames.length - 2}` : ''} now`;
 
   return (
     <div className="flex min-h-full min-w-0 flex-1 flex-col bg-[var(--card-bg)]">
-      <div className="border-b border-ink px-5 pt-4 pb-3.5 sm:px-[30px]">
+      <div className="border-b border-ink px-5 py-3 sm:px-[30px]">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span className="eyebrow whitespace-nowrap text-vermilion">Show plan · The Rundown</span>
             <span aria-hidden="true" className="hidden h-px w-[18px] bg-[color-mix(in_oklab,var(--ink)_28%,transparent)] sm:block" />
-            <span className="font-mono text-[11.5px] font-bold tracking-[0.06em] text-ink">{clockLabel}</span>
-            <Mu className="text-[9px]">{zoneLabel}</Mu>
+            <Mu className="text-[9px]">Times in {zoneLabel}</Mu>
           </div>
           <div className="ml-auto flex flex-none flex-wrap items-center gap-3 sm:flex-nowrap">
-            <span className="hidden flex-none items-center gap-2 sm:flex">
-              {dirty > 0 && <span aria-hidden="true" className="size-1.5 bg-[var(--accent)]" />}
-              <Mu className={cn('text-[9px] whitespace-nowrap', dirty > 0 && 'text-ink')}>
-                {dirty > 0 ? `${dirty} unsaved edit${dirty === 1 ? '' : 's'}` : 'all changes saved'}
-              </Mu>
-              {dirty > 0 && (
+            {dirty > 0 && (
+              <span className="hidden flex-none items-center gap-2 sm:flex">
+                <span aria-hidden="true" className="size-1.5 bg-[var(--accent)]" />
+                <Mu className="text-[9px] whitespace-nowrap text-ink">
+                  {`${dirty} unsaved edit${dirty === 1 ? '' : 's'}`}
+                </Mu>
                 <button
                   type="button"
                   onClick={() => setReviewOpen(true)}
@@ -530,8 +536,8 @@ export default function SchedulePanel() {
                 >
                   Review
                 </button>
-              )}
-            </span>
+              </span>
+            )}
             <Button asChild variant="default" size="sm" className="min-h-9 sm:min-h-0">
               <Link href="/admin/shows">New show →</Link>
             </Button>
@@ -547,9 +553,6 @@ export default function SchedulePanel() {
           </div>
         </div>
         <h1 className="sr-only">The Rundown — programme the week, one hour at a time</h1>
-        <Mu className="mt-1.5 block text-[9px] tracking-[0.1em]">
-          Empty hours run autonomously · every change goes live on save
-        </Mu>
       </div>
 
       <div className="border-b border-ink bg-[var(--page-bg)]">
@@ -594,31 +597,19 @@ export default function SchedulePanel() {
 
       </div>
 
-      <div className="min-w-0 px-5 pt-[22px] sm:px-[30px]">
-        <div ref={bandRef} className="mb-5 scroll-mt-4">
+      <div className="min-w-0 px-5 pt-4 sm:px-[30px]">
+        <div ref={bandRef} className="mb-4 scroll-mt-4">
           <LineEditor
             shows={shows}
             line={line}
             lineShowId={lineShowId}
-            lineDays={lineDays.includes(line.day) ? lineDays : [...lineDays, line.day]}
-            currentName={showById(lineCurrent.showId)?.name ?? null}
+            lineDays={orderDays}
+            currentLabel={heldLabel}
             colorOf={colorOf}
-            onLineChange={patch => {
-              setLine(cur => ({ ...cur, ...patch }));
-              if (patch.day != null) setLineDays([patch.day]);
-            }}
+            onLineChange={patch => setLine(cur => ({ ...cur, ...patch }))}
             onLineShow={setLineShowId}
-            onToggleLineDay={d => setLineDays(cur =>
-              cur.includes(d)
-                ? (d === line.day ? cur : cur.filter(x => x !== d))
-                : [...cur, d],
-            )}
-            // A preset replaces the set outright, so the sentence's day must move into
-            // it or `applyLine` re-adds the old one.
-            onSetLineDays={days => {
-              setLineDays(days);
-              if (!days.includes(line.day)) setLine(cur => ({ ...cur, day: days[0] ?? cur.day }));
-            }}
+            onToggleLineDay={d => chooseDays(toggleDay(orderDays, d))}
+            onSetLineDays={chooseDays}
             onAir={() => applyLine(lineShowId)}
             onQuiet={() => applyLine(null)}
             orderNo={orderNo}
@@ -795,20 +786,20 @@ function NowCell({
   return (
     <div
       className={cn(
-        'min-w-0 px-5 py-2 sm:px-[22px]',
+        '@container min-w-0 px-5 py-2 sm:px-[22px]',
         // Stacked at grid-cols-1 the divider runs along the bottom; column rule returns at sm.
         !last && 'border-b border-separator-strong sm:border-r sm:border-b-0',
         className,
       )}
     >
-      <div className="mb-1 flex items-center gap-2">
+      <div className="mb-1 flex flex-wrap items-center gap-x-2">
         {live && <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-[var(--accent)]" />}
-        <span className={cn('eyebrow min-w-0 truncate', live ? 'text-vermilion' : 'text-muted')}>{label}</span>
-        {left && <Mu className="ml-auto flex-none text-[8.5px] whitespace-nowrap">{left}</Mu>}
+        <span className={cn('eyebrow flex-none', live ? 'text-vermilion' : 'text-muted')}>{label}</span>
+        {left && <Mu className="ml-auto flex-none text-[8.5px] whitespace-nowrap @max-[18rem]:hidden">{left}</Mu>}
         <span
           className={cn(
             'flex-none font-mono text-[11px] font-bold tracking-[0.06em] whitespace-nowrap text-ink',
-            !left && 'ml-auto',
+            left ? '@max-[18rem]:ml-auto' : 'ml-auto',
           )}
         >
           {time}
@@ -816,7 +807,7 @@ function NowCell({
       </div>
       <div className="flex items-baseline gap-2">
         <ColorChip color={color} className="size-[11px] self-center" />
-        <span className="max-w-[70%] flex-none overflow-hidden font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
+        <span title={name} className="max-w-[calc(100%-19px)] min-w-0 flex-none overflow-hidden font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
           {name}
         </span>
         <Mu className="min-w-0 truncate text-[8.5px]">{meta}</Mu>

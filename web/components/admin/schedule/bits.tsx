@@ -110,9 +110,9 @@ export function DayPills({
             title={d.name}
             onClick={() => onToggle(d.key)}
             className={cn(
-              // 7 × 32px + gaps still fits a 390px screen; back to the dense 17px
+              // 7 × 32px + gaps still fits a 390px screen; a denser
               // chip from sm up.
-              'flex size-8 cursor-pointer items-center justify-center border font-mono text-[10px] font-bold sm:size-[17px] sm:text-[8px]',
+              'flex size-8 cursor-pointer items-center justify-center border font-mono text-[10px] font-bold sm:size-[21px] sm:text-[9px]',
               on
                 ? 'border-ink bg-ink text-bg'
                 : 'border-separator-strong bg-transparent text-muted hover:border-ink hover:text-ink',
@@ -155,7 +155,7 @@ export function DayPresets({
             title={s.title}
             onClick={() => onSelect(s.days)}
             className={cn(
-              'flex min-h-8 cursor-pointer items-center border px-2 font-mono text-[8px] font-bold tracking-[0.14em] uppercase sm:min-h-[17px]',
+              'flex min-h-8 cursor-pointer items-center border px-2 font-mono text-[8px] font-bold tracking-[0.14em] uppercase sm:min-h-[21px]',
               on
                 ? 'border-ink bg-ink text-bg'
                 : 'border-separator-strong bg-transparent text-muted hover:border-ink hover:text-ink',
