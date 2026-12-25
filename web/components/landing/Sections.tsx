@@ -218,8 +218,8 @@ export function Requests() {
 
 // The console's pages that have a capture in public/screenshots.
 const CONSOLE: DeckPlate[] = [
-  ['dash', 'Dash', 'The live desk: listeners, the queue, the booth log, and a button for every segment.'],
-  ['shows', 'Shows', 'Paint a week of shows one hour at a time. Empty hours run themselves.'],
+  ['dash', 'Dash', 'The live desk: the song on air, the next one, the booth log, and a button for every segment.'],
+  ['shows', 'Shows', 'Each show: its host, its brief and its sound. Empty hours run themselves.'],
   ['personas', 'Personas', 'Each host: a name, a soul, a voice, and how much they talk.'],
   ['skills', 'Skills', 'The segments the DJ can run on air, and the ones you add.'],
   ['library', 'Library', 'Every track the DJ knows, and what it knows about each one.'],
