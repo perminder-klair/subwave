@@ -1,5 +1,6 @@
-// Which process may create library.db. The rule is music/library-create-policy.ts
-// and open() in lifecycle.ts is its one caller; this module only remembers the
+// Which process may create library.db, and state/playlists.db with it (one claim
+// for both, #2794). The rule is music/library-create-policy.ts, read by open() in
+// lifecycle.ts and load() in station-playlists.ts; this module only remembers the
 // claim, and imports nothing, so the test preload can claim before config.ts
 // reads STATE_DIR (scripts/test-utils/state-dir.ts).
 //
