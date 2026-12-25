@@ -29,7 +29,9 @@ export default memo(function DotRail({ counts, active, onSelect }: DotRailProps)
   return (
     <div
       // Slimmed on phones; CenterStage's right reserve tracks these widths.
-      className="absolute top-20 right-0 bottom-20 z-20 flex w-[76px] flex-col items-center justify-center gap-1 sm:w-24"
+      // Only the keys take a press: the phone's lyrics row (CenterStage) runs
+      // under the empty top of this column.
+      className="pointer-events-none absolute top-20 right-0 bottom-20 z-20 flex w-[76px] flex-col items-center justify-center gap-1 sm:w-24"
     >
       {ITEMS.map(item => {
         const isActive = active === item.k;
@@ -41,7 +43,7 @@ export default memo(function DotRail({ counts, active, onSelect }: DotRailProps)
             key={item.k}
             onClick={() => onSelect(isActive ? null : item.k)}
             className={cn(
-              'v3-focus relative flex w-full cursor-pointer flex-col items-center gap-[6px] border-0 px-1 py-[14px] font-[inherit] sm:px-2',
+              'v3-focus pointer-events-auto relative flex w-full cursor-pointer flex-col items-center gap-[6px] border-0 px-1 py-[14px] font-[inherit] sm:px-2',
               isActive ? 'text-bg' : 'bg-transparent text-ink',
               isRequest && !isActive && 'bg-[rgba(197,48,42,0.08)] shadow-[inset_2px_0_0_var(--accent)]',
             )}

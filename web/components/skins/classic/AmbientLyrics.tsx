@@ -20,7 +20,7 @@
 // (LyricsSettings).
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { m } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { cn } from '@/lib/cn';
 import { useSkinCalm } from '@/components/skins/sharedHooks';
 import {
@@ -64,7 +64,7 @@ function useWideStage(): boolean {
 // more. On a phone (below sm) they run from just under CenterStage's one-row
 // header (72px down, ~65px tall) to the same bottom: the room that header
 // frees by shrinking the cover and dropping the tags and the DJ line. lg and
-// up: right of the track info's column (CenterStage's 360px), beside the
+// up: right of the track info's column (CenterStage, the same width), beside the
 // rail, above the waveform.
 const PLACE = cn(
   'right-[80px] left-4 h-[124px] sm:right-24 sm:left-8',
@@ -72,7 +72,7 @@ const PLACE = cn(
   '[@media(min-width:640px)_and_(max-width:1023px)_and_(min-height:760px)]:bottom-[308px]',
   '[@media(max-width:1023px)_and_(max-height:699px)]:hidden',
   '[@media(max-width:639px)_and_(min-height:700px)]:top-[152px] [@media(max-width:639px)_and_(min-height:700px)]:h-auto',
-  'lg:top-[72px] lg:right-28 lg:left-[360px] lg:h-auto',
+  'lg:top-[72px] lg:right-28 lg:left-[clamp(360px,32vw,480px)] lg:h-auto',
   '[@media(min-width:1024px)_and_(min-height:760px)]:bottom-[300px]',
   '[@media(min-width:1024px)_and_(max-height:759px)]:bottom-[212px]',
 );
@@ -271,18 +271,29 @@ export default memo(function AmbientLyrics({ track, trackStartedAt, focus = fals
   if (!shown || !lyrics) return null;
 
   return (
-    <section aria-label="Lyrics" className={cn('absolute z-[1] font-display text-ink', focus ? FOCUS_PLACE : PLACE, synced && 'pointer-events-none')}>
-      {/* Keyed by track: a new song fades in, placed at its own start. */}
-      <m.div
-        key={lyrics.songId}
+    // Focus mode moves the lyrics: they fade between the two places.
+    <AnimatePresence>
+      <m.section
+        key={focus ? 'focus' : 'stage'}
+        aria-label="Lyrics"
         initial={calm ? false : { opacity: 0 }}
-        animate={{ opacity: 1, transition: { duration: 0.5, ease: EASE } }}
-        className="h-full"
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: calm ? 0 : 0.36, ease: EASE }}
+        className={cn('absolute z-[1] font-display text-ink', focus ? FOCUS_PLACE : PLACE, synced && 'pointer-events-none')}
       >
-        {synced
-          ? <SyncedColumn lyrics={lyrics} positionMs={positionMs} calm={calm} />
-          : <PlainColumn lines={lyrics.lines} />}
-      </m.div>
-    </section>
+        {/* Keyed by track: a new song fades in, placed at its own start. */}
+        <m.div
+          key={lyrics.songId}
+          initial={calm ? false : { opacity: 0 }}
+          animate={{ opacity: 1, transition: { duration: 0.5, ease: EASE } }}
+          className="h-full"
+      >
+          {synced
+            ? <SyncedColumn lyrics={lyrics} positionMs={positionMs} calm={calm} />
+            : <PlainColumn lines={lyrics.lines} />}
+        </m.div>
+      </m.section>
+    </AnimatePresence>
   );
 });

@@ -5,13 +5,13 @@
 // frame, and the toaster.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { toast } from 'sonner';
 import { CalendarClock, History, Mic } from 'lucide-react';
 import TopBar from './TopBar';
 import CenterStage from './CenterStage';
 import Waveform from './Waveform';
-import { useVolumeNudge } from '../sharedHooks';
+import { useSkinCalm, useVolumeNudge } from '../sharedHooks';
 import TransportBar from './TransportBar';
 import TuneInOverlay from './TuneInOverlay';
 import DotRail from './DotRail';
@@ -39,6 +39,7 @@ import { requestsClosedMessage } from '@/lib/requestsOpen';
 import type { SkinProps } from '@/components/skins/types';
 import type { QueueEntry, RequestResult } from '@/lib/types';
 import { useCoverSrc } from '@/hooks/useCoverSrc';
+import { buildTagline } from '@/lib/tagline';
 
 const DRAWER_TITLES: Record<PlayerDrawer, string> = {
   timeline: 'Timeline',
@@ -59,7 +60,7 @@ const SCHEDULE_ICON = <CalendarClock size={18} strokeWidth={1.5} />;
 
 export default function ClassicSkin({ portalNode }: SkinProps) {
   const {
-    nowPlaying, context, dj, activeShow, listeners, llmTokens,
+    nowPlaying, context, dj, activeShow, listeners,
     state, session, trackStartedAt, timezone, locale,
   } = usePlayerFeed();
   const boothFeed = session.messages;
@@ -161,6 +162,16 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
 
   // Focus mode (RecordStage), hydrated the same way.
   const [focus, setFocus] = useState(false);
+  // The two stages cross-fade once it has been toggled, never on the first
+  // paint, which would hide the server's stage until the page hydrates.
+  const [focusMoved, setFocusMoved] = useState(false);
+  const calm = useSkinCalm();
+  const stageFade = {
+    initial: focusMoved && !calm ? { opacity: 0 } : false,
+    animate: { opacity: 1 },
+    exit: { opacity: 0 },
+    transition: { duration: calm ? 0 : 0.36, ease: [0.2, 0.7, 0.2, 1] as const },
+  };
   useEffect(() => {
     try {
       if (localStorage.getItem(FOCUS_KEY) === '1') setFocus(true);
@@ -169,6 +180,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
   const toggleFocus = useCallback(() => {
     const next = !focus;
     setFocus(next);
+    setFocusMoved(true);
     try { localStorage.setItem(FOCUS_KEY, next ? '1' : '0'); } catch {}
   }, [focus]);
 
@@ -229,43 +241,50 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
 
       <TopBar
         tunedIn={tunedIn}
-        context={context}
         stationName={typeof dj?.station === 'string' ? dj.station : undefined}
         djName={typeof dj?.name === 'string' ? dj.name : undefined}
         activeShow={activeShow}
         onOpenSchedule={openSchedule}
-        lyricsLive={showLyrics && lyricsPresent}
         focus={focus}
         onToggleFocus={toggleFocus}
       />
 
-      {focus ? (
-        <RecordStage
-          nowPlaying={nowPlaying}
-          trackStartedAt={trackStartedAt}
-          tunedIn={tunedIn}
-          offline={offline}
-          coverSrc={coverSrc}
-          djName={activeShow?.persona?.name || (typeof dj?.name === 'string' ? dj.name : undefined)}
-          lyricsShown={showLyrics && lyricsPresent}
-        />
-      ) : (
-        <CenterStage
-          nowPlaying={nowPlaying}
-          trackStartedAt={trackStartedAt}
-          llmTokens={llmTokens}
-          feed={boothFeed}
-          djLineOn={tickerOn}
-          boothBuddyOn={state.ui?.boothBuddy === true}
-          offline={offline}
-          upNext={upNext}
-          lyricsShown={showLyrics && lyricsPresent}
-          lyrics={stageLyrics}
-          onOpenBooth={openBooth}
-          onOpenTimeline={openTimeline}
-          onOpenCover={openCover}
-        />
-      )}
+      {/* Bare wrappers, so the stages keep the skin as their containing block:
+          they fade and never move, which would make them one. */}
+      <AnimatePresence>
+        {focus ? (
+          <m.div key="record" {...stageFade}>
+            <RecordStage
+              nowPlaying={nowPlaying}
+              trackStartedAt={trackStartedAt}
+              tunedIn={tunedIn}
+              offline={offline}
+              coverSrc={coverSrc}
+              djName={activeShow?.persona?.name || (typeof dj?.name === 'string' ? dj.name : undefined)}
+              lyricsShown={showLyrics && lyricsPresent}
+            />
+          </m.div>
+        ) : (
+          <m.div key="stage" {...stageFade}>
+            <CenterStage
+              nowPlaying={nowPlaying}
+              trackStartedAt={trackStartedAt}
+              moment={buildTagline(context)}
+              feed={boothFeed}
+              djLineOn={tickerOn}
+              boothBuddyOn={state.ui?.boothBuddy === true}
+              offline={offline}
+              upNext={upNext}
+              lyricsShown={showLyrics && lyricsPresent}
+              lyrics={stageLyrics}
+              onOpenBooth={openBooth}
+              onOpenTimeline={openTimeline}
+              onOpenCover={openCover}
+            />
+            <DotRail counts={dotRailCounts} active={drawer} onSelect={setDrawer} />
+          </m.div>
+        )}
+      </AnimatePresence>
 
       {showLyrics && (
         <AmbientLyrics
@@ -284,8 +303,6 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         underglowRef={underglowRef}
         hidden={focus}
       />
-
-      {!focus && <DotRail counts={dotRailCounts} active={drawer} onSelect={setDrawer} />}
 
       <TransportBar
         tunedIn={tunedIn}
