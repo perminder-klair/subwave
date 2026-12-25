@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import { gaClick } from '@/lib/gaEvents';
 import { IS_OFFICIAL_HOST } from '@/lib/site';
 import DialFooter from '../landing/DialFooter';
 import Masthead from '../landing/Masthead';
@@ -68,7 +69,7 @@ export default function StudioPage() {
               itself back.
             </p>
             <div className={d.acts}>
-              <Link href="/download" className={l.btn}>
+              <Link href="/download" className={l.btn} {...gaClick('get_apps_click', 'studio_page_hero')}>
                 Get the desktop app <span aria-hidden="true">→</span>
               </Link>
               <a href="#on-air" className={l.btnPaper}>
@@ -206,7 +207,7 @@ export default function StudioPage() {
             ) : (
               <p className={cn(l.lede, l.soft)}>
                 For an address that stays, give the station a domain of its own.{' '}
-                <Link href="/setup" className={l.textLink}>
+                <Link href="/setup" className={l.textLink} {...gaClick('setup_click', 'studio_page_public')}>
                   The setup guide covers it →
                 </Link>
               </p>
@@ -219,14 +220,14 @@ export default function StudioPage() {
             <h2 className={cn(d.h1, d.getHead)}>Put it on your desk.</h2>
             <div className={d.getRow}>
               <div className={d.getSay}>
-                <Link href="/download" className={cn(l.btn, d.getBtn)}>
+                <Link href="/download" className={cn(l.btn, d.getBtn)} {...gaClick('get_apps_click', 'studio_page_closing')}>
                   Get the desktop app <span aria-hidden="true">→</span>
                 </Link>
                 <div className={d.getLinks}>
-                  <Link href="/landing#tune-in" className={l.textLink}>
+                  <Link href="/landing#tune-in" className={l.textLink} {...gaClick('get_apps_click', 'studio_page_phone')}>
                     Or the phone and watch apps
                   </Link>
-                  <Link href="/setup" className={l.textLink}>
+                  <Link href="/setup" className={l.textLink} {...gaClick('setup_click', 'studio_page_closing')}>
                     Or set a station up by hand
                   </Link>
                 </div>

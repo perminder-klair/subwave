@@ -129,20 +129,20 @@ export default function PrivacyPage() {
           <>
             <h2>This website</h2>
             <p>
-              This website uses Google Analytics to see how many people visit and
-              what they use. It records the pages you open, the site you came
+              This website uses Google Analytics to see how much it is visited and
+              what gets used. It records the pages you open, the site you came
               from, your rough location, and your type of device and browser. It
               also records when you press play, a setup link or an app link. It
-              sets cookies to tell one visit from another. We don&apos;t send it
-              your name or anything you type.
+              stores no cookies, so it can&apos;t tell whether you have been here
+              before. We don&apos;t send it your name or anything you type.
             </p>
             <p>
               Google handles this data for us, and explains{' '}
               <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noreferrer">
                 how it uses it
               </a>
-              . If you block cookies or use a content blocker, the site and the
-              player still work. The iPhone, iPad and Android apps don&apos;t
+              . If you use a content blocker, the site and the player still
+              work. The iPhone, iPad and Android apps don&apos;t
               contain Google Analytics.
             </p>
           </>

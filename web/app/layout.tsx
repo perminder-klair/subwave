@@ -9,6 +9,7 @@ import { WEBKIT_INIT_SCRIPT } from '@/lib/platform';
 import { SKIN_INIT_SCRIPT } from '@/lib/skin';
 import { SITE_URL } from '@/lib/site';
 import { GA_ID } from '@/lib/ga';
+import { gaNoCookiesScript } from '@/lib/gaNoCookies';
 import ServiceWorkerRegister from '@/components/ServiceWorkerRegister';
 import MotionProvider from '@/components/MotionProvider';
 import ThemeProvider from '@/components/ThemeProvider';
@@ -225,6 +226,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: WEBKIT_INIT_SCRIPT }} />
 
         <script dangerouslySetInnerHTML={{ __html: SKIN_INIT_SCRIPT }} />
+
+        {/* Before gtag.js, so Google Analytics never stores a cookie. */}
+        {GA_ID ? <script dangerouslySetInnerHTML={{ __html: gaNoCookiesScript(GA_ID) }} /> : null}
 
         <JsonLd data={SITE_JSONLD} />
 
