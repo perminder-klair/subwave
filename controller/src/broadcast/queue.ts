@@ -34,6 +34,7 @@ import * as showBoundary from './show-boundary.js';
 import * as blocklist from '../music/blocklist.js';
 import { artistRootKey, creditedActKeys, creditedActNames, trackKey, type CandidateLike } from '../music/recency.js';
 import type { AirTimeOf } from '../music/show-recency.js';
+import { repeatFinder, type RepeatSong } from '../music/request-match.js';
 import { albumKeyFor } from '../music/album-facts.js';
 import { speak, voiceGainDb } from '../audio/tts.js';
 import {
@@ -623,6 +624,10 @@ interface SpeakableOpts {
   /** The next-show nod the line's prompt carried (host-name-guard.ts); undefined reads the live one. */
   handover?: PromptHandover;
 }
+
+// What the request refusal lines are asked about: an id, or the resolved track,
+// which also recognises another copy of the song on air.
+type RequestAckTrack = string | (RepeatSong & { id?: string | null }) | null | undefined;
 
 class Queue {
   upcoming: QueueItem[] = [];  // request items pushed by listeners, not yet playing
@@ -1372,7 +1377,10 @@ class Queue {
     // `allowDuplicate` opts out an explicit operator action.
     if (!allowDuplicate && track?.id) {
       const dominated = this.upcoming.some(i => i.track?.id === track.id)
-        || (this.current?.track?.id === track.id);
+        || (this.current?.track?.id === track.id)
+        // A listener's request is held to the song, not only its id: another
+        // source's copy of a queued song is the same song twice.
+        || (!!requestedBy && !operator && this.requestRepeats(0)(track) !== null);
       if (dominated) {
         this.log('dedup-skip', `${track.title} -- ${track.artist} (already queued)`);
         return -1;
@@ -7424,6 +7432,26 @@ class Queue {
     return { ids, keys };
   }
 
+  // Would a listener's request for this song repeat one that is queued, on air
+  // or played in the last `hours`, under ANOTHER id? The id sets
+  // (queuedIds, recentlyPlayedIds) answer for the same id and are asked first;
+  // this is for the copy another source or album holds, matched on title and
+  // act (request-match.repeatFinder). Built once per request, asked per song.
+  requestRepeats(hours: number): (song: RepeatSong | null | undefined) => 'cooldown' | 'already-queued' | null {
+    const waiting = repeatFinder([this.current, ...this.upcoming].flatMap(item => (item?.track ? [item.track] : [])));
+    const cutoff = Date.now() - hours * 3_600_000;
+    const played = repeatFinder(hours > 0 ? this._recentPlays.filter(p => Date.parse(p.endedAt) >= cutoff) : []);
+    return song => (waiting(song) ? 'already-queued' : played(song) ? 'cooldown' : null);
+  }
+
+  // Whether a request's track is the one on air, by id or as another copy.
+  private isOnAir(track: RequestAckTrack): boolean {
+    const cur = this.current?.track;
+    if (!cur || !track) return false;
+    if (typeof track === 'string') return cur.id === track;
+    return (!!track.id && cur.id === track.id) || !!repeatFinder([cur])(track);
+  }
+
   // Backwards-compat shim — callsites that only need ids (e.g. legacy fallback
   // picker pool path that filters its own results) can keep calling this.
   recentlyPlayedIds(hours = 12): Set<string> {
@@ -7587,9 +7615,8 @@ class Queue {
   // #619). Lets the caller send a truthful line instead of a false "coming up"
   // or a phantom second back-to-back play. Distinguishes the on-air case so the
   // listener isn't told something is "on the way" when it's playing right now.
-  dedupAck(trackId: string | null | undefined): string {
-    const onAir = !!trackId && this.current?.track?.id === trackId;
-    return onAir
+  dedupAck(track: RequestAckTrack): string {
+    return this.isOnAir(track)
       ? `That one's spinning right now — stay tuned.`
       : `That track's already queued — it's on the way.`;
   }
@@ -7598,9 +7625,8 @@ class Queue {
   // Same on-air split as dedupAck, and for the same reason: recentlyPlayedIds
   // includes the track CURRENTLY playing, so the plain "just spun" line told a
   // listener their song was over while they could still hear it.
-  cooldownAck(trackId: string | null | undefined, title: string): string {
-    const onAir = !!trackId && this.current?.track?.id === trackId;
-    return onAir
+  cooldownAck(track: RequestAckTrack, title: string): string {
+    return this.isOnAir(track)
       ? `That one's spinning right now — give it a bit before you ask again.`
       : `"${title}" just spun — give it a rest for a bit.`;
   }

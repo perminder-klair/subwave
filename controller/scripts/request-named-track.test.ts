@@ -854,3 +854,25 @@ test('the claim guard\'s corrective lookup and re-pick never look the listener\'
   // search3 is still the one lookup, for the name the lines claimed.
   assert.deepEqual([...new Set(calls.filter((c) => c.songCount > 0).map((c) => c.query))], ['Michael Jackson']);
 });
+
+test("through the real agent: another source's copy of a song that just played is refused by name", async (t) => {
+  queue.upcoming = [];
+  t.mock.property(queue, '_recentPlays', [{ id: 'other-source', title: 'Disturbia (feat. Someone)', artist: 'RIHANNA', endedAt: new Date(Date.now() - 54 * 60_000).toISOString() }]);
+  const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
+    const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
+    assert.equal(bodies.length, 1, 'one search turn, then the refusal');
+    return out;
+  });
+  assert.equal(result?.refused, 'cooldown');
+  assert.match(result?.ack ?? '', /Disturbia/);
+  assert.equal(queue.upcoming.length, 0, 'nothing queued');
+});
+
+test("the request agent's tools keep another source's copy of a recent song behind a fresh one", async () => {
+  const { buildPickerContext, pickerScope } = await import('../src/llm/internal/tools/picker/scope.js');
+  const recentIds = new Set<string>();
+  const scope = pickerScope({ recentIds, repeatOf: (song: any) => song.id === 'copy' });
+  const out = buildPickerContext(scope).collect([row('copy', 'Disturbia', 'Rihanna'), MAN_DOWN]);
+  assert.deepEqual(out.map((song: any) => song.id), [MAN_DOWN.id]);
+  assert.ok(recentIds.has('copy'), 'the copy reads as recent to every later check');
+});
