@@ -220,8 +220,6 @@ export async function prepareQueuedWholeBeatGrid(
     if (grid) {
       if (!prepareCues || row.hasCurrentCues
         || !hasCueCoverage(grid)) continue;
-      const info = getTrackLite(trackId);
-      if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) continue;
     }
     const retry = backgroundRetries.get(trackId);
     if (retry && retry.dbNonce === dbNonce && sameSnapshot(retry.row, row) && Date.now() < retry.after) continue;
@@ -268,54 +266,49 @@ export async function prepareQueuedWholeBeatGrid(
     if (!grid && prepareCues && 'grid' in result
       && (result.outcome === 'measured' || result.outcome === 'reused')
       && hasCueCoverage(result.grid)) {
-      const info = getTrackLite(trackId);
-      if (info?.bpm != null && info.bpm >= 90 && info.bpm <= 180 && stemBeatsDanceGenres(info.genres)) {
-        const cuesStartedAt = new Date().toISOString();
-        const cuesStarted = performance.now();
-        log?.('mix', `Stem Beats cues: preparing ${trackLabel}`);
-        logEvent('stemBeats.backgroundStarted', { trackId, startedAt: cuesStartedAt });
-        let cues: StemBeatsCuePreparation;
-        try {
-          cues = await prepareStemBeatsCues(trackId, false, 'pick-time-grid');
-        } catch {
-          cues = { outcome: 'failed', reason: 'Background cue analysis request failed.' };
-        }
-        const cuesElapsedMs = Math.round(performance.now() - cuesStarted);
-        const totalElapsedMs = Math.round(performance.now() - started);
-        logEvent('stemBeats.backgroundFinished', {
-          trackId, startedAt: cuesStartedAt, elapsedMs: cuesElapsedMs, totalElapsedMs,
-          outcome: cues.outcome,
-          incoming: 'cues' in cues ? cues.cues.incoming.length : null,
-          outgoing: 'cues' in cues ? cues.cues.outgoing.length : null,
-          reason: 'reason' in cues ? cues.reason : null,
-        });
-        const cuesElapsedSec = (cuesElapsedMs / 1000).toFixed(1);
-        const totalElapsedSec = (totalElapsedMs / 1000).toFixed(1);
-        if ('cues' in cues) {
-          cuesRefreshed = true;
-          const incoming = cues.cues.incoming.length;
-          const outgoing = cues.cues.outgoing.length;
-          log?.('mix', incoming || outgoing
-            ? `Stem Beats cues ready for ${trackLabel} (${incoming} incoming, ${outgoing} outgoing; ${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`
-            : `Stem Beats cue scan found no cues for ${trackLabel} (${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`);
-        } else {
-          log?.('warn', `Stem Beats cue prep unavailable for ${trackLabel}: ${cues.reason} (${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`);
-        }
-        if (cues.outcome !== 'measured' && cues.outcome !== 'reused') {
-          if (analyzerJobWaiting('pick-time-grid')) return;
-          if (cues.outcome === 'conflict' && cues.code === 'stems-busy') return;
-          backgroundRetries.set(trackId, { row, dbNonce, after: Date.now() + BACKGROUND_RETRY_MS });
-          if (backgroundRetries.size > MAX_BACKGROUND_RETRIES) {
-            const oldest = backgroundRetries.keys().next().value;
-            if (oldest !== undefined) backgroundRetries.delete(oldest);
-          }
+      const cuesStartedAt = new Date().toISOString();
+      const cuesStarted = performance.now();
+      log?.('mix', `Stem Beats cues: preparing ${trackLabel}`);
+      logEvent('stemBeats.backgroundStarted', { trackId, startedAt: cuesStartedAt });
+      let cues: StemBeatsCuePreparation;
+      try {
+        cues = await prepareStemBeatsCues(trackId, false, 'pick-time-grid');
+      } catch {
+        cues = { outcome: 'failed', reason: 'Background cue analysis request failed.' };
+      }
+      const cuesElapsedMs = Math.round(performance.now() - cuesStarted);
+      const totalElapsedMs = Math.round(performance.now() - started);
+      logEvent('stemBeats.backgroundFinished', {
+        trackId, startedAt: cuesStartedAt, elapsedMs: cuesElapsedMs, totalElapsedMs,
+        outcome: cues.outcome,
+        incoming: 'cues' in cues ? cues.cues.incoming.length : null,
+        outgoing: 'cues' in cues ? cues.cues.outgoing.length : null,
+        reason: 'reason' in cues ? cues.reason : null,
+      });
+      const cuesElapsedSec = (cuesElapsedMs / 1000).toFixed(1);
+      const totalElapsedSec = (totalElapsedMs / 1000).toFixed(1);
+      if ('cues' in cues) {
+        cuesRefreshed = true;
+        const incoming = cues.cues.incoming.length;
+        const outgoing = cues.cues.outgoing.length;
+        log?.('mix', incoming || outgoing
+          ? `Stem Beats cues ready for ${trackLabel} (${incoming} incoming, ${outgoing} outgoing; ${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`
+          : `Stem Beats cue scan found no cues for ${trackLabel} (${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`);
+      } else {
+        log?.('warn', `Stem Beats cue prep unavailable for ${trackLabel}: ${cues.reason} (${cuesElapsedSec}s cues, ${totalElapsedSec}s total prep)`);
+      }
+      if (cues.outcome !== 'measured' && cues.outcome !== 'reused') {
+        if (analyzerJobWaiting('pick-time-grid')) return;
+        if (cues.outcome === 'conflict' && cues.code === 'stems-busy') return;
+        backgroundRetries.set(trackId, { row, dbNonce, after: Date.now() + BACKGROUND_RETRY_MS });
+        if (backgroundRetries.size > MAX_BACKGROUND_RETRIES) {
+          const oldest = backgroundRetries.keys().next().value;
+          if (oldest !== undefined) backgroundRetries.delete(oldest);
         }
       }
     }
     if (refreshDue && 'grid' in result && (result.outcome === 'measured' || result.outcome === 'reused')) {
-      const info = getTrackLite(trackId);
-      const needsCues = prepareCues && result.grid.status === 'ready'
-        && info?.bpm != null && info.bpm >= 90 && info.bpm <= 180 && stemBeatsDanceGenres(info.genres);
+      const needsCues = prepareCues && hasCueCoverage(result.grid);
       if (!needsCues || cuesRefreshed) clearTransitionRefreshDue(trackId);
     }
     if (result.outcome !== 'measured' && result.outcome !== 'reused') {
@@ -331,12 +324,15 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
-/** Fill only missing evidence for the selected pair before attempting a stem render. */
+/** Fill only missing evidence for the selected pair before attempting a stem
+ *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
+ *  (asked once the grids are in) skips for a pair Stem Blend can mix. */
 export async function prepareStemPairEvidence(
   tracks: readonly QueuedBeatGridTrack[],
   deadlineMs: number,
   stillAdjacent: () => boolean,
   log?: (kind: 'mix' | 'warn', message: string) => void,
+  cuesNeeded?: () => boolean,
 ): Promise<void> {
   const automaticPrepPaused = () => {
     const audio = settings.get().audio;
@@ -347,55 +343,54 @@ export async function prepareStemPairEvidence(
   if (transitions.stemsEnabled === false || transitions.stemsStyle !== 'new-style') return;
   const canContinue = () => Date.now() < deadlineMs && stillAdjacent() && !bulkPassRunning()
     && !automaticPrepPaused();
-  const cueEligible = (id: string) => {
-    const info = getTrackLite(id);
-    return info?.bpm != null && info.bpm >= 90 && info.bpm <= 180 && stemBeatsDanceGenres(info.genres);
-  };
-  const fitCues = transitions.newStyleStemBeats === true
-    && tracks.every(track => !!track?.id && cueEligible(track.id));
+  const fitCues = transitions.newStyleStemBeats === true && tracks.every(track => !!track?.id);
   if (!fitCues && transitions.newStyleStemBlends !== true) return;
 
   preparingPairEvidence = true;
   try {
-    for (const track of tracks) {
-      if (!canContinue()) return;
-      if (!track?.id) continue;
-      const id = track.id;
-      const duration = track.duration || getTrackLite(id)?.durationSec;
-      if (!duration || duration < 0 || duration > MAX_BACKGROUND_TRACK_SEC) continue;
-      let row = snapshot(id);
-      if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES) continue;
-      let grid = savedGridFor(row);
-      if (grid && (!fitCues || row.hasCurrentCues || grid.status !== 'ready')) continue;
-      // Background prep may already own this track. Wait within the prep
-      // budget, then reread the row so the pair never repeats completed work.
-      while (canContinue() && (preparing || analyzerJobActive('pick-time-stems'))) {
-        prioritizeAnalyzerJob('pick-time-grid');
-        await delay(100);
-      }
-      if (!canContinue()) return;
-      row = snapshot(id);
-      if (!row) continue;
-      grid = savedGridFor(row);
-      if (!grid) {
-        const started = performance.now();
-        const result = await prepareWholeBeatGrid(id, settings.get().audio.beatGridPickTimeDevice, false, 'pick-time-grid', deadlineMs);
-        if ('grid' in result) {
-          grid = result.grid;
-          log?.('mix', `Whole-track beat grid ${grid.status} for ${track.title ?? id} (${((performance.now() - started) / 1000).toFixed(1)}s, selected pair)`);
+    const label = (track: NonNullable<QueuedBeatGridTrack>) => track.title ?? track.id;
+    // Runs RUN for each track whose row is still DUE, one at a time.
+    const prepare = async (due: (row: TrackSnapshot) => boolean, run: (track: NonNullable<QueuedBeatGridTrack>, id: string) => Promise<void>) => {
+      for (const track of tracks) {
+        if (!canContinue()) return;
+        if (!track?.id) continue;
+        const id = track.id;
+        const duration = track.duration || getTrackLite(id)?.durationSec;
+        if (!duration || duration < 0 || duration > MAX_BACKGROUND_TRACK_SEC) continue;
+        const row = snapshot(id);
+        if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || !due(row)) continue;
+        // Background prep may already own this track. Wait within the prep
+        // budget, then reread the row so the pair never repeats completed work.
+        while (canContinue() && (preparing || analyzerJobActive('pick-time-stems'))) {
+          prioritizeAnalyzerJob('pick-time-grid');
+          await delay(100);
         }
+        if (!canContinue()) return;
+        const current = snapshot(id);
+        if (current && due(current)) await run(track, id);
       }
-      if (fitCues && grid && hasCueCoverage(grid)
-          && !snapshot(id)?.hasCurrentCues && canContinue()) {
-        const started = performance.now();
-        const cues = await prepareStemBeatsCues(id, false, 'pick-time-grid', deadlineMs);
-        if ('cues' in cues) {
-          log?.('mix', `Stem Beats cues ready for ${track.title ?? id} (${cues.cues.incoming.length} incoming, ${cues.cues.outgoing.length} outgoing; ${((performance.now() - started) / 1000).toFixed(1)}s, selected pair)`);
-        } else if (cues.outcome === 'failed' || cues.outcome === 'unavailable') {
-          log?.('warn', `Stem Beats cue prep ${cues.outcome} for ${track.title ?? id}: ${cues.reason}`);
-        }
+    };
+    await prepare(row => !savedGridFor(row), async (track, id) => {
+      const started = performance.now();
+      const result = await prepareWholeBeatGrid(id, settings.get().audio.beatGridPickTimeDevice, false, 'pick-time-grid', deadlineMs);
+      if ('grid' in result) {
+        log?.('mix', `Whole-track beat grid ${result.grid.status} for ${label(track)} (${((performance.now() - started) / 1000).toFixed(1)}s, selected pair)`);
       }
-    }
+    });
+    if (!fitCues || cuesNeeded?.() === false) return;
+    const needsCues = (row: TrackSnapshot) => {
+      const grid = savedGridFor(row);
+      return !!grid && hasCueCoverage(grid) && !row.hasCurrentCues;
+    };
+    await prepare(needsCues, async (track, id) => {
+      const started = performance.now();
+      const cues = await prepareStemBeatsCues(id, false, 'pick-time-grid', deadlineMs);
+      if ('cues' in cues) {
+        log?.('mix', `Stem Beats cues ready for ${label(track)} (${cues.cues.incoming.length} incoming, ${cues.cues.outgoing.length} outgoing; ${((performance.now() - started) / 1000).toFixed(1)}s, selected pair)`);
+      } else if (cues.outcome === 'failed' || cues.outcome === 'unavailable') {
+        log?.('warn', `Stem Beats cue prep ${cues.outcome} for ${label(track)}: ${cues.reason}`);
+      }
+    });
   } catch (error) {
     log?.('warn', `Selected pair preparation stopped: ${error instanceof Error ? error.message : String(error)}`);
   } finally {

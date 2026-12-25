@@ -57,7 +57,6 @@ test('ANALYZE_DOWNBEATS=beat-this neither turns grids on nor stops turning them 
 
 test('stem mixes stand down while grids are off, and run again when they are on', async () => {
   const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
-  // Stem Beats too, which the switch holds out for now (settings/stem-mixes.ts).
   const beats = { stemsStyle: 'new-style' as const, newStyleStemBlends: true, newStyleStemBeats: true };
   await updateReplacedStems({
     audio: { wholeTrackBeatGrids: true },

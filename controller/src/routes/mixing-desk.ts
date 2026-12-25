@@ -466,7 +466,8 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     incomingAtSec,
     outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate : pairTiming.clipSec,
     ...(pairTiming.clipAiredAt ? { incomingAiredAt: new Date(Date.parse(pairTiming.clipAiredAt) + incomingAtSec * 1000).toISOString() } : {}),
-    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb } : {}),
+    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb,
+      ...(beatsPlayback.vocalSwapSec === undefined ? {} : { vocalSwapSec: beatsPlayback.vocalSwapSec }) } : {}),
     ...(regular ? { regular, gainsDb: regular.gainsDb } : {}),
     ...(preview ? { sources: {
       outgoing: { startSec: preview.outgoing.startSample / preview.outgoing.sampleRate,

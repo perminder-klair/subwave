@@ -681,6 +681,7 @@ class Queue {
   _handoffGenerationTimer: NodeJS.Timeout | null = null;
   _lengthDropped = new WeakSet<QueueItem>();
   _renderBlend = stemBlend.maybeRenderBlend;
+  _stemBlendSuits = stemBlend.stemBlendSuits;
   _renderStemBeats = stemBeats.maybeRenderStemBeats;
   // The background render's recheck reads the pair's plan through this seam,
   // so scripts/stem-beats-background.test.ts can arm a stubbed render.
@@ -691,6 +692,9 @@ class Queue {
     successor: QueueItem;
     result: Promise<Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>>>;
     abandoned: boolean;
+    // Stem Blend can mix the pair, so nothing rendered here: the drain renders
+    // the Blend, and Stem Beats is still untried if that fails.
+    leftToBlend: boolean;
   }>();
   // Background renders abandoned while still running, until each settles
   // (settleAbandonedBeats).
@@ -2690,19 +2694,27 @@ class Queue {
     const job = {
       successor,
       abandoned: false,
+      leftToBlend: false,
       result: (async () => {
         // Resolve gains on a copy. The drain remains responsible for stamping
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
+        const suits = () => this._stemBlendSuits(outgoing, successor.track, { outTrimEndSec: trim.cueOutSec });
         await this.settleAbandonedBeats(item);
         // The clock now, not at push: a skip may have moved it meanwhile.
         const budget = stemBeatsEvidenceBudgetMs(this.remainingUntilItemAirs(item));
         if (budget > 0 && adjacent()) {
           await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
-            (kind, message) => this.log(kind, message));
+            (kind, message) => this.log(kind, message), () => !suits());
         }
         if (!adjacent()) return null;
+        if (suits()) {
+          // Still this pair's own job: adjacent() has just checked it.
+          const own = this._backgroundBeats.get(item);
+          if (own) own.leftToBlend = true;
+          return null;
+        }
         return this._renderStemBeats(outgoing, successor.track, this.remainingUntilItemAirs(item),
           (kind, message) => this.log(kind, message), {
             occurrence: stemBeatsOccurrence(item, successor),
@@ -3064,9 +3076,16 @@ class Queue {
               // not be holding the analyzer when it starts.
               if (!reusable) await this.settleAbandonedBeats(item);
               if (!reusable && canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
-                await prepareStemPairEvidence([item.track, successor.track], Date.now() + prepBudgetMs,
-                  pairStillAdjacent, (kind, message) => this.log(kind, message));
+                const { track: incoming } = successor;
+                await prepareStemPairEvidence([item.track, incoming], Date.now() + prepBudgetMs,
+                  pairStillAdjacent, (kind, message) => this.log(kind, message),
+                  () => !this._stemBlendSuits(item.track, incoming, { outTrimEndSec: trim.cueOutSec }));
               }
+              // Stem Blend first, Stem Beats for the pairs it can't mix. A
+              // prepared Stem Beats render exists only for a pair Stem Blend
+              // turned down, so it is looked at first; a second Stem Beats
+              // attempt never follows it.
+              let beatsTried = false;
               let beats: Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>> = null;
               if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
                 const settled = await this.whileRunway(item, background.result, preparedRenderWaitable);
@@ -3075,6 +3094,7 @@ class Queue {
                   this.abandonBackgroundBeats(item);
                 }
                 beats = settled?.value ?? null;
+                beatsTried = !background.leftToBlend;
                 this._backgroundBeats.delete(item);
                 if (beats) {
                   // Settings and evidence may have changed while the render ran.
@@ -3098,18 +3118,8 @@ class Queue {
                     beats = null;
                   }
                 }
-              } else if (canRenderStemBeats && pairStillAdjacent()) {
-                beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
-                  (kind, message) => this.log(kind, message), {
-                    occurrence: stemBeatsOccurrence(item, successor),
-                    pairStillAdjacent,
-                    outTrimEndSec: trim.cueOutSec,
-                    outCueInSec: stemBeatsOutCueInSec(item, trim),
-                  });
               }
-              // Stem Beats is the first New Style attempt; Regular Stem Blend
-              // keeps its own eligibility and runs independently on a miss.
-              const blend = beats ?? (pairStillAdjacent() ? await this._renderBlend(
+              const regular = !beats && pairStillAdjacent() ? await this._renderBlend(
                 item.track, successor.track, this.remainingUntilItemAirs(item), {
                   // A boundary cut is a capped exit as far as the blend is
                   // concerned — same veto, same reason: the clip describes a
@@ -3120,7 +3130,17 @@ class Queue {
                   pairStillAdjacent,
                   log: message => this.log('mix', message),
                 },
-              ) : null);
+              ) : null;
+              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) {
+                beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
+                  (kind, message) => this.log(kind, message), {
+                    occurrence: stemBeatsOccurrence(item, successor),
+                    pairStillAdjacent,
+                    outTrimEndSec: trim.cueOutSec,
+                    outCueInSec: stemBeatsOutCueInSec(item, trim),
+                  });
+              }
+              const blend = beats ?? regular;
               if (blend && item.track.id && successor.track.id
                 && pairStillAdjacent() && !this.drainIneligible(successor)) {
                 const previousBlend = item.stemBlend;

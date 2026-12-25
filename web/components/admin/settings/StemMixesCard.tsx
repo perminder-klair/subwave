@@ -80,8 +80,8 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
             }}
           />
           <div className="field-hint">
-            The station matches the tempo of two songs and mixes them by part. A pair that doesn&rsquo;t suit a mix
-            gets the normal transition. While this is on, the DJ also leans towards songs close in tempo to the
+            The station matches the tempo of two songs and mixes them by part: a Stem Blend first, or Stem Beats for
+            songs too far apart in tempo for one. A pair that suits neither gets the normal transition. While this is on, the DJ also leans towards songs close in tempo to the
             one before. Needs the heavy analyzer and a presenter in DJ mode. Applies live.
           </div>
         </div>

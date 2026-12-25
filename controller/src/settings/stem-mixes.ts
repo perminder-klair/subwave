@@ -11,19 +11,13 @@
 // A settings.json from before the switch has no `stemMixes`, and
 // `storedStemMixes` reads what it had:
 //   - stems off, or no mix chosen          → off
-//   - New Style with either mix on         → on (Stem Beats alone gets Stem Blend)
+//   - New Style with either mix on         → on (both mixes, Stem Blend first)
 //   - Legacy with its blends on            → on, moved to this system
 // A moved station also gets the whole-track beat grids the mixes are planned
 // from, which Legacy never needed, and a note in the admin until it is
 // dismissed. A New Style station keeps its own grids setting: grids it has
 // turned off stay off, and its mixes stand down as before
 // (broadcast/regular-stem-mode.ts newStyleStandDown).
-
-/** Whether stem mixes may use Stem Beats, tried before Stem Blend. Out until its
- *  singers are kept apart as Stem Blend's are (`_vocal_swap` in
- *  stem_beats_audition.py): in eight of nine test pairs both sang over each
- *  other for 14 to 24 seconds, against under half a second for Stem Blend. */
-const STEM_BEATS_IN_MIXES = false;
 
 type Stored = Record<string, unknown> | null | undefined;
 
@@ -43,7 +37,7 @@ export function stemMixFields(on: boolean) {
     stemsEnabled: on,
     stemsStyle: 'new-style' as 'legacy' | 'new-style',
     newStyleStemBlends: on,
-    newStyleStemBeats: on && STEM_BEATS_IN_MIXES,
+    newStyleStemBeats: on,
     newStyleTempoMatch: on,
     stemBlends: false,
     pickTimeStems: false,

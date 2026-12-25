@@ -9,6 +9,8 @@
 // - a tempo-matched pair sends its map and lasts as long as its incoming bars,
 //   and an analyzer too old for the map falls back;
 // - a fallback names the pair, the cause and both tempos in the booth log;
+// - Stem Beats takes a pair too far apart for a Stem Blend, and its clip carries
+//   where the singers change over;
 // - stem windows are kept for reuse only when the station asks for that.
 //
 // Run: `npm test -- stem-blend-render`.
@@ -34,7 +36,7 @@ interface AnalyzeBody {
   stems_device?: 'cpu';
   stem_beats_window?: { destination: string; side: 'head' | 'tail'; startSample: number; endSample: number; cacheKey?: string };
   stem_beats_audition?: {
-    outgoing: { startSample: number; endSample: number }; output: string;
+    outgoing: { startSample: number; endSample: number }; output: string; timing?: { clipFrames: number };
     incoming_grid?: { bars_sec: number[]; beats_per_bar: number }; answer_within_ms?: number;
     incoming: { startSample: number; endSample: number }; stretch?: [number, number][];
   };
@@ -85,6 +87,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
     if (body.stem_beats_window) {
       const { destination, side, ...window } = body.stem_beats_window;
       writeStems(destination, side);
+      writeFileSync(path.join(destination, 'original-edge.flac'), Buffer.alloc(STEM_BYTES, 1));
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_window: { status: 'ok', data: {
           stem_beats_window: { ...window, side, sampleRate: 44100, model: 'htdemucs' },
@@ -93,14 +96,14 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       return;
     }
     if (body.stem_beats_audition) {
-      const { outgoing, incoming, output, stretch } = body.stem_beats_audition;
+      const { outgoing, incoming, output, stretch, timing } = body.stem_beats_audition;
       const span = stretch && !ignoresStretch ? incoming : outgoing;
       writeFileSync(output, Buffer.alloc(100));
       for (const part of ['lead.wav', 'entry.wav']) writeFileSync(path.join(path.dirname(output), part), Buffer.alloc(100));
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_audition: { status: 'ok', data: {
           stem_beats_audition: {
-            path: output, clip_sec: (span.endSample - span.startSample) / 44100, ...(stretch ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
+            path: output, clip_sec: (timing?.clipFrames ?? span.endSample - span.startSample) / 44100, ...(stretch || timing ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -132,6 +135,7 @@ const db = await import('../src/music/library-db.js');
 const stemCache = await import('../src/music/stem-cache.js');
 const analyzer = await import('../src/music/analyzer.js');
 const stemBlend = await import('../src/broadcast/stem-blend.js');
+const stemBeats = await import('../src/broadcast/stem-beats.js');
 
 await settings.load();
 await updateReplacedStems({
@@ -372,4 +376,38 @@ test('both New Style paths use temporary windows when off and publish reusable k
   assert.equal(existsSync(expired), false);
   assert.equal(existsSync(incomplete), false);
   assert.equal(existsSync(live), true);
+});
+
+test('a pair too far apart for a Stem Blend renders as Stem Beats, with its singer swap', async () => {
+  await updateReplacedStems({
+    audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
+    transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true, newStyleStemBeats: true, newStyleTempoMatch: true },
+  });
+  const sql = db.requireDb();
+  const source = { complete: true as const, sha256: 'c'.repeat(64), bytes: 2048 };
+  const cue = { strength: 1, timingSource: 'fitted-grid', timingValidated: true };
+  // 120 into 129 BPM: 7% apart, past Stem Blend's 6%.
+  const add = (id: string, bpm: number, cues: object) => {
+    addTrack(id);
+    const beatMs = 60_000 / bpm;
+    const grid: WholeTrackBeatGrid = {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', preprocessingVersion: 1,
+      modelSha256: beatThisModelSha256.small0[0], status: 'ready', durationMs: 200_000,
+      beatsMs: Array.from({ length: Math.floor(200_000 / beatMs) }, (_, i) => Math.round(i * beatMs)),
+      downbeatsMs: Array.from({ length: Math.floor(50_000 / beatMs) }, (_, i) => Math.round(i * 4 * beatMs)),
+      source,
+    };
+    sql.prepare('INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)').run(id, 'current', JSON.stringify(grid));
+    sql.prepare('INSERT INTO stem_beats_cues (track_id, grid_revision, cues_json) VALUES (?, ?, ?)')
+      .run(id, 'current', JSON.stringify({ cuePolicy: 3, incoming: [], outgoing: [], ...cues }));
+    return { id, title: id, gainDb: 0, replayGain: null };
+  };
+  const out = add('beats-out', 120, { outgoing: [{ ...cue, sourceSeconds: 160, phraseEndSeconds: 190, bpm: 120, reason: 'ending' }] });
+  const inn = add('beats-in', 129, { incoming: [{ ...cue, sourceSeconds: 24, bpm: 129, reason: 'opening' }] });
+  assert.equal(stemBlend.stemBlendSuits(out, inn), false);
+  const booth: string[] = [];
+  const clip = await stemBeats.maybeRenderStemBeats(out, inn, 300, (_kind, message) => booth.push(message));
+  assert.ok(clip, booth.join('\n'));
+  assert.equal(clip.beatsPlayback.vocalSwapSec, 7.48);
+  assert.match(booth.at(-1)!, /Stem Beats render ready: .*singers swap at 7\.5s/);
 });

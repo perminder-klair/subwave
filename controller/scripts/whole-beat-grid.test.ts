@@ -690,9 +690,11 @@ test('the selected pair fills missing grids and cues in one encounter and reuses
   const downbeats = process.env.ANALYZE_DOWNBEATS;
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
   current = fingerprint('e');
-  for (const { id } of tracks) {
-    db.upsertTrackMeta(id, { ...file, genres: ['House'] });
-    db.requireDb().prepare('UPDATE tracks SET bpm = 120 WHERE id = ?').run(id);
+  // The second is no dance track and reads outside 90 to 180 BPM: only the
+  // library pass asks about either, never a song on its way to air.
+  for (const [{ id }, genre, bpm] of [[tracks[0], 'House', 120], [tracks[1], 'Hip-Hop', 89.1]] as const) {
+    db.upsertTrackMeta(id, { ...file, genres: [genre] });
+    db.requireDb().prepare('UPDATE tracks SET bpm = ? WHERE id = ?').run(bpm, id);
   }
   measureFixture = async () => ({ ...playbackGrid, source: current });
   try {
@@ -713,6 +715,11 @@ test('the selected pair fills missing grids and cues in one encounter and reuses
     } finally {
       await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
     }
+    const measuredWhenAsked: number[] = [];
+    await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true, undefined,
+      () => { measuredWhenAsked.push(measured - beforeGrids); return false; });
+    assert.deepEqual(measuredWhenAsked, [2], 'asked once, with both grids in');
+    assert.equal(cueRequests, beforeCues, 'a pair Stem Blend can mix needs no cues');
     await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
     assert.equal(measured, beforeGrids + 2);
     assert.equal(cueRequests, beforeCues + 2);

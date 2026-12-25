@@ -166,7 +166,7 @@ class StemBeatsRenderTests(unittest.TestCase):
                   releaseStartFrame=6 * SR, releaseEndFrame=6 * SR,
                   incomingRate=1, incomingResumeSample=8 * SR, tempoPeriodSeconds=BEAT)
 
-    def render(self, root, name, grid=True, offset=0.0, gains_db=(-1.0, -2.0)):
+    def render(self, root, name, grid=True, offset=0.0, gains_db=(-1.0, -2.0), singers=2):
         from stem_beats_audition import render
 
         out = root / name
@@ -174,7 +174,7 @@ class StemBeatsRenderTests(unittest.TestCase):
         edges = {"tail": tone(0.55, 220.0, 0.05), "head": tone(4.0, 220.0, 0.05)}
         # The outgoing window starts on a downbeat 2 s before the incoming
         # enters (entry 2 s), so both grids land on the clip's 2 s bars.
-        workspace_with(out, stems_for(6.0), stems_for(8.0, kick_offset=offset), edges)
+        workspace_with(out, stems_for(6.0), stems_for(8.0, kick_offset=offset, vocal=singers == 2), edges)
         req = {
             "timing": dict(self.TIMING),
             "outgoing": {"directory": str(out / "tail"), "startSample": 0, "endSample": 6 * SR},
@@ -187,6 +187,39 @@ class StemBeatsRenderTests(unittest.TestCase):
         if grid:
             req["incoming_grid"] = {"bars_sec": [k * BAR for k in range(5)], "beats_per_bar": 4}
         return render(req)
+
+    def vocal_level(self, result, start, end):
+        """How loud the 880 Hz both test singers hold is, over part of the clip."""
+        import soundfile as sf
+
+        audio = sf.read(result["path"], dtype="float64")[0].mean(axis=1)[round(start * SR):round(end * SR)]
+        return float(np.abs(np.dot(audio, np.exp(-2j * np.pi * 880 * np.arange(len(audio)) / SR))) / len(audio) * 2)
+
+    def test_two_singers_swap_once_and_never_overlap(self):
+        # Both sing through the whole overlap, 2 to 6 s.
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.render(Path(folder), "swap", gains_db=(0.0, 0.0))
+            at = result["vocal_swap_sec"]
+            self.assertTrue(2 < at < 6, at)
+            self.assertLessEqual(result["qa"]["vocal_overlap_sec"], 0.1)
+            for start, end in ((2.1, at - 0.35), (at + 0.15, 5.9)):
+                if end - start > 0.2:
+                    self.assertAlmostEqual(self.vocal_level(result, start, end), 0.05, delta=0.01)
+
+    def test_a_lone_singer_or_a_failed_swap_leaves_the_mix_as_it_was(self):
+        import stem_beats_audition as audition
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            lone = self.render(root, "lone", singers=1)
+            with patch.object(audition, "_swap_for_clash", return_value=None):
+                plain = self.render(root, "plain", singers=1)
+            self.assertNotIn("vocal_swap_sec", lone)
+            self.assertEqual(md5(lone["path"]), md5(plain["path"]))
+            with patch.object(audition, "_swap_for_clash", side_effect=RuntimeError("x")):
+                failed = self.render(root, "failed")
+            self.assertNotIn("vocal_swap_sec", failed)
+            self.assertGreater(failed["qa"]["vocal_overlap_sec"], 3)
 
     # Loud enough that the overlap goes over the -1.01 dBFS ceiling, so the
     # overlap fit cuts it.
@@ -218,14 +251,16 @@ class StemBeatsRenderTests(unittest.TestCase):
             np.testing.assert_array_equal(fitted[end + span:], unfitted[end + span:])
 
     def test_cut_clip_bytes_identical_without_the_verifier(self):
+        # One singer: the singer swap reads the verifier's own gate, so a pair
+        # with two is not swapped at all on an image without the module.
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            measured = self.render(root, "m", gains_db=self.LOUD)
+            measured = self.render(root, "m", gains_db=self.LOUD, singers=1)
             self.assertLess(measured["qa"]["limit_db"], -0.5, measured["qa"])
             with without_verifier():
-                missing = self.render(root, "x", gains_db=self.LOUD)
+                missing = self.render(root, "x", gains_db=self.LOUD, singers=1)
             with verifier_raises():
-                raised = self.render(root, "r", gains_db=self.LOUD)
+                raised = self.render(root, "r", gains_db=self.LOUD, singers=1)
             for result in (missing, raised):
                 self.assertNotIn("qa", result)
                 for clip in ("audition.wav", "lead.wav", "entry.wav"):
@@ -249,11 +284,11 @@ class StemBeatsRenderTests(unittest.TestCase):
     def test_bytes_identical_and_failures_answer_without_qa(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            measured = self.render(root, "m")
+            measured = self.render(root, "m", singers=1)
             with without_verifier():
-                missing = self.render(root, "x")
+                missing = self.render(root, "x", singers=1)
             with verifier_raises():
-                raised = self.render(root, "r")
+                raised = self.render(root, "r", singers=1)
             for result in (missing, raised):
                 self.assertNotIn("qa", result)
                 for clip in ("audition.wav", "lead.wav", "entry.wav"):
