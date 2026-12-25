@@ -217,6 +217,7 @@ import {
   transitionAskOf,
   ENTRY_EFFECTS,
   seamRecordAtPlay,
+  hotMixLeadSec,
   pendingStemCueInSec,
   seamStartSec,
   hotMixAnnotation,
@@ -2473,7 +2474,14 @@ class Queue {
   private fileSpanSecOf(item: QueueItem): number | null {
     const d = item.track ? knownDurationSec(item.track) : 0;
     if (!d) return null;
-    return playableDurationSec(d, item.cueOutSec ?? null, item.cueInSec ?? null);
+    return playableDurationSec(d, item.cueOutSec ?? null, item.cueInSec ?? this.plannedCueInSec(item));
+  }
+
+  // Where a Hot Mix seam INTO this item starts it, before its own drain stamps
+  // `cueInSec`: the head it skips is known from the moment the track ahead
+  // drained. Null with no such seam still standing.
+  private plannedCueInSec(item: QueueItem): number | null {
+    return positiveCues([this.liveMixIn(item)?.inCueSec, this.liveSafeIn(item)?.inCueSec])[0] ?? null;
   }
 
   // What a Hot Mix stretch adds to ITEM's file span on air (negative when it
@@ -6785,8 +6793,22 @@ class Queue {
       durationSec: knownDurationSec(item.track),
       maxTrackSec: item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec,
       cueOutSecs: [trim.cueOutSec, item.cueOutSec],
-      cueInSec: trim.cueInSec,
+      // The later of the two, as the drain takes it.
+      cueInSec: Math.max(trim.cueInSec ?? 0, this.plannedCueInSec(item) ?? 0) || null,
     });
+  }
+
+  // The look-ahead of a pick cycle (queue/pure.ts pickLeadSec), less the Hot
+  // Mix overlap already planned out of the track on air: the held anchor fades
+  // in that much before the track on air ends. A Hot Mix show also starts its
+  // tracks up to a minute in (heldPlayableSec), and a forecast that missed both
+  // put links 92-149 s out, so airIntro dropped them for their clock. The seam
+  // out of the anchor is not planned until its drain, so its overlap stays in.
+  pickLeadSecBehind(anchor: QueueItem | null): number | null {
+    // 0 (unknown) keeps pickLeadSec's "held, length unknown → no look-ahead";
+    // null would read as "no held anchor" instead.
+    const lead = pickLeadSec(this.remainingSecOnAir(), anchor ? (this.heldPlayableSec(anchor) ?? 0) : null);
+    return lead == null || !anchor ? lead : Math.max(0, lead - (hotMixLeadSec(this.current) ?? 0));
   }
 
   // A pick cycle that arms on the track already on air (no held anchor) has
@@ -6864,12 +6886,7 @@ class Queue {
         // here and the :00 cron won it mid-song, airing the changeover track
         // (already picked under the incoming brief) BEFORE anyone handed over.
         // With one date there is no second date to disagree with.
-        const leadSec = pickLeadSec(
-          this.remainingSecOnAir(),
-          // 0 (unknown) keeps pickLeadSec's "held, length unknown → no
-          // look-ahead"; null would read as "no held anchor" instead.
-          pickAnchorItem ? (this.heldPlayableSec(pickAnchorItem) ?? 0) : null,
-        );
+        const leadSec = this.pickLeadSecBehind(pickAnchorItem);
         const forecastNow = Date.now();
         const nextBoundaryAt = showBoundary.nextShowBoundaryMs(forecastNow, 6 * 3600);
         const showAt = pickShowDate(forecastNow, leadSec, nextBoundaryAt);

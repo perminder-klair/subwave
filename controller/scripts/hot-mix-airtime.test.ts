@@ -141,3 +141,48 @@ test('the seam forecast counts a planned Hot Mix overlap: the mix lead, or the s
   assert.equal(exitOverlapSec({ track: { ...track, crossSec: 9 } } as any, 14), 9);
   assert.equal(exitOverlapSec({ track } as any, 14), 14);
 });
+
+// Aired 25 Dec: a track started 67.06 s in, 31.22 s before the one ahead of it
+// ended. Both were planned when the link behind it was written, and neither was
+// in its forecast, so the seam came 149 s early and the link was dropped.
+test('the look-ahead behind a held track counts its planned Hot Mix entry', () => {
+  const saved = { current: queue.current, upcoming: queue.upcoming, history: queue.history };
+  try {
+    const a = {
+      track: { id: 'a', title: 'A', artist: 'X', duration: 400 },
+      startedAt: new Date(Date.now() - 100_000).toISOString(), sent: true,
+      mixOut: { id: 'p1', leadSec: 31.22, end: null, outCueSec: 400 },
+    } as any;
+    const b = {
+      track: { id: 'b', title: 'B', artist: 'Y', duration: 420 }, sent: false,
+      mixIn: { id: 'p1', tempo: 1, holdSec: 0, glideSec: 0, inCueSec: 67.06 },
+    } as any;
+    queue.history = [];
+    queue.current = a;
+    queue.upcoming = [b];
+    assert.equal(queue.heldPlayableSec(b), 420 - 67.06);
+    assert.equal(queue.playableSecOf(b), 420 - 67.06);
+    const near = (got: number | null, want: number) => assert.ok(got != null && Math.abs(got - want) < 0.5, `${got} vs ${want}`);
+    near(queue.pickLeadSecBehind(b), 300 - 31.22 + 420 - 67.06);
+    // No anchor: the pick follows the track on air, whose exit is not planned.
+    near(queue.pickLeadSecBehind(null), 300);
+
+    // A seam that no longer stands, or none: the whole file, as before.
+    b.mixIn.id = 'p9';
+    assert.equal(queue.heldPlayableSec(b), 420);
+    delete b.mixIn;
+    delete a.mixOut;
+    near(queue.pickLeadSecBehind(b), 720);
+
+    // The safe transition's entry counts the same way.
+    a.safeOut = { id: 's1', barSec: 1.98, leadSec: 2.1, outCueSec: 400 };
+    b.safeIn = { id: 's1', inCueSec: 12 };
+    near(queue.pickLeadSecBehind(b), 300 - 2.1 + 420 - 12);
+
+    // An unknown length still means no look-ahead.
+    b.track.duration = 0;
+    assert.equal(queue.pickLeadSecBehind(b), null);
+  } finally {
+    Object.assign(queue, saved);
+  }
+});
