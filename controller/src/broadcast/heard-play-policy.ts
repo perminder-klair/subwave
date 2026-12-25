@@ -23,6 +23,7 @@ export interface PlayRecord {
   cueInSec?: number;
   cueOutSec?: number;
   stemSeam?: boolean;
+  stemCueInSec?: number;
   source?: string;
   sent?: boolean;
 }
@@ -30,12 +31,12 @@ export interface PlayRecord {
 // The play `songId` names among those a listener can be hearing: the queue's
 // record of it (null when it is on air with no record yet), or undefined when
 // it is none of them.
-export function heardPlay(
+export function heardPlay<T extends PlayRecord>(
   songId: string,
   onAirId: string | null,
-  current: PlayRecord | null,
-  history: readonly PlayRecord[],
-): PlayRecord | null | undefined {
+  current: T | null,
+  history: readonly T[],
+): T | null | undefined {
   if (songId === onAirId) return current?.track?.id === songId ? current : null;
   return history.slice(0, RECENT_PLAYS).find((p) => p?.track?.id === songId);
 }
@@ -52,13 +53,13 @@ export type ListenerPlayWhen = 'on-air' | 'recent' | 'next';
 // track with none: the drain stamps its cues only as it hands the row to the
 // mixer, so until then the cue helpers ask the trim policy, a forecast. Doing
 // that here, not in cueInFor, keeps cueInFor the rule /lyrics/current had.
-export function listenerPlay(
+export function listenerPlay<T extends PlayRecord>(
   songId: string,
   onAirId: string | null,
-  current: PlayRecord | null,
-  history: readonly PlayRecord[],
-  upcoming: readonly PlayRecord[],
-): { play: PlayRecord | null; when: ListenerPlayWhen } | undefined {
+  current: T | null,
+  history: readonly T[],
+  upcoming: readonly T[],
+): { play: T | null; when: ListenerPlayWhen } | undefined {
   const heard = heardPlay(songId, onAirId, current, history);
   if (heard !== undefined) return { play: heard, when: songId === onAirId ? 'on-air' : 'recent' };
   const next = upcoming[0];
@@ -75,20 +76,24 @@ function stamped(play: PlayRecord | null): play is PlayRecord {
 
 // Where in the file the listener's clock for this play starts. That clock is
 // now-playing's start, so:
-//   - a stem-blended play starts at byte 0: its clip IS the track's own head,
-//     from byte 0 to the cue, annotated as the track so now-playing flips when
-//     the clip begins. Its stamped cueInSec is where the real file resumes
-//     AFTER the clip, not where the listener's clock began. (A blend never
-//     renders over a trimmed head, so there is no trim to account for either.)
+//   - a play brought in by a stem clip starts inside the clip, which airs under
+//     the track's own title and plays its head. Its stamped cueInSec is where
+//     the real file resumes AFTER the clip, so the clock began the clip's
+//     seconds (`clipHeadSec`, queue.stemClipsOf) before that: at byte 0 for a
+//     clip rendered from the track's top, well into the file for one that
+//     brings it in late. Null, the file's start, when the clip was not measured
+//     or plays the head slowed.
 //   - any other drained play starts at the cue the queue stamped, the one
 //     Liquidsoap got.
 //   - an auto-playlist play, or no record at all (listenerPlay gives a row not
 //     sent yet none), has no stamped cue, so the trim policy is asked, as
 //     /now-playing does. For an unsent row that is a forecast: the drain may
 //     still add a cue of its own.
-export function cueInFor(play: PlayRecord | null, policyCueInSec: () => number | null): number | null {
-  if (stamped(play)) return play.stemSeam ? null : (play.cueInSec ?? null);
-  return policyCueInSec();
+export function cueInFor(play: PlayRecord | null, policyCueInSec: () => number | null, clipHeadSec = 0): number | null {
+  if (!stamped(play)) return policyCueInSec();
+  if (!play.stemSeam) return play.cueInSec ?? null;
+  const resumes = play.cueInSec ?? play.stemCueInSec;
+  return resumes != null && clipHeadSec > 0 && resumes > clipHeadSec ? resumes - clipHeadSec : null;
 }
 
 // Where in the file the play ends, null for the file's own end. A drained play
@@ -97,8 +102,9 @@ export function cueInFor(play: PlayRecord | null, policyCueInSec: () => number |
 // on the same terms as cueInFor. This is the file's last aired second, under
 // the crossfade too: a grid cross (`gridCrossSec`) only shortens how long the
 // exit overlaps the next track (queue/pure.ts exitOverlapSec), never where the
-// file stops, so it never moves this cue.
-export function cueOutFor(play: PlayRecord | null, policyCueOutSec: () => number | null): number | null {
-  if (stamped(play)) return play.cueOutSec ?? null;
-  return policyCueOutSec();
+// file stops, so it never moves this cue. A play that leaves in a stem clip
+// carries on in it for `clipTailSec` past its own cue.
+export function cueOutFor(play: PlayRecord | null, policyCueOutSec: () => number | null, clipTailSec = 0): number | null {
+  if (!stamped(play)) return policyCueOutSec();
+  return play.cueOutSec != null ? play.cueOutSec + clipTailSec : null;
 }

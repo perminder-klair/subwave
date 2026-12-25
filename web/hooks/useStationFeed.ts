@@ -104,6 +104,18 @@ export function serverTrackStartMs(
   return started;
 }
 
+/** The track's start as measured in the final mix. `outputStartedAt` moves on
+ *  when a stem clip hands over to the track's own file, tens of seconds in, so
+ *  the song's own start wins. */
+export const measuredStart = (np: Pick<NowPlayingTrack, 'outputStartedAt' | 'outputTrackStartedAt'> | null | undefined) =>
+  np?.outputTrackStartedAt ?? np?.outputStartedAt;
+
+/** The track as a listener's progress bar runs it: `duration` is all the time
+ *  it is on air, the stem clips the station leaves out of it included. */
+export function onAirTrack(np: NowPlayingTrack | null): NowPlayingTrack | null {
+  return np?.onAirSec ? { ...np, duration: np.onAirSec } : np;
+}
+
 // 5s polling of /now-playing + /state + /session, paused while the tab is
 // hidden (with an immediate refetch on return).
 //
@@ -197,7 +209,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         // the matching track and to plausible values; a server clock skewed into
         // the future falls back to first-seen.
         const cur = (stRes as StationState & { current?: { title?: string; startedAt?: string; heardAt?: string } }).current;
-        const serverStart = serverTrackStartMs(np?.title, cur, Date.now(), np?.outputStartedAt);
+        const serverStart = serverTrackStartMs(np?.title, cur, Date.now(), measuredStart(np));
         // Shift into listener-time: serverStart is the live edge, and the audio
         // reaches this listener leadMs later (issue #1114).
         const leadMs = leadMsRef.current;
@@ -226,7 +238,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         } else {
           if (Number.isFinite(serverStart)) {
             // Accept measured corrections even inside the queue estimate tolerance.
-            const measured = serverStart === np?.outputStartedAt;
+            const measured = serverStart === measuredStart(np);
             setTrackStartedAt(prev =>
               !measured && prev != null && Math.abs(audibleAt - prev) <= 2500 ? prev : audibleAt,
             );

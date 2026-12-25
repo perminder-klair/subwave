@@ -100,6 +100,7 @@ test('tempo, progress and countdown say nothing they do not know', () => {
   assert.equal(onAirProgress({ startedAt: 1000, durationSec: 200 }, 101_000), 0.5);
   assert.equal(onAirProgress({ startedAt: 1000, heardAt: 51_000, durationSec: 200 }, 101_000), 0.25);
   assert.equal(onAirProgress({ startedAt: 1000, durationSec: 10 }, 999_000), 1);
+  assert.equal(onAirProgress({ startedAt: 1000, durationSec: 150, onAirSec: 200 }, 101_000), 0.5, 'a stem clip counts');
   assert.equal(onAirProgress({ durationSec: 200 }, 5), null);
   assert.equal(onAirProgress(null, 5), null);
 });
