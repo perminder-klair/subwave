@@ -369,6 +369,33 @@
   background: var(--ink);
 }
 
+/* On a small tablet the bar stays one row: the sections close up as the window
+   narrows. Sized for the seven links of the project's own site (Cloud is the
+   seventh) at 701px, so one more link there needs this measured again. */
+@media (min-width: 701px) and (max-width: 899px) {
+  .header {
+    flex-wrap: nowrap;
+    gap: 0 12px;
+  }
+  .nav {
+    flex: 1;
+    flex-wrap: nowrap;
+    justify-content: center;
+    gap: 0 clamp(10px, calc(8vw - 46px), 26px);
+    white-space: nowrap;
+  }
+  .navLink {
+    font-size: 14px;
+  }
+  .nav > a > span {
+    display: none;
+  }
+  .header > .wmSmall,
+  .header > .chip {
+    flex: none;
+  }
+}
+
 /* On a phone the header is two rows: the bar, then the sections on one line that
    scrolls sideways. Folded, that line is behind the bar and the lower edge comes
    up with it, which leaves 52px. */
