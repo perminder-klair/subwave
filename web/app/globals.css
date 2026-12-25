@@ -2340,6 +2340,14 @@ html.lite .sw-ripple-circle {
     --danger: #c5302a;
     --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
     --ink-softer: color-mix(in oklab, var(--ink) 3%, transparent);
+    /* The Mixing Desk's two songs: blue goes out, sand comes in, in every theme,
+       so the accent is left to mean "now". Set per mode, not mixed with --ink:
+       a blue ink turned the sand grey. The -name pair is for text, which needs
+       more contrast than a bar does. */
+    --desk-out: oklch(0.52 0.11 245);
+    --desk-in: oklch(0.54 0.1 70);
+    --desk-out-name: color-mix(in oklab, var(--ink) 45%, var(--desk-out));
+    --desk-in-name: color-mix(in oklab, var(--ink) 45%, var(--desk-in));
     /* Higher-contrast muted than the listener surfaces — the theme's editorial
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
@@ -2359,10 +2367,14 @@ html.lite .sw-ripple-circle {
 /* Dark: a well cut into the card rather than a pale box on it. */
 :root[data-theme="dark"] .admin-root {
     --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+    --desk-out: oklch(0.76 0.1 245);
+    --desk-in: oklch(0.86 0.09 80);
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .admin-root {
         --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+        --desk-out: oklch(0.76 0.1 245);
+        --desk-in: oklch(0.86 0.09 80);
     }
 }
 

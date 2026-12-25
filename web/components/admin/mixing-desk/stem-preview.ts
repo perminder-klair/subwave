@@ -122,12 +122,6 @@ export function stemMoments(transition: StemTransition): { at: number; label: st
   ].sort((a, b) => a.at - b.at);
 }
 
-export function stemPhase(transition: StemTransition, seconds: number | null): string {
-  if (seconds == null) return 'Prepared · waiting for timing';
-  if (seconds < 0) return `Prepared · starts in ${Math.ceil(-seconds)}s`;
-  return stemStages(transition).reduce((label, stage) => seconds >= stage.at ? stage.label : label, 'Outgoing lead');
-}
-
 /** Seconds between the beats of a mix whose songs were locked together. */
 function beatPeriod(timing: NonNullable<StemTransition['timing']>, version: StemTransition['version']): number {
   // V1 has an eight-beat release; V2 uses sixteen beats. At native tempo,

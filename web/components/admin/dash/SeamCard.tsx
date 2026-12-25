@@ -37,7 +37,6 @@ import type { RowControls } from './queue-edit';
 import {
   askBody,
   choiceWord,
-  countdownText,
   currentChoice,
   dropLines,
   jointAskedBy,
@@ -76,20 +75,17 @@ type QueueTrackStatus = {
 type UpcomingRow = SeamRead['upcoming'][number];
 
 export function SeamCard({
-  tz, locale, onAir, stemPreviewForId, renderStemPreview, queueUpcoming, history,
-  controls, queueBusy, busy, nextTransition, canClear, onClear, onMove, onRemove, onCancelBlock, steerQueued,
+  tz, locale, onAir, queueUpcoming, history,
+  controls, queueBusy, busy, canClear, onClear, onMove, onRemove, onCancelBlock, steerQueued,
 }: {
   tz?: string;
   locale?: StationLocale;
   onAir: ReactNode;
-  stemPreviewForId?: string;
-  renderStemPreview: (open: boolean) => ReactNode;
   queueUpcoming: QueueEntry[];
   history: QueueEntry[];
   controls: RowControls[];
   queueBusy: boolean;
   busy: string | null;
-  nextTransition?: string;
   canClear: boolean;
   onClear: () => void;
   onMove: (track: QueueEntry, to: QueueMoveStep) => void;
@@ -158,7 +154,7 @@ export function SeamCard({
   const read = seamQuery.data;
   const current = read?.current ?? null;
   const queueStatuses = queueStatusQuery.data ?? [];
-  const queueTrack = (track: QueueEntry, index: number, compact = false) => {
+  const queueTrack = (track: QueueEntry, index: number) => {
     const rowControls = controls[index];
     const outgoingId = index === 0 ? current?.id : queueUpcoming[index - 1]?.subsonic_id;
     const status = queueStatuses.find(item => item.id === track.subsonic_id && item.outgoingId === outgoingId);
@@ -169,7 +165,7 @@ export function SeamCard({
       typeof track.duration === 'number' ? fmtTime(track.duration) : '',
     ].filter(Boolean).join(' · ');
     return (
-      <div className={cn('group grid min-w-0 grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-x-2 gap-y-2 py-1', compact ? 'text-[11px]' : 'text-[12px]')}>
+      <div className="group grid min-w-0 grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-x-2 gap-y-2 py-1 text-[12px]">
         {/* On a phone the title has a line to itself and the buttons go last:
             beside them it kept about a dozen letters. */}
         <div className="flex min-w-0 items-center gap-2 max-sm:col-span-2">
@@ -195,7 +191,7 @@ export function SeamCard({
           </>}
         </span>
 
-        <div className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px]', compact && 'text-[8px]')}>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px]">
           {queueTime && <span className="mono-num shrink-0 text-muted">{queueTime}</span>}
           {arrival && <span className="shrink-0 font-bold text-muted uppercase" title={`Rendered ${arrival}`}>
             {arrival === 'Stem Beats' ? 'Beats' : 'Blend'}
@@ -212,7 +208,7 @@ export function SeamCard({
           {track.requestedBy && <span className="min-w-0 truncate text-vermilion" title={`Requested by ${track.requestedBy}`}>↳ {track.requestedBy}</span>}
         </div>
         <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-1')}>
-          {track.subsonic_id && index < ROWS && !compact ? <span className="flex w-full items-center justify-end gap-0.5" role="group" aria-label={`Transition readiness for ${track.title || 'queued track'}`}>
+          {track.subsonic_id && index < ROWS ? <span className="flex w-full items-center justify-end gap-0.5" role="group" aria-label={`Transition readiness for ${track.title || 'queued track'}`}>
           <MixingDeskStatusIcon grid={!useBeatsCues} cue={useBeatsCues} icon={ArrowLeftToLine}
             state={useBeatsCues ? status?.cueIn ?? 'unknown' : status?.headGrid ?? 'unknown'}
             label={useBeatsCues ? cueStatusLabel('Incoming', status?.cueIn ?? 'unknown') : gridStatusLabel('Incoming head', status?.headGrid ?? 'unknown')} />
@@ -227,17 +223,9 @@ export function SeamCard({
     );
   };
 
-  // Under pair-aware drain the first upcoming item is held unsent for most of
-  // each track, so the dash is the NORMAL reading rather than a fault. The
-  // armed hint names the pair the label describes: the seam out of the on-air
-  // track, not out of the queue row it sits above.
-  const nextTransitionHint = nextTransition
-    ? 'How the on-air track hands over to the first queued track'
-    : 'Not armed yet — the seam is decided when the next track is handed to the mixer';
   const queueSummary = (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y border-separator-strong py-1.5 text-[9px] font-bold tracking-[0.16em] uppercase">
       <span className="text-muted">{queueUpcoming.length} upcoming</span>
-      <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
       {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
         title="Remove every upcoming track the mixer can give back"
         className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50 max-sm:min-h-9 max-sm:px-3">Clear</button>}
@@ -290,12 +278,7 @@ export function SeamCard({
   const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
   const tailAfter = Math.min(visibleSeamRows.length, queueRows.length) - 1;
   const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
-  const previewJoin = visibleSeamRows.findIndex(row => row.id === stemPreviewForId);
-  // Once a queued incoming track becomes on air, its active transition no
-  // longer belongs to an upcoming row. Keep the same preview visible under
-  // On Air until the controller expires that transition.
-  const activePreview = !!current?.id && current.id === stemPreviewForId;
-  const firstOpen = [...joints, tailAsks].findIndex((asks, index) => asks.length > 0 || index === previewJoin);
+  const firstOpen = [...joints, tailAsks].findIndex(asks => asks.length > 0);
   const shownOpen = openJoint === 'none' ? -1 : openJoint ?? firstOpen;
   const asksFor = (asks: JointAsk[]) => (
     <div className="grid gap-1.5 pt-1.5">
@@ -324,7 +307,6 @@ export function SeamCard({
     </div>
   );
 
-  const previewOpen = previewJoin >= 0 && shownOpen === previewJoin;
   const tape = (
     <div className="@container">
       <ol className="grid">
@@ -332,9 +314,6 @@ export function SeamCard({
           <Rail node={<span className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-pulse')} />} />
           <div className="min-w-0 pb-2">
             {onAir}
-            {(activePreview || previewOpen) && <div className="my-1 border border-ink/40 bg-[var(--ink-soft)] px-2.5 py-1.5">
-              {renderStemPreview(true)}
-            </div>}
           </div>
         </li>
         {read.fade && <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
@@ -358,9 +337,7 @@ export function SeamCard({
           const seamRow = index < ROWS && aligned ? row : undefined;
           const from = index === 0 ? current : visibleSeamRows[index - 1];
           const asks = seamRow ? joints[index] ?? [] : [];
-          const previewAvailable = !!seamRow && seamRow.id === stemPreviewForId;
           const rowOpen = shownOpen === index;
-          const compact = previewOpen && index >= 2 && index < ROWS;
           // The join out of the last seam row follows that row, above any
           // queued rows the seams do not reach.
           const tailHere = tailAsks.length > 0 && index === tailAfter;
@@ -372,11 +349,8 @@ export function SeamCard({
                 to={seamRow}
                 asks={asks}
                 open={rowOpen}
-                compact={compact}
-                hasPreview={previewAvailable}
                 onToggle={() => setOpenJoint(rowOpen ? 'none' : index)}
                 when={seamRow.airsAt}
-                countdown={index === 0 ? countdownText(seamRow.airsAt, now) : null}
                 tz={tz}
                 locale={locale}
               >
@@ -385,8 +359,8 @@ export function SeamCard({
               <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
                 <Rail node={<span className={cn('size-2', track.sent ? 'bg-ink' : 'border border-ink/50')} />}
                   last={index === queueRows.length - 1 && !tailHere} dashed={!track.sent} />
-                <div className={cn('min-w-0 border-b border-dashed border-separator-strong', compact ? 'py-0' : 'py-0.5')}>
-                  {queueTrack(track, index, compact)}
+                <div className="min-w-0 border-b border-dashed border-separator-strong py-0.5">
+                  {queueTrack(track, index)}
                 </div>
               </div>
               {tailHere && <Joint read={read} from={visibleSeamRows[visibleSeamRows.length - 1]!} to={null}
@@ -453,11 +427,8 @@ function Joint({
   to,
   asks,
   open,
-  compact = false,
-  hasPreview = false,
   onToggle,
   when,
-  countdown,
   tz,
   locale,
   last,
@@ -469,11 +440,8 @@ function Joint({
   to: UpcomingRow | null;
   asks: JointAsk[];
   open: boolean;
-  compact?: boolean;
-  hasPreview?: boolean;
   onToggle: () => void;
   when?: number;
-  countdown?: string | null;
   tz?: string;
   locale?: StationLocale;
   last?: boolean;
@@ -489,10 +457,9 @@ function Joint({
   const lapsed = to ? lapsedText(to) : null;
   const label = to ? seamLabel(to) : `Out of ${from?.title || 'the last track'}`;
   const arrival = stemArrival(to?.stemSeam, from?.stemBeats);
-  const canOpen = asks.length > 0 || hasPreview;
+  const canOpen = asks.length > 0;
   const metadata = (
     <div className="mono-num flex flex-wrap gap-x-2 text-[10px] text-muted">
-      {countdown ? <span className="text-ink" title="Until the fade in starts, by the station's forecast">in {countdown}</span> : null}
       {when ? <span title="Forecast start of the fade in">{fmtClockMinute(when, tz, locale)}</span> : null}
       {cross != null ? <span title="How long the two tracks overlap">{Number(cross.toFixed(1))} s cross</span> : null}
       {tempo ? <span>{tempo}</span> : null}
@@ -508,13 +475,13 @@ function Joint({
       />
       <div
         className={cn(
-          'my-1 min-w-0 border px-2.5', compact ? 'py-0.5' : 'py-1.5',
+          'my-1 min-w-0 border px-2.5 py-1.5',
           shape.inked ? 'border-separator-strong' : 'border-dashed border-separator-strong',
           open && canOpen && 'border-ink/40 bg-[var(--ink-soft)]',
         )}
       >
         <div className="flex items-center gap-2.5">
-          {!compact && <SeamGlyph exit={shape.exit} entry={shape.entry} inked={shape.inked} className="h-6 w-[72px]" />}
+          <SeamGlyph exit={shape.exit} entry={shape.entry} inked={shape.inked} className="h-6 w-[72px]" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className={cn('text-[10px] font-bold tracking-[0.14em] uppercase', shape.inked ? 'text-ink' : 'text-muted')}>
