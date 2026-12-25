@@ -1613,8 +1613,11 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const contextProven = (song: RequestSong) => !match.releaseContext
     || title === match.releaseContext.wholeTitle
     || releaseContextMatches(match.releaseContext, song);
-  const identity = (song: RequestSong, scripts: TitleScripts = 'across') => (!title || requestTitleMatches(title, song.title, scripts))
-    && requestCandidateArtistMatches(resolvedArtistName, song)
+  // `joint` also reads one act of a joint credit as the artist (jointActs), only
+  // beside a named title.
+  const identity = (song: RequestSong, scripts: TitleScripts = 'across', joint = false) => (!title || requestTitleMatches(title, song.title, scripts))
+    && (requestCandidateArtistMatches(resolvedArtistName, song) || (joint && !!title
+      && jointActs(song).some(act => requestCandidateArtistMatches(resolvedArtistName, { id: song.id, artist: act }))))
     && (!match.album || requestName(song.album) === requestName(match.album))
     && contextProven(song);
   const tags = (song: RequestSong) => [song.genre, ...(song.genres || []).map(g => typeof g === 'string' ? g : g.name)].map(requestName).filter(Boolean);
@@ -1744,9 +1747,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     }
     return { titles: titles.size > 1, acts: acts.size > 1 };
   };
-  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs): RequestSelection | null => {
+  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs, joint = false): RequestSelection | null => {
     const tie = exact ? ambiguousBridges(judged, scripts) : { titles: false, acts: false };
-    const isName = (s: RequestSong) => identity(s, scripts)
+    const isName = (s: RequestSong) => identity(s, scripts, joint)
       && !(tie.titles && bridgedTitle(s)) && !(tie.acts && bridgedActs(s).length);
     const found = unique(songs).filter(s => constraints(s, source) && (!exact || isName(s)));
     const pool = deps.heldBack ? found.filter(s => !deps.heldBack!(s)) : found;
@@ -1794,6 +1797,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const refusal = (): RequestSelection | null => held ? {
     ...held, outcome: queuedIds.has(held.track.id) || held.track.id === currentId ? 'already-queued' : 'cooldown', errors,
   } : heldByShow ? { ...heldByShow, outcome: 'matched', errors, unmetPreferences: [] } : null;
+
+  // A recording under a joint credit, asked for by one of its acts. It comes
+  // after every recording that carries the credit as written, one that is
+  // refused by name included, and before any near title.
+  const selectJoint = (songs: RequestSong[]) => title && resolvedArtistName
+    ? select(songs, 'joint-credit', true, 'across', songs, true) || refusal() : null;
 
   if (match.similarTo) {
     const seedRequest: RequestMatch = {
@@ -1910,6 +1919,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       }
       // The same order for a named artist: the library's own spelling of it
       // ("Guns and Roses" is Guns N' Roses) proves a hit before any near match.
+      let librarySpelling: string | null = null;
       if (artistName && !match.reversible && !actTried) {
         const artist = await resolveArtist(artistName);
         const spelled = artist && ((!match.literal && !unverifiedConditions.length) || requestArtistMatches(artistName, { id: artist.id, artist: artist.name }))
@@ -1919,6 +1929,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
           const exact = select(searched, 'search') || refusal();
           if (exact) return exact;
           resolvedArtistName = artistName;
+          librarySpelling = spelled;
         }
       }
       // Navidrome's token search is intentionally bounded and may miss a
@@ -1942,6 +1953,13 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       const localExact = select(searched, 'search-transliterated', true, 'across', bridged)
         || select(local, 'local-library', true, 'across', bridged) || refusal();
       if (localExact) return localExact;
+      for (const spelling of [artistName, librarySpelling]) {
+        if (!spelling) continue;
+        resolvedArtistName = spelling;
+        const shared = selectJoint(bridged);
+        resolvedArtistName = artistName;
+        if (shared) return shared;
+      }
       const fuzzy = selectFuzzy(searched, 'search') || (localAsked ? selectFuzzy(local, 'local-fuzzy') : null);
       if (fuzzy) return fuzzy;
       // Generic "Title from Artist" is also a common artist frame. Try that
@@ -1990,7 +2008,8 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     if (match.reversible && artistName) {
       const reading = { title, artistName };
       [title, artistName, resolvedArtistName] = [reading.artistName, reading.title, reading.title];
-      const swapped = select(await search(title), 'search') || refusal();
+      const hits = await search(title);
+      const swapped = select(hits, 'search') || refusal() || selectJoint(hits);
       if (swapped) return swapped;
       [title, artistName, resolvedArtistName] = [reading.title, reading.artistName, reading.artistName];
     }
@@ -2006,7 +2025,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const hits = await search(term);
     for (const artist of match.artist ? [match.artist] : others.length ? others : [null]) {
       resolvedArtistName = artist;
-      const hit = select(hits, 'search') || refusal();
+      const hit = select(hits, 'search') || refusal() || selectJoint(hits);
       if (hit) return hit;
     }
     [title, resolvedArtistName] = [null, match.artist];
