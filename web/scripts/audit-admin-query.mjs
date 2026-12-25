@@ -152,6 +152,12 @@ const allowed = new Map([
   ['AdminShell.tsx', new Map([
     ['first-run-redirect', { callee: 'nativeFetch', method: 'GET', path: /\/onboarding\/status$/ }],
   ])],
+  // DJ Doc's answer is read as it is written, and Stop is a command.
+  ['doc-chat/DocChatProvider.tsx', new Map([
+    ['doc-chat-send', { callee: 'adminResponse', method: 'POST', path: /^\/doctor\/chats$/ }],
+    ['doc-chat-attach', { callee: 'adminResponse', method: 'GET', path: /^\/doctor\/chats\/\$\{\}\/stream$/ }],
+    ['doc-chat-stop', { callee: 'adminResponse', method: 'POST', path: /^\/doctor\/chats\/\$\{\}\/stop$/ }],
+  ])],
   ['ArchivesPanel.tsx', new Map([
     ['archive-download', { callee: 'adminResponse', method: 'GET', path: /^\/archives\/file\/\$\{\}$/ }],
   ])],

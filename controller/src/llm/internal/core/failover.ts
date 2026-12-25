@@ -69,6 +69,21 @@ function answerTap(model: any, onAnswer: () => void): any {
         onAnswer();
         return result;
       },
+      // A streamed answer counts from its first chunk, not from its headers: a
+      // server that accepts the call and then says nothing is a hang.
+      wrapStream: async ({ doStream }) => {
+        const result = await doStream();
+        let first = true;
+        return {
+          ...result,
+          stream: result.stream.pipeThrough(new TransformStream({
+            transform(chunk, out) {
+              if (first && (chunk as { type?: string })?.type !== 'stream-start') { first = false; onAnswer(); }
+              out.enqueue(chunk);
+            },
+          })),
+        };
+      },
     },
   });
 }
@@ -85,7 +100,7 @@ function guardedLeg(leg: Leg, kind: string, role: 'primary' | 'fallback', onAnsw
   const guard = (m: any) => (onAnswer ? answerTap(guardGenerationModel(m, metadata), onAnswer) : guardGenerationModel(m, metadata));
   const model = guard(leg.model);
   const noThinkModel = leg.noThinkModel === leg.model ? model : guard(leg.noThinkModel);
-  return { ...leg, model, noThinkModel };
+  return { ...leg, model, noThinkModel, targetId: metadata.targetId };
 }
 
 // Centralised success/failure record writers. Every LLM call goes through one

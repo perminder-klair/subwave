@@ -2447,6 +2447,9 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 html:not(:has([data-sidebar="sidebar"][data-mobile="true"])) .admin-root .admin-booth-bar {
     view-transition-name: admin-bar;
 }
+.admin-root [data-doc-panel="open"] {
+    view-transition-name: admin-doc;
+}
 html:has(.admin-booth) [data-sonner-toaster] {
     view-transition-name: admin-toasts;
     min-height: 1px; /* its toasts are out of flow, and a 0px box draws nothing */
@@ -2455,6 +2458,7 @@ html:has(.admin-booth)::view-transition {
     pointer-events: none;
 }
 html:has(.admin-booth)::view-transition-group(admin-bar),
+html:has(.admin-booth)::view-transition-group(admin-doc),
 html:has(.admin-booth)::view-transition-group(admin-toasts) {
     z-index: 100;
     animation: none;
@@ -2466,11 +2470,13 @@ html:has(.admin-booth)::view-transition-group(admin-bar) {
 }
 html:has(.admin-booth)::view-transition-old(root),
 html:has(.admin-booth)::view-transition-old(admin-bar),
+html:has(.admin-booth)::view-transition-old(admin-doc),
 html:has(.admin-booth)::view-transition-old(admin-toasts) {
     display: none;
 }
 html:has(.admin-booth)::view-transition-new(root),
 html:has(.admin-booth)::view-transition-new(admin-bar),
+html:has(.admin-booth)::view-transition-new(admin-doc),
 html:has(.admin-booth)::view-transition-new(admin-toasts) {
     animation: none;
 }
@@ -2506,6 +2512,32 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     from {
         opacity: 0;
         translate: var(--turn-from, 0 0);
+    }
+}
+
+/* DJ Doc's chat beside the page (components/admin/doc-chat/). Where there is room
+   the page moves over for it; below that it lies on top. Both glide together, as
+   the left rail does (shadcn's offcanvas sidebar), but only for a press:
+   `data-doc-motion` is absent when a reload or a page change moved him. */
+.admin-root > [data-doc-panel="shut"] {
+    translate: 100% 0;
+    visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+    html:not(.lite) .admin-root > [data-doc-motion] {
+        /* Leaving, he is seen until he is out. */
+        transition: translate 260ms cubic-bezier(0.2, 0.7, 0.2, 1), visibility 0s 260ms;
+    }
+    html:not(.lite) .admin-root > [data-doc-motion][data-doc-panel="open"] {
+        transition-delay: 0s;
+    }
+    html:not(.lite) .admin-root:has(> [data-doc-motion]) .admin-shell {
+        transition: padding-right 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+}
+@media (min-width: 1280px) {
+    .admin-root:has(> [data-doc-panel="open"]) .admin-shell {
+        padding-right: 25rem;
     }
 }
 

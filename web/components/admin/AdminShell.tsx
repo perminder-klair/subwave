@@ -52,6 +52,8 @@ import AlexaIcon from './connect/AlexaIcon';
 import { useAdminAuth } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
+import { DocChatProvider, useDocChatState } from './doc-chat/DocChatProvider';
+import DocChatPanel from './doc-chat/DocChatPanel';
 import PageTransition from './PageTransition';
 import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
@@ -325,6 +327,7 @@ export default function AdminShell({ children, defaultOpen = true, hosted = fals
 
   return (
     <AdminQueryProvider key={auth}>
+      <DocChatProvider adminFetch={adminFetch} pathname={pathname} signals={{ navidromeOk, musicStarved }}>
       <div className="admin-root paper admin-booth">
         <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
           <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
@@ -358,7 +361,9 @@ export default function AdminShell({ children, defaultOpen = true, hosted = fals
           </SidebarInset>
         </SidebarProvider>
         <AdminCommandMenu />
+        <DocChatPanel pathname={pathname} />
       </div>
+      </DocChatProvider>
     </AdminQueryProvider>
   );
 }
@@ -709,6 +714,7 @@ function TopBar({
     talking,
     summary: summaryQuery.data ?? null,
   });
+  const doc = useDocChatState();
   // On the doctor page the page's own buddy is DJ Doc; one is enough.
   const onDoctorPage = !!pathname?.startsWith('/admin/doctor');
   const onAir = !!nowPlaying?.title;
@@ -757,7 +763,15 @@ function TopBar({
           </>
         )}
         <span className="h-4 w-px bg-separator-strong" />
-        {!onDoctorPage && <DoctorBadge buddy={buddy} summary={summaryQuery.data ?? null} nowPlaying={nowPlaying} />}
+        {!onDoctorPage && (
+          <DoctorBadge
+            buddy={buddy}
+            summary={summaryQuery.data ?? null}
+            nowPlaying={nowPlaying}
+            open={doc.open}
+            onOpen={() => doc.setOpen(!doc.open)}
+          />
+        )}
         <ThemeSwitcher variant="admin" />
         <ListenMenu />
       </span>

@@ -1445,6 +1445,23 @@ router.get('/dj/search', requireAdmin, async (req, res) => {
   }
 });
 
+// One /dj/search row by its id, for a caller that was shown the track already:
+// a title search can't promise to list it again (a common title fills the page).
+// Blocked tracks are marked, not hidden, as in the search.
+router.get('/dj/track/:id', requireAdmin, async (req, res) => {
+  const gone = () => res.status(404).json({ error: 'that track is not in the library' });
+  try {
+    await library.load();
+    const song = await subsonic.getSong(String(req.params.id));
+    if (!song || subsonic.isStationArchive(song)) return gone();
+    res.json({ track: toAdminRow(song) });
+  } catch (err) {
+    if (subsonic.isNotFound(err)) return gone();
+    queue.log('error', `/dj/track failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // The server's and the station's playlists, for the show editor's playlist-anchor multi-select.
 router.get('/dj/playlists', requireAdmin, async (_req, res) => {
   try {

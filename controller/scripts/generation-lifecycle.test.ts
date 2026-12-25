@@ -148,3 +148,22 @@ test('abandoned tool-call results cannot execute a tool or publish SDK usage', a
   assert.equal(finishes, 0);
   assert.equal(lifecycle.snapshot().status, 'fail');
 });
+
+test('a stream is stale by its silence, not by its length', async () => {
+  let clock = 0;
+  const lifecycle = createGenerationLifecycle(() => clock, () => clock);
+  let out!: ReadableStreamDefaultController<any>;
+  const model: any = lifecycle.guard(new MockLanguageModelV3({ doStream: async () => ({ stream: new ReadableStream({ start(c) { out = c; } }) }) }), { ...meta, timeoutMs: 60_000 });
+  const reader = (await model.doStream({ prompt: [] })).stream.getReader();
+  for (let i = 0; i < 20; i++) {
+    clock += 10_000;
+    out.enqueue({ type: 'text-delta', id: '1', delta: 'x' });
+    await reader.read();
+  }
+  assert.equal(lifecycle.snapshot().oldestInFlightAgeMs, 200_000);
+  assert.equal(lifecycle.snapshot().status, 'ok');
+  clock += 48_000;
+  assert.equal(lifecycle.snapshot().status, 'fail');
+  await reader.cancel();
+  assert.equal(lifecycle.snapshot().status, 'idle');
+});

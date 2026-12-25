@@ -1,5 +1,9 @@
-// Non-streaming provider generation lifecycle. Counts are client observations in
-// this process, never provider queue depth or a promise of remote slot release.
+// Provider generation lifecycle. Counts are client observations in this
+// process, never provider queue depth or a promise of remote slot release.
+//
+// A streamed generation (djChat only) is one row from the request to its last
+// chunk. Its deadline is the same setting, counted from the last chunk instead
+// of the start: a slow local model writing a long answer is not hung.
 import { randomUUID } from 'node:crypto';
 import { shouldFailoverRefusal } from './retry-policy.js';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
@@ -17,6 +21,8 @@ interface ActiveGeneration extends GenerationMetadata {
   requestId: string;
   startedAt: string;
   startedMono: number;
+  /** The last sign of life: the start, or a stream's latest chunk. */
+  heardMono: number;
 }
 interface TimeoutEvidence {
   requestId: string;
@@ -69,9 +75,11 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
     for (const [id, value] of evidence) {
       if (!value.timeout || mono - value.timeout.mono >= TIMEOUT_RETENTION_MS) evidence.delete(id);
     }
-    const requests = [...active.values()].map(({ startedMono, ...row }) => ({
+    const requests = [...active.values()].map(({ startedMono, heardMono, ...row }) => ({
       ...row,
       ageMs: Math.max(0, mono - startedMono),
+      // What the deadline counts, so what stale is judged by.
+      quietMs: Math.max(0, mono - heardMono),
       staleAfterMs: Math.floor(0.8 * row.timeoutMs),
     }));
     const targets = [...new Set([...requests.map((r) => r.targetId), ...evidence.keys()])].map((targetId) => {
@@ -86,7 +94,7 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
         oldestStartedAt: oldest?.startedAt ?? null,
         requestTimeoutMs: oldest?.timeoutMs ?? timeout?.timeoutMs ?? null,
         staleAfterMs: oldest?.staleAfterMs ?? (timeout ? Math.floor(0.8 * timeout.timeoutMs) : null),
-        status: rows.some((r) => r.ageMs >= r.staleAfterMs) || timeout ? 'fail' : rows.length ? 'ok' : 'idle',
+        status: rows.some((r) => r.quietMs >= r.staleAfterMs) || timeout ? 'fail' : rows.length ? 'ok' : 'idle',
         recentTimeout: timeout ? { requestId: timeout.requestId, at: timeout.at, timeoutMs: timeout.timeoutMs } : null,
       };
     });
@@ -99,6 +107,69 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
       requests,
     };
   }
+  // Told when a generation starts or ends (core/on-air-priority.ts).
+  const watchers = new Set<() => void>();
+  function changed() {
+    for (const watcher of [...watchers]) {
+      try { watcher(); } catch { /* a watcher must never fail a generation */ }
+    }
+  }
+  function watch(watcher: () => void): () => void {
+    watchers.add(watcher);
+    return () => { watchers.delete(watcher); };
+  }
+  function activeRows(): Array<Pick<ActiveGeneration, 'kind' | 'targetId'>> {
+    return [...active.values()].map(({ kind, targetId }) => ({ kind, targetId }));
+  }
+  // One provider request: its row, its deadline and its cancellation.
+  function open(metadata: GenerationMetadata, parent: AbortSignal | undefined) {
+    const mono = now();
+    const row: ActiveGeneration = { ...metadata, requestId: randomUUID(), startedAt: new Date(wallNow()).toISOString(), startedMono: mono, heardMono: mono };
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    let abandoned = false;
+    active.set(row.requestId, row);
+    let abandon: (error: Error) => void = () => {};
+    const arm = () => {
+      clearTimeout(timer);
+      row.heardMono = now();
+      timer = setTimeout(() => {
+        if (abandoned) return;
+        const error = new ProviderRequestTimeoutError(row.requestId, metadata);
+        retain(row.targetId, { provider: row.provider, timeout: { requestId: row.requestId, at: new Date(wallNow()).toISOString(), mono: now(), timeoutMs: row.timeoutMs } });
+        console.warn('[llm] provider-request-timeout', { requestId: row.requestId, ...metadata, remoteSlotReleaseGuaranteed: false });
+        abandon(error);
+      }, metadata.timeoutMs);
+    };
+    const stop = new Promise<never>((_, reject) => {
+      abandon = (error: Error) => {
+        if (abandoned) return;
+        abandoned = true;
+        // Publish the winning error before transports synchronously react.
+        reject(error);
+        controller.abort(error);
+      };
+      onAbort = () => abandon(cancellationError(parent!));
+      parent?.addEventListener('abort', onAbort, { once: true });
+      arm();
+    });
+    changed();
+    return {
+      signal: controller.signal,
+      stop,
+      arm,
+      answered() {
+        const lastTimeout = evidence.get(row.targetId)?.timeout;
+        if (!lastTimeout || row.startedMono >= lastTimeout.mono) evidence.delete(row.targetId);
+      },
+      close() {
+        clearTimeout(timer);
+        if (onAbort) parent?.removeEventListener('abort', onAbort);
+        if (active.delete(row.requestId)) changed();
+      },
+    };
+  }
   function guard(model: LanguageModel, metadata: GenerationMetadata) {
     if (typeof model === 'string') throw new Error('Generation guard requires a resolved model');
     return wrapLanguageModel({
@@ -108,52 +179,67 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
         wrapGenerate: async ({ model: adapter, params }) => {
           const parent = params.abortSignal;
           throwIfCancelled(parent);
-          const row: ActiveGeneration = { ...metadata, requestId: randomUUID(), startedAt: new Date(wallNow()).toISOString(), startedMono: now() };
-          const controller = new AbortController();
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          let onAbort: (() => void) | undefined;
-          let abandoned = false;
-          active.set(row.requestId, row);
-          const stop = new Promise<never>((_, reject) => {
-            function abandon(error: Error) {
-              if (abandoned) return;
-              abandoned = true;
-              // Publish the winning error before transports synchronously react.
-              reject(error);
-              controller.abort(error);
-            }
-            onAbort = () => abandon(cancellationError(parent!));
-            parent?.addEventListener('abort', onAbort, { once: true });
-            timer = setTimeout(() => {
-              if (abandoned) return;
-              const error = new ProviderRequestTimeoutError(row.requestId, metadata);
-              retain(row.targetId, { provider: row.provider, timeout: { requestId: row.requestId, at: new Date(wallNow()).toISOString(), mono: now(), timeoutMs: row.timeoutMs } });
-              console.warn('[llm] provider-request-timeout', { requestId: row.requestId, ...metadata, remoteSlotReleaseGuaranteed: false });
-              abandon(error);
-            }, metadata.timeoutMs);
-          });
+          const request = open(metadata, parent);
           try {
             // Race covers body consumption as well as headers. Late adapter
             // results/rejections are consumed, never returned to the SDK/tool loop.
-            const result = await Promise.race([stop, Promise.resolve().then(() => {
+            const result = await Promise.race([request.stop, Promise.resolve().then(() => {
               throwIfCancelled(parent);
-              return adapter.doGenerate({ ...params, abortSignal: controller.signal });
+              return adapter.doGenerate({ ...params, abortSignal: request.signal });
             })]);
-            const lastTimeout = evidence.get(row.targetId)?.timeout;
-            if (!lastTimeout || row.startedMono >= lastTimeout.mono) evidence.delete(row.targetId);
+            request.answered();
             return result;
           } catch (err) {
             throw withPermanentNotRetryable(err);
           } finally {
-            clearTimeout(timer);
-            if (onAbort) parent?.removeEventListener('abort', onAbort);
-            active.delete(row.requestId);
+            request.close();
+          }
+        },
+        wrapStream: async ({ model: adapter, params }) => {
+          const parent = params.abortSignal;
+          throwIfCancelled(parent);
+          const request = open(metadata, parent);
+          // Nothing awaits `stop` between two reads; the next read still sees it.
+          request.stop.catch(() => {});
+          try {
+            const result = await Promise.race([request.stop, Promise.resolve().then(() => {
+              throwIfCancelled(parent);
+              return adapter.doStream({ ...params, abortSignal: request.signal });
+            })]);
+            const reader = result.stream.getReader();
+            const stream: typeof result.stream = new ReadableStream({
+              async pull(out) {
+                try {
+                  const { done, value } = await Promise.race([request.stop, reader.read()]);
+                  if (done) {
+                    request.answered();
+                    request.close();
+                    out.close();
+                    return;
+                  }
+                  request.arm();
+                  out.enqueue(value);
+                } catch (err) {
+                  request.close();
+                  reader.cancel(err).catch(() => {});
+                  out.error(withPermanentNotRetryable(err));
+                }
+              },
+              cancel(reason) {
+                request.close();
+                return reader.cancel(reason);
+              },
+            });
+            return { ...result, stream };
+          } catch (err) {
+            request.close();
+            throw withPermanentNotRetryable(err);
           }
         },
       },
     });
   }
-  return { guard, snapshot };
+  return { guard, snapshot, watch, activeRows };
 }
 // The AI SDK retries any APICallError it marks retryable — by status, so a 429
 // or 5xx — before withTransientRetry or withFailover ever see it. A retired
@@ -181,3 +267,5 @@ export function withPermanentNotRetryable(err: unknown): unknown {
 const lifecycle = createGenerationLifecycle();
 export const guardGenerationModel = lifecycle.guard;
 export const generationHealthSnapshot = lifecycle.snapshot;
+export const watchGenerations = lifecycle.watch;
+export const activeGenerations = lifecycle.activeRows;

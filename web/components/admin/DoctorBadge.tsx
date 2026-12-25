@@ -9,32 +9,45 @@ import type { NowPlayingTrack } from '@/lib/types';
 import OnAirBuddy from './OnAirBuddy';
 import { SpeechBubble, usePassingLine } from '../booth-buddy/SpeechBubble';
 import { pokeLine } from './doctor-lines';
+import { warmDocChat } from './doc-chat/DocChatPanel';
 import type { StationBuddy } from './doctor-mood';
 import type { DoctorSummary } from './doctor-queries';
 
 // DJ Doc in the top bar. It watches the pointer from up there, perks up at a new
 // track, bobs at the tempo on air and wears the station's trouble on its face.
-// Hovering brings it down in full, where it can be poked and spun; the badge is
-// still a plain link to its page, and nothing in the card is only in the card.
+// Hovering brings it down in full, where it can be poked and spun. Pressing it
+// opens the chat beside the page (doc-chat/DocChatPanel.tsx), which links on to
+// its own page, so nothing in the card is only in the card.
 
 interface DoctorBadgeProps {
   buddy: StationBuddy;
   summary: DoctorSummary | null;
   nowPlaying: NowPlayingTrack | null;
+  /** The chat is open. */
+  open: boolean;
+  onOpen: () => void;
 }
 
-export default function DoctorBadge({ buddy, summary, nowPlaying }: DoctorBadgeProps) {
+export default function DoctorBadge({ buddy, summary, nowPlaying, open, onOpen }: DoctorBadgeProps) {
   const trackId = nowPlaying?.subsonic_id ?? null;
   // Trouble keeps its face through a track change.
   const cue = trackId && buddy.mood === 'content' ? { id: trackId, mood: 'happy' as const, ms: 1800 } : null;
   return (
     <HoverCard openDelay={180} closeDelay={160}>
       <HoverCardTrigger asChild>
-        <Link href="/admin/doctor" className="group inline-flex min-h-9 min-w-9 items-center justify-center no-underline sm:min-h-0" aria-label={`DJ Doc: ${buddy.note}`}>
+        <button
+          type="button"
+          onClick={onOpen}
+          onPointerEnter={warmDocChat}
+          onFocus={warmDocChat}
+          aria-expanded={open}
+          aria-label={`Talk to DJ Doc: ${buddy.note}`}
+          className="v3-focus group inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-inherit sm:min-h-0"
+        >
           <span className="-my-2.5 origin-bottom transition-transform duration-200 group-hover:scale-110 motion-reduce:transition-none">
             <LiveBuddy mood={buddy.mood} size={25} restYaw={-20} bpm={nowPlaying?.bpm ?? null} cue={cue} />
           </span>
-        </Link>
+        </button>
       </HoverCardTrigger>
       <HoverCardContent
         align="end"
@@ -48,7 +61,7 @@ export default function DoctorBadge({ buddy, summary, nowPlaying }: DoctorBadgeP
   );
 }
 
-function BadgeCard({ buddy, summary, nowPlaying }: DoctorBadgeProps) {
+function BadgeCard({ buddy, summary, nowPlaying }: Pick<DoctorBadgeProps, 'buddy' | 'summary' | 'nowPlaying'>) {
   const [poked, say] = usePassingLine();
   const onPoke = useCallback((part: PokePart, streak: number) => say(pokeLine(part, streak)), [say]);
   return (
