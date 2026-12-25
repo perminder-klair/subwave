@@ -14,7 +14,7 @@ import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
-const PROGRAMME_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival'];
+const PROGRAMME_CONTEXT_FIELDS = ['date', 'clock', 'time'];
 
 // A plan is bounded: one feature per scheduled hour, capped so a marathon
 // scheduling mistake can't make the producer write a 24-item rundown.
@@ -137,9 +137,9 @@ export function featureKindsClause(skillKinds: { kind: string; desc: string }[] 
 
 export function programmePlanSystem(language?: string): string {
   const langClause = language
-    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut". Stay grounded in the show's standing brief and rotating themes — never invent fake albums, themed holiday playlists that do not exist in the library, or poetic clichés about sound.`
+    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut", and never use clichés like «без лишних слов».`
     : "";
-  const audienceClause = " Audience & holidays: listeners are an international Russian-speaking community across different countries and traditions (e.g. some celebrate Christmas on Dec 25, others on Jan 7). Treat calendar holidays with light, respectful awareness — a brief nod is fine, NEVER hijack the whole episode theme into a holiday-songs special when the station's playlist is regular music.";
+  const audienceClause = " CRITICAL GROUNDING: You do NOT see or control the tracklist. NEVER promise specific countries, regions, or songs (like Iceland, Caribbean, acoustic finale, or holiday specials) in angle/introNote/outroNote, and NEVER invent fictional band/studio stories in feature.topic (for music-story skills, write a short brief to dig into whichever artist/track is playing on air). Keep outroNote a simple, natural sign-off without assuming what the final song sounds like.";
   return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan: the mood/theme of this airing, what the opening sets up, one editorial story or music segment per hour, and how the sign-off wraps.${langClause}${audienceClause} Notes are internal editorial cues for a live human-sounding host — concrete, natural, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
 }
 

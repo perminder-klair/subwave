@@ -407,7 +407,7 @@ export function linkPrompt({
   const speaker = persona || settings.getEffectivePersona();
   const rules = [
     'Output only the words to be spoken on air.',
-    'The named track is already playing. Focus on it; when Previous track is supplied and there is a natural musical, geographic, or mood connection, you may briefly bridge from what just ended into what is playing now (do not force a transition if none fits). Never invent a time of day (e.g. evening) or claim a track is being repeated.',
+    'The named track is already playing. When Previous track is supplied, weave a natural FM-host bridge from what just finished into what is playing now (for example, naming the previous artist/country/genre and smoothly landing on the new track). Speak conversationally like a live human DJ — NEVER read Sleeve Notes as a mechanical checklist or spec sheet (pick at most 1–2 natural details, not every field). Never invent a time of day or claim a track is being repeated.',
     'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',

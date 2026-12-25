@@ -82,7 +82,8 @@ export function briefClubMetaSummary(track: any): string {
   const parts: string[] = [];
   if (meta.country) parts.push(meta.country);
   if (meta.album) parts.push(`album "${meta.album}"`);
-  if (meta.instruments && meta.instruments.length) parts.push(meta.instruments.slice(0, 3).join(', '));
+  const inst = distinctiveInstruments(meta.instruments);
+  if (inst.length) parts.push(inst.slice(0, 2).join(', '));
   return parts.join('; ');
 }
 
@@ -118,6 +119,18 @@ function parseTagList(raw: unknown): string[] {
   return [];
 }
 
+const GENERIC_INSTRUMENTS = new Set([
+  'electricguitar', 'guitar', 'acousticguitar', 'drums', 'bass', 'bassguitar',
+  'synthesizer', 'synth', 'voice', 'vocal', 'vocals', 'beat', 'computer',
+]);
+
+function distinctiveInstruments(list?: string[]): string[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((x) => text(x, 40).toLowerCase())
+    .filter((x) => x && !GENERIC_INSTRUMENTS.has(x));
+}
+
 export function sleeveNotesFor(track: any, stationYear: number | null = null): string[] {
   const notes: string[] = [];
   const club = lookupClubTrackMeta(track);
@@ -137,37 +150,21 @@ export function sleeveNotesFor(track: any, stationYear: number | null = null): s
     notes.push(`Album: ${album}.`);
   }
   if (club?.country) {
-    notes.push(`Artist origin: ${club.country}.`);
-  }
-  if (club?.language) {
-    notes.push(`Vocal language: ${club.language}.`);
+    notes.push(`Country: ${club.country}.`);
   }
   const genres = parseTagList(track?.genres);
   if (genres.length) {
     notes.push(`Genre: ${genres.map((g) => g.replace(/_/g, ' / ')).join(', ')}.`);
   }
-  if (club?.tags && club.tags.length) {
-    notes.push(`Tags: ${club.tags.join(', ')}.`);
+  if (club?.language === 'instrumental') {
+    notes.push('Instrumental track (no vocals).');
   }
-  const textureParts: string[] = [];
-  if (club?.instruments && club.instruments.length) {
-    textureParts.push(`instruments: ${club.instruments.join(', ')}`);
-  }
-  if (club?.acousticElectric) textureParts.push(club.acousticElectric);
-  if (club?.vocalGender) textureParts.push(`${club.vocalGender} vocal`);
-  if (textureParts.length) {
-    notes.push(`Instrumentation & vocal: ${textureParts.join('; ')}.`);
-  }
-  const moods = parseTagList(track?.moods);
-  const energy = text(track?.energy, 30);
-  if (moods.length || energy) {
-    const parts: string[] = [];
-    if (moods.length) parts.push(moods.join(', '));
-    if (energy) parts.push(`${energy} energy`);
-    notes.push(`Sound & mood: ${parts.join(' — ')}.`);
+  const specialInst = distinctiveInstruments(club?.instruments);
+  if (specialInst.length) {
+    notes.push(`Notable instruments: ${specialInst.slice(0, 3).join(', ')}.`);
   }
   if (club?.lyricsExcerpt) {
-    notes.push(`Lyrics excerpt (what the song is about): "${text(club.lyricsExcerpt, 160)}".`);
+    notes.push(`Lyric snippet: "${text(club.lyricsExcerpt, 160)}".`);
   }
   const year = trackEraYear(track) ?? (typeof club?.year === 'number' ? club.year : null);
   if (year != null && Number.isInteger(year) && year >= 1880 && (stationYear == null || year <= stationYear)) {
