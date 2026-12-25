@@ -179,6 +179,13 @@ export function occupants(
   return [...seen];
 }
 
+/** Makes each day in `to` the same as `from`, silent hours included. */
+export function copyDay(schedule: Schedule, from: number, to: number[]): Schedule {
+  const week = cloneWeek(schedule);
+  for (const d of to) if (d !== from) week[d] = [...week[from]!];
+  return week;
+}
+
 /** Fills the day with `showId`, or clears it when the day already runs nothing
  *  but that show, so a second click undoes the first. */
 export function fillDayToggle(schedule: Schedule, day: number, showId: string): Schedule {
