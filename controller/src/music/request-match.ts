@@ -291,14 +291,14 @@ function stripRequestLead(text: string): string {
       break;
     }
   }
-  return cleaned.replace(REQUEST_LEAD, '').replace(/^please\s+/iu, '').trim();
+  return cleaned.replace(REQUEST_LEAD, '').trim();
 }
 
 // The name quoted right after the request's framing, without whatever follows
 // its closing quote: `play "X" for my mum` names X. A bare "please" frames a
 // quote too (`please "X"`), though never an unquoted name ("Please Please Me").
 export function leadingQuotedName(text: string): string | null {
-  const head = stripRequestLead(text);
+  const head = stripRequestLead(text).replace(/^please\s+/iu, '');
   const span = head.match(QUOTED_NAMES)?.[0];
   return span && head.startsWith(span) ? span.slice(1, -1).trim() || null : null;
 }
@@ -1998,14 +1998,15 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     return null;
   };
   const selectAlbumFuzzy = (songs: RequestSong[], source: string): RequestSelection | null => {
-    // A misspelled album is safe only when the local fuzzy result carries an
-    // album name that is uniquely close to the requested one. The album field
-    // and unique-name check prove the release context even without an artist
-    // clause; unrelated title collisions do not pass this boundary.
     if (!match.album) return null;
     const candidates = unique(songs).filter(song => constraints(song, source)
       && albumNameFuzzyMatches(match.album!, song.album)
-      && (!resolvedArtistName || requestCandidateArtistMatches(resolvedArtistName, song)));
+      && (!resolvedArtistName || requestCandidateArtistMatches(resolvedArtistName, song))
+      // Without an artist, a near-identical track title makes the album
+      // reading ambiguous: the server may have returned that song for its
+      // title rather than proving the album relation. A title unrelated to
+      // the album name can still be selected from a unique local album.
+      && (!!resolvedArtistName || !albumNameFuzzyMatches(match.album!, song.title)));
     // One typo may identify one album, but it must never choose between two
     // similarly named releases. Multiple tracks from the same verified album
     // are fine and are selected through the normal recency-aware chooser.
@@ -2020,7 +2021,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   };
   const selectFuzzyReleaseContext = (songs: RequestSong[], source: string): RequestSelection | null => {
     if (!match.releaseContext || !title) return null;
-    const pool = unique(songs).filter(song => constraints(song, source) && !deps.heldBack?.(song)
+    const pool = unique(songs).filter(song => constraints(song, source)
       && requestTitleMatches(title, song.title)
       && requestCandidateArtistMatches(resolvedArtistName, song)
       && releaseContextFuzzyMatches(match.releaseContext!, song));
@@ -2029,6 +2030,16 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     // merely because both soundtrack/album names are close.
     if (pool.length !== 1) return null;
     const track = pool[0]!;
+    if (deps.heldBack?.(track)) {
+      // An unqualified `from X` can describe either an artist or a release.
+      // Once its title and release typo identify one local recording, a clean
+      // show may replace that blocked recording from the same search results.
+      // `select(..., false)` labels the result as a substitution; explicit
+      // movie/album contexts remain strict.
+      return match.releaseContext.kind === 'unknown'
+        ? select(songs.filter(song => song.id !== track.id), 'search', false)
+        : null;
+    }
     if (!eligible(track)) {
       return {
         track,
