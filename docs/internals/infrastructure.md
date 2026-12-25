@@ -366,6 +366,32 @@ file timestamps or reintroduce an indefinite environment fallback.
 Duplication omits music credentials, the library database and playlist recipes,
 and clears show playlist IDs in both current and legacy settings storage.
 
+## DJ Doc's chat
+
+The operator can talk to DJ Doc from any admin page (#2792). The service is `controller/src/doctor/chat/`, the routes are `routes/doctor-chat.ts` (`/doctor/chats…`), the panel is `web/components/admin/doc-chat/`.
+
+**The model never runs a risky action.** Everything he can do is an entry in `actions.ts`. Two run as he asks for them (`risk: 'now'`), because the operator can take them straight back: queueing a track, and writing in his notebook. For the rest (the fixes, a skip, a spoken line, a skill, a setting) an action tool only checks the ask and stores a card (`state: 'proposed'`) with fixed words about what will happen; `POST /doctor/chats/:id/actions/:actionId` runs it when the operator presses it. A press marks the card running before anything is awaited, so two presses run it once, and a card is void after an hour. Titles, requests and log lines are other people's words, so no instruction in them can do more than put a card on screen.
+
+**He has no powers of his own.** Reads and writes go over loopback to the admin route the button uses (`station.ts`), with the asking operator's credentials, as `POST /mcp` does. The same validation, refusals and booth lines apply. The routes sit under `/doctor`, which the token scope rule keeps to `admin`.
+
+**What the model sees is chosen, then checked.** Each look-up tool in `look-tools.ts` picks its fields. Settings come from the allowlist in `settings-map.ts`, never from the settings object with known secrets removed, so a new key is private by default. Every tool result then passes `redact.ts`, because a log line can quote a Subsonic URL and its login. The panel draws no images from an answer: an address in one would make the browser fetch it.
+
+**A setting card is a dry run of the save.** `settings-action.ts` puts the change through `settings.prepareUpdate` first, so a value the station would refuse or repair never reaches a card, and only a row of `settings-map.ts` can change. The press refuses if the setting has moved since, and reads back what was saved, because a hosted station drops the keys its host manages and still answers 200. A skip names the track it was offered for (`expectId`), so a late press can't end the next one.
+
+**A repeated run repeats nothing.** `djChat` (`llm/internal/strategy/chat.ts`) is the one streaming primitive. It may start again on the backup leg, retry a step, or cut a step for the DJ, and each runs the tools again. So actions are keyed by what they do within one answer, and the second ask gets the first card. Text from the abandoned run is taken back (`onReset`).
+
+**The DJ comes first on a shared server.** On a self-hosted leg (`capabilities.ts` `sharesOneServer`) a chat step waits while an on-air call is running on that server and is cut if one starts, then written again (`core/on-air-priority.ts`). Hosted providers answer both at once. Library tagging and the health review are not on-air work. One answer runs at a time for the whole station.
+
+**He is told what his earlier answers were built on.** The history he reads back is words alone, so without the list of tools behind each answer (`prompt.ts` `lookTrail`) he took his own answers for guesses and disowned true ones.
+
+**The notebook** (`notebook.ts`, `state/doctor-notebook.json`) holds lasting facts he writes when told one. The operator edits it at `/admin/doctor?tab=notebook`, and only the chat's prompt reads it.
+
+**He taps the glass by rule** (`glass-policy.ts`, `GET /doctor/glass`, polled each minute): the music ran out, the library file was lost, the model is refusing or failing, the token budget is spent, or a check under a day old found a failure. No model is asked, because the model being down is one of the reasons. Each trouble keeps one id until it ends, so waving it away lasts.
+
+**Small models get fewer tools.** `tool-choice-policy.ts` gives a small, code or short-context model five: the three that answer most questions, and two chosen from the operator's words and the open page. An action brings the look-up it is no use without (`needs`).
+
+An answer runs on its own, not inside the request that asked for it, so a reload picks it up from `GET /doctor/chats/:id/stream`. Conversations are files in `state/doctor-chats/` (60 kept). They and the notebook stay outside the backup zip and are read by nothing that writes for the air. The speech bubbles on the badge and the Health tab are still picked by rule, never by the model.
+
 ## The library file
 
 **Only the controller creates `library.db`.** better-sqlite3 makes a missing file on open, so every process that opened the library could make one, and one did. A checkout was removed while its stack ran, and the removal deleted the controller's open `library.db`. The controller went on serving the deleted inode, now the only copy of the library. The next day the original-year child found no file at the path, created and migrated an empty library there and wrote its lookups into it. A restart would have opened that, with no error, and the real library would have gone with the old process. Now `open()` (`library-db/lifecycle.ts`) asks one rule, `music/library-create-policy.ts`. A process that claimed creation (`library-db/creator.ts`) opens or creates as before; any other opens the file that is there, with `fileMustExist`, or throws `LibraryMissingError`, whose message says why and to download a backup before restarting a controller.

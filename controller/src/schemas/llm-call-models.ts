@@ -64,6 +64,7 @@ export const LLM_CALL_KINDS: readonly LlmCallKind[] = [
   K('generateTheme', 'builders', 'Theme builder', 'Drafts a player theme from a description.'),
   K('generateSaySuggestions', 'builders', 'Say suggestions', 'Suggests six ideas for the operator\'s Say box.'),
   K('doctor:review', 'builders', 'Doctor review', 'The Doctor page\'s AI reading of the station health report.'),
+  K('doctor:chat', 'builders', 'DJ Doc chat', 'Answers you in the admin chat, looking things up with its tools: a model good at tools.'),
 ];
 
 const KIND_IDS: ReadonlySet<string> = new Set(LLM_CALL_KINDS.map((k) => k.id));

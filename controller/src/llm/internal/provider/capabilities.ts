@@ -469,6 +469,16 @@ export function ollamaBehindCompatible(cfg: any): boolean {
     && cfg?.compatServer === 'ollama';
 }
 
+// Whether this leg's calls run on the operator's own model server, where two
+// calls share one machine and the second slows or waits for the first. A cloud
+// model behind Ollama and an OpenAI-compatible proxy to a hosted family answer
+// calls side by side, so neither counts.
+export function sharesOneServer(cfg: any): boolean {
+  if (!capabilitiesFor(cfg?.provider).reachabilityProbe) return false;
+  if (cfg?.provider === 'ollama') return !isOllamaCloudLeg(String(cfg.model || ''), String(cfg.ollamaUrl || ''));
+  return !(cfg?.provider === 'openai-compatible' && cfg?.compatibleMode === 'hosted');
+}
+
 // Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in
 // the leg's cfg, so the primary and the fallback decide independently.
 export function declaresStableToolList(cfg: any): boolean {
