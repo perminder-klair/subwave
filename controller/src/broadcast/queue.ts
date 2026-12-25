@@ -2803,11 +2803,19 @@ class Queue {
     }
     this._preparedBlends.delete(item);
     if (successor && !successor.sent) {
-      delete successor.stemSeam;
-      delete successor.stemCueInSec;
-      delete successor.cueInSec;
+      this.clearClipEntry(successor);
     }
     await this.removeStemRenderFiles(unpublished);
+  }
+
+  // No rendered clip opens this row any more: it plays from its own start, and
+  // nothing the mixer holds commits it, so the drain judges it again (the length
+  // ceiling, a clean show, a show that closes requests).
+  private clearClipEntry(item: QueueItem) {
+    delete item.stemSeam;
+    delete item.stemCueInSec;
+    delete item.cueInSec;
+    delete item.lengthPolicyCommitted;
   }
 
   async dropAboveCeiling(item: QueueItem): Promise<boolean> {
@@ -2866,6 +2874,7 @@ class Queue {
         // A successor also contributes audio to a rendered seam. Validate the
         // entire unsent queue, not only its head, before preparing linked work.
         for (const queued of [...this.upcoming]) await this.dropAboveCeiling(queued);
+        await this.resettleMicHold();
         const item = this.upcoming.find(i => !i.sent);
         if (!item) break;
         if (await this.dropAboveCeiling(item)) continue;
@@ -3042,7 +3051,7 @@ class Queue {
                 const index = this.upcoming.indexOf(item);
                 return index >= 0 && this.upcoming[index + 1] === successor
                   // A live mic's hold goes between them, so no clip may join them.
-                  && this._micHold?.before !== successor;
+                  && this._micHold?.before !== successor && this._micHold?.after !== item;
               };
               // This is the ahead-of-air pair drain. Bound evidence prep
               // separately so the render keeps its own runway.
@@ -5076,15 +5085,10 @@ class Queue {
       for (const row of this.upcoming.filter(i => i.sent).reverse()) {
         if (await this.clipLeftForAir(row) || await this.takeBackForResend(row) !== 'ok') break;
       }
-      let target = this.upcoming.find(i => !i.sent) ?? null;
-      let after: QueueItem | null = null;
-      if (target?.stemSeam && !(await this.takeBackClipInto(target))) {
-        after = target;
-        target = this.upcoming[this.upcoming.indexOf(after) + 1] ?? null;
-      }
+      const { before: target, after } = await this.micHoldPlace();
       // Scheduled talk held for this change would air over or after the DJ.
       if (this._pendingVoice) this.dropPendingVoice('the operator\'s live mic takes this change');
-      this._micHold = { holdId, path, before: target, after: target ? null : after, pushed: false };
+      this._micHold = { holdId, path, before: target, after, pushed: false };
       if (target) {
         target.micHoldAhead = holdId;
         // The host does not link into the track after the DJ's break.
@@ -5109,6 +5113,42 @@ class Queue {
     return outcome;
   }
 
+  // Where the hold goes among the rows the mixer does not have: ahead of the
+  // first, or, when that one's clip is already on its way to air, ahead of the
+  // row behind it, else straight after it. Neither: nothing is waiting.
+  private async micHoldPlace(): Promise<{ before: QueueItem | null; after: QueueItem | null }> {
+    const first = this.upcoming.find(i => !i.sent) ?? null;
+    if (!first?.stemSeam || await this.takeBackClipInto(first)) return { before: first, after: null };
+    const next = this.upcoming[this.upcoming.indexOf(first) + 1] ?? null;
+    return { before: next, after: next ? null : first };
+  }
+
+  // The row a waiting hold was placed by can leave the queue: the drain drops it
+  // (dropAboveCeiling), an operator removes it, the blocklist purges it. The
+  // hold is sent only beside its row, so it is placed again, or the mic would
+  // stay armed for a break that never comes. Called by the drain, which holds
+  // the sender lock and runs on every watcher tick.
+  private async resettleMicHold(): Promise<void> {
+    const hold = this._micHold;
+    const row = hold?.before ?? hold?.after;
+    if (!hold || hold.pushed || !row || this.upcoming.includes(row)) return;
+    const { before, after } = await this.micHoldPlace();
+    if (this._micHold !== hold) return; // the mic closed meanwhile
+    hold.before = before;
+    hold.after = after;
+    this.log('scheduler', `"${row.track?.title}" left the queue, so the live mic hold ${hold.holdId} goes ${
+      before ? `ahead of "${before.track?.title}"` : after ? `after "${after.track?.title}"` : 'to the mixer now'}`);
+    if (before) {
+      before.micHoldAhead = hold.holdId;
+      this.yieldLinkTo(before, 'mic');
+    } else if (after) {
+      this.pendingForceDrain = true; // as in armMicHold: its clip is about to air
+    } else {
+      await this.pushMicHold().catch(err => this.log('error', `Live mic hold could not reach the mixer: ${(err as Error).message}`));
+    }
+    this.persist();
+  }
+
   // Whether the rendered clip that opens this row has left dj_queue on its way
   // to air. A mixer that can't be asked reads as yes, so the row stays with it.
   private async clipLeftForAir(item: QueueItem): Promise<boolean> {
@@ -5123,9 +5163,7 @@ class Queue {
   private async takeBackClipInto(item: QueueItem): Promise<boolean> {
     await this.sentRowsLanded();
     if (!(await liquidsoapControl.removePendingStemClip(item.track?.id || '').catch(() => false))) return false;
-    delete item.stemSeam;
-    delete item.stemCueInSec;
-    delete item.cueInSec;
+    this.clearClipEntry(item);
     this.log('mix', `the rendered blend into "${item.track?.title}" was taken back: a live mic takes that change`);
     return true;
   }
@@ -6798,8 +6836,7 @@ class Queue {
             clipRemoved = await liquidsoapControl.removePendingStemClip(next.track.id);
           } catch { /* best-effort */ }
           if (clipRemoved) {
-            delete next.stemSeam;
-            delete next.stemCueInSec;
+            this.clearClipEntry(next);
             this.log('scheduler', `removed the rendered transition clip into ${next.track.title} along with it`);
           } else {
             // The clip stays queued, so the successor keeps its head-skip —
@@ -7080,9 +7117,7 @@ class Queue {
       }
       delete item.stemBlend;
       if (successor) {
-        delete successor.stemSeam;
-        delete successor.stemCueInSec;
-        delete successor.cueInSec;
+        this.clearClipEntry(successor);
       }
     }
     delete item.resolveProbeId;
@@ -7090,11 +7125,8 @@ class Queue {
     delete item.bedEntrySec;
     delete item.bedDelaySec;
     delete item.bedVoiceMs;
-    delete item.stemSeam;
-    delete item.stemCueInSec;
-    delete item.cueInSec;
+    this.clearClipEntry(item);
     delete item.cueOutSec;
-    delete item.lengthPolicyCommitted;
     // The pair blend was sized for the old successor; the drain recomputes the
     // ending canvas and the new pair's blend when it sends the row again.
     delete item.track.crossSec;

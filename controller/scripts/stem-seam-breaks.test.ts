@@ -10,7 +10,9 @@
 //   * once the mixer has taken the clip, the song follows it and the hold goes
 //     after the song, with no new clip rendered across the hold;
 //   * every song the mixer holds is taken back, so none plays ahead of the
-//     hold, or starts partway in with its clip gone.
+//     hold, or starts partway in with its clip gone;
+//   * a song whose clip was taken back is judged by the drain again, and a hold
+//     whose song leaves the queue is placed again.
 //
 // The mixer is faked at its two edges, next.txt and telnet, so the mic cases
 // read the order dj_queue ends up in.
@@ -154,15 +156,19 @@ for (const [what, extra] of [
 }
 
 let holds = 0;
-async function armAndDrain() {
-  const armed = await queue.armMicHold((++holds).toString(16).padStart(16, '0'), 30);
-  assert.equal(armed.ok, true);
-  await queue.drainToLiquidsoap(true);
+async function settled() {
   const until = Date.now() + 5000;
   while (queue.senderBusy || queue.upcoming.some(i => !i.sent) || !q._micHold?.pushed || existsSync(config.liquidsoap.queueFile)) {
     assert.ok(Date.now() < until, `the drain settled (${airOrder().join(', ')})`);
     await new Promise(resolve => setTimeout(resolve, 10));
   }
+}
+
+async function armAndDrain() {
+  const armed = await queue.armMicHold((++holds).toString(16).padStart(16, '0'), 30);
+  assert.equal(armed.ok, true);
+  await queue.drainToLiquidsoap(true);
+  await settled();
   return armed.ok ? armed.before?.track.id ?? null : null;
 }
 
@@ -217,4 +223,60 @@ test('two songs with the mixer both come back, so neither plays ahead of the hol
   song('D', true);
   assert.equal(await armAndDrain(), 'C');
   assert.deepEqual(airOrder(), ['hold', 'C', 'D']);
+});
+
+// Only the named songs are above the length ceiling.
+async function withCeilingOver(ids: string[], fn: () => Promise<void>) {
+  const real = q.aboveAutomaticCeiling;
+  q.aboveAutomaticCeiling = (item: any) => q.droppableAutomatic(item, false) && ids.includes(item.track.id);
+  try { await fn(); } finally { q.aboveAutomaticCeiling = real; }
+}
+
+for (const sent of [false, true]) {
+  test(`a song whose clip came back is judged again, and the hold moves on when it is dropped (song ${sent ? 'sent' : 'not sent'})`, async () => {
+    await withCeilingOver(['C'], async () => {
+      onAir(blendInto('C'));
+      queue.upcoming = [row('C', { ...throughClip, sent, lengthPolicyCommitted: true }), row('D', LINK)];
+      clip('C');
+      if (sent) song('C', true);
+      await armAndDrain();
+      assert.deepEqual(airOrder(), ['hold', 'D']);
+      assert.equal(queue.micHold()?.before?.track.id, 'D');
+      assert.equal(queue.upcoming[0]!.introScript, null, 'the host does not link into the song after the break');
+    });
+  });
+}
+
+test('a hold whose only song is dropped goes to the mixer at once', async () => {
+  await withCeilingOver(['C'], async () => {
+    onAir(blendInto('C'));
+    queue.upcoming = [row('C', { ...throughClip, lengthPolicyCommitted: true })];
+    clip('C');
+    await armAndDrain();
+    assert.deepEqual(airOrder(), ['hold']);
+  });
+});
+
+test('a hold whose song is removed goes after the one its clip has already opened, with no clip across it', async () => {
+  onAir(blendInto('C'));
+  const [c, d, e] = [row('C', { ...throughClip, lengthPolicyCommitted: true }), row('D'), row('E')];
+  queue.upcoming = [c, d];
+  // Held back so the drain that follows the arming does not send C and D first.
+  queue.senderBusy = false;
+  const drain = queue.drainToLiquidsoap;
+  queue.drainToLiquidsoap = async () => {};
+  try {
+    const armed = await queue.armMicHold((++holds).toString(16).padStart(16, '0'), 30);
+    assert.equal(armed.ok && armed.before?.track.id, 'D');
+    assert.equal((await queue.removeUpcomingItem(d)).ok, true);
+  } finally {
+    queue.drainToLiquidsoap = drain;
+  }
+  await q.resettleMicHold();
+  assert.equal(q._micHold.after, c);
+  queue.upcoming.push(e);
+  await queue.drainToLiquidsoap(true);
+  await settled();
+  assert.deepEqual(airOrder(), [`C@${CUE_IN}`, 'hold', 'E']);
+  assert.ok(!blendsInto.includes('E'), 'no blend is rendered across the hold');
 });
