@@ -54,7 +54,7 @@ export const PRESS_RUN_PLATES: readonly PressRunPlate[] = [
     'The original SUB/WAVE face — masthead, centre stage, waveform, transport deck.',
     'classic-light', 'Classic Light'),
   plate(2, 'platter', 'Platter',
-    'The flagship vinyl face — a reference turntable is the interface, needle and all.',
+    'One big record cut from the song on air, its loud parts there to see. Focus dives to the needle.',
     'vinyl', 'Vinyl'),
   plate(3, 'tty', 'TTY',
     'The station as a live process — panes and a key bar; focus draws an ANSI landscape.',

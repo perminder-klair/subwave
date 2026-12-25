@@ -154,6 +154,12 @@ const MIN_SUNG_MS = 900;
 export const LINE_HOLD_MS = 9_000;
 export const TEASE_MS = 3_500;
 
+/** How long a line is sung for, with `gapMs` until the next one starts. */
+export function lineSungMs(text: string, gapMs: number): number {
+  const words = text.split(/\s+/).filter(Boolean).length || 1;
+  return Math.min(Math.max(words * WORD_MS, MIN_SUNG_MS), gapMs);
+}
+
 export interface LyricMoment {
   /** The line being sung, or -1 in an intro, a break, or after the last line. */
   current: number;
@@ -196,8 +202,7 @@ export function lyricMoment(lyrics: PublicLyricsPayload | null, positionMs: numb
   if (positionMs - start > LINE_HOLD_MS && nextStart - start > LINE_HOLD_MS) {
     return { current: -1, progress: 0, next: teased(following), resting: true };
   }
-  const words = lines[active]?.text.split(/\s+/).filter(Boolean).length || 1;
-  const sungMs = Math.min(Math.max(words * WORD_MS, MIN_SUNG_MS), nextStart - start);
+  const sungMs = lineSungMs(lines[active]?.text ?? '', nextStart - start);
   const progress = Math.min(1, Math.max(0, (positionMs - start) / sungMs));
   return { current: active, progress, next: following, resting: false };
 }
