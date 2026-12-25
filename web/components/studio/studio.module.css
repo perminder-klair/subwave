@@ -1,7 +1,7 @@
 /* /studio. The grounds, headlines, ledes and buttons are the landing page's
    (landing.module.css); this file holds what only this page has: the keycaps
-   and the screen they switch, the Studio's rooms, the own-station switch and
-   the strip of small facts. Resting CSS is the finished still frame; motion
+   you press, the Studio's rooms, the own-station switch and the download at
+   the close. Resting CSS is the finished still frame; motion
    layers on under prefers-reduced-motion: no-preference. */
 
 .hero {
@@ -36,42 +36,8 @@
   font-size: 15px;
   line-height: 1.45;
 }
-.soft {
-  color: var(--muted);
-}
 
-/* ── The key tour ────────────────────────────────────────────────────────── */
-.tour {
-  display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
-  align-items: center;
-  gap: 28px clamp(24px, 4vw, 64px);
-}
-.screens {
-  position: relative;
-  aspect-ratio: 1400 / 943;
-}
-.screens img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-.screens img[data-on] {
-  opacity: 1;
-}
-.tourSide {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  min-width: 0;
-}
-.keys {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 12px;
-}
+/* ── The keycaps, and the note beside them (Hands.tsx) ───────────────────── */
 .keyCell {
   display: flex;
   flex-direction: column;
@@ -293,40 +259,6 @@
   background: var(--accent);
 }
 
-/* ── Around the edges ────────────────────────────────────────────────────── */
-.around {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 0 36px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.around li {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 0;
-  border-top: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
-  font-size: 17px;
-  line-height: 1.35;
-}
-.chip {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: 84px;
-  height: 44px;
-  padding: 0 10px;
-  box-sizing: border-box;
-  border: 2px solid var(--ink);
-  border-bottom-width: 6px;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 14px;
-  font-weight: 700;
-}
-
 /* ── The story: chapters, and the walk-throughs ──────────────────────────── */
 /* The page's own rhythm, like the landing page's: room to stand in, and room
    between a headline and what it introduces. */
@@ -373,168 +305,7 @@
   color: var(--ink);
 }
 
-/* Pairing: the station's half and the app's half. */
-.pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px clamp(20px, 3vw, 44px);
-}
-.pairSide {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
-  padding: clamp(18px, 2.4vw, 30px);
-  border: 2px solid var(--ink);
-}
-.pairSide[data-paired] {
-  background: var(--ink);
-  color: var(--bg);
-}
-.pairSide[data-paired] .plate {
-  border-bottom-color: var(--bg);
-}
-.scopes {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.scopes label {
-  display: grid;
-  grid-template-columns: 22px 5.2em minmax(0, 1fr);
-  align-items: baseline;
-  gap: 4px 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
-  font-size: 15px;
-  line-height: 1.35;
-  cursor: pointer;
-}
-.scopes input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
-  align-self: center;
-}
-.scopes b {
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 13px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.scopes span {
-  color: var(--muted);
-}
-.codeLine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 18px;
-  min-height: 1.1em;
-  margin: 0;
-  color: var(--muted);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 13px;
-  letter-spacing: 0.08em;
-}
-.codeLine b {
-  color: var(--accent);
-  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: clamp(44px, 5vw, 72px);
-  font-weight: 400;
-  letter-spacing: 0.08em;
-  line-height: 1;
-}
-.pairAsk {
-  margin: 0;
-  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: clamp(28px, 3vw, 44px);
-  line-height: 1;
-  text-transform: uppercase;
-}
-.digits {
-  display: flex;
-  gap: clamp(6px, 0.9vw, 12px);
-  margin: 0;
-}
-.digits span {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  max-width: 84px;
-  aspect-ratio: 3 / 4;
-  border: 2px solid currentColor;
-  border-bottom-width: 8px;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: clamp(22px, 3vw, 42px);
-  font-weight: 700;
-}
-.digits span[data-on] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* The mode switch, and who has each job. */
-.mode {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.4fr);
-  align-items: start;
-  gap: 28px clamp(24px, 5vw, 80px);
-}
-.modeLeft {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 20px;
-  min-width: 0;
-}
-.modeAbout {
-  min-height: 3.3em;
-  margin: 0;
-  font-size: clamp(22px, 2.3vw, 32px);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.12;
-}
-.jobs {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-bottom: 2px solid var(--ink);
-}
-.jobs li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 20px;
-  padding: 12px 0;
-  border-top: 2px solid var(--ink);
-  font-size: clamp(18px, 1.9vw, 24px);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-}
-.jobs b {
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.jobs li[data-you] b {
-  padding: 4px 10px;
-  background: var(--ink);
-  color: var(--bg);
-}
-
-/* The pads: the key tour's keycaps, with the note beside them. */
+/* The pads: nine keycaps in a square. */
 .hands {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -595,7 +366,6 @@
   text-transform: uppercase;
 }
 .crew i {
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 12px;
   font-style: normal;
@@ -686,11 +456,8 @@
 }
 
 @media (max-width: 900px) {
-  .tour,
   .studio,
   .own,
-  .pair,
-  .mode,
   .hands,
   .crewRow,
   .public {
@@ -713,9 +480,6 @@
   50% { outline-offset: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .screens img {
-    transition: opacity 220ms ease;
-  }
   .cap {
     transition: height 90ms ease, margin 90ms ease, border-width 90ms ease, background 90ms ease;
   }
@@ -723,13 +487,47 @@
     transition: opacity 300ms ease;
   }
   .reach li,
-  .jobs b,
-  .pairSide,
   .publicCard {
     transition: opacity 300ms ease, background 200ms ease, color 200ms ease;
   }
   .power[aria-pressed='true'] {
     animation: on 1.6s ease-in-out infinite;
+  }
+}
+
+/* ── The close: the download beside the app itself ───────────────────────── */
+/* A size down from .h1, so the line fits one row on a desktop screen. */
+.getHead {
+  font-size: clamp(60px, 11.6vw, 184px);
+}
+.getRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center;
+  gap: 32px clamp(28px, 5vw, 80px);
+}
+.getSay {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.getBtn {
+  align-self: flex-start;
+}
+.getLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+/* The capture carries its own rounded window corners. */
+.getShot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+@media (max-width: 900px) {
+  .getRow {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1231,441 +1029,5 @@
   }
   to {
     transform: none;
-  }
-}
-
-/* ── The phone console (PhoneConsole.tsx) ────────────────────────────────────
-   A fan of six drawn phones across the page, one per screen of the console.
-   Each is a button: the one pressed comes forward, the rest lean back and dim.
-   A phone's type is sized from its own width (cqw), so the fan can be any
-   width and every screen keeps its proportions. */
-.fanWrap {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(20px, 3vw, 40px);
-  min-width: 0;
-}
-.fan {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: clamp(8px, 1.4vw, 22px);
-  padding: clamp(28px, 4vw, 56px) 1.6% clamp(18px, 2.4vw, 34px);
-}
-.phone {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  container-type: inline-size;
-  opacity: 0.62;
-  translate: 0 5%;
-}
-.phone:nth-child(odd) {
-  rotate: -2.2deg;
-}
-.phone:nth-child(even) {
-  rotate: 2.2deg;
-  translate: 0 9%;
-}
-.phone:hover {
-  opacity: 0.9;
-}
-.phone[aria-selected='true'] {
-  z-index: 1;
-  opacity: 1;
-  rotate: 0deg;
-  scale: 1.12;
-  translate: 0 -4%;
-}
-.phone:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 6px;
-}
-.phIn {
-  display: flex;
-  flex-direction: column;
-  aspect-ratio: 9 / 18.6;
-  padding: 3.4cqw;
-  border-radius: 13cqw;
-  background: var(--ink);
-  font-size: 4.3cqw;
-  line-height: 1.3;
-  box-shadow:
-    0 18cqw 30cqw -16cqw color-mix(in oklab, var(--ink) 60%, transparent),
-    0 6cqw 12cqw -6cqw color-mix(in oklab, var(--ink) 45%, transparent);
-}
-.phone[aria-selected='true'] .phIn {
-  box-shadow:
-    0 0 0 1.2cqw var(--accent),
-    0 22cqw 36cqw -14cqw color-mix(in oklab, var(--accent) 55%, transparent),
-    0 8cqw 14cqw -6cqw color-mix(in oklab, var(--ink) 50%, transparent);
-}
-.phName {
-  align-self: center;
-  color: var(--muted);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.phone[aria-selected='true'] .phName {
-  color: var(--accent);
-}
-.phTop,
-.phBody,
-.phTabs {
-  background: var(--bg);
-}
-.phTop {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1.9em 1.4em 0.9em;
-  border-bottom: 0.2em solid var(--ink);
-  border-radius: 10cqw 10cqw 0 0;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.78em;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.phLive {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  color: var(--accent);
-}
-.phLive::before {
-  content: '';
-  width: 0.55em;
-  height: 0.55em;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.phBody {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 0.7em;
-  min-height: 0;
-  padding: 1em 1em 0.9em;
-  overflow: hidden;
-}
-.phBody > span,
-.phDeck > *,
-.phBoothNow > * {
-  display: block;
-}
-.phDeck {
-  padding: 0.7em 0.8em;
-  border: 0.15em solid var(--ink);
-}
-.phDeck[data-live] {
-  border-left: 0.6em solid var(--accent);
-}
-.phDeck > i,
-.phSeam,
-.phRows i,
-.phSearch,
-.phQuote > i,
-.phBoothNow > i {
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.72em;
-  font-style: normal;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.phDeck > i,
-.phSeam,
-.phQuote > i {
-  color: var(--muted);
-}
-.phDeck[data-live] > i,
-.phBoothNow > i {
-  color: var(--accent);
-}
-.phDeck b,
-.phBoothNow b {
-  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: 1.5em;
-  font-weight: 400;
-  line-height: 1.05;
-  text-transform: uppercase;
-}
-.phDeck > span,
-.phBoothNow > span {
-  color: var(--muted);
-}
-.phBody .phWave {
-  display: flex;
-  align-items: center;
-  gap: 0.18em;
-  height: 1.7em;
-  margin-top: 0.4em;
-}
-.phWave i {
-  flex: 1;
-  height: 50%;
-  background: color-mix(in oklab, var(--ink) 26%, transparent);
-}
-.phWave i[data-on] {
-  background: var(--accent);
-}
-.phWave i[data-h='3'] { height: 30%; }
-.phWave i[data-h='4'] { height: 42%; }
-.phWave i[data-h='5'] { height: 54%; }
-.phWave i[data-h='6'] { height: 66%; }
-.phWave i[data-h='7'] { height: 78%; }
-.phWave i[data-h='8'] { height: 90%; }
-.phWave i[data-h='9'] { height: 100%; }
-.phSeam {
-  text-align: center;
-}
-.phBody .phQuote {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.3em;
-  min-height: 0;
-  padding-left: 0.8em;
-  border-left: 0.2em solid var(--accent);
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 1.08em;
-  font-style: italic;
-  line-height: 1.3;
-}
-.phBody .phKeys {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.45em;
-}
-.phBody .phPads {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 1fr;
-  flex: 1;
-  gap: 0.55em;
-}
-.phBody .phChips {
-  display: flex;
-  gap: 0.4em;
-}
-.phChips span {
-  padding: 0.25em 0.6em;
-  border: 0.12em solid var(--ink);
-  border-radius: 99em;
-  font-size: 0.74em;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-.phKeys span,
-.phPads > span,
-.phBody .phHold,
-.phBody .phSay {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3em;
-  min-height: 3em;
-  padding: 0.3em;
-  border: 0.15em solid var(--ink);
-  font-size: 0.8em;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-align: center;
-  text-transform: uppercase;
-}
-.phPads i {
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 0.92em;
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.phBody .phHold {
-  border-style: dashed;
-}
-.phBody .phSay,
-.phPads > span[data-on],
-.phChips span[data-on] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--bg);
-}
-.phBody .phRows {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.phRows > span {
-  display: flex;
-  align-items: baseline;
-  gap: 0.9em;
-  padding: 0.62em 0;
-  border-bottom: 0.08em solid color-mix(in oklab, var(--ink) 22%, transparent);
-}
-.phRows > span > span {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  color: var(--muted);
-}
-.phRows b {
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 800;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.phRows i {
-  color: var(--accent);
-}
-.phRows > span[data-mark] {
-  margin: 0 -1em;
-  padding-inline: 1em;
-  background: var(--ink);
-}
-.phRows > span[data-mark] b {
-  color: var(--bg);
-}
-.phSearch {
-  padding: 0.8em 1em;
-  border: 0.18em solid var(--ink);
-}
-.phLine {
-  padding: 0.8em;
-  border: 0.15em solid var(--ink);
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 1.15em;
-  font-style: italic;
-  line-height: 1.3;
-}
-.phTabs {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 0.2em solid var(--ink);
-  border-radius: 0 0 10cqw 10cqw;
-  overflow: hidden;
-}
-.phTabs span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 4.6em;
-  padding-bottom: 0.6em;
-  color: var(--muted);
-  font-size: 0.66em;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-.phTabs span[data-on] {
-  background: var(--accent);
-  color: var(--bg);
-}
-
-/* The booth view: the same phone with the grounds swapped, whatever the theme. */
-.phoneDark .phIn {
-  background: var(--bg);
-}
-.phoneDark .phBody {
-  justify-content: space-between;
-  padding: 2.2em 1.2em 1.6em;
-  border-radius: 10cqw;
-  background: var(--ink);
-  color: var(--bg);
-}
-.phoneDark .phBoothNow b {
-  font-size: 2.3em;
-}
-.phoneDark .phBoothNow > span,
-.phoneDark .phSeam {
-  color: color-mix(in oklab, var(--bg) 62%, transparent);
-}
-.phBody .phClock {
-  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: 7.4em;
-  line-height: 0.9;
-  text-align: center;
-}
-.phoneDark .phWave i {
-  background: color-mix(in oklab, var(--bg) 26%, transparent);
-}
-.phoneDark .phWave i[data-on] {
-  background: var(--accent);
-}
-.phoneDark .phKeys span,
-.phoneDark .phHold {
-  min-height: 3.8em;
-  border-color: var(--bg);
-}
-
-/* Under the fan: which screen, and what it is for. */
-.fanNote {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: clamp(18px, 3vw, 48px);
-  padding-top: clamp(16px, 2vw, 28px);
-  border-top: 2px solid var(--ink);
-}
-.fanNote .tourNote {
-  max-width: 34em;
-  min-height: 5.6em;
-}
-.fanCount {
-  color: var(--accent);
-  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: clamp(64px, 9vw, 132px);
-  line-height: 0.86;
-}
-.fanCount i {
-  color: var(--muted);
-  font-size: 0.32em;
-  font-style: normal;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .phone {
-    transition: opacity 220ms ease, rotate 260ms ease, scale 260ms ease, translate 260ms ease;
-  }
-}
-/* Narrow: the fan becomes a strip to swipe, a phone at a time. */
-@media (max-width: 900px) {
-  .fan {
-    display: flex;
-    gap: 18px;
-    margin-inline: calc(-1 * clamp(16px, 4vw, 40px));
-    padding-inline: clamp(16px, 4vw, 40px);
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
-  }
-  .phone,
-  .phone:nth-child(even) {
-    flex: 0 0 min(62vw, 260px);
-    rotate: 0deg;
-    translate: 0 0;
-    scroll-snap-align: center;
-  }
-  .phone[aria-selected='true'] {
-    scale: 1;
-    translate: 0 0;
-  }
-  .fanNote .tourNote {
-    min-height: 0;
   }
 }

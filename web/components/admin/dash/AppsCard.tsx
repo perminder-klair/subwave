@@ -99,7 +99,7 @@ export function AppsCard() {
               Make a pairing code
             </Link>
             <Link href={STUDIO_PATH} target="_blank" rel="noopener noreferrer" className={linkClass}>
-              See what the apps do ↗
+              See what the Studio does ↗
             </Link>
           </span>
         </div>

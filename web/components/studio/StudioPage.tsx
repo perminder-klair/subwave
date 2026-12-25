@@ -8,20 +8,14 @@ import l from '../landing/landing.module.css';
 import DeskScene from './DeskScene';
 import GoPublic from './GoPublic';
 import Hands from './Hands';
-import KeyTour from './KeyTour';
-import ModeSwitch from './ModeSwitch';
 import OwnStation from './OwnStation';
-import PairDemo from './PairDemo';
-import PhoneConsole from './PhoneConsole';
 import d from './studio.module.css';
 
 // /studio: the desktop app's Studio, told as one evening at a station, in the
-// landing page's language and on its three grounds. Seven chapters, each one
-// idea and one thing to press: the station already on air, pairing a computer,
-// switching to Manual, what you can send to air, sharing the desk, starting a
-// station from the app, and putting it on the internet. The phone app's
-// console sits after the shared desk, as one more way to hold it. The app as a player
-// (the key tour) closes the page.
+// landing page's language and on its three grounds, no two neighbours alike.
+// Five chapters: the station already on air, what you can send to air, sharing
+// the desk, starting a station from the app, and putting it on the internet.
+// The app itself, as a player, closes the page beside the download.
 //
 // Every claim here is something the app or the station does today. They come
 // from the app's README and app/DESIGN.md (getsubwave/apps, apps/desktop) and from the
@@ -51,28 +45,7 @@ const SHARED = [
   ['Only the password makes keys.', 'A paired computer can’t pair another. Making and revoking takes the station’s own password.'],
 ] as const;
 
-// The phone console's rules (getsubwave/apps, apps/mobile: CLAUDE.md, the
-// operator console; src/console/onair, src/console/more).
-const POCKET = [
-  ['Sign in the same two ways.', 'A six-digit pairing code from the station, or the station’s own login.'],
-  ['Unlock before the air.', 'Anything that changes what listeners hear asks for Face ID or your passcode first, or unlock once for the length of your set.'],
-  ['A booth view for a stand.', 'Prop the phone up in a dark room: what is on air in large type, the time left, and three big keys.'],
-  ['The rest of the station.', 'Who is listening, with a QR code to hold up for the room. The booth log, show take-overs, the station’s health and the play history, to export.'],
-  ['In the station’s own colours.', 'The console takes the station’s theme, as the desktop app does, and spreads out on an iPad.'],
-] as const;
-
 const STUDIO_LICENCE_URL = 'https://licence.getsubwave.com/studio';
-
-const AROUND = [
-  ['⌘⇧M', 'A floating mini player.'],
-  ['Tray', 'A menu in the tray, for when the window is shut.'],
-  ['Ping', 'A notification for each new track while you are elsewhere.'],
-  ['Zzz', 'A sleep timer that fades the station out.'],
-  ['FLAC', 'MP3, AAC or FLAC, whichever the station serves.'],
-  ['Aa', 'The station’s own themes, in light or dark.'],
-  ['Lock', 'Private stations ask for their password.'],
-  ['1-2-3-4', 'A four-step check of a new station that says in words what is wrong.'],
-] as const;
 
 export default function StudioPage() {
   return (
@@ -148,116 +121,51 @@ export default function StudioPage() {
           </div>
         </section>
 
-        <section id="pair" className={l.inkOuter}>
+        <section id="hands" className={l.inkOuter}>
           <div className={cn(l.sec, l.inkInner)}>
             <div className={l.stack}>
               <div className={l.split}>
-                <h2 className={l.h2x}>Pair your computer.</h2>
+                <h2 className={l.h2x}>Your hands on it.</h2>
                 <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
-                  The station hands out a six-digit code. Type it into the app and that computer
-                  holds a key of its own, good for the things you ticked and nothing more. The
-                  station&rsquo;s password never leaves the station.
+                  Press a pad to see what it sends to air.
                 </p>
               </div>
-              <PairDemo />
-              <div className={l.pair}>
-                <p className={l.lede}>
-                  <strong>A code works once and lasts five minutes.</strong> Make another and the
-                  first one stops working.
-                </p>
-                <p className={l.lede}>
-                  <strong>The key lives in the system keychain,</strong> on macOS and Windows. The
-                  station keeps only a fingerprint of it.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="manual" className={cn(l.sec, l.hot)}>
-          <div className={l.stack}>
-            <div className={l.split}>
-              <h2 className={l.h2x}>Switch to Manual. Now it is yours.</h2>
-              <p className={cn(l.lede, l.ledeNarrow)}>
-                One switch at the end of the Studio&rsquo;s tabs decides who is driving. The
-                music keeps playing either way.
+              <Hands />
+              <p className={cn(l.lede, l.soft)}>
+                Listeners hear it about twenty-two seconds after you press. That is the
+                stream&rsquo;s buffer, and the Desk marks it.
               </p>
             </div>
-            <ModeSwitch />
-            <p className={l.lede}>
-              <strong>If you forget to hand it back, it hands itself back.</strong> A station left in
-              Manual with nobody at the desk returns to Auto, ten minutes after your last track
-              ends or your last press, whichever came later. You can set that from one minute to
-              two hours, but you can&rsquo;t turn it off.
-            </p>
           </div>
         </section>
 
-        <section id="hands" className={l.sec}>
+        <section id="crew" className={l.sec}>
           <div className={l.stack}>
             <div className={l.split}>
-              <h2 className={l.h2x}>Your hands on it.</h2>
+              <h2 className={l.h2x}>More than one DJ.</h2>
               <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
-                In either mode. Press a pad to see what it sends to air.
+                Pair a computer for every presenter with a six-digit code from the station. Each
+                one gets its own key, with only the things you ticked for it.
               </p>
             </div>
-            <Hands />
-            <p className={cn(l.lede, l.soft)}>
-              Listeners hear it about twenty-two seconds after you press. That is the
-              stream&rsquo;s buffer, and the Desk marks it.
-            </p>
-          </div>
-        </section>
-
-        <section id="crew" className={l.inkOuter}>
-          <div className={cn(l.sec, l.inkInner)}>
-            <div className={l.stack}>
-              <div className={l.split}>
-                <h2 className={l.h2x}>More than one DJ.</h2>
-                <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
-                  Pair a computer for every presenter. Each one is its own key, with its own name
-                  and only the things you ticked for it.
-                </p>
-              </div>
-              <div className={d.crewRow}>
-                <ul className={d.crew} aria-label="An example of three paired computers">
-                  {CREW.map(([name, scopes, note]) => (
-                    <li key={name}>
-                      <b>{name}</b>
-                      <i>{scopes}</i>
-                      <span>{note}</span>
-                    </li>
-                  ))}
-                </ul>
-                <ul className={d.shared}>
-                  {SHARED.map(([head, note]) => (
-                    <li key={head}>
-                      <b>{head}</b> {note}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            <div className={d.crewRow}>
+              <ul className={d.crew} aria-label="An example of three paired computers">
+                {CREW.map(([name, scopes, note]) => (
+                  <li key={name}>
+                    <b>{name}</b>
+                    <i>{scopes}</i>
+                    <span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+              <ul className={d.shared}>
+                {SHARED.map(([head, note]) => (
+                  <li key={head}>
+                    <b>{head}</b> {note}
+                  </li>
+                ))}
+              </ul>
             </div>
-          </div>
-        </section>
-
-        <section id="phone" className={l.sec}>
-          <div className={l.stack}>
-            <div className={l.split}>
-              <h2 className={l.h2x}>And from your phone.</h2>
-              <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
-                The SUB/WAVE app for iPhone, iPad and Android has the console too: the same
-                desk, for when you are not at one. Press a tab.
-              </p>
-            </div>
-            <PhoneConsole />
-            <ul className={d.shared}>
-              {POCKET.map(([head, note]) => (
-                <li key={head}>
-                  <b>{head}</b> {note}
-                </li>
-              ))}
-            </ul>
           </div>
         </section>
 
@@ -306,57 +214,46 @@ export default function StudioPage() {
           </div>
         </section>
 
-        <section id="tour" className={l.inkOuter}>
-          <div className={cn(l.sec, l.inkInner)}>
-            <div className={l.stack}>
-              <div className={l.split}>
-                <h2 className={l.h2}>It is a player too, with a key for everything.</h2>
-                <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
-                  The Studio is on the 6 key. The keys below work on this page too.
-                </p>
-              </div>
-              <KeyTour />
-              <ul className={d.around}>
-                {AROUND.map(([cap, note]) => (
-                  <li key={cap}>
-                    <span className={d.chip} aria-hidden="true">
-                      {cap}
-                    </span>
-                    {note}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </section>
-
         <section id="get" className={cn(l.sec, l.hot)}>
           <div className={l.stack}>
-            <h2 className={d.h1}>Put it on your desk.</h2>
-            <div className={d.acts}>
-              <Link href="/download" className={l.btn}>
-                Get the desktop app <span aria-hidden="true">→</span>
-              </Link>
-              <Link href="/landing#tune-in" className={l.textLink}>
-                Or the phone and watch apps
-              </Link>
-              <Link href="/setup" className={l.textLink}>
-                Or set a station up by hand
-              </Link>
+            <h2 className={cn(d.h1, d.getHead)}>Put it on your desk.</h2>
+            <div className={d.getRow}>
+              <div className={d.getSay}>
+                <Link href="/download" className={cn(l.btn, d.getBtn)}>
+                  Get the desktop app <span aria-hidden="true">→</span>
+                </Link>
+                <div className={d.getLinks}>
+                  <Link href="/landing#tune-in" className={l.textLink}>
+                    Or the phone and watch apps
+                  </Link>
+                  <Link href="/setup" className={l.textLink}>
+                    Or set a station up by hand
+                  </Link>
+                </div>
+                <p className={l.lede}>
+                  <strong>Listening is free.</strong> On a computer the Studio runs free for 7 days
+                  from your first sign-in or pairing, then takes a one-time licence, with a year of
+                  updates.{' '}
+                  <a href={STUDIO_LICENCE_URL} target="_blank" rel="noreferrer" className={l.textLink}>
+                    The Studio licence ↗
+                  </a>
+                </p>
+                <p className={d.small}>
+                  For macOS, Windows and Linux, checked most on macOS. Pairing, the station mode, the
+                  live mic and the public address need station 1.36 or newer. Starting a station on
+                  this computer works on macOS, and on Linux with Docker.
+                </p>
+              </div>
+              <img
+                className={d.getShot}
+                src="/screenshots/desktop/live.webp"
+                alt="The SUB/WAVE desktop app playing a station: the cover, the track and what the host just said"
+                width={1400}
+                height={943}
+                loading="lazy"
+                decoding="async"
+              />
             </div>
-            <p className={l.lede}>
-              <strong>Listening is free.</strong> On a computer the Studio runs free for 7 days
-              from your first sign-in or pairing, then takes a one-time licence, with a year of
-              updates.{' '}
-              <a href={STUDIO_LICENCE_URL} target="_blank" rel="noreferrer" className={l.textLink}>
-                The Studio licence ↗
-              </a>
-            </p>
-            <p className={d.small}>
-              For macOS, Windows and Linux, checked most on macOS. Pairing, the station mode, the
-              live mic and the public address need station 1.36 or newer. Starting a station on
-              this computer works on macOS, and on Linux with Docker.
-            </p>
           </div>
         </section>
       </main>
