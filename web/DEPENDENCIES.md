@@ -40,6 +40,16 @@ from Next's ESLint tooling that the previous update left in place. If an audit
 ever proposes downgrading `eslint-config-next` to clear an advisory, keep it
 aligned with Next and wait for an upstream release instead.
 
+The December 2026 update moves the web and the controller to the newest releases
+inside their current majors, Next.js and its two companions to 16.5.3 together,
+and refreshes the lockfiles to clear `npm audit` in both. It leaves these for
+their own changes: the AI SDK packages, whose DeepSeek provider now sends Medium
+reasoning as `low` where it sent `high`; the next majors of `motion`,
+`wavesurfer.js`, `@streamdown/mermaid`, `@hookform/resolvers`, `better-sqlite3`
+and `helmet`; `three`; and the controller's `liqe`, held at 3.8.7 because 3.8.12
+reads some regexes and quoted ranges differently in Library searches and changes
+the types `music/search-query.ts` compiles from.
+
 `tui` (vercel-labs/tui) is pinned exactly, because it is an experimental 0.x
 release, and the TTY skin uses it off its documented path. It is a terminal
 library that declares Node 24 and imports `node:fs` from its one entry.

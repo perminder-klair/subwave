@@ -1,6 +1,5 @@
-"""The clip verifier wired into the three stem renders, log only (#2636 step 1,
-#2640 step 5): the legacy `render_transition`, New Style Stem Blend and Stem
-Beats.
+"""The clip verifier wired into the two stem renders, log only (#2636 step 1,
+#2640 step 5): Stem Blend and Stem Beats.
 
 What is pinned:
   * each render returns a `qa` object beside its own fields, with the kick
@@ -91,110 +90,6 @@ def verifier_raises():
     return patch.object(clip_qa, "measure_clip", side_effect=RuntimeError("boom"))
 
 
-@unittest.skipUnless(HAVE_SOUNDFILE, NEEDS_SOUNDFILE)
-class LegacyRenderTests(unittest.TestCase):
-    """analyze_worker.render_transition, the beat carry."""
-
-    def setUp(self):
-        import soundfile as sf
-        import analyze_worker as worker
-
-        self.worker = worker
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.out_dir, self.in_dir = root / "out", root / "in"
-        self.out_dir.mkdir()
-        self.in_dir.mkdir()
-        self.dur = 120.0
-        self.tail_start = self.dur - worker.OUTRO_SECONDS
-        for name, data in stems_for(worker.OUTRO_SECONDS).items():
-            sf.write(self.out_dir / f"tail-{name}.flac", data, SR)
-        (self.out_dir / "tail-meta.json").write_text(json.dumps(
-            {"tail_start_sec": self.tail_start, "duration_sec": self.dur}))
-        self.sf = sf
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def write_head(self, kick_offset=0.0):
-        for name, data in stems_for(20.0, kick_offset, vocal=False).items():
-            self.sf.write(self.in_dir / f"head-{name}.flac", data, SR)
-
-    def request(self, clip_name, beats_per_bar=4, answer_within_ms=60_000):
-        out_bars = [int(round((self.tail_start + k * BAR) * 1000)) for k in range(11)]
-        incoming = {"stems_dir": str(self.in_dir), "bars": [int(k * BAR * 1000) for k in range(10)], "gain_db": -2.0}
-        if beats_per_bar is not None:
-            incoming["beats_per_bar"] = beats_per_bar
-        return {
-            "out": {"stems_dir": str(self.out_dir), "duration_s": self.dur, "gain_db": -1.0,
-                    "outro": {"start_ms": int((self.dur - 4.0) * 1000), "bars": out_bars}},
-            "in": incoming,
-            "out_dir": str(Path(self.tmp.name) / "clips"),
-            "clip_name": clip_name,
-            "answer_within_ms": answer_within_ms,
-        }
-
-    def test_qa_beside_the_render_fields(self):
-        self.write_head()
-        result = self.worker.render_transition(self.request("a.wav"))
-        self.assertTrue(result["ok"], result)
-        qa = result["qa"]
-        for key in ("peak_dbfs", "samples_over_full_scale", "loop_duck_db", "limit_db", "measure_ms",
-                    "kick_drift_ms", "kick_drift_median_ms", "kick_drift_grid_ms",
-                    "vocal_overlap_sec", "bass_overlap_sec", "energy_dip_db", "level_step_out_db",
-                    "out_vocal_at_blend_start"):
-            self.assertIn(key, qa, sorted(qa))
-        # The loop is retriggered on the incoming grid and the incoming kicks
-        # sit on it: no drift. The legacy mix ducks nothing here and scales
-        # nothing, so both read 0 dB, measured.
-        self.assertLessEqual(abs(qa["kick_drift_median_ms"]), 2.0, qa)
-        self.assertEqual(qa["loop_duck_db"], 0.0)
-        self.assertEqual(qa["limit_db"], 0.0)
-        # The outgoing vocal is a steady tone through the cut.
-        self.assertIs(qa["out_vocal_at_blend_start"], True)
-        # 3.5 s of each neighbour is there (the head window runs past the
-        # hand-off), so both level steps are read.
-        self.assertIn("level_step_in_db", qa)
-        json.dumps(qa, allow_nan=False)
-        # Every field the render answered before is still there.
-        for key in ("path", "blend_start_sec", "in_cue_sec", "clip_sec", "gains_db",
-                    "incoming_drums_at_sec", "outgoing_drum_loop_start_sec"):
-            self.assertIn(key, result)
-
-    def test_sign_is_incoming_minus_outgoing(self):
-        # Incoming kicks 30 ms behind their own bar grid, the loop on it: the
-        # incoming is late, so B - A is positive.
-        self.write_head(kick_offset=0.030)
-        qa = self.worker.render_transition(self.request("late.wav"))["qa"]
-        self.assertAlmostEqual(qa["kick_drift_median_ms"], 30.0, delta=3.0)
-
-    def test_no_metre_no_kick_readings(self):
-        self.write_head()
-        qa = self.worker.render_transition(self.request("n.wav", beats_per_bar=None))["qa"]
-        self.assertFalse([k for k in qa if k.startswith("kick_drift")], sorted(qa))
-        self.assertIn("peak_dbfs", qa)
-
-    def test_bytes_identical_and_failures_answer_without_qa(self):
-        self.write_head()
-        measured = self.worker.render_transition(self.request("m.wav"))
-        with without_verifier():
-            missing = self.worker.render_transition(self.request("x.wav"))
-        with verifier_raises():
-            raised = self.worker.render_transition(self.request("r.wav"))
-        # An older controller sends no deadline: nothing is measured, so its
-        # renders answer when they always did. One whose time is nearly spent
-        # is not measured either.
-        older = self.worker.render_transition(self.request("o.wav", answer_within_ms=None))
-        rushed = self.worker.render_transition(self.request("h.wav", answer_within_ms=1000))
-        self.assertIn("qa", measured)
-        for result in (missing, raised, older, rushed):
-            self.assertTrue(result["ok"], result)
-            self.assertNotIn("qa", result)
-            self.assertEqual(md5(result["path"]), md5(measured["path"]))
-            self.assertEqual({k: v for k, v in result.items() if k != "path"},
-                             {k: v for k, v in measured.items() if k not in ("path", "qa")})
-
-
 def workspace_with(root, out_stems, in_stems, edges=None):
     import soundfile as sf
 
@@ -271,7 +166,7 @@ class StemBeatsRenderTests(unittest.TestCase):
                   releaseStartFrame=6 * SR, releaseEndFrame=6 * SR,
                   incomingRate=1, incomingResumeSample=8 * SR, tempoPeriodSeconds=BEAT)
 
-    def render(self, root, name, grid=True, offset=0.0, gains_db=(-1.0, -2.0)):
+    def render(self, root, name, grid=True, offset=0.0, gains_db=(-1.0, -2.0), singers=2):
         from stem_beats_audition import render
 
         out = root / name
@@ -279,7 +174,7 @@ class StemBeatsRenderTests(unittest.TestCase):
         edges = {"tail": tone(0.55, 220.0, 0.05), "head": tone(4.0, 220.0, 0.05)}
         # The outgoing window starts on a downbeat 2 s before the incoming
         # enters (entry 2 s), so both grids land on the clip's 2 s bars.
-        workspace_with(out, stems_for(6.0), stems_for(8.0, kick_offset=offset), edges)
+        workspace_with(out, stems_for(6.0), stems_for(8.0, kick_offset=offset, vocal=singers == 2), edges)
         req = {
             "timing": dict(self.TIMING),
             "outgoing": {"directory": str(out / "tail"), "startSample": 0, "endSample": 6 * SR},
@@ -292,6 +187,39 @@ class StemBeatsRenderTests(unittest.TestCase):
         if grid:
             req["incoming_grid"] = {"bars_sec": [k * BAR for k in range(5)], "beats_per_bar": 4}
         return render(req)
+
+    def vocal_level(self, result, start, end):
+        """How loud the 880 Hz both test singers hold is, over part of the clip."""
+        import soundfile as sf
+
+        audio = sf.read(result["path"], dtype="float64")[0].mean(axis=1)[round(start * SR):round(end * SR)]
+        return float(np.abs(np.dot(audio, np.exp(-2j * np.pi * 880 * np.arange(len(audio)) / SR))) / len(audio) * 2)
+
+    def test_two_singers_swap_once_and_never_overlap(self):
+        # Both sing through the whole overlap, 2 to 6 s.
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.render(Path(folder), "swap", gains_db=(0.0, 0.0))
+            at = result["vocal_swap_sec"]
+            self.assertTrue(2 < at < 6, at)
+            self.assertLessEqual(result["qa"]["vocal_overlap_sec"], 0.1)
+            for start, end in ((2.1, at - 0.35), (at + 0.15, 5.9)):
+                if end - start > 0.2:
+                    self.assertAlmostEqual(self.vocal_level(result, start, end), 0.05, delta=0.01)
+
+    def test_a_lone_singer_or_a_failed_swap_leaves_the_mix_as_it_was(self):
+        import stem_beats_audition as audition
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            lone = self.render(root, "lone", singers=1)
+            with patch.object(audition, "_swap_for_clash", return_value=None):
+                plain = self.render(root, "plain", singers=1)
+            self.assertNotIn("vocal_swap_sec", lone)
+            self.assertEqual(md5(lone["path"]), md5(plain["path"]))
+            with patch.object(audition, "_swap_for_clash", side_effect=RuntimeError("x")):
+                failed = self.render(root, "failed")
+            self.assertNotIn("vocal_swap_sec", failed)
+            self.assertGreater(failed["qa"]["vocal_overlap_sec"], 3)
 
     # Loud enough that the overlap goes over the -1.01 dBFS ceiling, so the
     # overlap fit cuts it.
@@ -323,14 +251,16 @@ class StemBeatsRenderTests(unittest.TestCase):
             np.testing.assert_array_equal(fitted[end + span:], unfitted[end + span:])
 
     def test_cut_clip_bytes_identical_without_the_verifier(self):
+        # One singer: the singer swap reads the verifier's own gate, so a pair
+        # with two is not swapped at all on an image without the module.
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            measured = self.render(root, "m", gains_db=self.LOUD)
+            measured = self.render(root, "m", gains_db=self.LOUD, singers=1)
             self.assertLess(measured["qa"]["limit_db"], -0.5, measured["qa"])
             with without_verifier():
-                missing = self.render(root, "x", gains_db=self.LOUD)
+                missing = self.render(root, "x", gains_db=self.LOUD, singers=1)
             with verifier_raises():
-                raised = self.render(root, "r", gains_db=self.LOUD)
+                raised = self.render(root, "r", gains_db=self.LOUD, singers=1)
             for result in (missing, raised):
                 self.assertNotIn("qa", result)
                 for clip in ("audition.wav", "lead.wav", "entry.wav"):
@@ -354,11 +284,11 @@ class StemBeatsRenderTests(unittest.TestCase):
     def test_bytes_identical_and_failures_answer_without_qa(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            measured = self.render(root, "m")
+            measured = self.render(root, "m", singers=1)
             with without_verifier():
-                missing = self.render(root, "x")
+                missing = self.render(root, "x", singers=1)
             with verifier_raises():
-                raised = self.render(root, "r")
+                raised = self.render(root, "r", singers=1)
             for result in (missing, raised):
                 self.assertNotIn("qa", result)
                 for clip in ("audition.wav", "lead.wav", "entry.wav"):

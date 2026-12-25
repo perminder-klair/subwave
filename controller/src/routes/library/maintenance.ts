@@ -162,7 +162,7 @@ router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridB
   if (((trackIds || cuesOnly) && !retaggedOnly) && (settings.get().transitions.stemsEnabled === false
     || settings.get().transitions.stemsStyle !== 'new-style'
     || settings.get().transitions.newStyleStemBeats !== true)) {
-    return res.status(409).json({ error: 'Enable New Style Stem Beats to prepare its cues.' });
+    return res.status(409).json({ error: 'This station does not use Stem Beats, so it has no cues to prepare.' });
   }
   const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
   if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });

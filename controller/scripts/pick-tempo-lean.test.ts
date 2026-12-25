@@ -139,12 +139,12 @@ test('the measured beat grid outranks the library’s tempo, for the anchor and 
   await settings.update({ audio: { wholeTrackBeatGrids: false } });
 });
 
-test('a live pick carries the tempo only while New Style Stem Blend can run', async () => {
+test('a live pick carries the tempo only while stem mixes can run', async () => {
   const queue = { history: [], log: () => {}, queuedIds: () => new Set(), recentlyPlayed: () => ({ ids: new Set(), keys: new Set() }),
     recentlyPlayedByCount: () => ({ ids: new Set(), keys: new Set() }) };
   const anchorFor = async (pickAnchor: any) =>
     (await livePickerScope(queue, { pickAnchor })).scope.tempoAnchorBpm;
-  const on = { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true, pairDrain: true };
+  const on = { stemMixes: true, pairDrain: true };
   assert.equal(pickTempoLeanEnabled(), false, 'a fresh station does not lean');
   assert.equal(await anchorFor({ id: 's0' }), null);
   await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: on });
@@ -152,8 +152,7 @@ test('a live pick carries the tempo only while New Style Stem Blend can run', as
   assert.equal(await anchorFor({ id: 's0' }), ANCHOR);
   assert.equal(await anchorFor(null), null);
   assert.equal(await anchorFor({ id: 'not-in-library' }), null);
-  for (const off of [{ stemsEnabled: false }, { newStyleStemBlends: false }, { pairDrain: false },
-    { stemsStyle: 'legacy', stemBlends: true }]) {
+  for (const off of [{ stemMixes: false }, { pairDrain: false }]) {
     await settings.update({ transitions: { ...on, ...off } });
     assert.equal(pickTempoLeanEnabled(), false, JSON.stringify(off));
   }

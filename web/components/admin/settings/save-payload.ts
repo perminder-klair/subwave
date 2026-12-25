@@ -86,18 +86,11 @@ export function stemsSavePayload(form: FormState) {
   const n = numberFields();
   const patch = {
     transitions: {
-      stemsEnabled: form.transitions.stemsEnabled,
+      stemMixes: form.transitions.stemMixes,
       pairDrain: form.transitions.pairDrain,
-      stemsStyle: form.transitions.stemsStyle,
       cacheNewStyleStems: form.transitions.cacheNewStyleStems,
-      newStyleStemBlends: form.transitions.newStyleStemBlends,
-      newStyleTempoMatch: form.transitions.newStyleTempoMatch,
-      newStyleStemBeats: form.transitions.newStyleStemBeats,
-      stemBlends: form.transitions.stemBlends,
-      pickTimeStems: form.transitions.pickTimeStems,
     },
     audio: {
-      stemCache: form.transitions.stemCache,
       beatGridPickTimeDevice: form.transitions.beatGridPickTimeDevice,
       stemCacheGb: n.num('audio.stemCacheGb', form.transitions.stemCacheGb),
     },

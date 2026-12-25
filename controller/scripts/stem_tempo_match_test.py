@@ -283,6 +283,69 @@ class VocalSwapTests(unittest.TestCase):
         self.assertEqual(result["clip_sec"], 16)
 
 
+@unittest.skipUnless(HAVE_AUDIO, "needs soundfile and rubberband (the analyzer image has both)")
+class BassSwapTests(unittest.TestCase):
+    """120 BPM, so bar lines fall every 2 s and the middle one is at 8 s."""
+
+    def render(self, out_spans, in_spans, style="drums-late", stretch=True, grid=True, in_level=1.0):
+        import soundfile as sf
+        from stem_beats_audition import render
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            req, _ = request(root, 122.4 if stretch else 120, 120, stretch)
+            req["regular_style"] = style
+            if not grid:
+                del req["incoming_grid"]
+            for side, spans, spec in (("tail", out_spans, "outgoing"), ("head", in_spans, "incoming")):
+                line = sung(spans, req[spec]["endSample"], 80 if side == "tail" else 100)
+                line = line * (in_level if side == "head" else 1)
+                sf.write(root / side / f"{side}-bass.flac", np.stack([line, line], axis=1), SR, subtype="PCM_24")
+            result = render(req)
+            audio, _ = sf.read(result["path"], dtype="float32")
+        return result, audio.mean(axis=1)
+
+    level = VocalSwapTests.level
+
+    def test_two_basslines_change_hands_on_the_middle_bar_line(self):
+        for style in ("drums-late", "rhythm-late", "vocals-late"):
+            result, audio = self.render([(0, 16)], [(0, 16)], style)
+            self.assertEqual(result["bass_swap_sec"], 8, style)
+            self.assertLessEqual(result["qa"]["bass_overlap_sec"], .2)
+            self.assertGreater(self.level(audio, 80, 6, 7.8), 10 * self.level(audio, 100, 6, 7.8))
+            # The incoming bass is whole on the first beat, not still fading in.
+            self.assertGreater(self.level(audio, 100, 8, 8.2), .8 * self.level(audio, 100, 10, 12))
+            self.assertGreater(self.level(audio, 100, 8.2, 10), 10 * self.level(audio, 80, 8.2, 10))
+
+    def test_the_swap_waits_for_a_bassline_that_starts_late(self):
+        # From 9.8 s, so the line at 10 s leaves no bar without a bass; 12 s
+        # is the last one near the middle.
+        self.assertEqual(self.render([(0, 16)], [(9.8, 16)])[0]["bass_swap_sec"], 10)
+        self.assertEqual(self.render([(0, 16)], [(11.8, 16)])[0]["bass_swap_sec"], 12)
+        # An outgoing bass that stops at 5.9 s (6 s in the clip) hands over there.
+        self.assertEqual(self.render([(0, 5.9)], [(0, 16)])[0]["bass_swap_sec"], 6)
+
+    def test_a_faint_incoming_bass_takes_over_late_or_not_at_all(self):
+        both = ([(0, 16)], [(0, 16)])
+        self.assertEqual(self.render(*both, in_level=.25)[0]["bass_swap_sec"], 12)
+        self.assertNotIn("bass_swap_sec", self.render(*both, in_level=.02)[0])
+
+    def test_basslines_that_barely_meet_keep_the_crossfade(self):
+        for spans in (([(0, 6)], [(7, 16)]), ([(0, 16)], []), ([], [(0, 16)])):
+            self.assertNotIn("bass_swap_sec", self.render(*spans)[0], spans)
+
+    def test_no_match_no_grid_or_a_failure_keeps_the_crossfade(self):
+        import stem_beats_audition as audition
+
+        both = ([(0, 16)], [(0, 16)])
+        for result in (self.render(*both, stretch=False)[0], self.render(*both, grid=False)[0]):
+            self.assertNotIn("bass_swap_sec", result)
+        with patch.object(audition, "_bass_swap", side_effect=RuntimeError("x")):
+            result, _ = self.render(*both)
+        self.assertNotIn("bass_swap_sec", result)
+        self.assertEqual(result["clip_sec"], 16)
+
+
 @unittest.skipUnless(HAVE_SOUNDFILE, "needs soundfile (stem_beats_audition imports it)")
 class TempoMapTests(unittest.TestCase):
     def test_a_map_that_does_not_fit_is_refused(self):

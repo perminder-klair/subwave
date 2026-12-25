@@ -51,9 +51,14 @@ export type StemBeatsTempoTimeline = {
   incomingEndSourceSeconds: number;
 };
 
-const LEGACY_DIRECTIONAL_LIMIT = 0.08;
-const SPLIT_PAIR_GAP_LIMIT = 0.12;
-const SPLIT_DECK_ADJUSTMENT_LIMIT = 0.06;
+// How much slower than the faster track the slower one may be. Three test pairs
+// 6.8 to 7.6% apart sounded right to the operator and one 9.4% apart did not.
+// One pair is thin evidence for the exact line, so raise it only on more clips.
+const PAIR_GAP_LIMIT = 0.08;
+// No track is played further than this from its own speed, whether the pair
+// meets in the middle or the incoming one does all the moving. Stem Blend's
+// stretch has the same limit (TEMPO_MATCH_MAX_SHARE).
+const DECK_ADJUSTMENT_LIMIT = 0.06;
 
 export function planStemBeatsTempo(
   outgoingBpm: number,
@@ -65,7 +70,8 @@ export function planStemBeatsTempo(
 
   const ratio = outgoingBpm / incomingBpm;
   const symmetricGap = Math.max(ratio, 1 / ratio) - 1;
-  if (!preferSplit && Math.abs(ratio - 1) <= LEGACY_DIRECTIONAL_LIMIT) {
+  if (1 - Math.min(ratio, 1 / ratio) > PAIR_GAP_LIMIT + Number.EPSILON) return null;
+  if (!preferSplit && Math.abs(ratio - 1) <= DECK_ADJUSTMENT_LIMIT) {
     return {
       planVersion: STEM_BEATS_TEMPO_PLAN_VERSION,
       mode: 'incoming-only',
@@ -78,13 +84,12 @@ export function planStemBeatsTempo(
     };
   }
 
-  if (symmetricGap > SPLIT_PAIR_GAP_LIMIT + Number.EPSILON) return null;
 
   const commonBpm = Math.sqrt(outgoingBpm * incomingBpm);
   const outgoingRate = commonBpm / outgoingBpm;
   const incomingRate = commonBpm / incomingBpm;
   if (Math.max(Math.abs(outgoingRate - 1), Math.abs(incomingRate - 1))
-      > SPLIT_DECK_ADJUSTMENT_LIMIT + Number.EPSILON) return null;
+      > DECK_ADJUSTMENT_LIMIT + Number.EPSILON) return null;
 
   return {
     planVersion: STEM_BEATS_TEMPO_PLAN_VERSION,

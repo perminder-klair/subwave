@@ -855,14 +855,14 @@ test('queued Librosa respects the station gate and only measures one due track p
   }
 });
 
-test('default station measures queued BPM with Stems on and Beat Grids off', async () => {
+test('default station measures queued BPM with Stem mixes and Beat Grids off', async () => {
   const settings = await import('../src/settings.js');
   const { queue } = await import('../src/broadcast/queue.js');
   const id = 'default-queued-bpm';
   const previous = queue.upcoming;
   db.upsertTrackMeta(id, { title: id, duration: 200 });
   try {
-    assert.equal(settings.get().transitions.stemsEnabled, true);
+    assert.equal(settings.get().transitions.stemMixes, false);
     assert.equal(settings.get().audio.wholeTrackBeatGrids, false);
     queue.upcoming = [{ track: { id, duration: 200 }, queuedAt: new Date().toISOString(), sent: false }];
     const before = pulseRequests;

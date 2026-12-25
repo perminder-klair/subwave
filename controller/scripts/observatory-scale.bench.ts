@@ -43,6 +43,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rmSync, statSync } from 'node:fs';
 import { createTempDir } from './test-utils/temp-dir.js';
+import { claimLibraryCreation } from '../src/music/library-db/creator.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -193,6 +194,8 @@ function projectRows(rows: any[]) {
 async function main() {
   const stateDir = createTempDir(join(process.env.OBS_SCALE_TMP || tmpdir(), 'subwave-obs-scale-'));
   process.env.STATE_DIR = stateDir;
+  // Seeds a scratch library in its own temp dir (music/library-db/creator.ts).
+  claimLibraryCreation('bench: scratch library');
   console.log(`observatory scale test — N=${N.toLocaleString()} tracks (state: ${stateDir})`);
 
   // Imported AFTER STATE_DIR is set so DB_PATH resolves into the temp dir.

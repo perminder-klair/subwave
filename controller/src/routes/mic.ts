@@ -234,6 +234,13 @@ async function tick() {
   }
   // A talk-over has no hold for the mixer to report: its limit is above.
   if (s.over) return;
+  // The song the hold waits for can change (queue.ts resettleMicHold).
+  const hold = s.phase === 'armed' ? queue.micHold() : null;
+  const before = hold?.before?.track?.title ?? null;
+  if (hold && before !== s.before) {
+    s.before = before;
+    sendState(s);
+  }
   s.polling = true;
   const status = await mixerMic();
   s.polling = false;

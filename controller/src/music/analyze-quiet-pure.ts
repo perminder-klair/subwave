@@ -27,9 +27,8 @@ export function quietGateDecision(
 }
 
 // Whether quiet-only analysis is on: ANALYZE_QUIET_ONLY wins ON, never off,
-// else settings.audio.analyzeQuietOnly. The bulk pass's gate and pick-time
-// stems (broadcast/pick-stems-policy.ts), which quiet-only switches off, both
-// read it through this one rule.
+// else settings.audio.analyzeQuietOnly. Every reader goes through this
+// one rule.
 export function quietOnlyEnabled(
   env: string | undefined,
   audio: { analyzeQuietOnly?: unknown } | null | undefined,

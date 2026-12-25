@@ -268,11 +268,11 @@ test('an empty plan analyses nothing', async () => {
 });
 
 test('a plan that asks for no stems never walks the stem cache, even with the cache on', async () => {
-  const settings = await import('../src/settings.js');
+  const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
   const stemCacheStore = await import('../src/music/stem-cache.js');
   vocalCapable = true;
   analyzer._resetBackendCacheForTests();
-  await settings.update({ audio: { stemCache: true } });
+  await updateReplacedStems({ audio: { stemCache: true } });
   try {
     db.upsertTrackMeta('t7', { title: 't7', artist: 'A', album: 'B', duration: 214 });
     db.upsertTrackAnalysis('t7', { bpm: 128, musicalKey: 'G', loudnessLufs: -8, source: 'capped' });
@@ -289,7 +289,7 @@ test('a plan that asks for no stems never walks the stem cache, even with the ca
     await runAnalysisPass({ limit: 1 });
     assert.ok(stemCacheStore._cacheWalksForTests() > before, 'a plain pass no longer walks the cache');
   } finally {
-    await settings.update({ audio: { stemCache: false } });
+    await updateReplacedStems({ audio: { stemCache: false } });
     vocalCapable = false;
     analyzer._resetBackendCacheForTests();
   }

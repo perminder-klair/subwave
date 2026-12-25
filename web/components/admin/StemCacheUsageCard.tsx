@@ -21,8 +21,8 @@ export default function StemCacheUsageCard({ response, loading, unavailable }: {
   const scale = Math.max(1, usage.bytes, budget ?? 0);
   const measured = fmtMeasured(usage.measuredAt);
   const categories = [
-    { title: 'Legacy', bytes: usage.bytes - newStyleBytes, count: usage.dirs - newStyleDirs, unit: 'track caches', color: 'text-ink', start: 0 },
-    { title: 'New Style', bytes: newStyleBytes, count: newStyleDirs, unit: 'stem windows', color: 'text-vermilion', start: usage.bytes - newStyleBytes },
+    { title: 'Old stems', bytes: usage.bytes - newStyleBytes, count: usage.dirs - newStyleDirs, unit: 'track caches', color: 'text-ink', start: 0 },
+    { title: 'Stem mixes', bytes: newStyleBytes, count: newStyleDirs, unit: 'stem windows', color: 'text-vermilion', start: usage.bytes - newStyleBytes },
   ];
 
   return (

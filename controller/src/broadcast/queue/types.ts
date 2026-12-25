@@ -5,7 +5,7 @@
 
 import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
-import type { LegacyStemPlayback, RegularStemPlayback } from '../stem-blend.js';
+import type { RegularStemPlayback } from '../stem-blend.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 import type { StemBeatsPlayback } from '../stem-beats.js';
@@ -324,13 +324,9 @@ export interface QueueItem {
     entryOutputAt?: number;
     splitPublicationPending?: boolean;
     clipSec?: number;
-    // Absent on saved Legacy Stem Blend queue snapshots.
+    // Absent on queue snapshots saved before there were two kinds.
     kind?: 'stem-blend' | 'stem-beats';
-    // Retain which Stem Blend setting path produced the seam for Desk reporting.
-    // Older persisted blends have no mode and are Legacy by definition.
-    mode?: 'legacy' | 'new-style';
     regular?: RegularStemPlayback;
-    legacyTiming?: LegacyStemPlayback;
     beatsPlayback?: StemBeatsPlayback;
     incomingTrackId?: string;
     // Source-bound extracted windows retained briefly for the Mixing Desk.

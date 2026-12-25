@@ -18,7 +18,7 @@
 import { createTempDir } from './test-utils/temp-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -125,77 +125,50 @@ async function main() {
     // writer's bracket names the dir, the sweep measures it again, and its
     // figure is trusted and right. A change of unknown size still flags it.
     const snapFile = join(stateDir, 'stem-cache-usage.json');
-    // keepLast is read after the walk, before the snapshot is written: the
-    // other writer lands there.
-    class Landing extends Set<string> {
-      landed = false;
-      constructor(private readonly land: () => Promise<void>, ids: string[]) { super(ids); }
-      override has(v: string) {
-        if (!this.landed) {
-          this.landed = true;
-          this.pending = this.land();
-        }
-        return super.has(v);
-      }
-      pending: Promise<void> = Promise.resolve();
-    }
     const seed = async () => {
       resetCache();
       for (let i = 0; i < 4; i++) makeDir(`w${i}`, 10 * MB, 4000 - i * 1000);
       await stemCache.usage(); // a stored, trusted measurement
     };
     await seed();
-    // A real writer: has() is synchronous, so the drop is started there and
-    // finished before the sweep stores (its eviction awaits run after it).
-    let dropped: Promise<unknown> = Promise.resolve();
-    const keep = new Landing(async () => { dropped = stemCache.forgetStems(['w3']); await dropped; }, ['not-cached']);
-    const sweeping = stemCache.sweep(25 * MB, { force: true, keepLast: keep });
-    await sweeping;
-    await dropped;
-    assert.equal(keep.landed, true);
+    // The other writer lands between the scan and the figure being stored.
+    let landed = false;
+    stemCache._duringWalkForTests(async () => { landed = true; await stemCache.forgetStems(['w3']); });
+    try {
+      await stemCache.sweep(25 * MB, { force: true });
+    } finally {
+      stemCache._duringWalkForTests(null);
+    }
+    assert.equal(landed, true);
     let after = JSON.parse(readFileSync(snapFile, 'utf8'));
     assert.equal(after.stale, undefined, 'a journaled change is re-measured, not a reason to distrust the walk');
     assert.equal((await stemCache.storedUsage())?.fresh, true);
-    assert.deepEqual([after.bytes, after.dirs], [10 * MB, 1], 'the disk\'s figure: w0 and w1 evicted, w3 dropped');
+    assert.deepEqual([after.bytes, after.dirs], [20 * MB, 2], 'the disk\'s figure: w0 evicted, w3 dropped');
+    assert.deepEqual([...(await stemCache.cachedTrackIdSet())].sort(), ['w1', 'w2']);
 
     await seed();
-    const unknown = new Landing(() => stemCache.markUsageStale(), ['not-cached']);
-    await stemCache.sweep(25 * MB, { force: true, keepLast: unknown });
-    await unknown.pending;
+    stemCache._duringWalkForTests(() => stemCache.markUsageStale());
+    try {
+      await stemCache.sweep(25 * MB, { force: true });
+    } finally {
+      stemCache._duringWalkForTests(null);
+    }
     after = JSON.parse(readFileSync(snapFile, 'utf8'));
     assert.equal(after.stale, true, 'a change of unknown size: re-measured next read');
     assert.equal(after.bytes, 20 * MB, 'the walk\'s own figure is kept for the budget field');
     // Untouched in between, the sweep's figure is trusted as before.
     await seed();
-    await stemCache.sweep(25 * MB, { force: true, keepLast: new Set() });
+    await stemCache.sweep(25 * MB, { force: true });
     assert.equal(JSON.parse(readFileSync(snapFile, 'utf8')).stale, undefined);
     resetCache();
   });
 
-  await test('no keep-last set, or an empty one, evicts exactly as before', async () => {
-    // What a station with pick-time stems off gets (pick-stems-policy.ts
-    // sweepKeepLast returns no set): the same dirs in the same order.
-    const evicted = async (opts?: { keepLast?: ReadonlySet<string> }) => {
-      resetCache();
-      for (let i = 0; i < 6; i++) makeDir(`k${i}`, 10 * MB, 6000 - i * 1000);
-      await stemCache.sweep(25 * MB, { force: true, ...opts });
-      const left = await stemCache.cachedTrackIdSet();
-      return ['k0', 'k1', 'k2', 'k3', 'k4', 'k5'].filter(id => !left.has(id));
-    };
-    const plain = await evicted();
-    assert.deepEqual(plain, ['k0', 'k1', 'k2', 'k3'], 'oldest first');
-    assert.deepEqual(await evicted({ keepLast: undefined }), plain);
-    assert.deepEqual(await evicted({ keepLast: new Set() }), plain);
-    // And a queued track's dir goes after the rest, still down to the budget.
-    assert.deepEqual(await evicted({ keepLast: new Set(['k0']) }), ['k1', 'k2', 'k3', 'k4']);
+  await test('a cache inside its budget is a no-op', async () => {
     resetCache();
     makeDir('old', 10 * MB, 3000);
     makeDir('mid', 10 * MB, 2000);
     makeDir('new', 10 * MB, 1000);
     await stemCache.sweep(25 * MB, { force: true });
-  });
-
-  await test('a cache inside its budget is a no-op', async () => {
     const res = await stemCache.sweep(25 * MB);
     // The previous sweep's walk left a usage snapshot inside this budget, so
     // nothing is walked either.
@@ -288,89 +261,6 @@ async function main() {
         [...(await stemCache.cachedTrackIdSet())].sort(),
         ['fresh-a', 'fresh-b', 'stuck-a', 'stuck-b'],
       );
-    } finally {
-      unstick();
-    }
-  });
-
-  await test('pick-time stems: stuck folders no longer keep the cache full for good (#2253)', async (t) => {
-    // The verifier's probe on #2250: 32 of 64 dirs undeletable, sweeps that
-    // remove nothing, and budgetVeto turning every pick away for good, because
-    // it counted bytes the sweep had already left out of its own check. Sparse
-    // files give the 1 GB budget floor its real scale without writing a GB.
-    if (skipAsRoot()) return;
-    t.mock.method(console, 'warn', () => {});
-    const policy = await import('../src/broadcast/pick-stems-policy.js');
-    const GB = 1024 ** 3;
-    const budget = 1 * GB;
-    const dirBytes = 32 * MB;
-    const snapshotFile = join(stateDir, 'stem-cache-usage.json');
-    const readSnap = () => JSON.parse(readFileSync(snapshotFile, 'utf8'));
-    const sparseDir = (id: string, ageSec: number) => {
-      const dir = stemCache.dirFor(id);
-      mkdirSync(dir, { recursive: true });
-      const f = join(dir, 'head-drums.flac');
-      writeFileSync(f, '');
-      truncateSync(f, dirBytes);
-      const ts = (Date.now() - ageSec * 1000) / 1000;
-      utimesSync(f, ts, ts);
-      return dir;
-    };
-    const veto = async () => {
-      const u = await stemCache.usage();
-      return policy.budgetVeto({
-        usedBytes: u.bytes, budgetBytes: budget, estTrackBytes: u.estTrackBytes, unevictableBytes: u.unevictableBytes,
-      });
-    };
-    // One pick-time separation, settled the way pick-stems.ts settles it.
-    const pickTimeWrite = async (id: string) => {
-      const before = await stemCache.beginTrackWrite(id);
-      sparseDir(id, 0);
-      await stemCache.settleTrackWrite(id, before);
-    };
-
-    resetCache();
-    const stuck: string[] = [];
-    for (let i = 0; i < 64; i++) {
-      const dir = sparseDir(`t${i}`, (i + 1) * 3600);
-      if (i % 2 === 0) stuck.push(dir);
-    }
-    forgetSnapshot();
-    const unstick = stuckDirs(stuck);
-    try {
-      for (let s = 0; s < 2; s++) {
-        const res = await stemCache.sweep(budget);
-        assert.deepEqual(
-          { removed: res.removed, failedDirs: res.failedDirs, overBudgetBytes: res.overBudgetBytes },
-          { removed: 0, failedDirs: 32, overBudgetBytes: 1 * GB },
-          'what can go already fits; the stuck GB is reported, never chased',
-        );
-      }
-      assert.equal(readSnap().unevictableBytes, 32 * dirBytes, 'the sweep records what it cannot delete');
-      const u = await stemCache.usage();
-      assert.equal(u.bytes, 2 * GB, 'the total still counts the stuck folders (overage, headroom)');
-      assert.equal(u.unevictableBytes, 1 * GB);
-      assert.equal(
-        policy.budgetVeto({ usedBytes: u.bytes, budgetBytes: budget, estTrackBytes: u.estTrackBytes, unevictableBytes: 0 }),
-        'budget-full',
-        'the old rule: every pick turned away until someone opens the folders',
-      );
-      assert.equal(await veto(), null, 'judged on the evictable part, a pick is admitted');
-
-      // Picks run the cache past the allowance, then the sweep makes room, as
-      // the booth-log notice promises.
-      let admitted = 0;
-      for (let pick = 0; pick < 10 && (await veto()) === null; pick++) {
-        await pickTimeWrite(`pick-${pick}`);
-        admitted += 1;
-      }
-      assert.ok(admitted >= 1 && admitted < 10, `${admitted} picks, then the allowance binds`);
-      assert.equal(await veto(), 'budget-full');
-      assert.equal(readSnap().unevictableBytes, 1 * GB, 'a pick-time settle keeps the figure');
-      const res = await stemCache.sweep(budget);
-      assert.equal(res.removed, admitted, 'the sweep evicts back down to the budget');
-      assert.equal(res.failedDirs, 32);
-      assert.equal(await veto(), null, 'and pick-time stems runs again');
     } finally {
       unstick();
     }

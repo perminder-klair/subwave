@@ -18,6 +18,7 @@
 // in-memory, so it never touches a live install's state/.
 
 import { createTempDir } from './test-utils/temp-dir.js';
+import { claimLibraryCreation } from '../src/music/library-db/creator.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -25,6 +26,8 @@ import http from 'node:http';
 // Must be set BEFORE importing anything that reads config (config.ts captures
 // STATE_DIR at import time).
 process.env.STATE_DIR = createTempDir(join(tmpdir(), 'subwave-embed-test-'));
+// Builds its libraries in that throwaway dir (music/library-db/creator.ts).
+claimLibraryCreation('embedding preflight test: scratch library');
 
 const settings = await import('../src/settings.js');
 const embeddings = await import('../src/music/embeddings.js');

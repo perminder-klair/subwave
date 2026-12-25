@@ -26,7 +26,7 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
   const canRun = hydrated && !needsAuth;
-  const entryLabel = style === 'legacy' ? 'track caches' : 'stem windows';
+  const entryLabel = (n: number) => (style === 'legacy' ? (n === 1 ? 'song' : 'songs') : (n === 1 ? 'stem window' : 'stem windows'));
 
   function post<T>(action: string, body: object) {
     return adminJson<T>(adminFetch, `/stem-cache/cleanup/${action}`, {
@@ -47,11 +47,11 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
   }
 
   return (
-    <Card title={style === 'legacy' ? 'Legacy stem cache cleanup' : 'New Style stem cache cleanup'}>
+    <Card title={style === 'legacy' ? 'Delete old stems' : 'Delete kept stems'}>
       <p className="mb-3 text-sm text-muted">
-        If you’re sure you won’t use {style === 'legacy' ? 'Legacy' : 'New Style'} Stems again,
-        you can free up disk space by deleting its cached stems. Run a dry run to see how much
-        space you could recover.
+        {style === 'legacy'
+          ? 'These stems were saved for the older Legacy blends, and nothing uses them now. Check how much space they take, then delete them.'
+          : 'These stems were kept for stem mixes, which are off. If you turn the mixes back on, they are split again as they’re needed.'}
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid min-w-0 gap-1 text-sm">
@@ -67,7 +67,7 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
             }}
             disabled={busy || !canRun}
           >
-            <option value="all">All entries in this style</option>
+            <option value="all">All of them</option>
             <option value="rarely-played">Tracks with no plays in the last 90 days</option>
             {style === 'new-style' && <option value="stale">Stale source or beat grid windows</option>}
           </select>
@@ -76,7 +76,7 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
           setResult(null);
           setPreview(null);
           setPreview(await post<Preview>('preview', { style, choice }));
-        })}>Run dry run</Btn>
+        })}>Check space used</Btn>
       </div>
       <div className="mt-3 grid gap-2 text-sm" aria-live="polite">
         {busy && <p>Working on the cache…</p>}
@@ -84,26 +84,26 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
         {preview && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p>{preview.count
-              ? `${preview.count.toLocaleString('en-GB')} ${entryLabel} · ${fmtGb(preview.bytes)} estimated to free`
-              : 'No matching cache entries.'}</p>
+              ? `${preview.count.toLocaleString('en-GB')} ${entryLabel(preview.count)} · ${fmtGb(preview.bytes)} estimated to free`
+              : 'There are none to delete.'}</p>
             {preview.count > 0 && <Btn tone="danger" disabled={busy || !canRun}
               onClick={() => {
                 setAcknowledging(style === 'legacy');
                 setDialogOpen(true);
-              }}>Review deletion</Btn>}
+              }}>{style === 'legacy' ? 'Delete old stems' : 'Delete kept stems'}</Btn>}
           </div>
         )}
-        {result && <p>{result.removed.toLocaleString('en-GB')} {entryLabel} removed · {fmtGb(result.freedBytes)} freed</p>}
+        {result && <p>{result.removed.toLocaleString('en-GB')} {entryLabel(result.removed)} removed · {fmtGb(result.freedBytes)} freed</p>}
         {result?.error && <p role="alert">{result.error}</p>}
       </div>
       <V3AlertDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        title={acknowledging ? 'Legacy stem deletion is permanent' : 'Permanently delete cached stems?'}
+        title={acknowledging ? 'Deleting old stems is permanent' : 'Permanently delete cached stems?'}
         description={acknowledging
-          ? 'Deleted stems cannot be recovered. Tracks may need to be separated again before Legacy blends can use them.'
-          : preview ? `Delete ${preview.count.toLocaleString('en-GB')} ${entryLabel} from this dry run and free an estimated ${fmtGb(preview.bytes)}?` : ''}
-        confirmLabel={acknowledging ? 'I understand' : 'Delete cached stems'}
+          ? 'They can’t be recovered. Stem mixes don’t use them, so nothing on air changes.'
+          : preview ? `Delete ${preview.count.toLocaleString('en-GB')} ${entryLabel(preview.count)} and free an estimated ${fmtGb(preview.bytes)}?` : ''}
+        confirmLabel={acknowledging ? 'I understand' : style === 'legacy' ? 'Delete old stems' : 'Delete kept stems'}
         danger={!acknowledging}
         onConfirm={() => {
           if (!preview || !canRun) return;

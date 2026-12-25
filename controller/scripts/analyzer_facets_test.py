@@ -600,6 +600,33 @@ def t_stems_facet_mount_lost_mid_pass_is_unavailable():
     assert out["vocal"]["status"] == "ok", out
 
 
+def t_unopenable_prefix_is_unmeasurable_not_failed():
+    # A truncated MP4 that stops short of its index (#2782): no window can be
+    # read, so none is tried and no model loads; the stream still answers.
+    src = FakeSource(tail=(np.concatenate([tone(12.0), silence(8.0)]), SR, 180.0))
+    src.unopenable = aw.INDEX_PAST_CAP
+    dead = {"status": "unmeasurable", "reason": "index-past-cap"}
+    with Patched(get_embedder=no_decode, get_vocal_detector=no_decode, log=lambda *_a: None,
+                 measure_loudness=fixed_loudness,
+                 whole_file_facets=lambda _src, wanted: {f: {"status": "ok", "data": {}} for f in wanted}):
+        out = aw.analyze_facets(FakeLibrosa, src, ["head", "loudness", "clap", "vocal", "stems", "tail"],
+                                whole_input="http://example.test/stream")
+        assert {f: out[f] for f in ("head", "clap", "vocal", "stems")} == dict.fromkeys(
+            ("head", "clap", "vocal", "stems"), dead), out
+        assert out["loudness"]["status"] == "ok" and out["tail"]["status"] == "ok", out
+        assert src.loads == [], src.loads
+        # Without a stream URL the window's loudness is as dead as the head.
+        assert aw.analyze_facets(FakeLibrosa, src, ["loudness"]) == {"loudness": dead}
+
+
+def t_a_silent_exception_is_named():
+    class NoBackendError(Exception):
+        pass
+
+    assert aw._failed(NoBackendError()) == {"status": "failed", "reason": "NoBackendError"}
+    assert aw._failed("separation failed") == {"status": "failed", "reason": "separation failed"}
+
+
 test("facet_tail is pure and equals analyze_outro", t_facet_tail_is_pure_and_matches_analyze_outro)
 test("decode_tail refuses a short track of unknown completeness before decoding",
      t_decode_tail_refuses_unknown_short_track_without_decoding)
@@ -617,6 +644,8 @@ test("a measured tail lifts the silence fields like the flat response", t_tail_o
 test("FileSource refuses to prove the end of a capped or unprovable file", t_file_source_tail_gates)
 test("a tail-only request carries tail vocals only when asked", t_tail_only_request_can_carry_tail_vocals)
 test("a failure in one facet does not fail the others", t_a_facet_failure_stays_in_its_facet)
+test("an MP4 prefix without its index is unmeasurable, not failed", t_unopenable_prefix_is_unmeasurable_not_failed)
+test("an exception with no message is named", t_a_silent_exception_is_named)
 test("a head decode failure keeps independent tail/CLAP facets", t_head_decode_failure_keeps_independent_facets)
 test("a tail dependency failure returns only requested facets", t_tail_dependency_failure_returns_only_requested_facets)
 for stage in ("head", "tail", "tail-meta"):
