@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deskSwaps } from './desk-dial';
-import { deskReadiness, incomingTint, plainChangeWords, recordDissolve, settleTimes, spanZoom, stemChangeWords } from './desk-view';
+import { deskReadiness, incomingTint, lanesShown, nextCount, plainChangeWords, recordDissolve, settleTimes, spanZoom, stemChangeWords } from './desk-view';
+import { span } from './desk-dial';
 import type { StemTransition } from './stem-preview';
 
 const blend: StemTransition = {
   kind: 'stem-blend', durationSec: 20, incomingAtSec: 0, outgoingUntilSec: 20,
   regular: { id: 'x', gainsDb: [-5, -6.6], style: 'rhythm-late', outgoingStartSec: 0, incomingStartSec: 0, vocalSwapSec: 4.6 },
 };
-const song = { title: 'Standard', song: 'Standard — Sahib' };
+const song = 'Standard — Sahib';
 
 test('one sentence follows a stem change from its forecast to its end', () => {
-  const say = (at: number | null, sure: boolean, hot: 'vocals' | null = null) => {
-    const { lead, song: name, detail } = stemChangeWords(blend, deskSwaps(blend), at, sure, 'Fidaa', song, hot);
+  const say = (at: number | null, sure: boolean) => {
+    const { lead, song: name, detail } = stemChangeWords(blend, at, sure, 'Fidaa', song);
     return `${lead} ${name} | ${detail}`;
   };
   assert.equal(say(null, false), 'Stem Blend into Standard — Sahib | Ready, with no start time yet');
@@ -23,12 +23,11 @@ test('one sentence follows a stem change from its forecast to its end', () => {
   assert.equal(say(1, true), 'Blending into Standard — Sahib | Singers swap in 4 s');
   assert.equal(say(7, true), 'Blending into Standard — Sahib | Rhythm enters in 3 s');
   assert.equal(say(12, true), 'Blending into Standard — Sahib | Fidaa is gone in 8 s');
-  assert.equal(say(1, true, 'vocals'), 'Blending into Standard — Sahib | Vocals change in 4 s');
 });
 
 test('a Stem Beats change names its own style, once', () => {
   const beats: StemTransition = { ...blend, kind: 'stem-beats', regular: undefined, mixStyle: 'bass-swap' };
-  assert.equal(stemChangeWords(beats, deskSwaps(blend), -9, false, 'Fidaa', song, null).detail, 'In about 9 s · 20 s long · bass swap');
+  assert.equal(stemChangeWords(beats, -9, false, 'Fidaa', song).detail, 'In about 9 s · 20 s long · bass swap');
 });
 
 test('any other change says what the mixer was given, or that it is not decided', () => {
@@ -74,4 +73,29 @@ test('the header names the change the pair is ready for', () => {
   assert.equal(deskReadiness('unavailable', 'unavailable').word, 'No stem mix');
   assert.equal(deskReadiness('unavailable', 'unknown').word, 'Checking the pair');
   assert.equal(deskReadiness(undefined, undefined).word, 'Checking the pair');
+});
+
+test('the parts open by themselves when they are due, whatever was looked at before', () => {
+  const at = (now: number, pick: Parameters<typeof lanesShown>[0] = null, busy = false) => lanesShown(pick, 'a/b', now, 1_000, busy);
+  assert.equal(at(999), false);
+  assert.equal(at(1_000), true);
+  // Opened and closed again ahead of the blend: a look ahead, not a choice about the blend.
+  assert.equal(at(500, { pair: 'a/b', lanes: true, early: true }), true);
+  assert.equal(at(500, { pair: 'a/b', lanes: false, early: true }), false);
+  assert.equal(at(1_000, { pair: 'a/b', lanes: false, early: true }), true);
+  // Closed during the blend, they stay closed, for that pair only.
+  assert.equal(at(1_500, { pair: 'a/b', lanes: false, early: false }), false);
+  assert.equal(at(1_500, { pair: 'x/y', lanes: false, early: false }), true);
+  // Never out from under an operator syncing by ear, unless they ask.
+  assert.equal(at(1_500, null, true), false);
+  assert.equal(at(1_500, { pair: 'a/b', lanes: true, early: false }, true), true);
+});
+
+test('the clock turns as a countdown does, so two of them read the same', () => {
+  const target = 60_000.4;
+  for (const now of [50_000, 50_950.4, 51_234.5, 59_960]) {
+    const at = nextCount(now, target);
+    assert.ok(at > now && at <= now + 1_000);
+    if (at + 1 < target) assert.notEqual(span((target - at - 1) / 1000), span((target - at + 1) / 1000));
+  }
 });

@@ -71,6 +71,21 @@ export const span = (seconds: number) => {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+export const partName = (stem: StemName): string => CHANGES[stem][0];
+
+/** The caption under the record: what its rings show, or the part picked out.
+ *  `at` is null while the station has no time for the clip, and `sure` is false
+ *  while it only has a forecast. */
+export function deskDialLine(transition: StemTransition, swaps: StemSwaps, at: number | null, sure: boolean, incoming: string, hot: StemName | null): string {
+  const kind = transition.kind === 'stem-beats' ? 'Stem Beats' : 'Stem Blend';
+  if (at == null) return `${kind} ready`;
+  if (hot) return partLine(swaps, at, sure, incoming, hot);
+  if (at < 0) return `${kind} in ${sure ? '' : 'about '}${span(-at)}`;
+  const moved = STEM_NAMES.filter(stem => at >= swaps[stem]).length;
+  if (moved === STEM_NAMES.length) return `All on ${incoming}`;
+  return moved ? `${moved} of 4 parts on ${incoming}` : `${incoming} coming in`;
+}
+
 /** One part's own change, in words, for the ring or lane that is picked out. */
 export function partLine(swaps: StemSwaps, at: number, sure: boolean, incoming: string, stem: StemName): string {
   const [name, verb] = CHANGES[stem];

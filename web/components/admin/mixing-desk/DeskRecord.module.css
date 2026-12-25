@@ -17,6 +17,19 @@
 .dial {
   --dial: 132px;
 }
+/* Two lines are always kept, so a caption that comes or wraps moves nothing. */
+.line {
+  min-height: 2.6em;
+  width: 100%;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 @container (min-width: 620px) {
   .row {
     grid-template-columns: 172px minmax(0, 1fr);
