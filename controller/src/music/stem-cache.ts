@@ -9,7 +9,7 @@ import { config } from '../config.js';
 import * as settings from '../settings.js';
 import * as db from './library-db.js';
 import * as likes from '../broadcast/likes.js';
-import { evictQueuedLast, stemEvictionOrder, UNKNOWN_TRACK_PRIORITY } from './stem-priority.js';
+import { stemEvictionOrder, UNKNOWN_TRACK_PRIORITY } from './stem-priority.js';
 import { HEAD_META, TAIL_META, UNKNOWN_STAMP, parseStemStamp, windowUsable, type StemStamp } from './stem-provenance.js';
 import { mapPool } from '../util/async-pool.js';
 import type { StemScanOpts } from './library-db.js';
@@ -381,8 +381,8 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
 //   being written, and stores its figure at the journal's end, holding what it
 //   counted for the writes still open (`inFlight`), so a separation that
 //   settles during or after it is counted against that. Before the journal, any
-//   change during a walk left its figure stale, which with pick-time stems on
-//   and a 16-minute walk on a share was most hours, in runs;
+//   change during a walk left its figure stale, which with a 16-minute walk on
+//   a share could be most hours, in runs;
 // - a change that cannot be counted exactly (a delete refused part-way, a
 //   separation that timed out with the worker perhaps still writing) marks it
 //   `stale` (markUsageStale): the next read walks, and until then the figure
@@ -456,8 +456,7 @@ export interface UsageSnapshot {
   // Bytes in `bytes` the last over-budget sweep could not delete (folders this
   // user cannot open, sweep()). Only that sweep measures them; every writer
   // that keeps the totals keeps this with them, and a full walk, which does not
-  // probe, drops it. Absent = none known. pick-stems-policy.ts budgetVeto
-  // judges the rest, because the sweep leaves these out of its own budget check.
+  // probe, drops it. Absent = none known.
   // Set only through buildSnapshot, and read only through unevictableOf.
   unevictableBytes?: number;
   // The usage journal position these totals account for. Absent: a snapshot
@@ -1098,28 +1097,6 @@ export async function trackDirBytes(trackId: string): Promise<number | null> {
   return dirBytes(dirFor(trackId));
 }
 
-// A pick-time separation's writes (broadcast/pick-stems.ts): opened before
-// the worker is asked, so a walk that lands during the separation knows the
-// dir is being written, and settled when it answers (settleTrackWrite), which
-// adds what the dir grew by against whatever the snapshot holds for it then.
-export async function beginTrackWrite(trackId: string): Promise<StemDirWrites> {
-  const writes = new StemDirWrites();
-  await writes.touch(path.basename(dirFor(trackId)));
-  return writes;
-}
-
-// After a pick-time separation: add what the track's dir grew by to the
-// snapshot, so the hourly sweep's budget check counts it without a walk.
-export async function settleTrackWrite(_trackId: string, writes: StemDirWrites): Promise<void> {
-  await writes.settle();
-}
-
-// A separation that timed out: the worker may still be writing, so nothing
-// measured now is its final. The snapshot is marked stale, as before.
-export async function abandonTrackWrite(writes: StemDirWrites): Promise<void> {
-  await writes.abandon();
-}
-
 // Track ids with a stem dir on disk: one readdir, no per-dir walk. The analysis
 // pass snapshots this to tell a rewrite from net-new growth (stemWriteDecision).
 export async function cachedTrackIdSet(): Promise<Set<string>> {
@@ -1239,12 +1216,9 @@ async function canDeleteInside(dir: string): Promise<boolean> {
 // and overBudgetBytes so callers can expose deletion failures; retry failed deletions next
 // sweep. #1257. A folder that can't be deleted stays in the reported overage but leaves the
 // budget check: counting it would delete every folder that can go, and free nothing it holds.
-// `keepLast` names tracks still waiting to air, whose dirs go after every other
-// (stem-priority.ts evictQueuedLast). Only pick-time stems passes one
-// (pick-stems-policy.ts sweepKeepLast); without it the order is unchanged.
 export async function sweep(
   budget = budgetBytes(),
-  { force = false, keepLast }: { force?: boolean; keepLast?: ReadonlySet<string> } = {},
+  { force = false }: { force?: boolean } = {},
 ): Promise<{
   removed: number;
   freedBytes: number;
@@ -1260,7 +1234,7 @@ export async function sweep(
   const release = claimStemCacheGate();
   if (!release) return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'cleanup-running' };
   try {
-    return await sweepWithGate(budget, { force, keepLast });
+    return await sweepWithGate(budget, { force });
   } finally {
     release();
   }
@@ -1268,7 +1242,7 @@ export async function sweep(
 
 async function sweepWithGate(
   budget: number,
-  { force, keepLast }: { force: boolean; keepLast?: ReadonlySet<string> },
+  { force }: { force: boolean },
 ): ReturnType<typeof sweep> {
   const root = await stemsRootStatus({ readOnly: true });
   if (!root.online) {
@@ -1296,7 +1270,7 @@ async function sweepWithGate(
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0 };
   }
 
-  const ordered = evictQueuedLast(stemEvictionOrder(withPriorities(legacyDirs)), keepLast, d => path.basename(d.dir));
+  const ordered = stemEvictionOrder(withPriorities(legacyDirs));
   const canGo = await mapPool(ordered, SCAN_CONCURRENCY, d => canDeleteInside(d.dir));
   const stuck = ordered.filter((_, i) => !canGo[i]);
   let removed = 0;
@@ -1329,8 +1303,7 @@ async function sweepWithGate(
       'and are left out of the budget check. Open them as their owner (docs/deployment.md).',
     );
   }
-  // The stuck bytes go in the snapshot beside the total, so pick-time stems
-  // (budgetVeto) can judge the part this sweep can evict, as it did above.
+  // The stuck bytes go in the snapshot beside the total.
   await underUsageLock(async () => {
     if (!recorded) await journalLost();
     await finishWalk({ before, byName: byName(dirs.filter(d => !evicted.has(d.dir))), rootIdentity, mode: 'sweep', unevictable });

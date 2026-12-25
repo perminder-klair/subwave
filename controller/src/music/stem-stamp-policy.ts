@@ -1,5 +1,5 @@
 // Whether a stem answer stamps stems_at (#2238). Pure; the analysis pass's
-// flat and facet paths and pick-time stems all decide here.
+// flat and facet paths both decide here.
 //
 // stems_at records an attempt, not disk presence (migration 17), so a stamped
 // track leaves the stem backfill's scope for good. A head-only set is a fine

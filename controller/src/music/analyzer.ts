@@ -21,7 +21,6 @@ import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -355,18 +354,6 @@ interface WorkerMessage {
   stems_cached?: boolean;
   tail_stems_landed?: boolean;
   text_embeddings?: unknown;
-  // render_transition op fields
-  path?: string;
-  blend_start_sec?: number;
-  in_cue_sec?: number;
-  clip_sec?: number;
-  outgoing_drums_fade_start_sec?: number;
-  incoming_drums_at_sec?: number;
-  outgoing_drum_loop_start_sec?: number;
-  outgoing_drum_loop_end_sec?: number;
-  gains_db?: unknown;
-  // The clip verifier's reading (clip_qa.py), parsed by clipQaFromWire.
-  qa?: unknown;
 }
 
 // `worker` is the process the request line was written to: only that worker's
@@ -713,9 +700,6 @@ let _sidecarLoudnessCurveCapable: boolean | null = null;
 let _sidecarFineLevelsCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
 let _sidecarWholeFileConcurrency: number | null = null;
-// The sidecar's analysis pool size (ANALYZE_CONCURRENCY); null on a sidecar
-// that predates the field.
-let _sidecarConcurrency: number | null = null;
 // The CLAP TEXT tower (embed-text).
 let _sidecarTextCapable: boolean | null = null;
 // Why a capability is false, when the cause is a failed model load rather than
@@ -761,8 +745,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarTailCurveCapable = typeof body.analyze_tail_loudness_curve_capable === 'boolean' ? body.analyze_tail_loudness_curve_capable : null;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
         ? (body.analyze_whole_file_concurrency as number) : null;
-      _sidecarConcurrency = Number.isInteger(body.analyze_concurrency) && (body.analyze_concurrency as number) > 0
-        ? (body.analyze_concurrency as number) : null;
       _sidecarTextCapable = typeof body.analyze_text_capable === 'boolean' ? body.analyze_text_capable : null;
       _sidecarAudioError = typeof body.analyze_audio_error === 'string' ? body.analyze_audio_error : null;
       _sidecarVocalError = typeof body.analyze_vocal_error === 'string' ? body.analyze_vocal_error : null;
@@ -979,12 +961,6 @@ export function wholeFileConcurrency(): number | null {
   return _backend === 'sidecar' ? _sidecarWholeFileConcurrency : null;
 }
 
-// How many analysis workers the sidecar's pool holds (its ANALYZE_CONCURRENCY).
-// null = not advertised (local backend, or a sidecar that predates the field).
-export function sidecarConcurrency(): number | null {
-  return _backend === 'sidecar' ? _sidecarConcurrency : null;
-}
-
 export function tailVocalAvailable(): boolean | null {
   if (_backend === 'sidecar') return _sidecarTailVocalCapable;
   if (_backend === 'local') return _localTailVocalCapable;
@@ -1131,133 +1107,6 @@ export async function embedTexts(
       return failed(retryErr);
     }
   }
-}
-
-// What the stem-blend render op needs to align and mix — straight from
-// library.db, the worker never re-detects. Wire-shaped (snake keys pass through
-// verbatim). `gain_db` is the dB the station itself would apply to that side
-// (music/loudness.ts) and is what the worker mixes with; `lufs` is the
-// pre-#1240 input, kept so an older analyzer image still renders.
-export interface RenderTransitionPayload {
-  out: {
-    stems_dir: string;
-    duration_s: number; // tagged duration, advisory — tail alignment comes from the stems' tail-meta.json
-    outro: { start_ms: number; bars: number[]; lufs?: number | null };
-    gain_db?: number | null;
-    lufs?: number | null;
-  };
-  in: {
-    stems_dir: string;
-    bars: number[];
-    // The incoming grid's metre (music/bar-metre.ts), for the clip verifier's
-    // kick readings only; absent, they are absent.
-    beats_per_bar?: number | null;
-    gain_db?: number | null;
-    lufs?: number | null;
-  };
-  out_dir: string;
-  clip_name: string;
-  target_lufs?: number | null;
-  stem_cache_gate?: string;
-  // This request's own timeout: the worker's clip verifier spends only what
-  // is left of it, so it can never make a render answer late. Set by
-  // renderTransition.
-  answer_within_ms?: number;
-}
-
-export interface RenderTransitionResult {
-  path: string;
-  blendStartSec: number; // absolute in the OUTGOING track — where the clip's first sample continues it
-  inCueSec: number;      // absolute in the INCOMING track — where the clip's last sample reaches it
-  // (the stamped liq_cue_out / liq_cue_in sit one seam overlap outside these:
-  // broadcast/stem-seam.ts)
-  clipSec: number;
-  legacyTiming?: {
-    outgoingDrumsFadeStartSec: number;
-    incomingDrumsAtSec: number;
-    outgoingDrumLoopStartSec: number;
-    outgoingDrumLoopEndSec: number;
-    gainsDb: [number, number];
-  };
-  // The clip verifier's reading (#2636 step 1, log only). Absent: not
-  // measured (an older analyzer image, a verifier that failed or ran out of
-  // time), never a failure.
-  qa?: ClipQa;
-}
-
-// Mix a pre-rendered transition WAV from two tracks' cached stems. Returns null
-// on ANY miss or failure — the caller falls back to a plain pair-aware
-// crossfade. Needs only numpy+soundfile, so it works on the lean image as long
-// as a heavy backend cached the stems earlier.
-export async function renderTransition(
-  payload: RenderTransitionPayload,
-  opts: { timeoutMs?: number } = {},
-): Promise<RenderTransitionResult | null> {
-  const timeoutMs = opts.timeoutMs ?? config.analyzer.renderTimeoutMs;
-  payload = { ...payload, stem_cache_gate: stemCacheGatePath, answer_within_ms: timeoutMs };
-  const backend = await resolveBackend();
-  if (!backend) return null;
-  if (backend === 'sidecar') {
-    try {
-      const res = await fetchWithTimeout(`${_sidecarBase}/render-transition`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        timeoutMs,
-        bodyDeadline: true,
-        retryStaleSocket: true,
-      });
-      if (!res.ok) return null; // 404 = pre-render sidecar — silently no blend
-      const body = (await res.json()) as WorkerMessage & { ok?: boolean };
-      return coerceRenderResult(body);
-    } catch {
-      return null;
-    }
-  }
-  try {
-    if (!ready) await startWorker();
-    return await localRenderTransition(payload, timeoutMs);
-  } catch {
-    return null;
-  }
-}
-
-function coerceRenderResult(msg: WorkerMessage & { ok?: boolean }): RenderTransitionResult | null {
-  if (!msg?.ok || typeof msg.path !== 'string') return null;
-  const blendStartSec = parseFinite(msg.blend_start_sec);
-  const inCueSec = parseFinite(msg.in_cue_sec);
-  const clipSec = parseFinite(msg.clip_sec);
-  if (blendStartSec == null || inCueSec == null || clipSec == null) return null;
-  const outgoingDrumsFadeStartSec = parseFinite(msg.outgoing_drums_fade_start_sec);
-  const incomingDrumsAtSec = parseFinite(msg.incoming_drums_at_sec);
-  const outgoingDrumLoopStartSec = parseFinite(msg.outgoing_drum_loop_start_sec);
-  const outgoingDrumLoopEndSec = parseFinite(msg.outgoing_drum_loop_end_sec);
-  const gainsDb = Array.isArray(msg.gains_db) ? msg.gains_db.map(parseFinite) : [];
-  const legacyTiming = outgoingDrumsFadeStartSec != null && incomingDrumsAtSec != null
-    && outgoingDrumLoopStartSec != null && outgoingDrumLoopEndSec != null
-    && gainsDb.length === 2 && gainsDb[0] != null && gainsDb[1] != null
-    ? { outgoingDrumsFadeStartSec, incomingDrumsAtSec, outgoingDrumLoopStartSec, outgoingDrumLoopEndSec,
-      gainsDb: [gainsDb[0], gainsDb[1]] as [number, number] }
-    : undefined;
-  const qa = clipQaFromWire(msg.qa);
-  return { path: msg.path, blendStartSec, inCueSec, clipSec, ...(legacyTiming ? { legacyTiming } : {}), ...(qa ? { qa } : {}) };
-}
-
-function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: number): Promise<RenderTransitionResult | null> {
-  const id = `a${++reqSeq}`;
-  return new Promise<RenderTransitionResult | null>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('render-transition request timed out'));
-    }, timeoutMs);
-    pending.set(id, {
-      resolve: (msg: WorkerMessage) => resolve(coerceRenderResult({ ...msg, ok: true })),
-      reject, // a worker {ok:false} rejects here — caller maps to null
-      timer,
-      worker: proc,
-    });
-    proc?.stdin.write(JSON.stringify({ id, op: 'render_transition', ...payload }) + '\n');
-  });
 }
 
 // Analyse one track by id over the URL path (the backend fetches the audio).
@@ -1519,13 +1368,11 @@ export interface FacetRequestOpts {
   tailVocals?: boolean;
   stems_dir?: string;
   // Which windows the stems facet separates; omitted = both. Only sent with a
-  // stems_dir. A worker that predates it separates both (pick-stems-policy.ts
-  // stemsWindowsFor).
+  // stems_dir. A worker that predates it separates both.
   stems_windows?: StemWindow[];
   stems_device?: 'cpu';
   complete?: boolean;
-  // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS. A
-  // pick-time separation passes its own longer one (pick-stems-policy.ts).
+  // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS.
   timeoutMs?: number;
 }
 

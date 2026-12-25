@@ -5,14 +5,14 @@
 //
 // The stored cache size (stem-cache-usage.json) is kept true without a walk by
 // the writers that change stem dirs outside the analysis pass and the sweep:
-// a pick-time separation, a replaced file's stems dropped (forgetStems, in the
+// a stem window published for reuse, a replaced file's stems dropped (forgetStems, in the
 // tagger's process), the orphan purge's moves, an id rotation's renames. A
 // walk takes many minutes on a share, and one of those writers can change a
 // dir under it, so the walk may have counted that dir before, during or after
 // the change. A single change token could only say "something changed", which
-// left the walk nothing to store but a stale figure: with pick-time stems on,
-// about 4.5 separations an hour against a 16-minute walk made most hours
-// stale, in runs, each a full walk.
+// left the walk nothing to store but a stale figure: a few writes an
+// hour against a 16-minute walk made most hours stale, in runs, each a full
+// walk.
 //
 // So each writer brackets each dir it changes in the journal, one session per
 // writer:

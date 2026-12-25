@@ -11,7 +11,7 @@ import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
 import { Btn, Card, Seg } from '../ui';
 import { NowBanner, type FormState, type SettingsData } from './shared';
-import { fmtGb, pickTimeOvershoot, stemBudgetImpact, type StemUsageResponse } from './stem-budget';
+import { fmtGb, stemBudgetImpact, type StemUsageResponse } from './stem-budget';
 
 const ON_OFF = [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }];
 
@@ -48,14 +48,13 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
   const note = stemNote(saved);
   const budgetGb = Number(t.stemCacheGb);
   const impact = stemBudgetImpact(usage?.usage, budgetGb);
-  const overshoot = pickTimeOvershoot(usage, budgetGb);
 
   return (
     <Card title="Stem mixes" sub="Splits songs into drums, bass, vocals and the rest, so one can hand over to the next a part at a time.">
       <div className="grid gap-3">
         {note === 'moved' && (
           <NowBanner label="Your stems moved to the new system">
-            The older Legacy blends are being retired, so this station now uses Stem mixes. Whole-track beat grids are
+            The older Legacy blends are gone, so this station now uses Stem mixes. Whole-track beat grids are
             on too, because the mixes need them. Your old stem files are still on disk, and you can delete them below.
             <span className="mt-2 block"><Btn sm disabled={busy} onClick={onDismissNotice}>Got it</Btn></span>
           </NowBanner>
@@ -153,7 +152,7 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
               />
               <span className="text-sm opacity-70">GB</span>
             </div>
-            {overshoot === null && impact && (
+            {impact && (
               <div className="field-hint text-destructive" role="status">
                 This budget is below what the cache holds: the next hourly sweep deletes about{' '}
                 <strong>{fmtGb(impact.deleteBytes)}</strong> of old stems, those of

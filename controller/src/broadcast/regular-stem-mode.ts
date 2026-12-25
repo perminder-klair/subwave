@@ -38,11 +38,7 @@ export function newStyleStandDown(): 'pair-drain-off' | 'grids-off' | null {
 }
 
 export function regularStemBlendsEnabled(): boolean {
-  const transitions = settings.get()?.transitions;
-  if (transitions?.stemsEnabled === false) return false;
-  return transitions?.stemsStyle === 'new-style'
-    ? newStyleWanted().blends && newStyleStandDown() === null
-    : transitions?.stemBlends === true;
+  return newStyleWanted().blends && newStyleStandDown() === null;
 }
 
 /** Whether a New Style Stem Blend stretches the outgoing track onto the
@@ -56,7 +52,7 @@ export function newStyleTempoMatchEnabled(): boolean {
  *  (music/tempo-lean.ts): only while New Style Stem Blend can run, because that
  *  is the mix that needs two tempos close together. */
 export function pickTempoLeanEnabled(): boolean {
-  return regularStemWorkingMode() && regularStemBlendsEnabled();
+  return regularStemBlendsEnabled();
 }
 
 export function stemBeatsEnabled(): boolean {

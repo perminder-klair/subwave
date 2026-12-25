@@ -354,21 +354,14 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     } finally {
       tagger.running = false;
     }
-    // Quiet-only analysis and a station that can separate at pick time keep
-    // the analyzer from speculative grid work (beat-grid-background-policy.ts).
+    // Quiet-only analysis keeps the analyzer from speculative grid work
+    // (beat-grid-background-policy.ts).
     await updateReplacedStems({ audio: { analyzeQuietOnly: true } });
     try {
       await queue.maybePrepareQueuedBeatGrid();
       assert.equal(measured, before);
     } finally {
       await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
-    }
-    await updateReplacedStems({ transitions: { pickTimeStems: true, stemBlends: true }, audio: { stemCache: true } });
-    try {
-      await queue.maybePrepareQueuedBeatGrid();
-      assert.equal(measured, before);
-    } finally {
-      await updateReplacedStems({ transitions: { pickTimeStems: false, stemBlends: false }, audio: { stemCache: false } });
     }
     current = playbackGrid.source;
     let markStarted!: () => void;

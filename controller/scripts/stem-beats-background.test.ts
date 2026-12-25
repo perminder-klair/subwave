@@ -89,7 +89,6 @@ beforeEach(() => {
   });
   q._planStemBeats = () => plan ?? { outcome: 'missing-cues' };
   q._renderBlend = async () => null;
-  q._pickStems = () => new Promise(() => {});
   q.log = (kind: string, text: string, meta?: unknown) => { booth.push(`[${kind}] ${text}`); return log(kind, text, meta); };
 });
 
