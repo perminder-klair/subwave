@@ -958,8 +958,9 @@ function stationOverlapSec(stationCrossSec: number): number {
 // handoff. Older single-file clips still put the whole render on the incoming clock.
 export function stemOutgoingLeadSec(item: Pick<QueueItem, 'stemBlend'> | null | undefined): number {
   const blend = item?.stemBlend;
-  const timing = blend?.beatsPlayback?.timing;
-  return blend?.leadPath && blend.entryPath && timing ? timing.incomingEntryFrame / timing.sampleRate : 0;
+  if (!blend?.leadPath || !blend.entryPath) return 0;
+  const timing = blend.beatsPlayback?.timing;
+  return timing ? timing.incomingEntryFrame / timing.sampleRate : blend.regular?.handover?.lineEndsSec ?? 0;
 }
 
 export function stemClipExtraSec(

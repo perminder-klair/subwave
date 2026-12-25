@@ -381,19 +381,53 @@ def _render_regular(req):
             raise ValueError("Invalid Regular Stem Blend window")
         return end - start
 
+    def window(planned, separated):
+        """The planned window's own frames within what was separated for it."""
+        if planned is None:
+            return separated, slice(None)
+        count, first = frame_count(planned), planned["startSample"] - separated["startSample"]
+        if first < 0 or planned["endSample"] > separated["endSample"]:
+            raise ValueError("Regular Stem Blend window was not separated")
+        return planned, slice(first, first + count)
+
     started = time.monotonic()
-    frames, in_frames = frame_count(out_spec), frame_count(in_spec)
+    out_wide, in_wide = frame_count(out_spec), frame_count(in_spec)
+    if max(out_wide, in_wide) > 120 * SR:
+        raise ValueError("Regular Stem Blend windows have insufficient coverage")
+    # `blend` names the plain blend inside wider windows; the rest of them is
+    # there for the handover to be chosen from (stem_handover.py).
+    planned = req.get("blend") or {}
+    out_plan, out_part_of = window(planned.get("outgoing"), out_spec)
+    in_plan, in_part_of = window(planned.get("incoming"), in_spec)
+    frames, in_frames = frame_count(out_plan), frame_count(in_plan)
     stretch = _stretch_points(req, frames, in_frames)
     if not 2 * SR < (in_frames if stretch else frames) <= in_frames <= 120 * SR:
         raise ValueError("Regular Stem Blend windows have insufficient coverage")
-    outgoing = _read(out_spec["directory"], "tail", frames)
-    incoming = _read(in_spec["directory"], "head", in_frames)
+    outgoing = _read(out_spec["directory"], "tail", out_wide)
+    incoming = _read(in_spec["directory"], "head", in_wide)
     out_level, in_level = _levels(req)
+    if stretch and req.get("handover") is not None:
+        try:
+            import stem_handover
+
+            made = stem_handover.render(req, outgoing, incoming, (out_level, in_level), started)
+        except TimeoutError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the plain blend is still there
+            _log(f"New Style Stem Blend: no handover ({e})")
+            made = None
+        if made is not None:
+            return _finish_regular(req, made["mix"], made["placed"], made["tail"], made["head"]["drums"], in_level,
+                                   made["bars_sec"], 4, started, {
+                                       **({"kick_shift_ms": round(made["shift"] / SR * 1000, 1)} if made["shift"] else {}),
+                                       "handover": made["answer"]}, entry=made["entry"])
+    outgoing = {name: data[:, out_part_of] for name, data in outgoing.items()}
+    incoming = {name: data[:, in_part_of] for name, data in incoming.items()}
     shift = 0
     if stretch:
         try:
             shift = _kick_shift(outgoing["drums"], incoming["drums"], stretch, in_frames,
-                                *_grid(req, in_spec["startSample"]))
+                                *_grid(req, in_plan["startSample"]))
         except Exception as e:  # noqa: BLE001 - the tempo match stands without it
             _log(f"New Style Stem Blend: kicks not aligned ({e})")
         outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started, shift)
@@ -416,7 +450,7 @@ def _render_regular(req):
         if name == "bass" and stretch:
             try:
                 bass_swap = _bass_swap(outgoing[name] * out_level, incoming[name][:, :frames] * in_level,
-                                       out_part, in_part, mix, _grid(req, in_spec["startSample"])[0], frames)
+                                       out_part, in_part, mix, _grid(req, in_plan["startSample"])[0], frames)
             except Exception as e:  # noqa: BLE001 - the crossfade stands without it
                 _log(f"New Style Stem Blend: bass not swapped ({e})")
             if bass_swap is not None:
@@ -440,8 +474,29 @@ def _render_regular(req):
         mix += out_part + in_part
         if name in QA_STEMS:
             placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
+    bars, beats_per_bar = _grid(req, in_plan["startSample"])
+    return _finish_regular(req, mix, placed, outgoing, incoming["drums"][:, :frames], in_level, bars, beats_per_bar, started, {
+        **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
+        **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
+        **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {})}, held=bool(stretch))
+
+
+def _write_parts(output, mix, entry):
+    """The clip again as its two parts, so the station names the incoming song
+    as it enters, not while the outgoing one still plays alone. The two hold
+    identical samples where the mixer overlaps them."""
+    seam = round(.3 * SR)
+    for name, audio in (("lead.wav", mix[:, :entry + seam]), ("entry.wav", mix[:, entry:])):
+        with Path(output).with_name(name).open("xb") as file:
+            sf.write(file, audio.T, SR, subtype="FLOAT", format="WAV")
+
+
+def _finish_regular(req, mix, placed, outgoing, in_drums, in_level, bars, beats_per_bar, started, answer, held=True, entry=None):
+    """Hold the level, keep the peak, write the clip and measure it. `entry` is
+    the frame the incoming song enters at, when that is not the clip's start."""
+    output, frames = req["output"], mix.shape[1]
     level = 1.0
-    if stretch:
+    if held:
         try:
             level = _held_level(mix)
             mix *= level
@@ -459,26 +514,24 @@ def _render_regular(req):
     mix[:, -edge:] *= ramp[::-1]
     with Path(output).open("xb") as file:
         sf.write(file, mix.T, SR, subtype="PCM_16", format="WAV")
+    if entry is not None:
+        _write_parts(output, mix, entry)
     # The clip verifier, after the write. The window holds no audio outside
     # the clip, so the level step is absent here; the clip's edges are the
     # tracks themselves at full gain.
     def qa_inputs():
-        bars, beats_per_bar = _grid(req, in_spec["startSample"])
         return dict(
             clip=mix.T,
             out_placed={k: v * applied for k, v in placed["out"].items()},
             in_placed={k: v * applied for k, v in placed["in"].items()},
-            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * applied),
+            in_drums_ref=_mono(in_drums) * (in_level * applied),
             in_bars_sec=bars, beats_per_bar=beats_per_bar,
             limit_scale=min(1.0, float(np.min(applied))),
             out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
             blend_start_sec=0.0,
         )
     qa = _measure("New Style Stem Blend", qa_inputs, req, started)
-    return {"ok": True, "path": output, "clip_sec": frames / SR,
-            **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
-            **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
-            **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {}),
+    return {"ok": True, "path": output, "clip_sec": frames / SR, **answer,
             **({"qa": qa} if qa is not None else {})}
 
 
@@ -753,11 +806,7 @@ def render(req):
         mix = _fit_beats_peak(mix, timing)
         with Path(output).open("xb") as file:
             sf.write(file, mix.T, SR, subtype="FLOAT", format="WAV")
-        # Publish identical overlap samples at the metadata boundary.
-        seam = round(.3 * SR)
-        for name, audio in (("lead.wav", mix[:, :entry + seam]), ("entry.wav", mix[:, entry:])):
-            with Path(output).with_name(name).open("xb") as file:
-                sf.write(file, audio.T, SR, subtype="FLOAT", format="WAV")
+        _write_parts(output, mix, entry)
         # The clip verifier, after all three writes. lead.wav and entry.wav are
         # slices of this same mix, so measuring the mix measures every clip.
         # Inside the two seam guards the clip is the original audio, which the
