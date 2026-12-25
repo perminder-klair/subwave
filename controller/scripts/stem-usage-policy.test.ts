@@ -42,10 +42,16 @@ test('a line that does not parse reads as a change of unknown size', () => {
   assert.deepEqual(j.entries.map(e => e.kind), ['*', '*', '*', '*']);
 });
 
-test('dir names round-trip, and a pass\'s opening names no dir', () => {
-  const j = journalOf([p.openLine('s1', 'id with space%', NOW, 7, '100'), p.passOpenLine('s2', NOW, 7, '100')]);
+// An older version's analysis pass opened and closed "every dir" (before #2661).
+const OLD_PASS_OPEN = `+ s2 * ${NOW} 7 100\n`;
+const OLD_PASS_CLOSE = '= s2 *\n';
+
+test('dir names round-trip, and an older version\'s pass reads as a change of unknown size', () => {
+  const j = journalOf([p.openLine('s1', 'id with space%', NOW, 7, '100'), OLD_PASS_OPEN, OLD_PASS_CLOSE]);
   assert.equal(j.entries[0].kind === '+' && j.entries[0].dir, 'id with space%');
-  assert.equal(j.entries[1].kind === '+' && j.entries[1].dir, p.UNNAMED_DIRS);
+  assert.deepEqual(j.entries.slice(1).map(e => e.kind), ['*', '*']);
+  assert.equal(p.journalAccounts({ id: 'J1', upTo: j.headerEnd }, j, live()), false, 'not trusted past it');
+  assert.equal(p.walkReconcile('J1', j.end, j, NOW, alive).ok, true, 'and one walk settles it');
 });
 
 test('a snapshot is vouched for only while nothing but openings lies past its position', () => {
@@ -69,10 +75,9 @@ test('open writes: unclosed, young, and with a live writer', () => {
     p.closeLine('s3', 'c'), p.openLine('s3', 'c', NOW, 7, '100'), // a trim copied the close ahead
     p.openLine('s4', 'd', NOW - p.OPEN_MAX_AGE_MS - 1, 7, '100'),
     p.openLine('s5', 'e', NOW, 99, '100'),
-    p.passOpenLine('s6', NOW - p.OPEN_MAX_AGE_MS - 1, 7, '100'),
   ]);
   const open = p.openWrites(j, NOW, pid => pid !== 99).map(o => `${o.session} ${o.dir}`);
-  assert.deepEqual(open, ['s1 a', `s6 ${p.UNNAMED_DIRS}`], 'a pass is young for longer');
+  assert.deepEqual(open, ['s1 a']);
 });
 
 test('a walk re-measures what changed since it started and what is still open', () => {
@@ -84,7 +89,7 @@ test('a walk re-measures what changed since it started and what is still open', 
   assert.deepEqual(r.open.map(o => o.dir), ['a', 'c']);
 });
 
-test('a walk is refused: unknown change, replaced or missing journal, a pass, two writers in a dir', () => {
+test('a walk is refused: unknown change, replaced or missing journal, two writers in a dir', () => {
   const base = journalOf([]);
   assert.equal(p.walkReconcile(null, 0, base, NOW, alive).ok, false);
   assert.equal(p.walkReconcile('J1', base.headerEnd, null, NOW, alive).ok, false);
@@ -92,12 +97,6 @@ test('a walk is refused: unknown change, replaced or missing journal, a pass, tw
   const unknown = journalOf([p.unknownLine('s1')]);
   assert.equal(p.walkReconcile('J1', unknown.headerEnd, unknown, NOW, alive).ok, false);
   assert.equal(p.walkReconcile('J1', unknown.end, unknown, NOW, alive).ok, true, 'an unknown change before it started');
-  const pass = journalOf([p.passOpenLine('s1', NOW, 7, '100'), p.closeLine('s1', p.UNNAMED_DIRS)]);
-  assert.equal(p.walkReconcile('J1', pass.headerEnd, pass, NOW, alive).ok, false, 'a pass started during it');
-  assert.equal(p.walkReconcile('J1', pass.end, pass, NOW, alive).ok, true, 'a pass that settled before it started');
-  const running = journalOf([p.passOpenLine('s1', NOW, 7, '100')]);
-  assert.equal(p.walkReconcile('J1', running.end, running, NOW, alive).ok, false, 'a pass still writing');
-  assert.equal(p.walkReconcile('J1', running.end, running, NOW, () => false).ok, true, 'a pass whose process died');
   const two = journalOf([p.openLine('s1', 'a', NOW, 7, '100'), p.openLine('s2', 'a', NOW, 7, '100')]);
   assert.equal(p.walkReconcile('J1', two.end, two, NOW, alive).ok, false);
 });
@@ -136,14 +135,13 @@ test('a writer passes another writer\'s opening, and marks it as the base', () =
   assert.deepEqual(d, { kind: 'apply', bytes: 10, dirs: 0, mark: { id: 'J1', upTo: j.end }, inFlight: { 's2 b': 'base' } });
 });
 
-test('a writer stands down: another\'s close, an unknown change, a pass, its own dir held by another, a missing line', () => {
+test('a writer stands down: another\'s close, an unknown change, its own dir held by another, a missing line', () => {
   const dirs = [{ dir: 'a', base: 0, final: 10 }];
   const refused = (lines: string[], inFlight?: p.InFlight, upTo = (j: p.Journal) => j.headerEnd) =>
     settle(lines, upTo, inFlight, dirs).d.kind === 'refuse';
   const mine = [p.openLine('s1', 'a', NOW, 7, '100'), p.closeLine('s1', 'a')];
   assert.ok(refused([p.openLine('s2', 'b', NOW, 7, '100'), p.closeLine('s2', 'b'), ...mine]), 'another writer\'s close in between');
   assert.ok(refused([p.unknownLine('s2'), ...mine]), 'an unknown change in between');
-  assert.ok(refused([p.passOpenLine('s2', NOW, 7, '100'), ...mine]), 'a pass opened in between');
   assert.ok(refused([p.openLine('s2', 'a', NOW, 7, '100'), ...mine]), 'another writer opened the same dir');
   assert.ok(refused(mine, { 's2 a': 5 }, j => j.headerEnd), 'the snapshot holds the same dir open for another');
   assert.ok(refused([p.openLine('s1', 'a', NOW, 7, '100')]), 'its own close is missing');
@@ -185,8 +183,8 @@ test('a trimmed journal keeps the openings still running, in order', () => {
 const writer7: p.WriterAlive = (pid, start) => pid === 7 && (start === undefined || start === '100');
 
 test('an opening carries its writer\'s start identity; a 5-field one carries none', () => {
-  const j = journalOf([p.openLine('s1', 'a', NOW, 7, '100'), p.passOpenLine('s2', NOW, 7, '100'), p.openLine('s3', 'b', NOW, 7, null), '+ s4 c 1 7 x9\n']);
-  assert.deepEqual(j.entries.map(e => e.kind === '+' ? e.start ?? 'none' : e.kind), ['100', '100', 'none', '*']);
+  const j = journalOf([p.openLine('s1', 'a', NOW, 7, '100'), p.openLine('s3', 'b', NOW, 7, null), '+ s4 c 1 7 x9\n']);
+  assert.deepEqual(j.entries.map(e => e.kind === '+' ? e.start ?? 'none' : e.kind), ['100', 'none', '*']);
   assert.equal(p.openLine('s1', 'a', NOW, 7, '100').trim().split(' ').length, 6);
   assert.equal(p.openLine('s1', 'a', NOW, 7, null).trim().split(' ').length, 5, 'no identity where /proc cannot be read');
 });
@@ -225,8 +223,6 @@ test('a snapshot is not vouched for past an opening whose writer died or is too 
   assert.equal(at(p.openLine('s1', 'a', NOW, 7, null)), true, 'a 5-field opening is judged on pid and age alone');
   assert.equal(at(p.openLine('s1', 'a', NOW - p.OPEN_MAX_AGE_MS - 1, 7, '100')), false, 'older than OPEN_MAX_AGE_MS');
   assert.equal(at(p.openLine('s1', 'a', NOW - p.OPEN_MAX_AGE_MS - 1, 7, null)), false, 'a legacy opening that old too');
-  assert.equal(at(p.passOpenLine('s1', NOW - p.OPEN_MAX_AGE_MS - 1, 7, '100')), true, 'a pass is young for longer');
-  assert.equal(at(p.passOpenLine('s1', NOW - p.PASS_OPEN_MAX_AGE_MS - 1, 7, '100')), false, 'a pass past its own bound');
 });
 
 test('a snapshot holding a bracket open is not vouched for once that writer died (#2352)', () => {

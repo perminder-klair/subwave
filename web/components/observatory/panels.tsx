@@ -656,7 +656,6 @@ const FACET_LABEL: Record<string, string> = {
   tail: 'OUTRO',
   clap: 'SOUND (CLAP)',
   vocal: 'VOCALS',
-  stems: 'STEMS',
   edges: 'EDGES',
   year: 'YEAR LOOKUP',
 };

@@ -71,7 +71,7 @@ export function restorePaths(form: FormState, baseline: FormState, paths: readon
 /**
  * Settings keys a save posts under a name the FormState does NOT use.
  *
- * `rebaselineSavedPatch` already re-homes the VALUES (audio.stemCache* is edited
+ * `rebaselineSavedPatch` already re-homes the VALUES (audio.stemCacheGb is edited
  * as `transitions.*`); anything that scopes by FormState key has to follow the
  * same map or it misses the alias. Discard is the case that bites: rolling back
  * `transitions` while leaving the `audio.stemCacheGb` message on screen parks an
@@ -79,7 +79,6 @@ export function restorePaths(form: FormState, baseline: FormState, paths: readon
  */
 const FORM_KEY_ALIASES: Record<string, readonly string[]> = {
   transitions: ['audio'],
-  'transitions.stemCache': ['audio.stemCache'],
   'transitions.beatGridPickTimeDevice': ['audio.beatGridPickTimeDevice'],
   'transitions.stemCacheGb': ['audio.stemCacheGb'],
 };

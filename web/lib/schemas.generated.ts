@@ -5659,7 +5659,6 @@ export const audioPatchSchema = settingsBlockOf({
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
-  stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
   // and load() doesn't floor it either.

@@ -1,6 +1,6 @@
 // Stem priority multiplies seam eligibility (zero, one, or two measured bar grids) by airplay
 // and curation value. Operator hearts outrank listener likes. Random ties give unplayed tracks
-// another chance; stems_at records attempts for resumption. Keep JS and SQL scores as equal
+// another chance. The budget sweep evicts the lowest first. Keep JS and SQL scores as equal
 // integers. #1622 FR 14, scripts/stem-priority.test.ts.
 export const STEM_PRIORITY_WEIGHTS = {
   // Every blendable track's floor. Non-zero so the seam multiplier orders the

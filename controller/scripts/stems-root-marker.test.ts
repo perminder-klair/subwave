@@ -100,7 +100,7 @@ await test('the marker is not a track id', async () => {
   reset();
   mkdirSync(join(root, 'track-1'), { recursive: true });
   writeFileSync(marker, '{}\n');
-  assert.deepEqual([...await stemCache.cachedTrackIdSet()], ['track-1']);
+  assert.equal((await stemCache.usage()).dirs, 1);
 });
 
 await test('no root: sweep is a quiet no-op', async () => {
@@ -132,7 +132,8 @@ await test('legacy cache sweep evicts without creating a marker', async () => {
 const db = await import('../src/music/library-db.js');
 await db.open({ embeddingDim: 768, adoptStoredDim: true });
 db.upsertTrackMeta('t1', { title: 'Song', artist: 'A', album: 'B', duration: 200 });
-db.upsertTrackAnalysis('t1', { bpm: 120, stemsAttempted: true });
+db.upsertTrackAnalysis('t1', { bpm: 120 });
+db.requireDb().prepare("UPDATE tracks SET stems_at = '2026-10-01T00:00:00Z' WHERE id = 't1'").run();
 await test('a README does not turn an offline root into an existing cache', async () => {
   reset();
   mkdirSync(root, { recursive: true });

@@ -21,7 +21,7 @@
 //     never permanent.
 //
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR, so STATE_DIR is set
-// before library-db is imported — same shape as stem-backfill.test.ts.
+// before library-db is imported — same shape as embedding-dim-migrate.test.ts.
 // Run: `npm test -- analysis-failure` (folded into `npm run test`).
 
 import test, { after } from 'node:test';
@@ -69,12 +69,11 @@ await test('the track leaves the bpm/key scope once it hits the limit', () => {
 });
 
 await test('…and every widened scope with it, not just bpm/key', () => {
-  // The three backfill widenings live in a different module and query the
+  // The backfill widenings live in a different module and query the
   // tracks table directly. A widening that forgets the exclusion re-attempts
   // the dead track on every pass — the exact bug, relocated.
   assert.ok(!db.unanalysedAudioIds().includes('t1'), 'audio backfill still targets it');
   assert.ok(!db.needsVocalIds().includes('t1'), 'vocal backfill still targets it');
-  assert.ok(!db.needsStemsIds().includes('t1'), 'stem backfill still targets it');
   // The healthy tracks are untouched.
   assert.deepEqual(db.needsVocalIds(), ['t2', 't3']);
 });

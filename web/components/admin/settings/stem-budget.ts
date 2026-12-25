@@ -11,13 +11,11 @@ export const GB = 1024 ** 3;
 export interface StemUsage {
   bytes: number;
   dirs: number;
-  estTrackBytes: number;
   pickWindowBytes?: number;
   pickWindowDirs?: number;
   measuredAt?: string;
   updatedAt?: string;
   fresh?: boolean;
-  passRunning?: boolean;
   /** An orphan pass changed the cache since this was measured. */
   stale?: boolean;
 }
@@ -41,7 +39,7 @@ export function stemBudgetImpact(usage: StemUsage | null | undefined, budgetGb: 
   const legacyDirs = usage.dirs - (usage.pickWindowDirs ?? 0);
   if (legacyBytes <= budget) return null;
   const deleteBytes = legacyBytes - budget;
-  const avg = legacyDirs > 0 ? legacyBytes / legacyDirs : usage.estTrackBytes;
+  const avg = legacyBytes / Math.max(1, legacyDirs);
   const deleteTracks = Math.min(legacyDirs, Math.max(1, Math.round(deleteBytes / Math.max(1, avg))));
   return { deleteBytes, deleteTracks, keepTracks: Math.max(0, legacyDirs - deleteTracks) };
 }
@@ -49,7 +47,6 @@ export function stemBudgetImpact(usage: StemUsage | null | undefined, budgetGb: 
 /** Why a stored figure is not the sweep's own, for the "measured" note. */
 export function usageCaveat(usage: StemUsage): string {
   if (usage.fresh) return '';
-  if (usage.passRunning) return ', analysis pass adding more';
   if (usage.stale) return ', a cleanup pass has run since';
   return ', over a day old';
 }

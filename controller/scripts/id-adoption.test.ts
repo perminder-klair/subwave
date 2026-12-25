@@ -13,7 +13,7 @@
 //
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR, so STATE_DIR is set
 // before library-db is imported (dynamic import below), matching
-// scripts/stem-backfill.test.ts.
+// scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- id-adoption` (folded into `npm run test`).
 
 import test, { after } from 'node:test';
@@ -61,7 +61,7 @@ db.upsertTrackTags(OLD_HEX, { moods: ['warm', 'dusty'], energy: 'medium', source
 db.upsertTrackEnrichment(OLD_HEX, { lastfmTags: ['classic rock'], lyricExcerpt: 'la la' });
 db.upsertTrackAnalysis(OLD_HEX, {
   bpm: 120, musicalKey: 'Am', introMs: 4200, loudnessLufs: -11.2, peakDb: -0.8,
-  vocalRanges: [], outro: { ending: 'fade' } as never, stemsAttempted: true,
+  vocalRanges: [], outro: { ending: 'fade' } as never,
   // Dead-air trim (#1470). Days of decode time on a real library, and the
   // columns landed AFTER the first version of the carry list was written —
   // the exact class of loss the derived carry set exists to stop.
@@ -69,6 +69,7 @@ db.upsertTrackAnalysis(OLD_HEX, {
 });
 // The whole-file pass's 25 ms levels, a BLOB: carried with the figure they were
 // measured with (WHOLE_FILE_LOUDNESS_EXTRAS), or the rotation costs a re-read.
+sql.prepare("UPDATE tracks SET stems_at = '2026-10-01T00:00:00Z' WHERE id = ?").run(OLD_HEX);
 const FINE = Uint8Array.from([0, 200, 255, 13]);
 db.writeFacetResults(OLD_HEX, { source: 'url', loudness: {
   loudnessLufs: -11.2, peakDb: -0.8, samplePeakDb: -1, loudnessRangeLu: 6, version: 3,
@@ -329,7 +330,7 @@ await test('facet status follows the adopted track and its merged columns', () =
     assert.deepEqual(facets(old), {}, `rows left behind on ${old}`);
   }
   assert.deepEqual(facets(NEW_HEX), {
-    head: 'ok', loudness: 'ok', tail: 'ok', clap: 'ok', vocal: 'ok', stems: 'ok',
+    head: 'ok', loudness: 'ok', tail: 'ok', clap: 'ok', vocal: 'ok',
   });
   // The un-analysed successor inherits the strikes on every facet...
   assert.equal(facets(NEW_FAIL).head, 'failed×3');
