@@ -36,6 +36,8 @@ let hits: Record<string, number> = {};
 // Replaced by a test that needs /settings to answer late, or to refuse.
 let answerSettings: () => Promise<Response>;
 let musicSource: Record<string, unknown>;
+// What either Navidrome test answers.
+let navidromeTest: Record<string, unknown> = {};
 // The last POST /onboarding/save, and what it answers.
 interface SaveBody {
   station?: string;
@@ -53,6 +55,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   hits[path] = (hits[path] ?? 0) + 1;
   if (path === '/settings') return answerSettings();
   if (path === '/settings/music-source') return json(musicSource);
+  if (path.includes('navidrome')) return json(navidromeTest);
   if (path === '/onboarding/save') {
     sent = JSON.parse(String(init?.body));
     return answerSave();
@@ -283,7 +286,7 @@ test('a blank password is tested as the one on file, a typed one as typed', asyn
   await w.testNavidrome({ ...login, pass: 'typed' });
   assert.deepEqual(hits, { '/settings/navidrome/test': 1, '/onboarding/test-navidrome': 1 });
   // The answer belongs to the form until Next: Review speaks of what was kept.
-  assert.equal(w.data.navidromeTest.ok, null);
+  assert.equal(w.data.musicTest.ok, null);
 });
 
 test('a re-run asks again until the station can be read, never opening on defaults', async () => {
@@ -358,4 +361,17 @@ test('nothing is kept before the first Next, or once setup is saved', async () =
   w.patch({ djLine: 'later' });
   await settle();
   assert.equal(tab.size, 0);
+});
+
+test('a login that works but reaches no music is not a passed test', async () => {
+  await reopen(RUNNING);
+  const login = { url: 'http://nd:4533', user: 'u', pass: 'p' };
+  navidromeTest = { ok: true, serverType: 'navidrome', empty: true };
+  assert.deepEqual(await w.testNavidrome(login), { ok: false, empty: true, msg: 'connected, but no music found' });
+  navidromeTest = { ok: true, serverType: 'navidrome', serverVersion: '1.16.1', tracks: 12 };
+  assert.deepEqual(await w.testNavidrome(login), { ok: true, msg: 'navidrome v1.16.1 · 12 tracks' });
+  // A server that doesn't say is taken at its word.
+  navidromeTest = { ok: true, serverType: 'navidrome', serverVersion: '1.16.1' };
+  assert.equal((await w.testNavidrome(login)).ok, true);
+  navidromeTest = {};
 });

@@ -24,7 +24,7 @@ import {
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
 } from '@/lib/schemas.generated';
-import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, sameLlm, sameTts, type StepId, type WizardController, type WizardData } from './useWizard';
+import { DEFAULT_DATA, EMPTY_LIBRARY, STEP_LABELS, auditionLine, kokoroVoiceOf, sameLlm, sameTts, type StepId, type WizardController, type WizardData } from './useWizard';
 import { fetchPreviewSample } from '../admin/tts/previewApi';
 import { cn } from '@/lib/cn';
 import { ChoiceCards } from './ChoiceCards';
@@ -43,7 +43,7 @@ import { ADVANCED, DIRECT_NAVIDROME, blankSource, missingFields, sentConfig, sou
 import { readingText, testSource } from '../admin/music/testSource';
 import { SourcePicker } from '../admin/music/SourcePicker';
 import { gateNext, nextStillApplies } from './nextGate';
-import { hasMusic, hasOwnCard, musicFailed, musicUnchanged, type WizardMusic } from './wizardMusic';
+import { countedEmpty, hasMusic, hasOwnCard, musicUnchanged, noMusic, type WizardMusic } from './wizardMusic';
 import { useTestGate, type Probe } from './useTestGate';
 import { currentZone, zoneCity } from './zoneGuess';
 import type { MusicPluginInfo } from '@/lib/schemas.generated';
@@ -165,7 +165,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
   const keepOnAir = (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!onAirNow) return;
-    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label, secretKeys: [] } });
+    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label, secretKeys: [] }, musicTest: { ok: null } });
     w.next();
   };
 
@@ -213,6 +213,17 @@ function LicensingNote() {
   );
 }
 
+// Why Next held once on the music's test.
+function HeldNote({ empty }: { empty?: boolean }) {
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {empty
+        ? 'This login finds no music, so the station would have nothing to play. If the server is still scanning, or no library is shared with this user, sort that out and test again. Or continue: the station starts playing once there is music.'
+        : 'The station couldn\'t connect to this library, so it would have nothing to play. Fix it above, or continue and connect it later in Admin → Music source.'}
+    </p>
+  );
+}
+
 function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
   const { music } = w.data;
   const [source, setSource] = useState<DraftSource>(() =>
@@ -227,6 +238,7 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
   const probe: Probe = async (applies) => {
     try {
       const r = await testSource(w.auth.adminFetch, source, plugin, (count) => setReading({ count }), applies);
+      if (r.ok && countedEmpty(r.stats)) return { ok: false, empty: true, msg: EMPTY_LIBRARY };
       return r.ok
         ? { ok: true, msg: r.stats ? `${r.stats.songs.toLocaleString()} songs, ${r.stats.albums.toLocaleString()} albums` : 'connected' }
         : { ok: false, msg: r.error || r.state };
@@ -235,19 +247,21 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
     }
   };
 
+  // Text goes on trimmed, as the test sends it.
+  const chosen: WizardMusic = {
+    ...music, mode: 'router', merge: false, sources: [{ ...source, config: sentConfig(source, plugin) }], label: demo ? 'Demo library' : plugin.label,
+    secretKeys: plugin.config.filter((f) => f.type === 'secret').map((f) => f.key),
+  };
+  // The save refuses a new source that does not answer, so going on with one
+  // would only fail on the last step. The one on air is not sent again.
+  const strict = !musicUnchanged(chosen, w.data.navidrome, w.data.saved.navidrome);
+
   const onNext = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (missing.length || gate.busy) return;
-    // Text goes on trimmed, as the test sent it.
-    const chosen: WizardMusic = {
-      ...music, mode: 'router', merge: false, sources: [{ ...source, config: sentConfig(source, plugin) }], label: demo ? 'Demo library' : plugin.label,
-      secretKeys: plugin.config.filter((f) => f.type === 'secret').map((f) => f.key),
-    };
-    // Strict: the save refuses a source that does not answer, so going on with
-    // one would only fail on the last step. The one on air got past that save.
-    const untested = !demo && !musicUnchanged(chosen, w.data.navidrome, w.data.saved.navidrome);
-    if (untested && !(await gate.next(probe, true))) return;
-    w.patch({ music: chosen });
+    const answer = demo ? { ok: null } : await gate.next(probe, strict);
+    if (!answer) return;
+    w.patch({ music: chosen, musicTest: answer });
     w.next();
   };
 
@@ -277,12 +291,16 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
           </div>
         )}
         {!demo && <LicensingNote />}
-        {gate.answer?.ok === false && (
+        {gate.held && <HeldNote empty={gate.answer?.empty} />}
+        {strict && gate.answer?.ok === false && !gate.answer.empty && (
           <p role="alert" className="text-sm text-destructive">
             The station only plays from a library that answers. Fix it above, or pick another source to go on and connect this one later in Admin → Music source.
           </p>
         )}
-        <NextButton disabled={gate.busy || missing.length > 0} label={gate.busy ? 'Testing…' : 'Next →'} />
+        <NextButton
+          disabled={gate.busy || missing.length > 0}
+          label={gate.busy ? 'Testing…' : gate.held ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
@@ -305,7 +323,7 @@ function NavidromeForm({ w }: { w: WizardController }) {
       ? { ok: null }
       : await gate.next(async () => (complete ? w.testNavidrome(vals) : { ok: false, msg: 'Navidrome needs its URL, username and password' }));
     if (!answer) return;
-    w.patch({ navidrome: vals, music: direct, navidromeTest: answer });
+    w.patch({ navidrome: vals, music: direct, musicTest: answer });
     w.next();
   });
 
@@ -346,11 +364,7 @@ function NavidromeForm({ w }: { w: WizardController }) {
           <TestPill result={gate.answer ?? { ok: null }} />
         </div>
         <LicensingNote />
-        {gate.held && (
-          <p role="alert" className="text-sm text-destructive">
-            The station couldn&apos;t connect to this library, so it would have nothing to play. Fix it above, or continue and connect it later in Admin → Music source.
-          </p>
-        )}
+        {gate.held && <HeldNote empty={gate.answer?.empty} />}
         <NextButton
           disabled={gate.busy || !form.formState.isValid}
           label={gate.busy ? 'Testing…' : gate.held ? 'Continue anyway →' : 'Next →'}
@@ -1225,8 +1239,8 @@ export function ReviewStep({
       setBusy(false);
     }
   };
-  const skipped = !hasMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome);
-  const failed = !skipped && musicFailed(w.data.music, w.data.navidromeTest);
+  const silent = noMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome, w.data.musicTest);
+  const silentNote = silent === 'failed' ? ' · not connected' : silent === 'empty' ? ' · no music yet' : '';
   const rows: Array<[StepId, string]> = [
     ['dj', [
       w.data.dj.stationName,
@@ -1234,8 +1248,8 @@ export function ReviewStep({
       w.data.dj.personaName && `${w.data.dj.personaName} on the mic`,
     ].filter(Boolean).join(' · ')],
     ['navidrome', w.data.music.mode === 'router'
-      ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—')
-      : skipped ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}${failed ? ' · not connected' : ''}`],
+      ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—') + silentNote
+      : silent === 'none' ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}${silentNote}`],
     ...(w.hosted
       ? []
       : [
@@ -1273,10 +1287,18 @@ export function ReviewStep({
           </div>
         )}
       </dl>
-      {(skipped || failed) && (
+      {silent === 'empty' && (
         <div className="mt-4">
-          <V3Alert title={failed ? "Navidrome didn't connect" : 'No music connected'}>
-            {failed && w.data.navidromeTest.msg && <>Its test said: {w.data.navidromeTest.msg.replace(/\.$/, '')}. </>}
+          <V3Alert title="No music in the library yet">
+            The connection works, but there is nothing to play. Go on anyway and the station starts once there is music, or{' '}
+            <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
+          </V3Alert>
+        </div>
+      )}
+      {(silent === 'none' || silent === 'failed') && (
+        <div className="mt-4">
+          <V3Alert title={silent === 'failed' ? "The library didn't connect" : 'No music connected'}>
+            {silent === 'failed' && w.data.musicTest.msg && <>Its test said: {w.data.musicTest.msg.replace(/\.$/, '')}. </>}
             The station can&apos;t play until it has a library. Go on anyway and connect one in Admin → Music source, or{' '}
             <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
           </V3Alert>

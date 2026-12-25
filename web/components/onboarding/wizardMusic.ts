@@ -74,8 +74,19 @@ export function musicUnchanged(music: WizardMusic, navidrome: NavidromeLogin, on
   return Object.keys(musicSaveBody(music, navidrome, onFile)).length === 0;
 }
 
-/** The station goes on with a Navidrome login that failed its test. A router
- * source never does: the save refuses one that does not answer. */
-export function musicFailed(music: WizardMusic, test: { ok: boolean | null }): boolean {
-  return music.mode !== 'router' && test.ok === false;
+/** Why the station will have nothing to play, or null when it will: nothing
+ * connected, a connection that failed its test, or one with no music in it. */
+export type NoMusic = 'none' | 'failed' | 'empty';
+export function noMusic(
+  music: WizardMusic, navidrome: NavidromeLogin, onFile: Omit<NavidromeLogin, 'pass'> | null, test: { ok: boolean | null; empty?: boolean },
+): NoMusic | null {
+  if (!hasMusic(music, navidrome, onFile)) return 'none';
+  if (test.ok !== false) return null;
+  return test.empty ? 'empty' : 'failed';
+}
+
+/** A source's test counted no music. Both counts, because a plugin that does
+ * not count its songs may answer 0 for them. */
+export function countedEmpty(stats: { songs: number; albums: number } | undefined): boolean {
+  return !!stats && stats.songs === 0 && stats.albums === 0;
 }

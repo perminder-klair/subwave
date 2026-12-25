@@ -6,6 +6,8 @@ import { gateNext, nextStillApplies } from './nextGate';
 export interface TestAnswer {
   ok: boolean;
   msg?: string;
+  /** Not ok only because the library behind it has no music. */
+  empty?: boolean;
 }
 
 /** A connection test. `applies` turns false once the step is gone or its
@@ -49,16 +51,13 @@ export function useTestGate(values: string) {
   };
 
   /** Next: tests what was not tested. The answer to go on with, or null to
-   * stay on the step. `strict` never goes on without a passed test, and asks
-   * again after a failed one. */
+   * stay on the step. `strict` never goes on with a connection that failed,
+   * and asks again each time; an empty library still only holds once. */
   const next = async (probe: Probe, strict = false): Promise<TestAnswer | null> => {
-    if (strict) {
-      const got = answer?.ok ? answer : await run(probe);
-      return got?.ok ? got : null;
-    }
-    let got = answer;
+    const refused = (a: TestAnswer) => strict && !a.ok && !a.empty;
+    let got = answer && refused(answer) ? null : answer;
     if (!got || gateNext(values, values, got.ok, heldFor).kind === 'test') got = await run(probe);
-    if (!got) return null;
+    if (!got || refused(got)) return null;
     if (gateNext(values, values, got.ok, heldFor).kind === 'hold') {
       setHeldFor(values);
       return null;

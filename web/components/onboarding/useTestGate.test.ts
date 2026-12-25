@@ -71,6 +71,15 @@ test('strict never goes on with a failure, and asks again each time', async () =
   assert.equal((await gate.next(says(true), true))?.ok, true);
 });
 
+test('an empty library holds once even when strict, then goes on', async () => {
+  await open('A');
+  const empty = async (): Promise<TestAnswer> => { asked++; return { ok: false, empty: true, msg: 'no music' }; };
+  assert.equal(await gate.next(empty, true), null);
+  await until('the hold', () => gate.held);
+  assert.equal((await gate.next(empty, true))?.empty, true);
+  assert.equal(asked, 1);
+});
+
 test('an edit or Back during the test: the answer is dropped and Next stands down', async () => {
   await open('A');
   let answer!: (a: TestAnswer) => void;
