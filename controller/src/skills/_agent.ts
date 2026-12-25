@@ -429,6 +429,11 @@ export const directorAgent = defineAgent({
   // only by refused early `done`s (at most two, commit-gate-policy.ts); a
   // declined, invalid or late answer still hands off to recovery at once.
   maxSteps: 2,
+  // Kept open (#2795): on this 2-step cap, step 1 is a real second fetch.
+  // A search there still runs, and the done-tool rescue commits with its
+  // results in view (another skill's data, a retry after an unavailable
+  // answer). Closing it would cost that fetch, and is unmeasured.
+  answerOnLastStep: false,
   // Deciding to stay silent reads no data, so a native "air: false" with no
   // tool call is a finished answer, not a miss. Only silence: a line that
   // airs may need a data tool, and the forced agents never opt in.
@@ -911,6 +916,10 @@ function defineForcedAgent(mayAbstain: boolean) {
   return defineAgent({
     kind: 'djAgentSegment',
     schema: () => forcedSchema({ mayAbstain }),
+    // djAgent's default cap (8) leaves seven tool rounds open, so the last
+    // step answers (#2795). A search there still reached the rescue with its
+    // results, but only as an eighth round.
+    answerOnLastStep: true,
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
     legToolState: segmentStateLeg,
