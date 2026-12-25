@@ -66,6 +66,11 @@ const server = await listen(async (req, res) => {
   const payload = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   const id = idIn(String(payload.url ?? payload.path ?? ''));
   const facet = payload.facets?.[0] as string | undefined;
+  // The whole-track tempo pass is a request of its own, and optional.
+  if (payload.compare_librosa_tempos) {
+    asked.push({ facet: 'tempo', id });
+    return send({ ok: false, error: 'not in this fixture' });
+  }
   if (!facet) {
     asked.push({ facet: 'analysis', id });
     return send({ ok: true, bpm: 120, key: '8A', intro_ms: 1000, confidence: 0.9, loudness_lufs: -10, peak_db: -1 });
