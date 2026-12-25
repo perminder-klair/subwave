@@ -422,7 +422,7 @@ const LANGUAGE_REQUEST_STOP_WORDS = new Set([
 ]);
 
 /** Find the longest recognised language phrase in normalized request prose. */
-export function findRequestLanguageSpan(value: string, options: { allowBareCode?: boolean; allowFuzzy?: boolean } = {}): RequestLanguageSpan | null {
+export function findRequestLanguageSpan(value: string, options: { allowBareCode?: boolean; allowFuzzy?: boolean; allowShortFuzzy?: boolean } = {}): RequestLanguageSpan | null {
   const normalized = requestName(value);
   const tokens = normalized.split(' ').filter(Boolean);
   // Fuzzy language names are useful for speech typos such as "Hindii music",
@@ -440,7 +440,20 @@ export function findRequestLanguageSpan(value: string, options: { allowBareCode?
       // metadata matcher may accept a language-bearing style tag such as
       // "Punjabi Pop", but request parsing must not consume the adjacent
       // genre and let it disappear from the listener's intent.
-      const code = canonicalLanguage(candidate, { allowFuzzy: fuzzyContext, allowEmbedded: false });
+      // A one-edit typo in a short word is too weak to claim a title token
+      // just because the request also contains a generic word such as "song".
+      // Keep short fuzzy matches for explicit language framing and compound
+      // attribute requests, where the language role is clear.
+      const exactCode = canonicalLanguage(candidate, { allowFuzzy: false, allowEmbedded: false });
+      const canFuzzyMatch = fuzzyContext && (candidate.length >= 5 || options.allowShortFuzzy);
+      // A fuzzy language reading cannot consume a word that already names a
+      // genre, mood, or energy level. Exact language names remain available
+      // in those combinations (for example, "Punjabi pop").
+      const overlapsAttribute = Boolean(resolveRequestGenre(candidate)
+        || resolveRequestMood(candidate) || resolveRequestEnergy(candidate));
+      const code = exactCode || (canFuzzyMatch && !overlapsAttribute
+        ? canonicalLanguage(candidate, { allowFuzzy: true, allowEmbedded: false })
+        : undefined);
       if (!code) continue;
       const prefix = tokens.slice(0, start).join(' ');
       const offset = prefix ? prefix.length + 1 : 0;

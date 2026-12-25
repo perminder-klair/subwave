@@ -1117,13 +1117,17 @@ export function modelFreeRequest(text: string): RequestMatch {
   // their genre/mood/era term. This keeps native-script titles such as "가나"
   // and "Мат" on the named-recording path without narrowing framed language
   // requests.
-  const languageContext = Boolean(languagePhrase)
-    || /(?:\b(?:music|songs?|tracks?|language|sung|spoken|vocals?)\b|संगीत|गाना|गाने|गीत|बजाओ|चलाओ|सुनाओ|लगाओ|ਸੰਗੀਤ|ਗਾਣਾ|ਗਾਣੇ|ਗੀਤ|ਚਲਾਓ|ਸੁਣਾਓ|ਲਗਾਓ)/iu.test(cleaned)
-    || Boolean(resolveRequestGenreAlias(attributeBody) || resolveRequestMood(attributeBody) || parseRequestEra(attributeBody));
+  const explicitLanguageContext = Boolean(languagePhrase)
+    || /\b(?:language|languages|sung|spoken|vocals?)\b/iu.test(cleaned);
+  const genericMusicContext = /(?:\b(?:music|songs?|tracks?)\b|संगीत|गाना|गाने|गीत|बजाओ|चलाओ|सुनाओ|लगाओ|ਸੰਗੀਤ|ਗਾਣਾ|ਗਾਣੇ|ਗੀਤ|ਚਲਾਓ|ਸੁਣਾਓ|ਲਗਾਓ)/iu.test(cleaned);
+  const otherAttributeContext = Boolean(resolveRequestGenreAlias(attributeBody)
+    || resolveRequestMood(attributeBody) || parseRequestEra(attributeBody));
+  const languageContext = explicitLanguageContext || genericMusicContext || otherAttributeContext;
   const languageSpan = languageContext
     ? findRequestLanguageSpan(languagePhrase?.[1] || attributeBody, {
       allowBareCode: Boolean(languagePhrase),
-      allowFuzzy: Boolean(languagePhrase) || /\b(?:music|songs?|tracks?|language|sung|spoken|vocals?)\b/iu.test(cleaned),
+      allowFuzzy: languageContext,
+      allowShortFuzzy: explicitLanguageContext || otherAttributeContext,
     })
     : null;
   const unresolvedLanguage = languagePhrase && !languageSpan

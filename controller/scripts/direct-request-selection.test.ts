@@ -836,6 +836,7 @@ test('model-free language and genre attributes are order-independent and owned o
   const unresolved = modelFreeRequest('play music in Pungabix');
   assert.equal(unresolved.language, null);
   assert.equal(unresolved.unresolvedLanguage, 'Pungabix');
+  assert.equal(modelFreeRequest('play music in Urdi').language, 'Urdu', 'explicit language framing keeps short typo support');
 });
 
 test('language aliases, endonyms, and bounded typos resolve without genre evidence', () => {
@@ -847,6 +848,22 @@ test('language aliases, endonyms, and bounded typos resolve without genre eviden
   const title = modelFreeRequest('play Spanish Eyes');
   assert.equal(title.language, null);
   assert.equal(title.title, 'Spanish Eyes');
+  const shortTitle = modelFreeRequest('play Seed Song');
+  assert.equal(shortTitle.language, null);
+  assert.equal(shortTitle.title, 'Seed Song');
+  assert.equal(modelFreeRequest('play something like Seed Song').similarTo?.title, 'Seed Song');
+});
+
+test('fuzzy language resolution does not consume known genre or mood words', () => {
+  const metal = modelFreeRequest('play metal');
+  assert.equal(metal.genre, 'metal');
+  assert.equal(metal.language, null);
+  const calm = modelFreeRequest('play calm music');
+  assert.equal(calm.mood, 'calm');
+  assert.equal(calm.language, null);
+  const combined = modelFreeRequest('play Hindii pop');
+  assert.equal(combined.language, 'Hindi');
+  assert.equal(combined.genre, 'pop');
 });
 
 test('era remains a soft preference alongside language', () => {
