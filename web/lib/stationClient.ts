@@ -18,7 +18,12 @@ import type {
   StationState,
 } from '@/lib/types';
 import { getStationAuthToken } from '@/lib/stationAuth';
-import { publicLyricsPayloadSchema, type PublicLyricsPayload } from '@/lib/schemas.generated';
+import {
+  nowPlayingPeaksSchema,
+  publicLyricsPayloadSchema,
+  type NowPlayingPeaks,
+  type PublicLyricsPayload,
+} from '@/lib/schemas.generated';
 
 export interface ThemesPayload {
   /** The effective theme — what a client should actually paint. */
@@ -95,6 +100,11 @@ export interface StationClient {
   /** Lyrics for the track this listener is hearing (now-playing's
    *  `subsonic_id`). Never throws. */
   currentLyrics(songId: string): Promise<LyricsResult>;
+  /** How loud the track this listener is hearing is along its length. `gone`:
+   *  the station won't answer for it (off the recent plays, no such track, or a
+   *  password it wants), so don't ask again. null: no answer, worth another
+   *  try. Never throws. */
+  currentPeaks(songId: string, bars: number): Promise<NowPlayingPeaks | 'gone' | null>;
   /** One-shot audience beacon. Best-effort: never throws, never blocks. */
   beacon(payload: BeaconPayload): void;
   /** null on any failure; callers treat that as "configured" and stay put. */
@@ -180,6 +190,20 @@ export function createStationClient(origin: StationOrigin): StationClient {
         return parsed.success ? { kind: 'ok', payload: parsed.data } : { kind: 'unavailable', retryAfterSec: null };
       } catch {
         return { kind: 'unavailable', retryAfterSec: null };
+      }
+    },
+    currentPeaks: async (songId, bars) => {
+      try {
+        const token = getStationAuthToken();
+        const r = await fetch(`${api}/now-playing/peaks?n=${bars}&songId=${encodeURIComponent(songId)}`, {
+          headers: token ? { 'x-station-auth': token } : undefined,
+        });
+        if (r.status >= 400 && r.status < 500 && r.status !== 429) return 'gone';
+        if (!r.ok) return null;
+        const parsed = nowPlayingPeaksSchema.safeParse(await r.json());
+        return parsed.success ? parsed.data : 'gone';
+      } catch {
+        return null;
       }
     },
     beacon: payload => {
