@@ -160,7 +160,7 @@ test('lyric-derived classification agrees without erasing short measured phrases
   assert.equal(derived.introMs, 1200, 'timing retains the measured onset');
 });
 
-test('SQL browse, Observatory, diagnostic rows, show locks and picker payloads agree', () => {
+test('SQL browse, Observatory, diagnostic rows, show locks and picker payloads agree', async () => {
   const observatory = new Map(db.allTagged().map(row => [row.id, row.vocal]));
   const diagnostic = new Map(db.candidateFilterTracks().map(row => [row.id, row]));
   for (const c of cases) {
@@ -172,13 +172,13 @@ test('SQL browse, Observatory, diagnostic rows, show locks and picker payloads a
       assert.equal(db.filter({ q: c.id, vocal: mode }).rows.some(row => row.id === c.id), want, `SQL ${mode} ${c.id}`);
       assert.equal(applyStrictLocks([diagnostic.get(c.id) ?? {}], { vocals: mode }, { starve: true }).length, Number(want));
     }
-    const [payload] = buildPickerContext(pickerScope()).collect([song(c.id)]);
+    const [payload] = await buildPickerContext(pickerScope()).collect([song(c.id)]);
     assert.equal(payload.instrumental ?? null, c.expected, `picker ${c.id}`);
     assert.equal(soundDescriptors({ vocalRanges: c.ranges }).includes('instrumental'), c.expected === true);
   }
 });
 
-test('persisted malformed vocal spans never earn instrumental eligibility through any reader', () => {
+test('persisted malformed vocal spans never earn instrumental eligibility through any reader', async () => {
   const valid = [{ startMs: 0, endMs: 3000 }];
   for (const fixture of [
     { id: 'mixed', json: JSON.stringify([...valid, {}]), ranges: valid, expected: false },
@@ -211,8 +211,8 @@ test('persisted malformed vocal spans never earn instrumental eligibility throug
     assert.equal(db.filter({ q: id, vocal: 'vocal' }).total, fixture.expected == null ? 0 : 1, id);
     assert.equal(db.allTagged().find(row => row.id === id)?.vocal, fixture.expected == null ? null : 'vocal', id);
     assert.equal(library.filter({ q: id }).rows[0].instrumental, fixture.expected, id);
-    assert.deepEqual(buildPickerContext(pickerScope(strict)).collect([song(id)]), [], id);
-    const [payload] = buildPickerContext(pickerScope()).collect([song(id)]);
+    assert.deepEqual(await buildPickerContext(pickerScope(strict)).collect([song(id)]), [], id);
+    const [payload] = await buildPickerContext(pickerScope()).collect([song(id)]);
     assert.equal(payload.instrumental ?? null, fixture.expected, `${id}: picker payload`);
   }
 });
@@ -237,7 +237,7 @@ test('recentByArtist keeps the newest eligible releases through recency and the 
     const rows = tracksSchema.parse(await run({ artist: 'Test Artist' }, { toolCallId: 'latest', messages: [], context: undefined }));
     assert.deepEqual(rows.map(row => row.id), eligible.slice(offset, offset + 8).map(row => row.id));
   }
-  const shuffled = buildPickerContext(pickerScope(strict)).collect([...newest, ...older], 8, { maxPerArtist: Infinity });
+  const shuffled = await buildPickerContext(pickerScope(strict)).collect([...newest, ...older], 8, { maxPerArtist: Infinity });
   assert.ok(shuffled.every(row => row.id.startsWith('latest-old-')), 'other tools keep the freshness shuffle');
 });
 
@@ -306,14 +306,14 @@ test('wider discovery never relaxes strict locks or other hard exclusions', asyn
   const empty = await execute('similarSongs', { songId: 'seed' }, strict);
   assert.equal(empty.seen.size, 0);
   assert.ok(!Array.isArray(empty.result), 'empty discovery still carries a note');
-  assert.deepEqual(buildPickerContext(pickerScope({ ...strict, energyLock: ['high'] })).collect([song('i0')]), []);
+  assert.deepEqual(await buildPickerContext(pickerScope({ ...strict, energyLock: ['high'] })).collect([song('i0')]), []);
   for (const constraints of [
     { minTrackSec: 200 }, { maxTrackSec: 100 },
     { excludedIds: new Set(['i0']) }, { playlistLock: new Set(['i1']) },
     { hardRecentIds: new Set(['i0']) },
   ]) {
     const context = buildPickerContext(pickerScope({ ...strict, ...constraints }));
-    assert.deepEqual(context.collect([song('i0')]), []);
+    assert.deepEqual(await context.collect([song('i0')]), []);
     assert.equal(context.seen.size, 0);
   }
   assert.equal(buildPickerContext(pickerScope()).candidateLimit(60), 60);

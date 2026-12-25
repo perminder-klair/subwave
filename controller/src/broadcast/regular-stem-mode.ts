@@ -1,3 +1,4 @@
+import { hotMixOf } from '../music/hot-mix-policy.js';
 import * as settings from '../settings.js';
 
 /** The operator's switch, whatever stands the mixes down. */
@@ -29,6 +30,15 @@ const stemMixesRun = () => stemMixesOn() && newStyleStandDown() === null;
 // about the mix it is about to make.
 export const regularStemBlendsEnabled = (): boolean => stemMixesRun();
 export const stemBeatsEnabled = (): boolean => stemMixesRun();
+
+/** Whether a stem mix may carry the seam into this show's track. A Hot Mix show
+ *  keeps to its own transitions, a pair it can't beat-match included, unless its
+ *  `hotMix.stemMixes` lets stem mixes take those pairs. A seam it does beat-match
+ *  is never a stem mix, whatever the switch. */
+export function stemMixesAllowedIn(show: Parameters<typeof hotMixOf>[0]): boolean {
+  const hm = hotMixOf(show);
+  return hm == null || hm.stemMixes === true;
+}
 
 /** Whether the DJ's searches lean towards the tempo of the track a pick follows
  *  (music/tempo-lean.ts): only while a Stem Blend can run, because that is the

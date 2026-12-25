@@ -10,6 +10,7 @@ import * as settings from '../../settings.js';
 import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
 import { letterScript, writtenWithoutSpaces } from '../../util/script-leak-policy.js';
 import type { LinkRow, QueueItem, Track } from './types.js';
+import type { MixInStamps } from '../../music/hot-mix-seam.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 
@@ -874,6 +875,11 @@ export function requestWaitClause(input: {
 //     clip fades in: an ordinary overlap on the outgoing's stamp (the clip's
 //     lead). The clip's own length is the incoming's, and `stemClipExtraSec`
 //     adds it to that track's span.
+//   * a DJ Hot Mix seam (queue.planHotMixSeam) overlaps by its planned lead,
+//     the beat-matched seam's or the safe transition's (hotMixLeadSec), read
+//     off the outgoing's mixOut / safeOut stamps. The tempo stretch on either
+//     side is counted in each track's own span (queue.playableSecOf,
+//     broadcast/hot-mix-airtime.ts), not here.
 // Not counted, because the queue cannot see them: a jingle the mixer's rotate
 // or an operator press puts between two songs (a jingle seam is a `sequence`,
 // with no overlap), and a mixer whose crossfade differs from the saved one
@@ -892,7 +898,7 @@ export function requestWaitClause(input: {
 //     proposal the mixer did not take, so the forecast follows the seam.
 export function seamStartSec(
   outgoingEndSec: number,
-  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec' | 'mixOut' | 'safeOut'> | null | undefined,
   incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'>,
   stationCrossSec: number,
 ): number {
@@ -908,10 +914,14 @@ export function seamStartSec(
 // How long OUTGOING's exit overlaps whatever follows it: its own stamp when it
 // carries one, else the station crossfade. Unknown outgoing (an untracked
 // auto.m3u play) carries no stamp, so the mixer uses its crossfade there too.
+// A DJ Hot Mix seam planned out of it overlaps by its lead, whatever the cross
+// stamp says (hotMixLeadSec).
 export function exitOverlapSec(
-  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec' | 'mixOut' | 'safeOut'> | null | undefined,
   stationCrossSec: number,
 ): number {
+  const planned = hotMixLeadSec(outgoing);
+  if (planned != null) return planned;
   const own = outgoing?.track?.crossSec;
   const stamp = typeof own === 'number' && Number.isFinite(own) && own >= 0 ? own : stationOverlapSec(stationCrossSec);
   const grid = outgoing?.gridCrossSec;
@@ -932,6 +942,39 @@ export function seamOverlapSec(
   const next = incoming ?? {};
   const hidden = (Number(next.bedDelaySec) || 0) + (Number(next.pauseDelaySec) || 0);
   return Math.max(0, hidden - seamStartSec(0, outgoing, next, stationCrossSec));
+}
+
+// The overlap of a DJ Hot Mix seam planned out of OUTGOING, or null with none.
+// The mixer starts the incoming track one lead before the outgoing end
+// (radio.liq HOT MIX SEAMS: B waits d - lead; HOT MIX SAFE OUT: d - lead):
+// the beat-matched seam's lead (mixOut.leadSec), or the safe transition's
+// (safeOut.leadSec: one bar plus the incoming pre-roll). The safe transition's
+// cross stamp is its BUFFER (two bars more, safe-out-policy.ts safeCrossSec),
+// never its overlap, so the forecast reads the lead itself.
+export function hotMixLeadSec(outgoing: Pick<QueueItem, 'mixOut' | 'safeOut'> | null | undefined): number | null {
+  const lead = outgoing?.mixOut?.leadSec ?? outgoing?.safeOut?.leadSec;
+  return typeof lead === 'number' && Number.isFinite(lead) && lead > 0 ? lead : null;
+}
+
+// The DJ Hot Mix stamps one handoff's annotation carries (subsonic.ts
+// getAnnotatedUri, radio.liq HOT MIX SEAMS / SAFE OUT). `mixInNow` is the seam
+// INTO the item as it still stands at its handoff (hot-mix-seam.ts
+// incomingStamps), `landedLate` the probed landing of its live cue-in. A
+// planned mixOut always rides with its safe fallback, so a partner that does
+// not arrive gets the safe transition, never an unsynced crossfade over the
+// whole lead; a seam that could not be beat-matched carries its safeOut.
+export function hotMixAnnotation(
+  item: Pick<QueueItem, 'mixOut' | 'safeOut'>,
+  mixInNow: { mixIn: MixInStamps | null; cueLateSec: number | null },
+  landedLate: number | null,
+) {
+  return {
+    mixCueLateSec: mixInNow.cueLateSec,
+    mixOut: item.mixOut ?? null,
+    mixOutLateSec: item.mixOut ? landedLate : null,
+    mixIn: mixInNow.mixIn ?? null,
+    safeOut: item.safeOut ?? item.mixOut?.safeFallback ?? null,
+  };
 }
 
 // The grid cross a started track keeps: the drain's proposal only when the

@@ -50,6 +50,6 @@ export async function waypointCandidatesOutside(
   }
   // The nearest outside the run, as many as the journey tool reads, so the
   // freshness shuffle draws from the waypoint's neighbourhood, not its edge.
-  ctx.collect(kept.slice(0, k), JOURNEY_OFFER, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
+  await ctx.collect(kept.slice(0, k), JOURNEY_OFFER, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
   return ctx.seen;
 }

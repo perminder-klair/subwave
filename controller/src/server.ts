@@ -268,7 +268,15 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
       console.warn(`[settings] could not save the recommended defaults: ${err instanceof Error ? err.message : String(err)}`);
     }
     const s = settings.get();
-    const { rewroteMountFiles } = await settings.ensureLiquidsoapSettingsFile();
+    const { rewroteMountFiles, rewroteHotMix } = await settings.ensureLiquidsoapSettingsFile();
+    // DJ Hot Mix's tempo stretch follows the saved shows; a mixer started
+    // before the file said so has not built it (or still has it), and Hot Mix
+    // seams take the plain crossfade until it restarts. Said, never done.
+    if (rewroteHotMix) {
+      const line = '[settings] DJ Hot Mix tempo stretch switched to match the saved shows; it takes effect when the mixer next restarts';
+      console.log(line);
+      queue.log('scheduler', line);
+    }
     // A ceiling change (or a hand edit) reached the mount files at boot; the
     // running mixer still has the old ones until it restarts.
     if (rewroteMountFiles.length) {

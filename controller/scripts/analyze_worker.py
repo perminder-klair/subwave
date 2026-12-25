@@ -4415,6 +4415,517 @@ def analyze_facets(librosa, source, facets, want_tail_vocals=False, whole_input=
     return {name: out[name] for name in FACET_NAMES if name in out}
 
 
+# The half-bar drop. Beat This! often cannot tell beat 1 from beat 3 in the
+# body of a 4/4 track: its downbeats land on two phases two beats apart, so
+# the controller's fit of a whole-track grid (src/music/grid-fit.ts) cannot
+# tell which half is the bar line from the timestamps alone. What tells it is
+# where the track's biggest low-end change (the drop) lands: one or two beats
+# after the model's majority bar line says the bar line is the other half.
+# That is a measurement on the audio, so it is made here, on the grid line the
+# controller fitted (the main segment's anchor, period and last beat index),
+# and only for a grid the controller found in that case: the case and the
+# choice (grid-fit.ts placeHalfBar, a jump of at least 15 dB) stay the
+# controller's, decided in one place. In blind listening tests the drop rule
+# placed the bar line right on 23 of 24 half-bar tracks, then 14 of 15 on a
+# fresh set; the model's majority alone was right on 20 of 24.
+#
+# The detector (drop_beat): a 4th-order Butterworth low-pass, the RMS per beat
+# in dB, the jump between the medians of the HALF_BAR_DROP_WINDOW_BEATS beats
+# after and before each beat at least HALF_BAR_DROP_EDGE_S from both ends of
+# the track, the biggest one refined to the steepest one-beat rise within
+# HALF_BAR_DROP_REFINE_BEATS of it. Filtered in HALF_BAR_DROP_BLOCK_S blocks
+# with HALF_BAR_DROP_MARGIN_S of context each side (the filter's transient is
+# a few ms), so a long mix never holds a whole-track float64 copy.
+HALF_BAR_DROP_LOWPASS_HZ = 150.0
+HALF_BAR_DROP_WINDOW_BEATS = 16
+HALF_BAR_DROP_EDGE_S = 45.0
+HALF_BAR_DROP_REFINE_BEATS = 8
+HALF_BAR_DROP_BLOCK_S = 60.0
+HALF_BAR_DROP_MARGIN_S = 2.0
+# A grid line longer than this many beats is not a song (8 hours at 200 BPM).
+HALF_BAR_DROP_MAX_BEATS = 100_000
+
+
+def beat_low_db(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """The level in dB of `y` low-passed at HALF_BAR_DROP_LOWPASS_HZ (4th-order
+    Butterworth, zero-phase) over each beat window [t_i, t_i+1), the last one
+    a median period long. An empty window (past the audio) reads -120 dB.
+    Filtered in blocks of about `block_s` seconds with HALF_BAR_DROP_MARGIN_S
+    of context each side. Pure: numpy + scipy."""
+    import numpy as np
+    import scipy.signal as ss
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    out = np.full(n, -120.0)
+    if n == 0:
+        return out
+    period = float(np.median(np.diff(t))) if n > 1 else 0.0
+    ends = np.append(t[1:], t[-1] + period)
+    a_idx = np.clip(np.round(t * sr).astype(np.int64), 0, len(y))
+    z_idx = np.clip(np.round(ends * sr).astype(np.int64), 0, len(y))
+    sos = ss.butter(4, HALF_BAR_DROP_LOWPASS_HZ, "lowpass", fs=sr, output="sos")
+    margin = int(HALF_BAR_DROP_MARGIN_S * sr)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and z_idx[j] - a_idx[i] <= block_s * sr:
+            j += 1
+        lo = max(0, int(a_idx[i]) - margin)
+        hi = min(len(y), int(z_idx[j - 1]) + margin)
+        seg = np.asarray(y[lo:hi], dtype=np.float64)
+        if len(seg) > 3 * (2 * len(sos) + 1):
+            x = ss.sosfiltfilt(sos, seg)
+            cs = np.concatenate([[0.0], np.cumsum(x * x)])
+            for q in range(i, j):
+                a, z = int(a_idx[q]) - lo, int(z_idx[q]) - lo
+                if z > a:
+                    out[q] = 10.0 * np.log10((cs[z] - cs[a]) / (z - a) + 1e-12)
+        i = j
+    return out
+
+
+def drop_beat(y, sr, beat_times):
+    """The beat where the track's biggest low-end change lands: (beat index,
+    jump in dB), or (None, None) when no beat has HALF_BAR_DROP_WINDOW_BEATS
+    beats each side and sits more than HALF_BAR_DROP_EDGE_S from both ends.
+    jump(i) = median(dB[i:i+W]) - median(dB[i-W:i]) over beat_low_db; the
+    best i is refined, within HALF_BAR_DROP_REFINE_BEATS, to the beat
+    maximising dB[i] - dB[i-1] (the earliest on a tie). Pure: numpy + scipy."""
+    import numpy as np
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    w = HALF_BAR_DROP_WINDOW_BEATS
+    if n < 2 * w:
+        return None, None
+    dur = len(y) / sr
+    db = beat_low_db(y, sr, t)
+    best, best_jump = None, None
+    for i in range(w, n - w + 1):
+        if t[i] <= HALF_BAR_DROP_EDGE_S or t[i] >= dur - HALF_BAR_DROP_EDGE_S:
+            continue
+        jump = float(np.median(db[i:i + w]) - np.median(db[i - w:i]))
+        if best_jump is None or jump > best_jump:
+            best, best_jump = i, jump
+    if best is None:
+        return None, None
+    lo = max(1, best - HALF_BAR_DROP_REFINE_BEATS)
+    hi = min(n - 1, best + HALF_BAR_DROP_REFINE_BEATS)
+    refined = max(range(lo, hi + 1), key=lambda i: (db[i] - db[i - 1], -i))
+    return int(refined), best_jump
+
+
+def half_bar_drop_line(line):
+    """The grid line of a half_bar_drop request as (anchor_s, period_s,
+    last_k), or raises ValueError: the main segment the controller fitted. Its
+    anchor may sit a hair before 0 (a least-squares line through a beat at
+    0 ms); beat_low_db clips a window to the audio."""
+    if not isinstance(line, dict):
+        raise ValueError("half_bar_drop needs the fitted grid line")
+    anchor, period, last_k = line.get("anchorS"), line.get("periodS"), line.get("lastK")
+    if (not isinstance(anchor, (int, float)) or isinstance(anchor, bool) or not math.isfinite(anchor)
+            or not isinstance(period, (int, float)) or isinstance(period, bool) or not math.isfinite(period)
+            or period <= 0 or type(last_k) is not int or not 0 <= last_k < HALF_BAR_DROP_MAX_BEATS):
+        raise ValueError("half_bar_drop needs a finite anchorS, periodS > 0 and an integer lastK")
+    return float(anchor), float(period), last_k
+
+
+def half_bar_drop(audio, sr, anchor_s, period_s, last_k, kicks=False):
+    """The drop over a fitted grid line (anchor_s + period_s * k, k = 0 ..
+    last_k): {"beatMs": the drop beat's time in ms or None, "jumpDb": the jump
+    in dB, 2 places, or None}. None, None when the line is too short or too
+    close to the ends for a drop; the controller then keeps the bars held.
+    With `kicks`, also "kicks": which of the line's beats carry a kick
+    (beat_kicks), one "1" or "0" per beat."""
+    import numpy as np
+
+    beats = anchor_s + period_s * np.arange(int(last_k) + 1)
+    drop_k, jump = drop_beat(audio, sr, beats)
+    out = {
+        "beatMs": None if drop_k is None else round(float(beats[drop_k]) * 1000),
+        "jumpDb": None if jump is None else round(float(jump), 2),
+    }
+    if kicks:
+        out["kicks"] = "".join("1" if k else "0" for k in beat_kicks(audio, sr, beats))
+    return out
+
+
+# The kicks on a grid line (bars from the kicks). Where the bar line is held
+# only for its downbeat phase (the half-bar case without a clear drop, or
+# downbeats that agree on no phase), the beat the kick comes back on after a
+# break tells beat 1 apart: the controller regroups these per-beat kicks into
+# bars of every phase and scores them (src/music/bar-phase-policy.ts). The
+# measure is the one those rules were calibrated on: per beat, the largest
+# rise of the < KICK_LOWPASS_HZ envelope (4th-order Butterworth low-pass,
+# causal; |x| averaged over KICK_ENVELOPE_S) within KICK_WINDOW_S either side
+# of the beat; a beat carries a kick when that rise reaches KICK_HIT_SHARE of
+# the line's KICK_REF_PERCENTILE-th percentile rise, so the test reads the
+# same on any master. Filtered in HALF_BAR_DROP_BLOCK_S blocks with
+# HALF_BAR_DROP_MARGIN_S of audio before each (the causal filter's start-up).
+KICK_LOWPASS_HZ = 150.0
+KICK_ENVELOPE_S = 0.002
+KICK_WINDOW_S = 0.05
+KICK_HIT_SHARE = 0.3
+KICK_REF_PERCENTILE = 90
+
+
+def beat_kick_rises(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Per beat, the largest rise of the low-passed envelope within
+    KICK_WINDOW_S of it (0.0 when the window runs past the audio). Pure:
+    numpy + scipy."""
+    import numpy as np
+    import scipy.signal as ss
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    out = np.zeros(n)
+    if n == 0:
+        return out
+    sos = ss.butter(4, KICK_LOWPASS_HZ, "lowpass", fs=sr, output="sos")
+    margin = int(HALF_BAR_DROP_MARGIN_S * sr)
+    w = int(KICK_WINDOW_S * sr)
+    n2 = max(1, int(round(KICK_ENVELOPE_S * sr)))
+    centres = [int(v * sr) for v in t]
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and centres[j] - centres[i] <= block_s * sr:
+            j += 1
+        lo = max(0, centres[i] - w - margin)
+        hi = min(len(y), centres[j - 1] + w + margin)
+        if hi > lo:
+            x = ss.sosfilt(sos, np.asarray(y[lo:hi], dtype=np.float64))
+            np.abs(x, out=x)
+            env = ss.oaconvolve(x, np.ones(n2) / n2, mode="same")
+            rise = np.diff(env, prepend=env[0])
+            np.maximum(rise, 0, out=rise)
+            for q in range(i, j):
+                c = centres[q]
+                if c + w < len(y):
+                    out[q] = float(rise[max(0, c - w) - lo:c + w - lo].max())
+        i = j
+    return out
+
+
+def beat_kicks(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Which beats carry a kick (header): a list of booleans, one per beat."""
+    import numpy as np
+
+    rises = beat_kick_rises(y, sr, beat_times, block_s)
+    if len(rises) == 0:
+        return []
+    ref = float(np.percentile(rises, KICK_REF_PERCENTILE))
+    return [bool(h > 0 and h >= KICK_HIT_SHARE * ref) for h in rises]
+
+
+# The per-bar structure: what a listener hears bar by bar, measured on the bar
+# lines the controller trusts (its fit of the whole-track grid, sent in the
+# request as `bar_structure_grid`; this worker never reads the library). The
+# controller's rules (src/music/structure-policy.ts) find the first and last
+# hard kick and the full sections from these arrays. Per bar, levels in dB
+# against the track's own loud bars (the STRUCTURE_REF_PERCENTILE of the bar
+# values), so the thresholds read the same on any master:
+#   kick    the < 100 Hz zero-phase low-passed RMS envelope (30 ms window): its
+#           peak in [beat - 20 ms, beat + 60 ms], the median over the bar's beats;
+#   kicks   beats whose < 150 Hz envelope rise within 50 ms of the grid beat
+#           reaches STRUCTURE_KICK_HIT_SHARE of the track's loud hits;
+#   beatKicks  which of those beats, as a mask (beat j of the bar = bit j);
+#   bass    40-120 Hz mean power between the kicks (beat fraction 0.35-0.85);
+#   mid     250 Hz-4 kHz mean power;  high  > 4 kHz mean power;
+#   level   the whole band's mean power;
+#   melody  how tonal the mids are: the bar's mean, over 4096-sample Hann
+#           frames (hop 2048) centred in it, of -10*log10(spectral flatness) of
+#           the 250 Hz-4 kHz magnitude spectrum. 0 dB = noise-like (or
+#           silence), higher = clearer pitched lines; an absolute figure.
+# Levels are the 0.5 dB step AT OR BELOW the measurement (floor, never round to
+# nearest: a kick at -4.2 dB rounded to -4.0 would pass the -4 dB hard-kick
+# test; on 98 tracks nearest rounding moved the first hard kick on 18), floored
+# at STRUCTURE_FLOOR_DB. Bars run from each grid segment's downbeat phase, a bar
+# the decoded audio does not hold whole is left out, and `runs` ([startMs,
+# barUs, count]) map them to seconds. Audio over STRUCTURE_MAX_SECONDS (DJ
+# sets, live recordings: no transition material) is `too-long`.
+STRUCTURE_VERSION = 1
+STRUCTURE_MAX_SECONDS = 1800.0
+STRUCTURE_FLOOR_DB = -99.0
+STRUCTURE_REF_PERCENTILE = 90
+STRUCTURE_KICK_HIT_SHARE = 0.3
+STRUCTURE_FRAME = 4096
+# The rules read bars of four beats (8-bar phrases, a kick on 3 of the 4
+# beats). A grid of 2 beats a bar is measured in four-beat bars from its own
+# downbeat (the controller holds such bars and sends none today). Any other
+# meter (3, 5, 6, 7) has no four-beat bar to measure: odd-meter.
+STRUCTURE_BEATS_PER_BAR = 4
+STRUCTURE_METERS = (2, 4)
+# A segment whose tempo is off the track's main tempo by more than this is a
+# misreading (a double-time stretch, a chance segment in a breakdown), not a
+# place to count bars: the same band as
+# fitted-grid-policy.ts STEADY_TEMPO_BAND.
+STRUCTURE_TEMPO_BAND = 0.04
+STRUCTURE_HOP = 2048
+
+
+def structure_capable():
+    """numpy + scipy for the filters, ffmpeg for the decode. Never raises:
+    find_spec does on a half-imported module, and this is read for the ready
+    line."""
+    try:
+        return shutil.which("ffmpeg") is not None and all(
+            importlib.util.find_spec(m) is not None for m in ("numpy", "scipy"))
+    except (ImportError, ValueError):
+        return False
+
+
+def _finite_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def parse_structure_grid(raw):
+    """The request's `bar_structure_grid` ({beats_per_bar, decoded_ms, segments:
+    [{anchorMs, periodUs, beats, downbeatMs}]}, the fitted grid's own shape),
+    in seconds; None when malformed."""
+    if not isinstance(raw, dict):
+        return None
+    bpb = raw.get("beats_per_bar")
+    if not isinstance(bpb, int) or isinstance(bpb, bool) or not 2 <= bpb <= 7:
+        return None
+    segs_in = raw.get("segments")
+    if not isinstance(segs_in, list) or not segs_in:
+        return None
+    segs = []
+    for s in segs_in:
+        if not isinstance(s, dict):
+            return None
+        a, p, n, d = s.get("anchorMs"), s.get("periodUs"), s.get("beats"), s.get("downbeatMs")
+        if not (_finite_number(a) and _finite_number(p) and _finite_number(n)) or p <= 0 or n < 2:
+            return None
+        if d is not None and not _finite_number(d):
+            return None
+        segs.append({"anchor_s": a / 1000.0, "period_s": p / 1e6, "beats": int(n),
+                     "downbeat_s": None if d is None else d / 1000.0})
+    dec = raw.get("decoded_ms")
+    return {"beats_per_bar": bpb, "segments": segs, "decoded_s": dec / 1000.0 if _finite_number(dec) and dec > 0 else None}
+
+
+def structure_measure_grid(grid):
+    """The grid the structure is measured on: four-beat bars, and only the
+    segments whose tempo agrees with the track's main tempo (the period
+    covering the most TIME: a double-time misreading holds twice the beats in
+    the same span, so a beat count would elect it) to within
+    STRUCTURE_TEMPO_BAND. None for a meter other than STRUCTURE_METERS."""
+    if grid["beats_per_bar"] not in STRUCTURE_METERS:
+        return None
+    by_period = {}
+    for s in grid["segments"]:
+        by_period[s["period_s"]] = by_period.get(s["period_s"], 0.0) + s["beats"] * s["period_s"]
+    main = max(by_period.items(), key=lambda kv: kv[1])[0]
+    segs = [s for s in grid["segments"] if abs(s["period_s"] - main) <= STRUCTURE_TEMPO_BAND * main]
+    return {**grid, "beats_per_bar": STRUCTURE_BEATS_PER_BAR, "segments": segs}
+
+
+def structure_bars(grid, duration_s):
+    """[(start_s, period_s)] of every bar on the grid the audio holds whole:
+    each segment's downbeat phase, one bar every beats_per_bar beats across the
+    segment (half a beat either side), sorted; a bar that
+    starts inside the previous one (two segments overlapping) is dropped."""
+    bpb = grid["beats_per_bar"]
+    out = []
+    for s in grid["segments"]:
+        if s["downbeat_s"] is None:
+            continue
+        per = s["period_s"]
+        bar = per * bpb
+        lo = s["anchor_s"] - per / 2
+        hi = s["anchor_s"] + (s["beats"] - 1) * per + per / 2
+        j = math.ceil((lo - s["downbeat_s"]) / bar - 1e-9)
+        while True:
+            t = s["downbeat_s"] + j * bar
+            if t > hi:
+                break
+            if t >= 0 and t + bar <= duration_s + 1e-9:
+                out.append((t, per))
+            j += 1
+    out.sort()
+    kept = []
+    for t, per in out:
+        if kept and t < kept[-1][0] + kept[-1][1] * bpb - per / 2:
+            continue
+        kept.append((t, per))
+    return kept
+
+
+def _structure_runs(bars, bpb):
+    runs = []
+    for t, per in bars:
+        bar_us = int(round(per * bpb * 1e6))
+        if runs and runs[-1][1] == bar_us and abs(runs[-1][0] / 1000.0 + runs[-1][2] * bar_us / 1e6 - t) < 0.002:
+            runs[-1][2] += 1
+        else:
+            runs.append([int(round(t * 1000)), bar_us, 1])
+    return runs
+
+
+def _half_db(v):
+    return max(STRUCTURE_FLOOR_DB, math.floor(float(v) * 2 + 1e-9) / 2)
+
+
+def _structure_block(ss, np, seg, sr, a, bars, bpb):
+    """The per-bar sums of one block of bars, from `seg` = the samples from
+    index `a` (the block's bars plus STRUCTURE_MARGIN_S either side). Returns
+    (hits rows, bass, mid, high, level, kick) for `bars`, unreferenced."""
+    beat_idx = [[int((t + j * per) * sr) - a for j in range(bpb)] for t, per in bars]
+    spans = [(int(t * sr) - a, int((t + bpb * per) * sr) - a) for t, per in bars]
+
+    def butter(kind, f):
+        return ss.butter(4, f, kind, fs=sr, output="sos")
+
+    # Kick hits: the rise of the < 150 Hz envelope (2 ms mean of |x|) near
+    # each grid beat.
+    lo = ss.sosfilt(butter("lowpass", 150), seg)
+    np.abs(lo, out=lo)
+    n2 = max(1, int(round(0.002 * sr)))
+    env = ss.oaconvolve(lo, np.ones(n2) / n2, mode="same")
+    del lo
+    rise = np.diff(env, prepend=env[0])
+    del env
+    np.maximum(rise, 0, out=rise)
+    w = int(0.05 * sr)
+    hits = [[float(rise[max(0, c - w):c + w].max()) if c + w < len(rise) else 0.0 for c in row] for row in beat_idx]
+    del rise
+
+    # Bass between the kicks, per beat, then the bar's mean.
+    ba = ss.sosfilt(butter("bandpass", [40, 120]), seg)
+    ba *= ba
+    bass = []
+    for (t, per), (i0, _) in zip(bars, spans):
+        vals = []
+        for j in range(bpb):
+            s0, s1 = int((t + (j + 0.35) * per) * sr) - a, int((t + (j + 0.85) * per) * sr) - a
+            vals.append(float(ba[s0:s1].mean()) if s1 > s0 else 0.0)
+        bass.append(float(np.mean(vals)))
+    del ba
+
+    def bar_power(x):
+        x *= x
+        return [float(x[i0:i1].mean()) for i0, i1 in spans]
+
+    mid = bar_power(ss.sosfilt(butter("bandpass", [250, 4000]), seg))
+    high = bar_power(ss.sosfilt(butter("highpass", 4000), seg))
+    level = bar_power(seg.astype(np.float64))
+
+    # Kick level: < 100 Hz zero-phase low-pass, 30 ms RMS
+    # envelope, its peak in [beat - 20 ms, beat + 60 ms], the bar's median.
+    lo = ss.sosfiltfilt(butter("lowpass", 100), seg)
+    lo *= lo
+    n30 = int(0.03 * sr)
+    env = ss.oaconvolve(lo, np.ones(n30) / n30, mode="same")
+    del lo
+    np.maximum(env, 0, out=env)
+    np.sqrt(env, out=env)
+    w = int(0.06 * sr)
+    kick = [float(np.median([env[max(0, c - w // 3):c + w].max() if c + w < len(env) else 0.0 for c in row]))
+            for row in beat_idx]
+    return hits, bass, mid, high, level, kick
+
+
+# The filters run over blocks of about STRUCTURE_BLOCK_S of bars with
+# STRUCTURE_MARGIN_S of audio either side, never over the whole track at once:
+# a 30-minute file then needs the decode plus a few blocks' worth of float64,
+# not several float64 copies of the whole file (~1.7 GB measured). The margin
+# holds every filter's start-up and the zero-phase pass's edge: at 2 s the
+# 40-120 Hz band has rung down by far more than the 0.5 dB rounding, so each
+# bar reads as it does on the whole-track filter.
+STRUCTURE_BLOCK_S = 60.0
+STRUCTURE_MARGIN_S = 2.0
+
+
+def measure_structure(y, sr, grid):
+    """The `structure` data of mono samples `y` at `sr` on `grid`
+    (parse_structure_grid), or None when the audio holds no bar of it. Pure:
+    numpy + scipy only."""
+    import numpy as np
+    import scipy.signal as ss
+
+    y = np.asarray(y, dtype=np.float32)
+    duration_s = len(y) / sr
+    bars = structure_bars(grid, duration_s)
+    if not bars:
+        return None
+    bpb = grid["beats_per_bar"]
+    nb = len(bars)
+    hits, bass, mid, high, level, kick = [], [], [], [], [], []
+    i = 0
+    while i < nb:
+        g0 = bars[i][0]
+        j = i + 1
+        while j < nb and bars[j][0] + bars[j][1] * bpb - g0 <= STRUCTURE_BLOCK_S:
+            j += 1
+        g1 = bars[j - 1][0] + bars[j - 1][1] * bpb
+        a = max(0, int((g0 - STRUCTURE_MARGIN_S) * sr))
+        z = min(len(y), int((g1 + STRUCTURE_MARGIN_S) * sr) + 1)
+        parts = _structure_block(ss, np, y[a:z], sr, a, bars[i:j], bpb)
+        for acc, part in zip((hits, bass, mid, high, level, kick), parts):
+            acc.extend(part)
+        i = j
+    hits = np.asarray(hits, dtype=np.float64)
+
+    # Melody: -10*log10(spectral flatness) of the 250 Hz-4 kHz magnitudes.
+    n = STRUCTURE_FRAME
+    hann = np.hanning(n).astype(np.float32)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    band = (freqs >= 250) & (freqs <= 4000)
+    starts = np.arange(0, max(0, len(y) - n + 1), STRUCTURE_HOP)
+    tonal = np.zeros(len(starts))
+    for k in range(0, len(starts), 256):
+        idx = starts[k:k + 256]
+        frames = np.stack([y[s:s + n] for s in idx]) * hann
+        mag = np.abs(np.fft.rfft(frames, axis=1))[:, band].astype(np.float64) + 1e-10
+        flat = np.exp(np.mean(np.log(mag), axis=1)) / np.mean(mag, axis=1)
+        tonal[k:k + len(idx)] = -10.0 * np.log10(np.clip(flat, 1e-12, 1.0))
+    centres = (starts + n / 2) / sr
+    melody = np.zeros(nb)
+    for i, (t, per) in enumerate(bars):
+        a, z = np.searchsorted(centres, [t, t + bpb * per])
+        melody[i] = float(tonal[a:z].mean()) if z > a else 0.0
+
+    def pct(x):
+        return float(np.percentile(x, STRUCTURE_REF_PERCENTILE)) if len(x) else 0.0
+
+    def power_db(x):
+        ref = max(pct(x), 1e-12)
+        return [_half_db(10 * math.log10(max(v, 1e-12) / ref)) for v in x]
+
+    ref_hit = pct(hits.ravel())
+    beat_kicks = [int(sum(1 << j for j, h in enumerate(row) if h > 0 and h >= STRUCTURE_KICK_HIT_SHARE * ref_hit))
+                  for row in hits]
+    kicks = [bin(m).count("1") for m in beat_kicks]
+    ref_kick = max(pct(kick), 1e-9)
+    return {
+        "structure_version": STRUCTURE_VERSION,
+        "runs": _structure_runs(bars, bpb),
+        "kick": [_half_db(20 * math.log10(max(v, 1e-9) / ref_kick)) for v in kick],
+        "kicks": kicks,
+        "beatKicks": beat_kicks,
+        "bass": power_db(bass),
+        "mid": power_db(mid),
+        "high": power_db(high),
+        "level": power_db(level),
+        "melody": [max(0.0, round(float(v) * 2) / 2) for v in melody],
+        "decoded_ms": int(round(duration_s * 1000)),
+    }
+
+
+def bar_structure_refusal(raw_grid):
+    """Why no bar can be measured on the request's grid, read before the
+    recording is even fetched: no-grid, too-long or odd-meter, or None."""
+    grid = parse_structure_grid(raw_grid)
+    if grid is None:
+        return "no-grid"
+    if grid["decoded_s"] is not None and grid["decoded_s"] > STRUCTURE_MAX_SECONDS:
+        return "too-long"
+    return "odd-meter" if structure_measure_grid(grid) is None else None
+
+
 def track_whole_grid(cpu_tracker, audio, librosa, device):
     """Use a separate CUDA session so CPU picks never inherit its provider."""
     global _downbeat_gpu_tracker, _downbeat_gpu_last_used
@@ -4458,6 +4969,10 @@ def whole_beat_grid_facet(librosa, req, name):
     device = req.get("beat_grid_device", "cpu")
     if device not in ("auto", "cpu", "gpu"):
         return _failed("beat_grid_device must be auto, cpu or gpu")
+    if name == "bar_structure":
+        refusal = bar_structure_refusal(req.get("bar_structure_grid"))
+        if refusal:
+            return _unmeasurable(refusal)
     owned = False
     path = None
     started = time.monotonic()
@@ -4484,6 +4999,17 @@ def whole_beat_grid_facet(librosa, req, name):
                 return _failed("Stem Beats requires a recording of at most 20 minutes")
             tracker = None
             model = None
+        if name == "half_bar_drop":
+            # A drop for a grid already measured: the stored beats stay as they
+            # are and Beat This never runs; only the audio is read again.
+            line = req.get("half_bar_drop_line")
+            if not isinstance(line, dict) or line.get("source") != source:
+                return _failed("the half-bar drop requires a source-matched grid line")
+            line = half_bar_drop_line(line)
+            tracker = None
+            model = None
+        if name == "bar_structure" and req["bar_structure_grid"].get("source") != source:
+            return _failed("the bar structure requires a source-matched grid")
         if name == "beat_grid":
             tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
             # Only a current register entry measures (beat_this_grid.MODEL_REGISTER):
@@ -4514,6 +5040,18 @@ def whole_beat_grid_facet(librosa, req, name):
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
+        if name == "half_bar_drop":
+            drop = half_bar_drop(audio, BT_SR, *line, kicks=req.get("half_bar_drop_kicks") is True)
+            if not owned and source != source_fingerprint(path, True):
+                return _failed("recording changed during the drop measurement")
+            return _ok({"half_bar_drop": drop})
+        if name == "bar_structure":
+            if duration_s > STRUCTURE_MAX_SECONDS:
+                return _unmeasurable("too-long")
+            bars = measure_structure(audio, BT_SR, structure_measure_grid(parse_structure_grid(req["bar_structure_grid"])))
+            if not owned and source != source_fingerprint(path, True):
+                return _failed("recording changed during the bar structure measurement")
+            return _unmeasurable("no-bars") if bars is None else _ok({"bar_structure": bars})
 
         grid_started = time.monotonic()
         beats, downbeats, measured_device, fallback_reason = track_whole_grid(tracker, audio, librosa, device)
@@ -4685,7 +5223,7 @@ def analyze_facet_request(librosa, req):
         return {"facets": {"stem_beats_audition": stem_beats_audition_facet(req)}}
     if requested == ["stem_beats_window"]:
         return {"facets": {"stem_beats_window": stem_beats_window_facet(librosa, req)}}
-    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]):
+    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["half_bar_drop"], ["bar_structure"]):
         name = requested[0]
         return {"facets": {name: whole_beat_grid_facet(librosa, req, name)}}
     facets = parse_facets(requested)
@@ -4837,6 +5375,9 @@ def main():
         # (tail v3). Older workers never emit the key; the controller re-plans
         # a placed tail stored without a curve only on `=== true`.
         "tail_loudness_curve_capable": tail_loudness_curve_capable(),
+        # The `bar_structure` request. Older workers never emit the key; the
+        # controller asks only on `=== true`.
+        "bar_structure_capable": structure_capable(),
     }
     # Which tracker draws the bar grid, present only when one is configured
     # AND loaded, so a default worker's ready line is byte-identical. Nothing

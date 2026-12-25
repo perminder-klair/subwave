@@ -32,7 +32,7 @@ export default definePickerTool({
           return out;
         }, () => graphProbed ? 'similar-artists:availability' : undefined, abortSignal);
         if (abortSignal?.aborted) return toolDeadlineResult('similarArtistTracks');
-        const out = collect(rows);
+        const out = await collect(rows);
         return out.length ? out : emptyResult(rows.length, 'no fresh similar-artist top songs — choose another discovery source');
       } catch (err) { return { error: (err as Error).message }; }
     },

@@ -743,6 +743,8 @@ async def health():
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
             "tail_loudness_curve_capable", "tail_loudness_curve"
         ),
+        # The `bar_structure` request (scipy and ffmpeg). None on older workers.
+        "analyze_bar_structure_capable": analyzer_pool.capability("bar_structure_capable", "bar_structure"),
         # How many whole-file requests this host runs at once (its own lane).
         "analyze_whole_file_concurrency": WHOLE_FILE_CONCURRENCY,
         # How many analysis workers this pool holds (ANALYZE_CONCURRENCY). The
@@ -809,6 +811,12 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    # The fitted grid line of a `half_bar_drop` request, whether it wants the
+    # kicks on it, and the fitted grid of a `bar_structure` request. Passed
+    # through as is; the worker validates them.
+    half_bar_drop_line: dict[str, Any] | None = None
+    half_bar_drop_kicks: bool = False
+    bar_structure_grid: dict[str, Any] | None = None
     stem_beats_grid: dict[str, Any] | None = None
     stem_beats_window: dict[str, Any] | None = None
     # Render or audition from already extracted stem windows.
@@ -891,7 +899,13 @@ async def analyze(req: AnalyzeRequest):
             payload["stem_beats_grid"] = req.stem_beats_grid
         if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
             payload["stem_beats_audition"] = req.stem_beats_audition
-        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
+        if facets == ["half_bar_drop"]:
+            payload["half_bar_drop_line"] = req.half_bar_drop_line
+            payload["half_bar_drop_kicks"] = req.half_bar_drop_kicks
+        if facets == ["bar_structure"]:
+            payload["bar_structure_grid"] = req.bar_structure_grid
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["half_bar_drop"],
+                      ["bar_structure"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True

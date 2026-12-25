@@ -8,6 +8,10 @@
 //     (radio.liq remember_subhttp_grid), and a track read from the library
 //     mount has no such proof, so it keeps today's timing;
 //   - no stem blend: the clip seam owns the exit and is aligned on its own cue;
+//   - no DJ Hot Mix stamp on the item, at either end: the Hot Mix planner
+//     (queue.planHotMixSeam) placed its cut and cue-in on the fitted grid, and
+//     the mixer times that seam from those stamps; a second timing on the same
+//     seam is the bug;
 //   - a cutoff is the track-length cap or the show-boundary cut, when it is
 //     the cue the item ends on. Otherwise the seam must be an ordinary one:
 //     the track carries a cross stamp, no show fade (a boundary cut is a plain
@@ -44,6 +48,8 @@ export interface GridSeamFacts {
   // The drain streams this item (no local path), so the mixer can prove it.
   streamed: boolean;
   stemBlend: boolean;
+  // The item carries a DJ Hot Mix stamp (mix or safe, in or out); absent = no.
+  hotMix?: boolean;
   showFade: boolean;
   // The length cap's cue when this track runs past it (track-floor capCueOutSec).
   durationCapSec: number | null;
@@ -76,7 +82,7 @@ export interface GridDecision {
 // grid's own answer. The drain logs it for a streamed handoff, so an operator
 // can see why grid timing did not reach air.
 export type GridSeamRefusal =
-  | 'library-mount' | 'stem-blend' | 'no-cross-stamp' | 'show-fade' | 'length-cap'
+  | 'library-mount' | 'stem-blend' | 'hot-mix' | 'no-cross-stamp' | 'show-fade' | 'length-cap'
   | 'no-pair' | 'incoming-gesture' | 'no-grid' | 'grid-timing';
 
 export function gridSeamDecision(
@@ -87,6 +93,7 @@ export function gridSeamDecision(
   const accept = (decision: GridDecision | null) => (decision ? { decision, refusal: null } as const : refuse('grid-timing'));
   if (!facts.streamed) return refuse('library-mount');
   if (facts.stemBlend) return refuse('stem-blend');
+  if (facts.hotMix) return refuse('hot-mix');
   const cutoff = facts.cueOutSec != null
     && (facts.cueOutSec === facts.durationCapSec || facts.cueOutSec === facts.boundaryCueSec)
     ? facts.cueOutSec : undefined;

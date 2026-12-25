@@ -8,6 +8,11 @@
 // (show.closeRequests: a live set, an album played start to finish). The
 // station check comes first and keeps its existing line.
 //
+// A DJ Hot Mix show also closes them unless its operator opened them
+// (hotMix.closeRequests, on by default; music/hot-mix-policy.ts takesRequests),
+// so the effective switch is show.closeRequests OR the Hot Mix rule, and a Hot
+// Mix show keeps its own line. Same reason, same shape on the wire.
+//
 // Deliberately NOT here:
 // - the zero-listener pause: it is about nobody listening, the page asking is
 //   often the first listener, and it lifts the moment they tune in, so
@@ -25,6 +30,7 @@
 
 import * as settings from '../settings.js';
 import { REQUESTS_DISABLED } from '../middleware/ratelimit.js';
+import { takesRequests } from '../music/hot-mix-policy.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs } from '../broadcast/show-boundary.js';
 
 // The station-off line, unchanged from the one POST /request always sent.
@@ -34,12 +40,13 @@ export type RequestsClosure =
   | { open: true }
   | { open: false; reason: 'station' | 'show'; message: string };
 
-type ShowLike = { name?: unknown; closeRequests?: unknown } | null | undefined;
+type ShowLike = { name?: unknown; closeRequests?: unknown; hotMix?: unknown } | null | undefined;
 
 /** A show closes requests only on an explicit `true`: absent or malformed is
- *  open, as every show was before the switch existed. */
+ *  open, as every show was before the switch existed. Or a Hot Mix show that
+ *  closes them (takesRequests). */
 export function showClosesRequests(show: ShowLike): boolean {
-  return show?.closeRequests === true;
+  return show?.closeRequests === true || !takesRequests(show);
 }
 
 /** Whether any show closes requests at all, so a station with none does no
@@ -58,6 +65,10 @@ export function anyShowClosesRequests(shows: readonly ShowLike[] | null | undefi
 export function showClosedMessage(show: ShowLike, nextShow?: ShowLike): string {
   const name = typeof show?.name === 'string' ? show.name.replace(/\s+/g, ' ').trim() : '';
   const during = name ? `during ${name}` : 'during this show';
+  // A Hot Mix show that closes them says it is mixed live.
+  if (!takesRequests(show)) {
+    return `${name || 'This show'} is mixed live, track into track, so requests are closed until the set ends.`;
+  }
   if (showClosesRequests(nextShow)) {
     return `Requests are closed ${during}, and the show after it keeps them closed.`;
   }

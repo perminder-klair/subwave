@@ -14,6 +14,8 @@ import { DEFAULTS } from './defaults.js';
 import { mixerJingleRatioFile } from '../broadcast/jingle-rotate.js';
 // Hosted stations: the station's bitrate ceiling (SUBWAVE_MAX_BITRATE).
 import { capStreamBitrates } from '../setup/hosted.js';
+// Pure, zod-only below it, like this module's other imports: no settings cycle.
+import { hotMixStretchWanted } from '../music/hot-mix-policy.js';
 
 export const LIQ_JINGLE_RATIO_PATH = `${STATE_DIR}/liquidsoap_jingle_ratio.txt`;
 export const LIQ_CROSSFADE_PATH = `${STATE_DIR}/liquidsoap_crossfade.txt`;
@@ -23,6 +25,29 @@ export const LIQ_DUCK_INTRO_PATH = `${STATE_DIR}/liquidsoap_duck_intro.txt`;
 // Plain crossfade curve (transitions.equalPowerCrossfade). Same read-once lifecycle.
 export const LIQ_EQUAL_POWER_CROSSFADE_PATH = `${STATE_DIR}/liquidsoap_equal_power_crossfade.txt`;
 export const LIQ_ARCHIVE_ENABLED_PATH = `${STATE_DIR}/liquidsoap_archive_enabled.txt`;
+// DJ Hot Mix: whether radio.liq builds its tempo stretch (HOT MIX SEAMS).
+// Derived, not a setting: "true" while any show has Hot Mix on
+// (music/hot-mix-policy.ts). In STATE_DIR like every file here, which is the
+// active station's own directory on a multi-station install (config.ts).
+export const LIQ_HOTMIX_PATH = `${STATE_DIR}/liquidsoap_hotmix.txt`;
+
+// Brings liquidsoap_hotmix.txt in line with the saved shows, writing only on a
+// change. Absent reads as off in radio.liq, so a station that never had a Hot
+// Mix show gets no file at all: off writes "false" only over a file that says
+// otherwise. True when it wrote, so a caller can say the mixer needs a restart
+// to build or drop the stretch (read once at startup); nothing here restarts.
+export async function reconcileHotMixFile(s: { shows?: unknown }): Promise<boolean> {
+  const want = hotMixStretchWanted(s) ? 'true' : 'false';
+  let onDisk: string | null;
+  try {
+    onDisk = (await readFile(LIQ_HOTMIX_PATH, 'utf8')).trim();
+  } catch {
+    onDisk = null;
+  }
+  if (onDisk === want || (onDisk === null && want === 'false')) return false;
+  await writeFile(LIQ_HOTMIX_PATH, want);
+  return true;
+}
 export const LIQ_ARCHIVE_BITRATE_PATH = `${STATE_DIR}/liquidsoap_archive_bitrate.txt`;
 export const LIQ_OPUS_ENABLED_PATH = `${STATE_DIR}/liquidsoap_opus_enabled.txt`;
 const LIQ_OPUS_BITRATE_PATH = `${STATE_DIR}/liquidsoap_opus_bitrate.txt`;
@@ -123,6 +148,7 @@ export async function writeLiquidsoapSettings(s) {
   await writeFile(LIQ_DUCK_INTRO_PATH, String(s.ducking?.intro ?? DEFAULTS.ducking.intro));
   // Only an explicit true writes "true": absent or malformed stays linear.
   await writeFile(LIQ_EQUAL_POWER_CROSSFADE_PATH, String(s.transitions?.equalPowerCrossfade === true));
+  await reconcileHotMixFile(s);
   await writeFile(LIQ_ARCHIVE_ENABLED_PATH, s.archive.enabled ? 'true' : 'false');
   await writeFile(LIQ_ARCHIVE_BITRATE_PATH, String(s.archive.bitrate));
   // The listener-facing mounts, under a hosted station's bitrate ceiling.

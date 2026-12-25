@@ -22,6 +22,9 @@ import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
 import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
+import { describeTempoWindow, hotMixOf, hotMixRankTarget, tempoWindowFor } from '../music/hot-mix-policy.js';
+import { phraseReadyBarsOf } from '../music/phrase-ready-policy.js';
+import { showRunPosition } from './show-boundary.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
@@ -129,9 +132,11 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
   // reopen discovery or return the rejected artist/album when the model fails.
   const fallback = (error: string) => shortlistRepick
     ? guardedShortlistFallback(seen.values(), { health, log, stage: 'repick', error, noteLanguage }) : null;
+  // The failed run's show (showAt), so the effects field matches its prompt.
+  const pickShow = settings.resolvePickShow(showAt ?? new Date());
   const schema = shortlistRepick
-    ? shortlistPickSchema(ids)
-    : modelTolerant(pickSchemaBase().omit({ usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
+    ? shortlistPickSchema(ids, pickShow)
+    : modelTolerant(pickSchemaBase(pickShow).omit({ usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
       id: z.string().describe('the exact id of one candidate'),
     }));
   const why = reason
@@ -345,8 +350,9 @@ async function steerAwayCandidates<T>(
 // Build the exact discovery scope used by a live next-track pick. Diagnostics
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
-// `pickAnchor` is the track the pick will follow.
-export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
+// `pickAnchor` is the track this pick follows, the one a Hot Mix tempo step is
+// measured from when the show draws no curve; absent, the track on air.
+export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
   const preparedContext = context ? await prepareEpisodeContext(context) : null;
   // A steered playlist sets the prepared episode aside, with its brief.
   const { episodeSource, context: pickContext } = preparedContext
@@ -465,6 +471,20 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     queue.log('picker', `show "${activeShow.name}" pins ${activeShow.playlistIds.length} playlist(s) but none resolved to tracks — anchor ignored${activeShow.playlistStrict ? ' (STRICT toggle has no effect)' : ''}. Stale playlist id (deleted/recreated in Navidrome?) or a Navidrome error; re-select the playlists in the show editor.`);
   }
 
+  // DJ Hot Mix: the tempo window around the show curve's tempo at the pick's
+  // own air time, or, for a show without a curve, around the track this pick
+  // follows (its tempo through the Hot Mix resolver, library.mixTempoFor). The
+  // position scan runs only for a show that draws a curve.
+  const hotMix = hotMixOf(activeShow);
+  const anchorTrack = pickAnchor !== undefined ? pickAnchor : (queue.current?.track ?? null);
+  const tempoWindow = hotMix
+    ? tempoWindowFor(
+      activeShow,
+      anchorTrack ? library.mixTempoFor(anchorTrack) : null,
+      hotMix.curve.length ? showRunPosition((showAt ?? new Date()).getTime()) : null,
+    )
+    : null;
+
   // Listener favourites (#991): the same opt-in list the Agentic pick event
   // names, resolved once so the tool, the Shortlist plan and its selection
   // context all read one snapshot.
@@ -502,6 +522,10 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     maxTrackSec,
     // A clean show. Like the floor, not gated on `strict`.
     excludeExplicit: excludesExplicit(activeShow),
+    // Hot Mix. Like the clean show, not gated on `strict`.
+    tempoWindow,
+    // Its phrase-ready preference, a ranking only (music/phrase-ready-policy.ts).
+    phraseReadyBars: phraseReadyBarsOf(activeShow),
     playlistLock,
     playlistTracks,
     // A strict playlist or a prepared episode already names its own source.
@@ -567,16 +591,22 @@ export function shortlistSignals(
 }
 
 // A bench compares the same selection inputs without advancing a live run.
-export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink = false, audioWaypoint = null, pickAnchor = null, predecessor, rankTarget = null, explore = false, useShortlist = true, showGenres = scope.genreLock }: {
+export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink = false, audioWaypoint = null, pickAnchor = null, predecessor, rankTarget = null, explore = false, useShortlist = true, showGenres = scope.genreLock, showAt = null }: {
   scope: PickerScope; wantLink?: boolean; audioWaypoint?: number[] | null; pickAnchor?: any;
   predecessor?: ReturnType<typeof predecessorContext>;
   rankTarget?: { bpm: number | null; key: string | null } | null; explore?: boolean; useShortlist?: boolean;
   // The show's genres, soft or strict — the same list buildShortlist plans from.
   showGenres?: readonly string[] | null;
+  // The pick's look-ahead clock: the show it airs in decides the effects choice
+  // (settings.pickEffectsActive), as for its prompt and schema.
+  showAt?: Date | null;
 }): ShortlistSelectionContext {
-  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null));
+  // A Hot Mix pick reads the anchor's tempo through the Hot Mix resolver, and
+  // never falls back to a tempo it calls unknown.
+  const hotMix = !!scope.tempoWindow;
+  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.pickAnalysisFor(pickAnchor, hotMix, 'tail') : null));
   const anchorRecord = timePhase('pick.anchorRecord', () => (pickAnchor?.id ? library.get(pickAnchor.id) : null));
-  const recentTransitions = settings.effectsActive()
+  const recentTransitions = settings.pickEffectsActive(settings.resolvePickShow(showAt ?? new Date()))
     ? (typeof queue.recentTransitionChoices === 'function' ? queue.recentTransitionChoices() : [])
     : undefined;
   return {
@@ -585,7 +615,7 @@ export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink 
       title: pickAnchor.title ?? null,
       artist: pickAnchor.artist ?? null,
       album: pickAnchor.album ?? null,
-      bpm: anchorAnalysis?.bpm ?? predecessor?.bpm ?? undefined,
+      bpm: anchorAnalysis?.bpm ?? (hotMix ? undefined : predecessor?.bpm) ?? undefined,
       // The transition leaves the predecessor at its ending, so prefer the
       // measured ending key over its dominant key when boundary analysis exists.
       key: anchorAnalysis?.keyEnd ?? anchorAnalysis?.key ?? predecessor?.key ?? undefined,
@@ -642,6 +672,7 @@ export function shouldExplore({ inRun, audioWaypoint, strictPlaylist }: {
 async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = null, pickAnchor = null, predecessor, showAt = null, rankTarget = null, editorialLeanings, explore = false, health = { modelFailed: false } }: { wantLink: boolean; audioWaypoint?: number[] | null; pickAnchor?: any; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; rankTarget?: { bpm: number | null; key: string | null } | null; editorialLeanings: EditorialLeaningsContext; explore?: boolean; health?: { modelFailed: boolean } }): Promise<boolean> {
   const pickStarted = performance.now();
   const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx, pickAnchor });
+  if (scope.tempoWindow) queue.log('picker', `Hot Mix "${activeShow?.name}": tempo window ${describeTempoWindow(scope.tempoWindow)}`);
   // livePickerScope prepared the episode context (#1802). Every later use in
   // this pick, the link writer and the pool rescue included, must see that
   // prepared copy, not the raw one this function was handed.
@@ -651,10 +682,10 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // persona's, read once so the prompt and the Booth line cannot disagree
   // (pick-reason-language.ts; null is English, as before).
   const noteLanguage = onAirPickNoteLanguage();
-  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null;
+  const anchorAnalysis = pickAnchor ? library.pickAnalysisFor(pickAnchor, !!scope.tempoWindow, 'tail') : null;
   const selectionContext = selectionContextForPick(queue, ctx, {
     scope, wantLink, audioWaypoint, pickAnchor, predecessor, rankTarget, explore, useShortlist,
-    showGenres: activeShow?.genres ?? scope.genreLock,
+    showGenres: activeShow?.genres ?? scope.genreLock, showAt,
   });
   // The show and anchor half of a Shortlist plan, shared by the Shortlist's own
   // plan and the Agentic route's journey companions (#1977) so the two cannot
@@ -701,7 +732,10 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       rotationSeed: Math.floor(Math.random() * 0x100000000),
       // Same target the pool's soft re-rank uses: the run's, else the
       // predecessor's own measured tempo and ending key.
-      transitionTarget: rankTarget ?? anchorAnalysis, programmeTarget: !!rankTarget,
+      // Same target the pool's soft re-rank uses: the run's, else the
+      // predecessor's own measured tempo and ending key; in a Hot Mix pick the
+      // window's anchor tempo (the curve's, with one) and the predecessor's key.
+      transitionTarget: rankTarget ?? hotMixRankTarget(scope.tempoWindow, anchorAnalysis), programmeTarget: !!rankTarget,
     });
     steps = shortlist.sourceRuns.length;
     toolCalls = shortlist.sourceRuns;
@@ -906,6 +940,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     context: selectionContext,
     resolution: pickResolution,
     noteLanguage,
+    pickShow: settings.resolvePickShow(showAt ?? new Date()),
     route: useShortlist
       ? {
         kind: 'djShortlistLeaningsReview',
@@ -1252,12 +1287,13 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   }
   const say = dropEchoedLink(trimLinkToIntro(rawLink, song, linkPersona, queue, promptHandover(ctx)), queue) || '';
   const link = say || null;
-  const fxActive = settings.effectsActive();
+  const fxShow = settings.resolvePickShow(showAt ?? new Date());
+  const fxActive = settings.pickEffectsActive(fxShow);
   // The no-FX schema tells the model to leave transition null, but a model can
   // ignore a field description — say so in the log instead of discarding
   // silently (a "blend" in the LLM log that never airs reads as a broken mixer).
   if (!fxActive && object.transition && object.transition !== 'normal') {
-    queue.log('mix', `transition "${object.transition}" ignored (persona not in DJ mode)`);
+    queue.log('mix', `transition "${object.transition}" ignored (${settings.effectsActive() ? 'a DJ Hot Mix show mixes its own transitions' : 'persona not in DJ mode'})`);
   }
   // Per-effect operator switch (#1565). The agent's PICK_SCHEMA keeps the full
   // enum whatever the switches say — it is session-anchored, so narrowing it
@@ -1511,7 +1547,7 @@ async function enqueueSelected(
   // effectsActive: pickNextTrack already narrowed the enum it offered, but the
   // pick and the enqueue are separated by a model call, so a switch flipped in
   // between must not reach the annotation.
-  const fxActive = settings.effectsActive();
+  const fxActive = settings.pickEffectsActive(settings.resolvePickShow(showAt ?? new Date()));
   const wants = (kind: TransitionEffect) =>
     fxActive && result.transition === kind && settings.effectEnabled(kind);
   const fx = {
@@ -1636,8 +1672,10 @@ function noteInOrderStandDown(queue, show: any, reason: string) {
 // switched off, and a nudge still offering them contradicted it. With every
 // switch off the clause goes, exactly like DJ mode off. With all six on it is
 // the historical text byte for byte.
-export function effectEventClause(historyNote = ''): string {
-  if (!settings.effectsActive()) return '';
+// `show`: the show the pick airs in; a DJ Hot Mix show gets no clause, like
+// DJ mode off (settings.pickEffectsActive).
+export function effectEventClause(historyNote = '', show: unknown = settings.resolvePickShow()): string {
+  if (!settings.pickEffectsActive(show)) return '';
   const on = new Set<TransitionEffect>(settings.enabledEffects());
   if (on.size === 0) return '';
   const names = (kinds: TransitionEffect[]) => kinds.filter(k => on.has(k)).map(k => `"${k}"`).join('/');
@@ -1696,7 +1734,9 @@ export async function runTrackEvent(queue, ctx, { wantLink, showAt = null, pickA
     pickAnchor = pickAnchor ?? queue.current?.track ?? null;
     const anchorPriorTrack = explicitPickAnchor ? (anchorPrior ?? null) : (queue.history[0]?.track ?? null);
     await library.load();
-    const predecessor = predecessorContext(pickAnchor);
+    // A Hot Mix pick shows the predecessor's tempo through the Hot Mix
+    // resolver, on the same show snapshot livePickerScope reads.
+    const predecessor = predecessorContext(pickAnchor, { hotMix: hotMixOf(settings.resolvePickShow(showAt ?? new Date())) != null });
     const eventText = explicitPickAnchor
       ? `Pick-cycle anchor: "${pickAnchor?.title}" by ${pickAnchor?.artist}`
         + (anchorPriorTrack ? ` (after "${anchorPriorTrack.title}" by ${anchorPriorTrack.artist})` : '')
@@ -1759,7 +1799,7 @@ export async function runTrackEvent(queue, ctx, { wantLink, showAt = null, pickA
     const historyNote = recentT.length
       ? ` Your recent transition choices, oldest first: ${recentT.join(', ')} — the station strips a third repeat, so vary deliberately.`
       : '';
-    const effectClause = effectEventClause(historyNote);
+    const effectClause = effectEventClause(historyNote, settings.resolvePickShow(showAt ?? new Date()));
     // The turn is split in two: `text` is the factual event the booth log shows
     // the operator, `meta.promptSuffix` carries the model-facing coaching
     // clauses. windowMessages() re-joins them, so the model sees one message and

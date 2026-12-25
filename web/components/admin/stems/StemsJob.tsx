@@ -10,13 +10,16 @@ import { Btn, Card } from '../ui';
 
 export type Job = {
   startedAt: number;
-  kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
+  kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh' | 'half-bar-drops';
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   total: number;
   ready: number;
   sparse: number;
   skipped: number;
   failed: number;
+  clearDrops?: number;
+  kicksMeasured?: number;
+  structuresMeasured?: number;
   prepareCues: boolean;
   cuesPrepared: number;
   noCues: number;
@@ -37,6 +40,7 @@ const WORK: Record<Job['kind'], { doing: string; name: string }> = {
   'stem-beats-selection': { doing: 'Checking the selected songs', name: 'Song check' },
   'stem-beats': { doing: 'Looking for mix points', name: 'Mix point search' },
   'retagged-refresh': { doing: 'Refreshing retagged songs', name: 'Retagged-song refresh' },
+  'half-bar-drops': { doing: 'Placing bar lines', name: 'Bar-line run' },
 };
 
 export const jobActive = (job: Job | null | undefined) => job?.status === 'running' || job?.status === 'cancelling';
@@ -62,6 +66,12 @@ export function jobFigures(job: Job): { done: number; parts: string[] } {
   if (job.kind === 'stem-beats') return {
     done: job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed,
     parts: [`${job.cuesPrepared.toLocaleString()} with mix points`, ...some(job.noCues, 'without'), ...some(job.cueSkipped, 'skipped'), ...some(job.cueFailed, 'failed')],
+  };
+  if (job.kind === 'half-bar-drops') return {
+    done: job.ready + job.sparse + job.skipped + job.failed,
+    parts: [`${job.ready.toLocaleString()} measured`, `${(job.clearDrops ?? 0).toLocaleString()} with a clear drop`,
+      `${(job.kicksMeasured ?? 0).toLocaleString()} with kicks`,
+      `${(job.structuresMeasured ?? 0).toLocaleString()} with structure`, ...some(job.skipped, 'skipped'), ...some(job.failed, 'failed')],
   };
   return {
     done: job.ready + job.sparse + job.skipped + job.failed,

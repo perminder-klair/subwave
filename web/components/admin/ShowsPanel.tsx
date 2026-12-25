@@ -18,7 +18,7 @@ import { useAdminAuth } from '../../lib/adminAuth';
 import { notify, errorMessage } from '../../lib/notify';
 import { AdminResponseError, adminJson, useAdminMutation } from '../../lib/admin-query';
 import { useZodForm, applyServerFieldErrors } from '@/lib/form';
-import { showSchema, type ShowSchemaContext } from '@/lib/schemas.generated';
+import { repairHotMix, showSchema, type ShowSchemaContext } from '@/lib/schemas.generated';
 import { Button } from '../ui/button';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/select';
 import { Card, Btn, Pill, Eyebrow, Metric } from './ui';
@@ -226,6 +226,7 @@ export default function ShowsPanel() {
   const deleteShowMutation = useAdminMutation<{
     shows: Array<Partial<Show>>;
     schedule: Schedule;
+    requiresRestart?: boolean;
   } | null, string>({
     adminFetch,
     request: async (id, fetcher) => {
@@ -261,6 +262,8 @@ export default function ShowsPanel() {
   const saveShowMutation = useAdminMutation<{
     shows?: Array<Partial<Show>>;
     show?: Partial<Show> | null;
+    // The save switched the mixer's Hot Mix stretch on or off (built at start).
+    requiresRestart?: boolean;
   }, { show: Show }>({
     adminFetch,
     request: ({ show }, fetcher) => adminJson(fetcher, '/shows', {
@@ -302,7 +305,7 @@ export default function ShowsPanel() {
       fadeAtShowEnd: null,
       playlistIds: [], playlistStrict: false, playlistExhaust: false, playlistInOrder: false, excludedPlaylistIds: [], excludedAlbumKinds: [],
       excludeExplicit: false,
-      closeRequests: false,
+      closeRequests: false, hotMix: repairHotMix(undefined),
       programme: false, segmentSkill: '', preparationSkill: '', tags: [],
       allowedJingles: [], allowedBeds: [], description: '',
     });
@@ -321,8 +324,9 @@ export default function ShowsPanel() {
     if (!target) return;
     // Persisted immediately. A 404 means a locally-added show never saved
     // server-side, so the local splice is enough.
+    let restart = false;
     try {
-      await deleteShowMutation.mutateAsync(target.id);
+      restart = (await deleteShowMutation.mutateAsync(target.id))?.requiresRestart === true;
     } catch (e) {
       notify.err(`Delete failed: ${showWriteError(e)}`);
       return;
@@ -341,7 +345,7 @@ export default function ShowsPanel() {
     });
     // Keep editor focus aligned with the shifted list.
     setFocusIdx(cur => (cur == null ? cur : cur === i ? null : cur > i ? cur - 1 : cur));
-    notify.ok(`Deleted “${target.name.trim() || 'show'}”.`);
+    notify.ok(`Deleted “${target.name.trim() || 'show'}”.${restart ? ' Restart the mixer to apply Hot Mix.' : ''}`);
   };
 
   // The controller persists the install (unscheduled, owned by the active
@@ -374,7 +378,7 @@ export default function ShowsPanel() {
       const j = await saveShowMutation.mutateAsync({ show: s });
       const saved = j.show ? hydrateShow(j.show) : null;
       if (saved) setValue(`shows.${index}`, saved, { shouldDirty: true, shouldValidate: true });
-      notify.ok('Show saved.');
+      notify.ok(j.requiresRestart ? 'Show saved. Restart the mixer to apply Hot Mix.' : 'Show saved.');
       return true;
     } catch (e) {
       if (e instanceof AdminResponseError && e.body.fieldErrors) {

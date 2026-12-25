@@ -4,10 +4,52 @@ import { showColorAt } from '../schedule/lib';
 import { eraLabelOf } from './types';
 import type { Persona, PlaylistIndexStatus, Schedule, Show } from './types';
 import {
+  HOT_MIX_PHRASE_BARS_DEFAULT,
+  HOT_MIX_STEP_PCT_DEFAULT,
   migrateLegacyShowFields,
+  repairHotMix,
   type ShowSchemaContext,
 } from '@/lib/schemas.generated';
 
+
+// A number typed as text goes as a number; anything unreadable goes as it
+// stands, for the schema to refuse. `fallback` stands in for an empty field.
+function typedNumber<F>(raw: unknown, fallback: F): number | F | unknown {
+  const text = typeof raw === 'string' ? raw.trim() : null;
+  if (raw == null || text === '') return fallback;
+  return text != null && Number.isFinite(Number(text)) ? Number(text) : raw;
+}
+
+type HotMixPayload = {
+  enabled: boolean;
+  maxStepPct: number | string;
+  curve: Array<{ at: unknown; bpm: unknown }>;
+  closeRequests: boolean;
+  phraseBars: number | string;
+  phraseMix: boolean;
+  preferPhraseReady: boolean;
+  stemMixes?: true;
+};
+
+// The Hot Mix block as the controller stores it: sent while the switch is on,
+// or while it holds anything other than the defaults (a step, a curve, open
+// requests, a phrase setting), so turning it back on finds them; otherwise left out, and a show
+// that never used it saves the bytes it always did (absent reads as off). The
+// curve goes ordered by position, each number typed as text sent as a number.
+export function hotMixPayload(hm: Show['hotMix']): { hotMix?: HotMixPayload } {
+  if (!hm) return {};
+  const step = typedNumber(hm.maxStepPct, HOT_MIX_STEP_PCT_DEFAULT) as number | string;
+  const curve = (Array.isArray(hm.curve) ? hm.curve : [])
+    .map(p => ({ at: typedNumber(p?.at, p?.at), bpm: typedNumber(p?.bpm, p?.bpm) }))
+    .sort((a, b) => (typeof a.at === 'number' && typeof b.at === 'number' ? a.at - b.at : 0));
+  const closeRequests = hm.closeRequests !== false;
+  const phraseBars = typedNumber(hm.phraseBars, HOT_MIX_PHRASE_BARS_DEFAULT) as number | string;
+  const phraseMix = hm.phraseMix !== false;
+  const preferPhraseReady = hm.preferPhraseReady !== false;
+  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT && !curve.length && closeRequests
+    && phraseBars === HOT_MIX_PHRASE_BARS_DEFAULT && phraseMix && preferPhraseReady && hm.stemMixes !== true) return {};
+  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests, phraseBars, phraseMix, preferPhraseReady, ...(hm.stemMixes === true ? { stemMixes: true as const } : {}) } };
+}
 
 export function clientMintId() {
   const b = crypto.getRandomValues(new Uint8Array(3));
@@ -48,6 +90,11 @@ export function hydrateShow(s: Partial<Show>): Show {
     excludedAlbumKinds: Array.isArray(m.excludedAlbumKinds) ? m.excludedAlbumKinds : [],
     // Only an explicit true closes, as on the controller (util/requests-open.ts).
     closeRequests: m.closeRequests === true,
+    // The controller's own load repair, so the editor reads a saved block
+    // exactly as the planner does. A show without one holds the defaults, off,
+    // so its toggles read as what turning Hot Mix on would give; the payload
+    // leaves them out again.
+    hotMix: repairHotMix(m.hotMix),
     programme: m.programme ?? false,
     segmentSkill: m.segmentSkill ?? '',
     preparationSkill: m.preparationSkill ?? '',
@@ -133,6 +180,7 @@ export function showPayload(s: Show) {
     excludeExplicit: s.excludeExplicit === true,
     excludedAlbumKinds: s.excludedAlbumKinds || [],
     closeRequests: s.closeRequests === true,
+    ...hotMixPayload(s.hotMix),
     programme: s.programme ?? false,
     // A skill pin only means something in programme mode.
     segmentSkill: s.programme ? (s.segmentSkill || '') : '',
@@ -186,7 +234,9 @@ export function showFacets(s: Show): ShowFacet[] {
   const nEx = s.excludedPlaylistIds?.length ?? 0;
   if (nEx) facets.push({ key: 'excluded', label: `${nEx} excluded` });
   if (s.excludeExplicit) facets.push({ key: 'clean', label: 'clean', accent: true });
-  if (s.closeRequests) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
+  // A Hot Mix show that closes requests says so on its own facet.
+  if (s.closeRequests && !(s.hotMix?.enabled && s.hotMix.closeRequests !== false)) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
+  if (s.hotMix?.enabled) facets.push({ key: 'hot-mix', label: `hot mix ±${s.hotMix.maxStepPct}%${s.hotMix.curve?.length ? ' · curve' : ''}${s.hotMix.closeRequests !== false ? ' · no requests' : ''}`, accent: true });
   const nKinds = s.excludedAlbumKinds?.length ?? 0;
   if (nKinds) facets.push({ key: 'excluded-kinds', label: nKinds === 1 && s.excludedAlbumKinds[0] === 'dj-mix' ? 'no DJ mixes' : `${nKinds} album kind${nKinds > 1 ? 's' : ''} left out` });
   if (s.maxTrackSeconds != null) {

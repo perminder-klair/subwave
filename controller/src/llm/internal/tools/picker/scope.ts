@@ -6,6 +6,9 @@ import * as embeddings from '../../../../music/embeddings.js';
 import { filterPickerCandidates, trackKey } from '../../../../music/recency.js';
 import { applyStrictLocks, type VocalMode } from '../../../../music/show-filter.js';
 import { withoutExplicit } from '../../../../music/explicit-policy.js';
+import { chooseSyncedFirst, fitsTempoWindow, withinTempoWindow, type TempoWindow } from '../../../../music/hot-mix-policy.js';
+import { chooseOnHotMix, type HotMixFacts } from '../../../../music/hot-mix-facts.js';
+import { PHRASE_READY_FLAG, preferPhraseReady } from '../../../../music/phrase-ready-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
@@ -57,6 +60,19 @@ export interface PickerScope {
   // request path keeps, because a listener's ask must not air what the operator
   // ruled out. HARD here, like the excluded playlists.
   excludeExplicit: boolean;
+  // DJ Hot Mix (music/hot-mix-policy.ts): the tempo window this pick may draw
+  // from, around the show curve's tempo where it airs or the track it follows.
+  // HARD in every tool's results, unknown tempos included, with the curve's
+  // target offered first; the pool picker behind the agent keeps the nearest
+  // tempos instead of starving. NOT gated on filtersStrict, and not set on the
+  // request path. null = not a Hot Mix pick.
+  tempoWindow: TempoWindow | null;
+  // A Hot Mix show's phrase-ready preference (music/phrase-ready-policy.ts):
+  // the show's phraseBars while hotMix.preferPhraseReady is on, else null. A
+  // PREFERENCE in every tool's results: tracks a phrase mix can place come
+  // first and carry `phrase_ready`, nothing is dropped. null = off, and not
+  // set on the request path.
+  phraseReadyBars: number | null;
   // Union of a strict playlist-anchored show's pinned Navidrome playlists; every
   // tool's candidates are intersected with it, HARD with no never-starve to
   // off-playlist, because a playlist is an exact set and showPlaylistTracks is
@@ -123,6 +139,8 @@ const NO_SCOPE: PickerScope = {
   minTrackSec: null,
   maxTrackSec: null,
   excludeExplicit: false,
+  tempoWindow: null,
+  phraseReadyBars: null,
   playlistLock: null,
   playlistTracks: null,
   showPool: null,
@@ -163,11 +181,13 @@ export interface PickerContext {
   // to distinguish an evidence miss from a configured provider outage.
   failures: unknown[];
   evidenceSearch: { limit: number; used: number; seen: Set<string> };
-  collect(list: any, cap?: number, opts?: CollectOptions): any[];
+  // Async for a Hot Mix pick alone, which reads its tempos in slices; any other
+  // answers in the call itself, awaited or not.
+  collect(list: any, cap?: number, opts?: CollectOptions): Promise<any[]>;
   // Widen source fetches under strict show locks, before collect's hard filter.
   candidateLimit(limit: number): number;
   emptyResult(matched: number, hint: string): { tracks: any[]; note: string; rule: string };
-  seedSimilarity(songId: string, primary: 'audio' | 'text'): { tracks: any[]; matched: number; fellBack: boolean };
+  seedSimilarity(songId: string, primary: 'audio' | 'text'): Promise<{ tracks: any[]; matched: number; fellBack: boolean }>;
   // Id-level union of the recency sets, pushed INTO KNN queries. The key-based
   // sets can't ride along (vec0 rows carry only ids); collect() catches those
   // post-hoc.
@@ -186,10 +206,12 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   const {
     recentIds, recentKeys, hardRecentIds, hardRecentKeys,
     genreLock, eraLock, moodLock, energyLock, vocalLock,
-    minTrackSec, maxTrackSec, excludeExplicit, playlistLock, excludedIds,
+    minTrackSec, maxTrackSec, excludeExplicit, tempoWindow, playlistLock, excludedIds,
   } = scope;
 
   const seen = new Map<string, any>();
+  // The ids in `seen` a Hot Mix seam can match the bars of.
+  const syncedSeen = new Set<string>();
   const failures: unknown[] = [];
   const evidenceSearch = scope.evidenceSearch || { limit: 3, used: 0, seen: new Set<string>() };
   // Read from `seen` itself, not counted in collect(): a caller may merge
@@ -206,7 +228,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   // without increasing the model's cap or adding retries.
   // Unlocked runs, and request runs outside a clean show, retain their historical
   // source sizes.
-  const hasDiscoveryLock = !!(genreLock?.length || eraLock?.length || moodLock?.length || energyLock?.length || vocalLock || excludeExplicit || playlistLock);
+  const hasDiscoveryLock = !!(genreLock?.length || eraLock?.length || moodLock?.length || energyLock?.length || vocalLock || excludeExplicit || tempoWindow || playlistLock);
   const candidateLimit = (limit: number) => hasDiscoveryLock ? limit * 5 : limit;
 
   // Pushed into every KNN query so a heavily-aired cluster answers with its next
@@ -226,7 +248,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   // tools (topSongsByArtist, recentByArtist) opt out. A strict PLAYLIST show opts
   // out wholesale — playlistLock has already intersected the pool with the
   // operator's pinned set, and a single-artist playlist is the point of pinning.
-  const collect = (list: any, cap = 8, opts: CollectOptions = {}) => {
+  const collect = async (list: any, cap = 8, opts: CollectOptions = {}): Promise<any[]> => {
     // Strict show: filter BEFORE recency + cap, so the 8 the agent sees are
     // genre-/era-/mood-/energy-pure. Each lock is HARD (starve:true) — a tool
     // with no match contributes nothing and emptyResult steers the model
@@ -256,47 +278,75 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // the anchor. No never-starve: a show that excludes its whole pool leaves
     // `seen` empty and the LLM pick is skipped, with the auto.m3u coast behind it.
     if (excludedIds) pool = pool.filter((s: any) => s?.id && !excludedIds.has(s.id));
-    // After every filter above, so the lean only reorders what the show allows,
-    // and before the energy preference, which still leads. A source-ordered list
-    // is an answer, not a draw.
-    if (opts.order !== 'source') {
-      pool = leanTowardsTempo(pool, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
-        library.lastAiredInfo(), Date.now());
-    }
-    // A mood's energy request is a preference: matches first, then the same
-    // mood fills remaining slots. Explicit locks above still exclude bands.
-    // One collector preserves the per-artist cap across both groups.
-    if (opts.preferredEnergy) {
-      const matches = (s: any) => (s.energy ?? library.get(s.id)?.energy) === opts.preferredEnergy;
-      pool = [...pool.filter(matches), ...pool.filter(s => !matches(s))];
-    }
     if (scope.repeatOf) {
       for (const s of pool) if (s?.id && !recentIds.has(s.id) && scope.repeatOf(s)) recentIds.add(s.id);
     }
-    const accepted = filterPickerCandidates(pool, {
-      recentIds,
-      recentKeys,
-      hardRecentIds,
-      hardRecentKeys,
-      seenIds: new Set(seen.keys()),
-      // Relax track recency for the list, not per source (#2320): once `seen`
-      // holds a fresh candidate, a source left with only just-played tracks
-      // contributes nothing rather than letting them in beside it.
-      allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
-      maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
-      cap,
-    });
-    const out: any[] = [];
-    for (const s of accepted) {
-      const score = s._similarity;
-      const similarity = opts.similarity && typeof score === 'number' && Number.isFinite(score)
-        && score >= -1 && score <= 1
-        ? { ...opts.similarity, score: Math.round(score * 10000) / 10000 } : null;
-      const slimmed = slim({ ...s, ...(similarity ? { similarity } : {}) });
-      seen.set(s.id, slimmed);
-      out.push(slimmed);
-    }
-    return out;
+    const choose = (facts: HotMixFacts | null) => {
+      let list = pool;
+      // Hot Mix: hard, after every other lock so the window judges only what could
+      // air. Its own order (the curve's target first) comes before the energy
+      // preference below, which reorders within it. Each tempo is the Hot Mix
+      // resolver's (library.mixTempoFor): a head estimate is unknown here, so out.
+      if (tempoWindow) list = withinTempoWindow(list, tempoWindow, facts!.tempoOf);
+      // The Stem Blend lean, after every filter above, so it only reorders what the
+      // show allows, and before the energy preference, which still leads. A
+      // source-ordered list is an answer, not a draw. Never on a Hot Mix show: its
+      // window above already set the order.
+      if (!tempoWindow && opts.order !== 'source') {
+        list = leanTowardsTempo(list, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
+          library.lastAiredInfo(), Date.now());
+      }
+      // A mood's energy request is a preference: matches first, then the same
+      // mood fills remaining slots. Explicit locks above still exclude bands.
+      // One collector preserves the per-artist cap across both groups.
+      if (opts.preferredEnergy) {
+        const matches = (s: any) => (s.energy ?? library.get(s.id)?.energy) === opts.preferredEnergy;
+        list = [...list.filter(matches), ...list.filter(s => !matches(s))];
+      }
+      // Hot Mix's phrase-ready preference, last, so it outranks the orders above
+      // and keeps each within its tier; before the cap, so the tracks a phrase
+      // mix can place survive it.
+      if (scope.phraseReadyBars != null) list = preferPhraseReady(list, facts!.tierOf);
+      const rules = {
+        recentIds,
+        recentKeys,
+        hardRecentIds,
+        hardRecentKeys,
+        // Read here, after the Hot Mix facts: a tool running beside this one may
+        // have shown a track meanwhile.
+        seenIds: new Set(seen.keys()),
+        // Relax track recency for the list, not per source (#2320): once `seen`
+        // holds a fresh candidate, a source left with only just-played tracks
+        // contributes nothing rather than letting them in beside it.
+        allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
+        maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
+        cap,
+      };
+      const pick = (from: any[]) => filterPickerCandidates(from, rules);
+      if (!tempoWindow) return pick(list);
+      return chooseSyncedFirst(list, facts!.syncedOf,
+        from => filterPickerCandidates(from, { ...rules, allowTrackRelaxation: false }), pick, syncedSeen.size > 0);
+    };
+    const record = (accepted: any[], facts: HotMixFacts | null) => {
+      const out: any[] = [];
+      for (const s of accepted) {
+        const score = s._similarity;
+        const similarity = opts.similarity && typeof score === 'number' && Number.isFinite(score)
+          && score >= -1 && score <= 1
+          ? { ...opts.similarity, score: Math.round(score * 10000) / 10000 } : null;
+        const slimmed: Record<string, unknown> = slim({ ...s, ...(similarity ? { similarity } : {}) }, { hotMix: !!tempoWindow });
+        if (scope.phraseReadyBars != null && facts!.tierOf(s) === 0) slimmed[PHRASE_READY_FLAG] = true;
+        seen.set(s.id, slimmed);
+        if (tempoWindow && facts!.syncedOf(s)) syncedSeen.add(s.id);
+        out.push(slimmed);
+      }
+      return out;
+    };
+    if (!tempoWindow && scope.phraseReadyBars == null) return record(choose(null), null);
+    // Still changing after every read: the window stays hard.
+    return chooseOnHotMix(pool, { tempo: !!tempoWindow, bars: scope.phraseReadyBars, within: tempoWindow }, choose, list => list,
+      (accepted, current, facts) => record(current || !tempoWindow
+        ? accepted : accepted.filter(t => fitsTempoWindow(library.mixTempoFor(t), tempoWindow)), facts));
   };
 
   // On an empty tool result, say WHY and what to try next: a bare [] draws a
@@ -304,7 +354,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   // distinguish "nothing matches" from "matches exist but were all filtered" —
   // opposite next moves. A strict lock is anything that can drop a candidate the
   // source DID return, so all of them count here, not just recency.
-  const hasStrictLock = !!(genreLock?.length || eraLock?.length || moodLock?.length || energyLock?.length || vocalLock || playlistLock || excludedIds || minTrackSec || maxTrackSec || excludeExplicit);
+  const hasStrictLock = !!(genreLock?.length || eraLock?.length || moodLock?.length || energyLock?.length || vocalLock || playlistLock || excludedIds || minTrackSec || maxTrackSec || excludeExplicit || tempoWindow);
   // The seed clause rides here as well as on the schema field (#1247): this is
   // the message in context at the moment the model fails, and "never invent a
   // song id" is satisfied by echoing the on-air seed. Wording from
@@ -312,7 +362,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   const emptyResult = (matched: number, hint: string) => ({
     tracks: [] as any[],
     note: matched > 0
-      ? `${matched} matching track(s) exist but were all played recently, already shown this pick${hasStrictLock ? ', or outside this show\'s strict filters' : ''} — ${hint}`
+      ? `${matched} matching track(s) exist but were all played recently, already shown this pick${hasStrictLock ? `, or outside this show's strict filters${tempoWindow ? ' or its Hot Mix tempo window' : ''}` : ''} — ${hint}`
       : hint,
     rule: `Never invent a song id — only ids returned by a tool are valid picks. ${SEED_NOT_A_PICK_CLAUSE}`,
   });
@@ -339,7 +389,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   // Gated on the primary returning NOTHING AT ALL (no vector for the seed). A
   // primary that matched but was filtered by recency keeps emptyResult, whose
   // note steers correctly and describes a different situation.
-  const seedSimilarity = (songId: string, primary: 'audio' | 'text') => {
+  const seedSimilarity = async (songId: string, primary: 'audio' | 'text') => {
     const K = candidateLimit(60);
     const seed = library.get(songId);
     const reference = seed?.title
@@ -350,13 +400,13 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         ? library.tracksLikeThisAudio(songId, K, { excludeIds: knnExclude })
         : library.tracksLikeThis(songId, K, { excludeIds: knnExclude });
     const list = lookup(primary);
-    if (list.length) return { tracks: collect(list, 8, { similarity: { kind: primary, reference } }), matched: list.length, fellBack: false };
+    if (list.length) return { tracks: await collect(list, 8, { similarity: { kind: primary, reference } }), matched: list.length, fellBack: false };
     const other = audioFirst ? 'text' : 'audio';
     const otherIndexed = audioFirst ? hasTextEmbeddings : hasAudioEmbeddings;
     if (otherIndexed) {
       const alt = lookup(other);
       if (alt.length) {
-        const rescued = collect(alt, 8, { similarity: { kind: other, reference } });
+        const rescued = await collect(alt, 8, { similarity: { kind: other, reference } });
         // Only report the rescue if something SURVIVED the recency/lock filters.
         // A raw alt count with empty tracks would render emptyResult's matched>0
         // note about an index the model never asked, glued to a "no embedding

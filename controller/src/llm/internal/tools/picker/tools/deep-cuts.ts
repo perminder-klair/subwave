@@ -22,7 +22,7 @@ export default definePickerTool({
       try {
         await library.load();
         const rows = library.deepCuts(undefined, candidateLimit(60));
-        const out = collect(rows);
+        const out = await collect(rows);
         if (out.length) return out;
         return emptyResult(rows.length, rows.length
           ? 'every deep cut fell outside this pick\'s filters — choose from your other tool results this round'

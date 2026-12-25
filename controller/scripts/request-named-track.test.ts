@@ -872,7 +872,7 @@ test("the request agent's tools keep another source's copy of a recent song behi
   const { buildPickerContext, pickerScope } = await import('../src/llm/internal/tools/picker/scope.js');
   const recentIds = new Set<string>();
   const scope = pickerScope({ recentIds, repeatOf: (song: any) => song.id === 'copy' });
-  const out = buildPickerContext(scope).collect([row('copy', 'Disturbia', 'Rihanna'), MAN_DOWN]);
+  const out = await buildPickerContext(scope).collect([row('copy', 'Disturbia', 'Rihanna'), MAN_DOWN]);
   assert.deepEqual(out.map((song: any) => song.id), [MAN_DOWN.id]);
   assert.ok(recentIds.has('copy'), 'the copy reads as recent to every later check');
 });

@@ -30,7 +30,7 @@ export default definePickerTool({
       try {
         await library.load();
         const list = library.tracksByAudioVector(scope.audioWaypoint as number[], candidateLimit(JOURNEY_READ), { excludeIds: knnExclude });
-        const out = collect(list, JOURNEY_OFFER, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
+        const out = await collect(list, JOURNEY_OFFER, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
         return out.length ? out : emptyResult(list.length, 'the journey has no fresh tracks near this waypoint — pick via the library mood/genre/audio tools and keep the energy heading the same way');
       }
       catch (err) { return { error: (err as Error).message }; }

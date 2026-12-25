@@ -13,8 +13,10 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   kind: string;
   // A function form is resolved at each run, so the schema can follow live
   // state (the picker swaps its transition-field coaching off when the on-air
-  // persona isn't in DJ mode) instead of being frozen at module load.
-  schema?: any | (() => any);
+  // persona isn't in DJ mode) instead of being frozen at module load. It is
+  // handed the run's arguments (the picker's look-ahead show clock); read
+  // outside a run (`schema` below) it gets none.
+  schema?: any | ((args?: TArgs) => any);
   buildSystem: (args: TArgs) => string;
   // Called once per failover leg, so a backup rerun starts from fresh tools
   // and its own extras (the leg that answers is the one whose extras return).
@@ -78,8 +80,8 @@ function resolveTimeout(t: number | (() => number) | undefined): number | undefi
 
 // Zod schemas are plain objects, so a function here can only be a dynamic
 // schema factory — same convention as timeoutMs.
-function resolveSchema(s: any | (() => any) | undefined): any {
-  return typeof s === 'function' ? s() : s;
+function resolveSchema<TArgs>(s: any | ((args?: TArgs) => any) | undefined, args?: TArgs): any {
+  return typeof s === 'function' ? s(args) : s;
 }
 
 export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
@@ -123,7 +125,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         system,
         messages,
         ...(buildTools ? { buildTools } : {}),
-        schema: resolveSchema(def.schema),
+        schema: resolveSchema(def.schema, toolArgs),
         maxSteps: def.maxSteps,
         timeoutMs: resolveTimeout(def.timeoutMs),
         temperature: def.temperature,

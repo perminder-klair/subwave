@@ -12,7 +12,7 @@ export default definePickerTool({
     execute: async ({ songId }) => {
       try {
         const list = await subsonic.getSonicSimilarTracks(songId, { count: candidateLimit(20) });
-        const out = collect(list);
+        const out = await collect(list);
         return out.length ? out : emptyResult(list.length, 'no eligible server sonic neighbours — try another source');
       } catch (err) { return { error: (err as Error).message }; }
     },

@@ -37,13 +37,13 @@ const CANDIDATES = [
   { id: 'c', title: 'C', artist: 'Z', year: 2015, genres: ['Jazz'], moods: ['night'], energy: 'low', vocalRanges: [[0, 500]] },
 ];
 
-const idsFor = (partial: Partial<PickerScope>) => {
+const idsFor = async (partial: Partial<PickerScope>) => {
   const ctx = buildPickerContext(pickerScope(partial));
-  return ctx.collect(CANDIDATES, 50).map((s: any) => s.id).sort();
+  return (await ctx.collect(CANDIDATES, 50)).map((s: any) => s.id).sort();
 };
 
-test('an empty scope constrains nothing', () => {
-  assert.deepEqual(idsFor({}), ['a', 'b', 'c']);
+test('an empty scope constrains nothing', async () => {
+  assert.deepEqual(await idsFor({}), ['a', 'b', 'c']);
 });
 
 test('every field has a no-constraint default, so a caller states only what it constrains', () => {
@@ -62,28 +62,28 @@ test('every field has a no-constraint default, so a caller states only what it c
 
 // Each case proves the dimension is enforced in CODE, not just described in the
 // prompt. A lock that stopped being carried would return the unfiltered set here.
-test('genreLock drops off-genre candidates (refine direction: "Punk" admits "Punk Rock")', () => {
-  assert.deepEqual(idsFor({ genreLock: ['Punk'] }), ['a']);
-  assert.deepEqual(idsFor({ genreLock: ['Jazz'] }), ['b', 'c']);
+test('genreLock drops off-genre candidates (refine direction: "Punk" admits "Punk Rock")', async () => {
+  assert.deepEqual(await idsFor({ genreLock: ['Punk'] }), ['a']);
+  assert.deepEqual(await idsFor({ genreLock: ['Jazz'] }), ['b', 'c']);
 });
 
-test('eraLock drops out-of-window candidates', () => {
-  assert.deepEqual(idsFor({ eraLock: [{ fromYear: 1990, toYear: 1999 }] }), ['b']);
+test('eraLock drops out-of-window candidates', async () => {
+  assert.deepEqual(await idsFor({ eraLock: [{ fromYear: 1990, toYear: 1999 }] }), ['b']);
 });
 
-test('moodLock drops untagged-for-that-mood candidates', () => {
-  assert.deepEqual(idsFor({ moodLock: ['night'] }), ['a', 'c']);
+test('moodLock drops untagged-for-that-mood candidates', async () => {
+  assert.deepEqual(await idsFor({ moodLock: ['night'] }), ['a', 'c']);
 });
 
-test('energyLock drops other bands', () => {
-  assert.deepEqual(idsFor({ energyLock: ['low'] }), ['b', 'c']);
+test('energyLock drops other bands', async () => {
+  assert.deepEqual(await idsFor({ energyLock: ['low'] }), ['b', 'c']);
 });
 
-test('vocalLock drops the other side (instrumental = empty vocalRanges)', () => {
-  assert.deepEqual(idsFor({ vocalLock: 'instrumental' as any }), ['b']);
+test('vocalLock drops the other side (instrumental = empty vocalRanges)', async () => {
+  assert.deepEqual(await idsFor({ vocalLock: 'instrumental' as any }), ['b']);
 });
 
-test('minTrackSec drops short candidates, and is NOT gated on filtersStrict', () => {
+test('minTrackSec drops short candidates, and is NOT gated on filtersStrict', async () => {
   // The minimum-track-length floor (#1573) travels in the scope like the five
   // locks above, but unlike them it is the twin of the max-track-length cap and
   // applies whether or not the show opted into strict filters. HARD here
@@ -94,34 +94,34 @@ test('minTrackSec drops short candidates, and is NOT gated on filtersStrict', ()
     { id: 'song', title: 'Song', artist: 'Y', durationSec: 300 },
     { id: 'unwalked', title: 'Unwalked', artist: 'Z' },
   ];
-  const idsOf = (partial: Partial<PickerScope>) =>
-    buildPickerContext(pickerScope(partial)).collect(LENGTHS, 50).map((s: any) => s.id).sort();
-  assert.deepEqual(idsOf({}), ['skit', 'song', 'unwalked'], 'no floor = today');
+  const idsOf = async (partial: Partial<PickerScope>) =>
+    (await buildPickerContext(pickerScope(partial)).collect(LENGTHS, 50)).map((s: any) => s.id).sort();
+  assert.deepEqual(await idsOf({}), ['skit', 'song', 'unwalked'], 'no floor = today');
   // An unmeasured track survives: dropping unknowns would make the floor mean
   // "only play what we happen to have walked".
-  assert.deepEqual(idsOf({ minTrackSec: 60 }), ['song', 'unwalked']);
+  assert.deepEqual(await idsOf({ minTrackSec: 60 }), ['song', 'unwalked']);
   // Both field names, since a Subsonic child and a library row spell it
   // differently and the tools see both.
-  assert.deepEqual(idsOf({ minTrackSec: 400 }), ['unwalked']);
+  assert.deepEqual(await idsOf({ minTrackSec: 400 }), ['unwalked']);
 });
 
-test('playlistLock hard-intersects — no never-starve to off-playlist', () => {
-  assert.deepEqual(idsFor({ playlistLock: new Set(['c']) }), ['c']);
+test('playlistLock hard-intersects — no never-starve to off-playlist', async () => {
+  assert.deepEqual(await idsFor({ playlistLock: new Set(['c']) }), ['c']);
   // A lock matching nothing contributes nothing, rather than leaking the set.
-  assert.deepEqual(idsFor({ playlistLock: new Set(['nope']) }), []);
+  assert.deepEqual(await idsFor({ playlistLock: new Set(['nope']) }), []);
 });
 
-test('excludedIds overrides the playlist anchor', () => {
-  assert.deepEqual(idsFor({ playlistLock: new Set(['b', 'c']), excludedIds: new Set(['c']) }), ['b']);
+test('excludedIds overrides the playlist anchor', async () => {
+  assert.deepEqual(await idsFor({ playlistLock: new Set(['b', 'c']), excludedIds: new Set(['c']) }), ['b']);
 });
 
-test('recency drops by id AND by "title|artist" key', () => {
-  assert.deepEqual(idsFor({ recentIds: new Set(['a']) }), ['b', 'c']);
-  assert.deepEqual(idsFor({ recentKeys: new Set(['b|y']) }), ['a', 'c']);
+test('recency drops by id AND by "title|artist" key', async () => {
+  assert.deepEqual(await idsFor({ recentIds: new Set(['a']) }), ['b', 'c']);
+  assert.deepEqual(await idsFor({ recentKeys: new Set(['b|y']) }), ['a', 'c']);
 });
 
-test('locks compose — all of them apply together, none overrides another', () => {
-  assert.deepEqual(idsFor({ genreLock: ['Jazz'], energyLock: ['low'], moodLock: ['night'] }), ['c']);
+test('locks compose — all of them apply together, none overrides another', async () => {
+  assert.deepEqual(await idsFor({ genreLock: ['Jazz'], energyLock: ['low'], moodLock: ['night'] }), ['c']);
 });
 
 test('pickViaSelectionRoute builds ONE scope and hands it over unpacked', () => {

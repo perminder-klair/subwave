@@ -14,7 +14,7 @@ export default definePickerTool({
       try {
         const list = await subsonic.getRecentSongsByArtist(artist, { albums: candidateLimit(2), count: candidateLimit(6) });
         // Single-artist by design — opt out of collect()'s per-artist cap.
-        const out = collect(list, 8, { maxPerArtist: Infinity, order: 'source' });
+        const out = await collect(list, 8, { maxPerArtist: Infinity, order: 'source' });
         return out.length ? out : emptyResult(list.length, 'that artist has no releases in the library — choose from your other tool results this round');
       }
       catch (err) { return { error: (err as Error).message }; }

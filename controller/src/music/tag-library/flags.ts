@@ -6,6 +6,7 @@ import * as subsonic from '../subsonic.js';
 import * as db from '../library-db.js';
 import * as embeddings from '../embeddings.js';
 import { adoptAndPrune } from '../id-rotation.js';
+import { markTracksThisWalkAdds } from '../beat-grid-run.js';
 import { albumEraKey, applyWalkForcedYear, eraWalkFields, libraryOwnerContext, liveEraOverrides, type EraOverride, type EraOverrideLookup } from '../era-review.js';
 import { loadSecretsIntoEnv } from '../../setup/secrets.js';
 import { loadNavidromeConfig } from '../../setup/config.js';
@@ -120,6 +121,7 @@ export async function walkNavidrome(
   { replacedAnswer = replacedAnswerFromArgs(process.argv) }: { replacedAnswer?: ReplacedAnswer } = {},
 ): Promise<{ walked: number; liveIds: Set<string>; replacedHeld: number }> {
   reportProgress({ phase: 'walk', label: 'Scanning the music library', done: 0 });
+  await markTracksThisWalkAdds();
   let walked = 0;
   const liveIds = new Set<string>();
   // Blast radius of the era gate, reported once at the end so an operator sees

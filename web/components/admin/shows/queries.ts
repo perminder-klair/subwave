@@ -5,7 +5,8 @@ import { z } from 'zod';
 import type { QueryClient } from '@tanstack/react-query';
 import { adminJson, type AdminFetch } from '@/lib/admin-query';
 import { useAdminMutation, useAdminQuery } from '@/lib/admin-query';
-import { settingsKeys } from '../settings/queries';
+import { beatGridsQueryKey, settingsKeys } from '../settings/queries';
+import type { HotMixGridStatus } from './hot-mix-notice';
 import type {
   CommunityShow,
   Schedule,
@@ -191,6 +192,19 @@ export function usePlaylistPositionQuery(adminFetch: AdminFetch, showId: string,
     request: (fetcher, signal) => adminJson<PlaylistPosition>(
       fetcher, `/shows/${encodeURIComponent(showId)}/playlist-position`, undefined, signal,
     ),
+    toastOnError: false,
+  });
+}
+
+/** What a Hot Mix show still lacks here (hot-mix-notice.ts). Under the beat-grid
+ *  key, so turning grids on or off refreshes it too. */
+export function useHotMixGridStatusQuery(adminFetch: AdminFetch, enabled: boolean) {
+  return useAdminQuery<HotMixGridStatus>({
+    key: [...beatGridsQueryKey, 'hot-mix'],
+    adminFetch,
+    enabled,
+    refetchInterval: 10_000,
+    request: (fetcher, signal) => adminJson<HotMixGridStatus>(fetcher, '/library/beat-grids?hotMix=1', undefined, signal),
     toastOnError: false,
   });
 }

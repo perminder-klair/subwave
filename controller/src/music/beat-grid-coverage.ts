@@ -1,5 +1,6 @@
 // Beat-grid coverage for the Beat Grids panel: how many library tracks hold a
-// current whole-track grid, and how many a Legacy window grid.
+// current whole-track grid, how many of those the small0 model measured (the
+// show editor's Hot Mix section), and how many hold a Legacy window grid.
 //
 // The count reads every track row (the Legacy figure parses bars_json and
 // outro_json), so it never runs on the read path. GET /library/beat-grids
@@ -21,7 +22,7 @@ import { BEAT_THIS_MODEL_REGISTER, wholeGridModelReadable, type BeatThisModelEnt
 import { encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { getDb, getDbNonce } from './library-db.js';
 
-export type BeatGridCounts = { total: number; whole: number; legacy: number; blendOutgoing: number };
+export type BeatGridCounts = { total: number; whole: number; legacy: number; blendOutgoing: number; missing: number; small0: number };
 
 // A grid row counts as done (here and in a normal Backfill) when it was
 // measured on the file size the library records and its model file is one the
@@ -37,6 +38,9 @@ export function currentGridSqlFor(models: readonly BeatThisModelEntry[] = BEAT_T
     + ` AND (g.model_sha256 IS NULL OR g.model_sha256 IN (${readable.join(', ')}))`;
 }
 export const CURRENT_GRID_SQL = currentGridSqlFor();
+// No current grid, nor a settled answer that the track has no usable one: what
+// a Prepare beat grids job takes.
+export const MISSING_GRID_SQL = `NOT coalesce((${CURRENT_GRID_SQL}) AND g.status IN ('ready', 'sparse'), 0)`;
 export const GRID_LIBRARY_ROWS_SQL = 'FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id';
 
 const DEBOUNCE_MS = 30_000;
@@ -83,14 +87,16 @@ async function countOnce(): Promise<void> {
   const db = getDb();
   const nonce = getDbNonce();
   if (!db) return;
-  const next: BeatGridCounts = { total: 0, whole: 0, legacy: 0, blendOutgoing: 0 };
+  const next: BeatGridCounts = { total: 0, whole: 0, legacy: 0, blendOutgoing: 0, missing: 0, small0: 0 };
   const window = db.prepare('SELECT rowid FROM tracks WHERE rowid > ? ORDER BY rowid LIMIT 64').pluck();
   const tally = db.prepare(`SELECT count(*) AS total,
       count(CASE WHEN ${CURRENT_GRID_SQL} AND g.status = 'ready' THEN 1 END) AS whole,
+      count(CASE WHEN ${CURRENT_GRID_SQL} AND g.status = 'ready' AND g.model = 'small0' THEN 1 END) AS small0,
       count(CASE WHEN ${CURRENT_GRID_SQL} AND g.status = 'ready' AND coalesce(t.duration_sec, 0) > 0
         AND coalesce(CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.startMs') END, 0) > 0
         AND json_extract(CASE WHEN json_valid(t.outro_json) THEN t.outro_json ELSE '{}' END, '$.startMs') < t.duration_sec * 1000
         THEN 1 END) AS blendOutgoing,
+      count(CASE WHEN ${MISSING_GRID_SQL} THEN 1 END) AS missing,
       count(CASE WHEN json_array_length(CASE WHEN json_valid(t.bars_json) THEN t.bars_json END) > 0
         OR json_array_length(CASE WHEN json_valid(t.outro_json) THEN t.outro_json END, '$.bars') > 0 THEN 1 END) AS legacy
       ${GRID_LIBRARY_ROWS_SQL} WHERE t.rowid > ? AND t.rowid <= ?`);
@@ -105,6 +111,8 @@ async function countOnce(): Promise<void> {
     next.whole += chunk.whole;
     next.legacy += chunk.legacy;
     next.blendOutgoing += chunk.blendOutgoing;
+    next.missing += chunk.missing;
+    next.small0 += chunk.small0;
     compactLegacyWholeBeatGridRows(from, to);
     from = to;
   }

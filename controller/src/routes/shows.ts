@@ -180,10 +180,13 @@ router.delete('/shows/:id', requireAdmin, async (req, res) => {
   }
 
   try {
-    await settings.update({ shows, schedule });
+    const { requiresRestart } = await settings.update({ shows, schedule });
     const next = settings.get();
     queue.log('scheduler', `[shows] "${id}" deleted via admin UI`);
-    res.json({ shows: next.shows, schedule: next.schedule });
+    // Deleting the last Hot Mix show drops the mixer's tempo stretch at its
+    // next restart (music/hot-mix-policy.ts); said, never done.
+    if (requiresRestart) queue.log('scheduler', 'mixer settings changed — Liquidsoap restart required');
+    res.json({ shows: next.shows, schedule: next.schedule, requiresRestart });
   } catch (err: any) {
     queue.log('error', `DELETE /shows/${id} failed: ${err.message}`);
     res.status(400).json({ error: err.message });
@@ -213,11 +216,15 @@ router.post('/shows', requireAdmin, validateBodyAsync(showPostContext), async (r
   }
 
   try {
-    await settings.update({ shows: merged });
+    const { requiresRestart } = await settings.update({ shows: merged });
     const next = settings.get().shows || [];
     const saved = (id && next.find((s: any) => s.id === id)) || next[next.length - 1] || null;
     queue.log('scheduler', `[shows] "${saved?.id || id}" ${idx >= 0 ? 'edited' : 'added'} via admin editor`);
-    res.json({ shows: next, show: saved });
+    // The first show to turn Hot Mix on (or the last to turn it off) changes
+    // what the mixer builds at startup (liquidsoap_hotmix.txt): the editor
+    // says so, and the operator restarts the mixer when it suits the air.
+    if (requiresRestart) queue.log('scheduler', 'mixer settings changed — Liquidsoap restart required');
+    res.json({ shows: next, show: saved, requiresRestart });
   } catch (err: any) {
     queue.log('error', `POST /shows failed: ${err.message}`);
     res.status(400).json({ error: err.message });

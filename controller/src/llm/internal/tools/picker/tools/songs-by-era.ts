@@ -36,7 +36,7 @@ export default definePickerTool({
           const record = library.get(track.id);
           return { ...track, originalYear: record?.originalYear, yearUntrusted: record?.yearUntrusted ?? track.isCompilation };
         });
-        const out = collect(inYearRange(resolved, [{ fromYear, toYear }]));
+        const out = await collect(inYearRange(resolved, [{ fromYear, toYear }]));
         return out.length ? out : emptyResult(list.length, 'no eligible tracks in that era — try another source');
       } catch (err) { return { error: (err as Error).message }; }
     },

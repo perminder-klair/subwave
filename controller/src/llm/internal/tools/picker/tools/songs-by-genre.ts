@@ -15,7 +15,7 @@ export default definePickerTool({
         // Sampled: a random page of the genre, not the same server-ordered
         // head every call (see getSongsByGenreSampled).
         const list = await subsonic.getSongsByGenreSampled(name, { count: candidateLimit(50) });
-        const out = collect(list);
+        const out = await collect(list);
         return out.length ? out : emptyResult(list.length, `the "${name}" genre has nothing fresh right now — choose from your other tool results this round`);
       }
       catch (err) { return { error: (err as Error).message }; }

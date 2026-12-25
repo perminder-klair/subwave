@@ -10,7 +10,7 @@ export default definePickerTool({
     inputSchema: z.object({}),
     execute: async () => {
       const tracks = scope.episodeSource?.tracks ?? [];
-      const accepted = collect(tracks, 12);
+      const accepted = await collect(tracks, 12);
       return accepted.length ? accepted : emptyResult(tracks.length, 'The prepared artist tracks were withheld by track recency or show filters. Never invent an id.');
     },
   }),

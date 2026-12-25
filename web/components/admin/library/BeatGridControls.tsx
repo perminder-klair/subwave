@@ -12,6 +12,7 @@ import { beatGridsQueryKey as queryKey, settingsKeys } from '../settings/queries
 import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
 import { StemsJob, jobShownOnLibrary } from '../stems/StemsJob';
+import { BAR_LINES_JOB_LABEL, beatGridBackfillBody, type BeatGridJobChoice } from './beat-grid-jobs';
 
 const endpoint = '/library/beat-grids';
 const number = new Intl.NumberFormat();
@@ -25,13 +26,16 @@ type Status = {
   counts: { total: number; whole: number; legacy: number; blendOutgoing?: number } | null;
   job: {
     startedAt: number;
-    kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
+    kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh' | 'half-bar-drops';
     status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
     total: number;
     ready: number;
     sparse: number;
     skipped: number;
     failed: number;
+    clearDrops?: number;
+    kicksMeasured?: number;
+    structuresMeasured?: number;
     prepareCues: boolean;
     prepareBlend: boolean;
     cuesPrepared: number;
@@ -154,6 +158,8 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
   const transitionJob = job.prepareBlend || job.prepareCues;
   const jobLabel = job.kind === 'retagged-refresh'
     ? 'Retagged-track refresh'
+    : job.kind === 'half-bar-drops'
+    ? 'Bar-line run'
     : job.kind === 'stem-beats'
     ? 'Stem Beats cue prep'
     : transitionJob ? 'Stem mix prep' : 'Beat grid run';
@@ -163,6 +169,7 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
       if (job.waiting) return 'Waiting for quiet time or library maintenance';
       if (!job.total) return 'Finding eligible tracks';
       if (job.kind === 'retagged-refresh') return 'Refreshing retagged tracks';
+      if (job.kind === 'half-bar-drops') return 'Placing bar lines';
       if (job.kind === 'stem-beats') return 'Preparing Stem Beats cues';
       if (job.kind === 'stem-beats-selection') return 'Preparing selected transition data';
       return transitionJob ? 'Preparing stem mix data' : 'Preparing beat grids';
@@ -178,6 +185,8 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
         <b>{statusLabel}</b>
         {job.kind === 'stem-beats'
           ? <span>{job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed} / {job.total} · {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} skipped · {job.cueFailed} failed</span>
+          : job.kind === 'half-bar-drops'
+          ? <span>{finished} / {job.total} · {job.ready} measured · {job.clearDrops ?? 0} clear drops · {job.kicksMeasured ?? 0} with kicks · {job.structuresMeasured ?? 0} structures · {job.skipped} skipped · {job.failed} failed</span>
           : <span>Grids: {finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
         {job.prepareCues && job.kind !== 'stem-beats' && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
         {job.status === 'complete' && job.total === 0 && <span>No eligible tracks were found for this job.</span>}
@@ -264,7 +273,9 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
   showProgress?: boolean;
 }) {
   const { data, error, action, running } = useBeatGrids(adminFetch, ready);
-  const [selectedRefresh, setRefresh] = useState(false);
+  const [choice, setChoice] = useState<BeatGridJobChoice>('prepare');
+  const selectedRefresh = choice === 'remeasure';
+  const barLines = choice === 'bar-lines';
   const [limit, setLimit] = useState(100);
   const transitionPrep = !!(data?.prepareCues || data?.prepareBlend);
   const retaggedRefresh = fixedRetagged === true;
@@ -286,12 +297,16 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       {!retaggedRefresh && <fieldset className="grid gap-2">
         <legend className="mb-2 font-semibold">Preparation job</legend>
         <label className="flex items-start gap-2">
-          <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={!selectedRefresh} onChange={() => setRefresh(false)} />
+          <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={choice === 'prepare'} onChange={() => setChoice('prepare')} />
           <span><b>{transitionPrep ? 'Prepare stem mix data' : 'Prepare beat grids'}</b><br /><span className="text-muted">Fill missing or outdated grids{data?.prepareCues ? ' and fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}{transitionPrep ? '.' : ' in whole-track coverage.'}</span></span>
         </label>
         <label className="flex items-start gap-2">
-          <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={selectedRefresh} onChange={() => setRefresh(true)} />
+          <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={selectedRefresh} onChange={() => setChoice('remeasure')} />
           <span><b>{transitionPrep ? 'Re-scan stem mix data' : 'Re-measure beat grids'}</b><br /><span className="text-muted">Refresh existing whole-track results{data?.prepareCues ? ' and re-fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}.</span></span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={barLines} onChange={() => setChoice('bar-lines')} />
+          <span><b>{BAR_LINES_JOB_LABEL}</b><br /><span className="text-muted">For saved grids: where the bar line is unsure, measure where the low end drops and where the kicks come back, and Hot Mix uses the result at once. Then measure the kick, bass and level of every bar. No grid is measured again, but the first run reads every recording whose bar line Hot Mix trusts.</span></span>
         </label>
       </fieldset>}
       {!retaggedRefresh && data?.prepareBlend && data.counts && <p className="text-muted">
@@ -316,12 +331,9 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       <div className="flex justify-end gap-2 border-t border-dashed border-separator-strong pt-3">
         {onDone && <Btn onClick={onDone}>Close</Btn>}
         <Btn tone="accent" disabled={!data?.enabled || (retaggedRefresh && !data.retaggedCount) || analysisOff || busy || running || action.isPending}
-          onClick={() => action.mutate({ suffix: '/backfill', body: {
-            limit: retaggedRefresh ? 0 : limit,
-            refresh: retaggedRefresh ? true : selectedRefresh,
-            ...(retaggedRefresh ? { retaggedOnly: true, refreshCues: true } : {}),
-          } }, { onSuccess: onDone })}>
-          <Play size={12} /> {transitionPrep
+          onClick={() => action.mutate({ suffix: '/backfill', body: beatGridBackfillBody(choice, limit, retaggedRefresh) },
+            { onSuccess: onDone })}>
+          <Play size={12} /> {!retaggedRefresh && barLines ? 'Place bar lines' : transitionPrep
             ? retaggedRefresh ? 'Refresh retagged tracks' : selectedRefresh ? 'Re-scan transition data' : 'Prepare transition data'
             : retaggedRefresh ? 'Refresh retagged tracks' : selectedRefresh ? 'Re-measure beat grids' : 'Prepare beat grids'}
         </Btn>

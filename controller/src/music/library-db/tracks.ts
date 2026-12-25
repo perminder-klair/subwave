@@ -5,7 +5,7 @@ import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
-import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, wideTrackColumns } from './handle.js';
+import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, statementFor, wideTrackColumns } from './handle.js';
 import {
   FACETS, FACET_VERSIONS, SQL_WHOLE_FILE_LOUDNESS, WHOLE_FILE_LOUDNESS_EXTRAS, clearFacetFailures, clearFacetRows,
   PLACED_TAIL_STAMP, SQL_PLACED_TAIL_STAMP, isPlacedTailStamp, isWholeFileLoudnessVersion, placedTailMovedBy,
@@ -141,6 +141,11 @@ export interface TrackLite {
   leadSilenceMs: number | null;
   tailSilenceMs: number | null;
   tailStartMs: number | null;
+}
+
+// A track's stored tempo alone, for a read made per candidate.
+export function getTrackBpm(id: string): number | null {
+  return (statementFor('SELECT bpm FROM tracks WHERE id = ?').get(id) as { bpm: number | null } | undefined)?.bpm ?? null;
 }
 
 // Lean read for the /now-playing hot path (polled every ~5s per listener).

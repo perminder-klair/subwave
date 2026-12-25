@@ -40,7 +40,7 @@ test('look-ahead discovery, enqueue and drain honor the upcoming unlimited show'
   const { q, showAt } = stage(1200, 0);
   const show = settings.resolveActiveShow(showAt);
   const maxTrackSec = settings.effectiveTrackLengthLimits(show).selectionMaxSec;
-  const discovered = buildPickerContext(pickerScope({ maxTrackSec })).collect([long]);
+  const discovered = await buildPickerContext(pickerScope({ maxTrackSec })).collect([long]);
   assert.equal(discovered[0]?.id, long.id);
   assert.equal(await enqueuePick(q, discovered[0], 'Next show', 'pool', null, null, {}, { showAt }), 1);
   q.senderBusy = false;

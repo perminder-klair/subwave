@@ -15,7 +15,7 @@ export default definePickerTool({
         try {
           await library.load();
           const list = energyPool(energy);
-          const out = collect(list);
+          const out = await collect(list);
           return out.length ? out : emptyResult(list.length, `no ${energy}-energy tracks available — choose from your other tool results this round`);
         }
         catch (err) { return { error: (err as Error).message }; }

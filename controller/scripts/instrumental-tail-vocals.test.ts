@@ -377,10 +377,10 @@ test('payloads and routes carry the verdict and never the evidence', async () =>
   assert.equal(similar.instrumental, false, 'public similar-tracks row');
   assert.ok(!Object.keys(similar).some(key => /vocal/i.test(key)));
 
-  const [agent] = buildPickerContext(pickerScope()).collect([song('reported')]);
+  const [agent] = await buildPickerContext(pickerScope()).collect([song('reported')]);
   assert.equal(agent.instrumental, false, 'agent picker, raw child');
   assert.ok(!Object.keys(agent).some(key => /vocal/i.test(key)), 'the model sees the verdict, not the spans');
-  const [slimRow] = buildPickerContext(pickerScope()).collect([library.slimById('reported')]);
+  const [slimRow] = await buildPickerContext(pickerScope()).collect([library.slimById('reported')]);
   assert.equal(slimRow.instrumental, false, 'agent picker, library row');
 
   const q = Object.create(queue);
