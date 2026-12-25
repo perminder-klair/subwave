@@ -815,6 +815,8 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 
 export const transitionsPatchSchema = settingsBlockOf({
   stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Which mix a pair that suits both gets; the other is its backup.
+  stemMixFirst: settingsStrictOneOf(['blend', 'beats'], 'transitions.stemMixFirst must be "blend" or "beats"'),
   // Dismissing the note is the only thing a client may do to it.
   stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),

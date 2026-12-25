@@ -49,7 +49,7 @@ export const LLM_PROVIDER_FORM_KEYS = [
 // stem cache under transitions; it saves to `audio.*`). One list, read by the
 // section's dirty check and its SaveBar's error scope.
 export const STEM_FORM_KEYS = [
-  'transitions.stemMixes', 'transitions.pairDrain', 'transitions.cacheNewStyleStems',
+  'transitions.stemMixes', 'transitions.stemMixFirst', 'transitions.pairDrain', 'transitions.cacheNewStyleStems',
   'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
 ] as const;
 

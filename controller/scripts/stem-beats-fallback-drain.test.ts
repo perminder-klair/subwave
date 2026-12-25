@@ -1,5 +1,6 @@
-// The drain tries Stem Blend first; a pair it can't mix still gets a try as
-// Stem Beats before the normal crossfade (queue.drainToLiquidsoap). Both
+// The drain tries Stem Blend first by default (transitions.stemMixFirst); a pair
+// it can't mix still gets a try as Stem Beats before the normal crossfade
+// (queue.drainToLiquidsoap). Both
 // renders are stubbed on the queue's own seams.
 //
 // Run: `npm test -- stem-beats-fallback-drain`.
@@ -54,11 +55,11 @@ const item = (id: string, artist: string) =>
   ({ track: { id, title: id, artist, duration: 240 }, sent: false, queuedAt: new Date().toISOString() });
 
 // Which renders the drain asks for, in order, when Stem Blend answers BLEND.
-async function rendersTried(blend: object | null) {
+async function rendersTried(blend: object | null, first: 'blend' | 'beats' = 'blend') {
   const previous = settings.get().transitions;
   const originals = [q._renderStemBeats, q._renderBlend];
   const order: string[] = [];
-  await settings.update({ transitions: { stemMixes: true } });
+  await settings.update({ transitions: { stemMixes: true, stemMixFirst: first } });
   q._renderStemBeats = async () => { order.push('beats'); return null; };
   q._renderBlend = async () => { order.push('blend'); return blend; };
   try {
@@ -68,7 +69,7 @@ async function rendersTried(blend: object | null) {
     return { order, kind: x.stemBlend?.kind };
   } finally {
     [q._renderStemBeats, q._renderBlend] = originals;
-    await settings.update({ transitions: { stemMixes: previous.stemMixes } });
+    await settings.update({ transitions: { stemMixes: previous.stemMixes, stemMixFirst: 'blend' } });
   }
 }
 
@@ -80,4 +81,18 @@ test('a pair Stem Blend mixes never renders Stem Beats', async () => {
   const clipPath = path.join(stateRoot, 'blend.wav');
   assert.deepEqual(await rendersTried({ clipPath, outCueSec: 200, inCueSec: 20, clipSec: 30 }),
     { order: ['blend'], kind: 'stem-blend' });
+});
+
+// The queue as a restart recovers it: the pair is there, with no background render.
+test('Stem Beats first with no background render: the drain makes it, and Stem Blend is the backup', async () => {
+  const suits = q._stemBlendSuits;
+  q._stemBlendSuits = () => true;
+  try {
+    assert.deepEqual((await rendersTried(null, 'beats')).order, ['blend', 'beats'], '110 s is too little for a whole render');
+    q.current.track.duration = 480; // 290 s left
+    assert.deepEqual((await rendersTried(null, 'beats')).order, ['beats', 'blend']);
+    assert.deepEqual((await rendersTried(null)).order, ['blend', 'beats'], 'the default order, whatever the time');
+  } finally {
+    q._stemBlendSuits = suits;
+  }
 });

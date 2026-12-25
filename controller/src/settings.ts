@@ -1366,6 +1366,7 @@ export async function load() {
     },
     transitions: {
       stemMixes: stemMixes.on,
+      stemMixFirst: stored.transitions?.stemMixFirst === 'beats' ? 'beats' : 'blend',
       stemMixesNotice: stemMixes.movedFromLegacy || (stemMixes.on && stored.transitions?.stemMixesNotice === true),
       cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
@@ -2699,7 +2700,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['stemMixes', 'stemMixesNotice', 'cacheNewStyleStems', 'pairDrain', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemMixes', 'stemMixFirst', 'stemMixesNotice', 'cacheNewStyleStems', 'pairDrain', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Turning stem mixes on turns on what they cannot run without, unless the

@@ -138,6 +138,7 @@ import {
   preparedRenderWaitable,
   STEM_BEATS_SEAM_VETO_WORDS,
   stemBeatsEvidenceBudgetMs,
+  stemBeatsGoFirst,
   stemBeatsOccurrence,
   stemBeatsOutCueInSec,
   stemBeatsSeamVeto,
@@ -159,7 +160,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { newStyleStandDown, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, stemBeatsEnabled, stemBeatsPreferred } from './regular-stem-mode.js';
 import type {
   DjGestures,
   DjLogEntry,
@@ -700,8 +701,8 @@ class Queue {
     successor: QueueItem;
     result: Promise<Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>>>;
     abandoned: boolean;
-    // Stem Blend can mix the pair, so nothing rendered here: the drain renders
-    // the Blend, and Stem Beats is still untried if that fails.
+    // The pair gets a Stem Blend (stemBeatsGoFirst), so nothing rendered here:
+    // the drain renders it, and Stem Beats is still untried if that fails.
     leftToBlend: boolean;
   }>();
   // Background renders abandoned while still running, until each settles
@@ -2694,6 +2695,16 @@ class Queue {
       || this.closedShowHolding(item, preparing) != null;
   }
 
+  // Which mix the held pair ITEM → INCOMING gets first, on the clock now. Asked
+  // by the background start and the drain, so neither can judge it another way.
+  private beatsGoFirst(item: QueueItem, outgoing: Track, incoming: Track, outTrimEndSec: number | null): boolean {
+    return stemBeatsGoFirst({
+      blendSuits: () => this._stemBlendSuits(outgoing, incoming, { outTrimEndSec }),
+      preferred: stemBeatsPreferred(),
+      remainingSec: this.remainingUntilItemAirs(item),
+    });
+  }
+
   private startBackgroundBeats(item: QueueItem, successor: QueueItem) {
     if (backgroundStartVeto({
       enabled: stemBeatsEnabled() && this.pairDrainActive(),
@@ -2726,16 +2737,16 @@ class Queue {
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
-        const suits = () => this._stemBlendSuits(outgoing, successor.track, { outTrimEndSec: trim.cueOutSec });
+        const beatsFirst = () => this.beatsGoFirst(item, outgoing, successor.track, trim.cueOutSec);
         await this.settleAbandonedBeats(item);
         // The clock now, not at push: a skip may have moved it meanwhile.
         const budget = stemBeatsEvidenceBudgetMs(this.remainingUntilItemAirs(item));
         if (budget > 0 && adjacent()) {
           await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
-            (kind, message) => this.log(kind, message), () => !suits());
+            (kind, message) => this.log(kind, message), beatsFirst);
         }
         if (!adjacent()) return null;
-        if (suits()) {
+        if (!beatsFirst()) {
           // Still this pair's own job: adjacent() has just checked it.
           const own = this._backgroundBeats.get(item);
           if (own) own.leftToBlend = true;
@@ -3105,12 +3116,12 @@ class Queue {
                 const { track: incoming } = successor;
                 await prepareStemPairEvidence([item.track, incoming], Date.now() + prepBudgetMs,
                   pairStillAdjacent, (kind, message) => this.log(kind, message),
-                  () => !this._stemBlendSuits(item.track, incoming, { outTrimEndSec: trim.cueOutSec }));
+                  () => this.beatsGoFirst(item, item.track, incoming, trim.cueOutSec));
               }
-              // Stem Blend first, Stem Beats for the pairs it can't mix. A
-              // prepared Stem Beats render exists only for a pair Stem Blend
-              // turned down, so it is looked at first; a second Stem Beats
-              // attempt never follows it.
+              // A prepared Stem Beats render exists only for a pair that gets
+              // Stem Beats first (stemBeatsGoFirst), so it is looked at first; a
+              // second Stem Beats attempt never follows it. Whichever mix goes
+              // first, the other is still tried if it fails with time left.
               let beatsTried = false;
               let beats: Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>> = null;
               if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
@@ -3145,6 +3156,20 @@ class Queue {
                   }
                 }
               }
+              const incoming = successor;
+              const renderBeats = () => {
+                beatsTried = true;
+                return this._renderStemBeats(item.track, incoming.track, this.remainingUntilItemAirs(item),
+                  (kind, message) => this.log(kind, message), {
+                    occurrence: stemBeatsOccurrence(item, incoming),
+                    pairStillAdjacent,
+                    outTrimEndSec: trim.cueOutSec,
+                    outCueInSec: stemBeatsOutCueInSec(item, trim),
+                  });
+              };
+              // No background render to take: a queue recovered at a restart.
+              if (!beats && !beatsTried && canRenderStemBeats && pairStillAdjacent() && stemBeatsPreferred()
+                && this.beatsGoFirst(item, item.track, successor.track, trim.cueOutSec)) beats = await renderBeats();
               const regular = !beats && pairStillAdjacent() ? await this._renderBlend(
                 item.track, successor.track, this.remainingUntilItemAirs(item), {
                   // A boundary cut is a capped exit as far as the blend is
@@ -3157,15 +3182,7 @@ class Queue {
                   log: message => this.log('mix', message),
                 },
               ) : null;
-              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) {
-                beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
-                  (kind, message) => this.log(kind, message), {
-                    occurrence: stemBeatsOccurrence(item, successor),
-                    pairStillAdjacent,
-                    outTrimEndSec: trim.cueOutSec,
-                    outCueInSec: stemBeatsOutCueInSec(item, trim),
-                  });
-              }
+              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) beats = await renderBeats();
               const blend = beats ?? regular;
               if (blend && item.track.id && successor.track.id
                 && pairStillAdjacent() && !this.drainIneligible(successor)) {
