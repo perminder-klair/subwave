@@ -122,6 +122,8 @@ export async function runCohostedCapability({
       // comply on the first forced attempt, and was the direct cause of a run
       // burning the FULL agentTimeoutMs before recovery got a turn (#555).
       maxSteps: 2,
+      // Step 1 answers (#2795), as on directorAgent.
+      answerOnLastStep: true,
       temperature: 0.9,
       kind: 'generateCohostedSkill',
       timeoutMs: agentDeadlineMs(),

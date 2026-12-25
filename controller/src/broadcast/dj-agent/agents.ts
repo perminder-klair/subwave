@@ -52,6 +52,10 @@ export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   // Opt in to the per-provider discovery budget; it never applies implicitly,
   // since a caller's pinned step cap can be load-bearing.
   providerDiscoveryBudget: true,
+  // The native pass's last step answers (#2795). A pick that searched there
+  // ended with no object, and the done-tool rescue then committed from the
+  // same results at nearly twice the tokens.
+  answerOnLastStep: true,
   timeoutMs: agentDeadline,
   // Discovery deliberately has no Musical Leanings. They are applied exactly
   // once by the constrained final selector after this tool loop has surfaced
@@ -76,6 +80,10 @@ export const requestAgent = defineAgent<RequestRunArgs, PickerExtras>({
   schema: () => requestSchema(),
   maxSteps: 2,
   providerDiscoveryBudget: true,
+  // Kept open on purpose (#2795): a search on the last step still reaches the
+  // done-tool rescue, and for a named song that search can be the one that
+  // finds it. Closing it is a measured decision, not yet taken.
+  answerOnLastStep: false,
   timeoutMs: agentDeadline,
   buildSystem: ({ persona }) => requestSystem(persona),
   // resolveReferences adds the web-backed reference resolver (request path only;
