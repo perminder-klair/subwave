@@ -3,9 +3,11 @@ import test from 'node:test';
 import {
   classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, explicitRequestAttribute, isFramedTitleOnlyRequest, isLyricOrFilmDescription, looksLikeLyricRequest, modelFreeRequest, requestedTitle, rankRequestCandidates, repairRequestMatch, requestArtistMatches, requestCandidateArtistMatches, requestReleaseRank, requestTitleMatches,
   requestTitleSimilarity, resolveDirectRequest, type RequestCatalog, type RequestMatch, type RequestSong,
+  isGreetingLikeRequest, isGenericRequestPhrase,
   asksForKindOfMusic, resolveExactName,
 } from '../src/music/request-match.js';
 import { requestName, transliterationBridges } from '../src/music/request-normalize.js';
+import type { SoundtrackResolution } from '../src/music/request-soundtrack.js';
 
 test('listener requests are classified into deterministic resolver lanes', () => {
   assert.equal(classifyListenerRequest('Bohemian Rhapsody by Queen'), 'named-song-or-artist');
@@ -29,6 +31,82 @@ test('film evidence keeps the in form without capturing language requests', () =
   assert.equal(isLyricOrFilmDescription('play some music in Punjabi'), false);
 });
 
+test('greeting matching handles normalized apostrophes', () => {
+  assert.equal(isGreetingLikeRequest("what's up"), true);
+});
+
+test('generic request phrases are centralized with greeting matching', () => {
+  assert.equal(isGenericRequestPhrase('surprise me'), true);
+  assert.equal(isGenericRequestPhrase('play something for the evening'), false);
+});
+
+test('movie and soundtrack context is parsed as its own deterministic lane', () => {
+  const parsed = modelFreeRequest('play a song from the movie The Devil Wears Prada 2');
+  assert.equal(parsed.title, null);
+  assert.equal(parsed.artist, null);
+  assert.equal(parsed.soundtrackContext?.name, 'The Devil Wears Prada 2');
+  assert.equal(parsed.soundtrackContext?.kind, 'movie');
+  assert.equal(classifyListenerRequest('play a song from the movie The Devil Wears Prada 2', parsed), 'soundtrack-context');
+
+  const language = modelFreeRequest('play a song in Punjabi');
+  assert.equal(language.soundtrackContext, undefined);
+  assert.equal(language.language, 'Punjabi');
+});
+
+test('a named recording retains its movie context for external verification', () => {
+  const parsed = modelFreeRequest('play Shape of Woman from the movie The Devil Wears Prada 2');
+  assert.equal(parsed.soundtrackContext?.title, 'Shape of Woman');
+  assert.equal(parsed.soundtrackContext?.name, 'The Devil Wears Prada 2');
+  assert.equal(parsed.releaseContext?.kind, 'movie');
+});
+
+test('soundtrack resolution queues only the verified local candidate', async () => {
+  const local = { id: 'shape', title: 'Shape of Woman', artist: 'Lady Gaga', soundtrackConfidence: 0.98,
+    soundtrackSource: 'musicbrainz' as const, soundtrackOrder: 1 };
+  const f = fixture({ searchPage: async () => ({ songs: [], rawCount: 0 }) });
+  const result = await resolveDirectRequest(modelFreeRequest('play a song from the movie The Devil Wears Prada 2'), {
+    ...f.deps,
+    text: 'play a song from the movie The Devil Wears Prada 2',
+    exactOnly: true,
+    soundtrackCandidates: async (): Promise<SoundtrackResolution> => ({ status: 'matched', source: 'musicbrainz', candidates: [local] }),
+  });
+  assert.equal(result.track?.id, 'shape');
+  assert.equal(result.source, 'soundtrack:musicbrainz');
+  assert.equal(result.outcome, 'matched');
+});
+
+test('soundtrack resolution skips a verified candidate that is already queued', async () => {
+  const queued = { id: 'queued-shape', title: 'Shape of Woman', artist: 'Lady Gaga', soundtrackConfidence: 0.98,
+    soundtrackSource: 'musicbrainz' as const, soundtrackOrder: 1 };
+  const next = { id: 'next-shape', title: 'Shape of a Woman (Radio Edit)', artist: 'Lady Gaga', soundtrackConfidence: 0.91,
+    soundtrackSource: 'musicbrainz' as const, soundtrackOrder: 2 };
+  const f = fixture({ searchPage: async () => ({ songs: [], rawCount: 0 }) });
+  f.deps.queuedIds.add(queued.id);
+  const result = await resolveDirectRequest(modelFreeRequest('play a song from the movie The Devil Wears Prada 2'), {
+    ...f.deps,
+    text: 'play a song from the movie The Devil Wears Prada 2',
+    exactOnly: true,
+    soundtrackCandidates: async (): Promise<SoundtrackResolution> => ({
+      status: 'matched', source: 'musicbrainz', candidates: [queued, next],
+    }),
+  });
+  assert.equal(result.track?.id, next.id);
+  assert.equal(result.source, 'soundtrack:musicbrainz');
+  assert.equal(result.outcome, 'matched');
+});
+
+test('soundtrack no-match cannot fall through to genre or fallback music', async () => {
+  const f = fixture();
+  const result = await resolveDirectRequest(modelFreeRequest('play a song from the movie Missing Film'), {
+    ...f.deps,
+    text: 'play a song from the movie Missing Film',
+    exactOnly: true,
+    soundtrackCandidates: async (): Promise<SoundtrackResolution> => ({ status: 'no-match', reason: 'no-local-match' }),
+  });
+  assert.equal(result.track, null);
+  assert.equal(result.outcome, 'no-match');
+  assert.equal(f.fallbackCalls(), 0);
+});
 const exact: RequestSong = { id: 'exact', title: 'Bohemian Rhapsody', artist: 'Queen', album: 'A Night at the Opera', genre: 'Rock' };
 const other: RequestSong = { id: 'other', title: 'Another Song', artist: 'Queen', album: 'Other Album', genre: 'Jazz' };
 const filler: RequestSong = { id: 'filler', title: 'Fatigue', artist: 'The Gathering', genre: 'Rock' };
@@ -854,6 +932,122 @@ test('model-free requests recognise album framing', () => {
   assert.equal(match.album, 'Fearless');
   assert.equal(match.scope, 'album');
   assert.deepEqual(match.search_terms, ['Fearless']);
+});
+
+test('album context keeps the album and artist separate across natural request forms', () => {
+  const cases: Array<[string, string | null, string | null, string | null, string]> = [
+    ['Play a song from Pyaas album by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Play a song from the Pyaas album by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Play any track from the album Pyaas by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Can you play a track from Babbu Maan’s Pyaas album', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Play the album Pyaas by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Play Mittran Di Chhatri from the album Pyaas by Babbu Maan', 'Mittran Di Chhatri', 'Pyaas', 'Babbu Maan', 'song'],
+    ['Play something from Pyaas by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['Please play one song off Babbu Maan album Pyaas', null, 'Pyaas', 'Babbu Maan', 'album'],
+    ['I want a song from Pyaas album by Babbu Maan', null, 'Pyaas', 'Babbu Maan', 'album'],
+  ];
+  for (const [text, title, album, artist, scope] of cases) {
+    const parsed = modelFreeRequest(text);
+    assert.equal(parsed.title, title, text);
+    assert.equal(parsed.album, album, text);
+    assert.equal(parsed.artist, artist, text);
+    assert.equal(parsed.scope, scope, text);
+  }
+  assert.equal(modelFreeRequest('play a song from The Proclaimers').artist, 'The Proclaimers');
+});
+
+test('connector words inside a title are not promoted to an artist', () => {
+  assert.equal(modelFreeRequest('Play Stand by Me').title, 'Stand by Me');
+  assert.equal(modelFreeRequest('Play Stand by Me').artist, null);
+  assert.equal(modelFreeRequest('Play Stand by Me by Ben E. King').title, 'Stand by Me');
+  assert.equal(modelFreeRequest('Play Stand by Me by Ben E. King').artist, 'Ben E. King');
+});
+
+test('an explicitly named artist resolves a one-edit album typo, but only uniquely', async () => {
+  const wanted = { id: 'pyaas-track', title: 'Mittran Di Chhatri', artist: 'Babbu Maan', album: 'Pyaas' };
+  const f = fixture({
+    searchPage: async () => ({ songs: [], rawCount: 0 }),
+    resolveArtist: async () => ({ id: 'babbu', name: 'Babbu Maan' }),
+    getArtist: async () => ({ album: [{ id: 'pyaas', name: 'Pyaas' }, { id: 'other', name: 'Amli Anthem' }] }),
+    getAlbum: async id => id === 'pyaas' ? [wanted] : [],
+  });
+  const result = await resolveDirectRequest(modelFreeRequest('play a song from Pyass album by Babbu Maan'), {
+    ...f.deps,
+    text: 'play a song from Pyass album by Babbu Maan',
+    exactOnly: true,
+  });
+  assert.equal(result.track?.id, wanted.id);
+  assert.equal(result.outcome, 'matched');
+});
+
+test('album context removes a framing article and verifies the stored album spelling', async () => {
+  const wanted = { id: 'pyass-track', title: 'Mittran Di Chhatri', artist: 'Babbu Maan', album: 'Pyass' };
+  const text = 'play a song from the Pyaas album by Babbu Maan';
+  const parsed = modelFreeRequest(text);
+  assert.equal(parsed.album, 'Pyaas');
+  const f = fixture({
+    searchPage: async () => ({ songs: [], rawCount: 0 }),
+    resolveArtist: async () => ({ id: 'babbu', name: 'Babbu Maan' }),
+    getArtist: async () => ({ album: [{ id: 'pyass', name: 'Pyass' }] }),
+    getAlbum: async () => [wanted],
+  });
+  const result = await resolveDirectRequest(parsed, { ...f.deps, text, exactOnly: true });
+  assert.equal(result.track?.id, wanted.id);
+  assert.equal(result.outcome, 'matched');
+});
+
+test('an album-only one-edit typo resolves only a unique local album', async () => {
+  const wanted = { id: 'pyass-track', title: 'Mittran Di Chhatri', artist: 'Babbu Maan', album: 'Pyass' };
+  const text = 'play a song from album Pyaas';
+  const f = fixture({
+    searchPage: async () => ({ songs: [], rawCount: 0 }),
+    fuzzySearch: async () => [wanted],
+  });
+  const result = await resolveDirectRequest(modelFreeRequest(text), { ...f.deps, text, exactOnly: true });
+  assert.equal(result.track?.id, wanted.id);
+  assert.equal(result.source, 'local-fuzzy-album:fuzzy');
+  assert.equal(result.outcome, 'matched');
+});
+
+test('a unique exact title can verify a lead-artist short alias without splitting collaborations', async () => {
+  const jassiTrack = { id: 'laung', title: 'Laung Da Lashkara', artist: 'Jasbir Jassi, Mahalakshmi Iyer & Hard Kaur' };
+  const jassiFixture = fixture({
+    searchPage: async query => query === jassiTrack.title ? { songs: [jassiTrack], rawCount: 1 } : { songs: [], rawCount: 0 },
+  });
+  const jassi = await resolveDirectRequest(
+    { title: jassiTrack.title, artist: 'Jassi', scope: 'song' },
+    { ...jassiFixture.deps, text: 'Laung Da Lashkara by Jassi', exactOnly: true },
+  );
+  assert.equal(jassi.track?.id, jassiTrack.id);
+  assert.equal(jassi.outcome, 'matched');
+
+  const fireTrack = { id: 'fire', title: 'September', artist: 'Earth, Wind & Fire' };
+  const fireFixture = fixture({
+    searchPage: async query => query === fireTrack.title ? { songs: [fireTrack], rawCount: 1 } : { songs: [], rawCount: 0 },
+  });
+  const fire = await resolveDirectRequest(
+    { title: fireTrack.title, artist: 'Fire', scope: 'song' },
+    { ...fireFixture.deps, text: 'September by Fire', exactOnly: true },
+  );
+  assert.equal(fire.track, null);
+  assert.equal(fire.outcome, 'no-match');
+});
+
+test('an album miss never falls back to another album by the same artist', async () => {
+  const otherAlbum = { id: 'other-track', title: 'Other Track', artist: 'Babbu Maan', album: 'Amli Anthem' };
+  const f = fixture({
+    searchPage: async () => ({ songs: [otherAlbum], rawCount: 1 }),
+    resolveArtist: async () => ({ id: 'babbu', name: 'Babbu Maan' }),
+    getArtist: async () => ({ album: [{ id: 'other', name: 'Amli Anthem' }] }),
+    getAlbum: async () => [otherAlbum],
+  });
+  const result = await resolveDirectRequest(modelFreeRequest('play a song from Missing Record by Babbu Maan'), {
+    ...f.deps,
+    text: 'play a song from Missing Record by Babbu Maan',
+    exactOnly: true,
+  });
+  assert.equal(result.track, null);
+  assert.equal(result.outcome, 'no-match');
 });
 
 test('short transliterated lyric prose is routed to evidence resolution', () => {

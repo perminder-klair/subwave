@@ -69,7 +69,7 @@ beforeEach(async context => {
   await settings.update({
     tts: { enabled: false },
     llm: { requestMatching: 'direct', provider: 'openai-compatible', compatibleMode: 'local',
-      baseUrl: 'http://direct-model.invalid/v1', model: 'no-tools', fallback: { enabled: false }, dailyTokenCap: 0, requestTimeoutMs: 300000, agentTimeoutMs: 45000 },
+      requestWebResolve: false, baseUrl: 'http://direct-model.invalid/v1', model: 'no-tools', fallback: { enabled: false }, dailyTokenCap: 0, requestTimeoutMs: 300000, agentTimeoutMs: 45000 },
     requests: { enabled: true, onePendingPerIp: false, maxPending: 50, globalHourlyCap: 1000, repeatCooldownMin: 120 },
   } as never);
   queue.upcoming = [];
@@ -284,25 +284,6 @@ test('an agent infrastructure failure falls through to the deterministic resolve
   assert.equal(result.track.title, exact.title);
   assert.equal(agentCalls, 1);
   assert.equal(bodies.length, 1);
-});
-
-test('a song request naming only a film goes through evidence identification', async () => {
-  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
-  const shapeOfWoman = { id: 'shape-of-woman', title: 'Shape of Woman', artist: 'Fixture Artist', album: 'The Devil Wears Prada 2' };
-  agentResult = {
-    object: { id: shapeOfWoman.id, ack: 'Found a track from that film.' },
-    steps: 1,
-    toolCalls: [{ name: 'identifyRequestedTrack', result: { candidates: [shapeOfWoman] } }],
-    extras: { seen: new Map([[shapeOfWoman.id, shapeOfWoman]]) },
-  };
-  for (const text of ['a song from The Devil Wears Prada 2', 'a song from The Devil Wears Prada2']) {
-    const result = await submit(text);
-    assert.equal(result.outcome, 'matched');
-    assert.equal(result.track.title, shapeOfWoman.title);
-    assert.equal(result.track.artist, shapeOfWoman.artist);
-    queue.upcoming = [];
-  }
-  assert.equal(agentCalls, 2);
 });
 
 test('an evidence-agent miss does not enter the unsupported direct-request path', async () => {
@@ -1293,67 +1274,6 @@ async function advanceUntilSettled(t: TestContext, entry: { status: string }, li
   assert.notEqual(entry.status, 'pending', `still pending after ${limitMs} ms`);
 }
 
-// At default deadlines the interpreter gets the time left less the library's
-// 25 s: 20 s once the agent has spent its 45 s.
-test('an agent that fails at its deadline still leaves the interpreter 20 s and the library its 25 s', async t => {
-  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
-  agentDelayMs = 45_000;
-  agentError = Object.assign(new Error('djAgentRequest exceeded 45000ms deadline'), { name: 'AgentDeadlineError' });
-  modelDelayMs = 19_000;
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  const entry = listenerEntry('Bohemian Rhapsody by Queen');
-  const settled = resolveListenerRequest(entry);
-  await advanceUntilSettled(t, entry, 70_000);
-  await settled;
-  assert.equal(entry.outcome, 'matched');
-  assert.equal(queue.upcoming[0].track.id, exact.id);
-  assert.equal(bodies.length, 1, 'the interpreter was given its time');
-  agentError = null;
-});
-
-// The request agent is capped by the time left before the catalogue's 25 s
-// (djAgent `timeLeftMs`): a backup rerun after a primary that answered and ran
-// out gets what is left (20 s at the defaults), never a fresh 45 s.
-test('the request agent is given the time left before the catalogue reserve', async t => {
-  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
-  const read: number[] = [];
-  agentRun = async args => {
-    read.push(args.timeLeftMs?.() ?? NaN);
-    await new Promise(resolve => setTimeout(resolve, 45_000));
-    read.push(args.timeLeftMs?.() ?? NaN);
-    return agentPicked(exact);
-  };
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  const entry = listenerEntry('Bohemian Rhapsody by Queen');
-  const settled = resolveListenerRequest(entry);
-  await advanceUntilSettled(t, entry, 50_000);
-  await settled;
-  assert.equal(entry.outcome, 'matched');
-  assert.ok(read[0] > 64_000 && read[0] <= 65_000, `90 s less 25 s at the start (${read[0]})`);
-  assert.ok(read[1] > 19_000 && read[1] <= 20_000, `20 s left once the primary spent its 45 s (${read[1]})`);
-});
-
-// The run below stands in for djAgent's legs: a primary that answered, then
-// ran out at 45 s, and a backup that never answers and runs to its budget,
-// which is the caller's time left when there is one, a fresh 45 s otherwise.
-test('a backup rerun that never answers still leaves the request its catalogue fallback', async t => {
-  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
-  agentRun = async args => {
-    await new Promise(resolve => setTimeout(resolve, 45_000));
-    const backupMs = args.timeLeftMs ? Math.min(45_000, args.timeLeftMs()) : 45_000;
-    await new Promise(resolve => setTimeout(resolve, backupMs));
-    throw Object.assign(new Error('djAgentRequest backup exceeded its deadline'), { name: 'AgentDeadlineError' });
-  };
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  const entry = listenerEntry('Bohemian Rhapsody by Queen');
-  const settled = resolveListenerRequest(entry);
-  await advanceUntilSettled(t, entry, 89_000);
-  await settled;
-  assert.equal(entry.outcome, 'matched', 'reached the catalogue, not the ceiling');
-  assert.equal(queue.upcoming[0].track.id, exact.id);
-  assert.equal(entry.interpretationFallback, true, 'the catalogue reserve went to the literal lookup');
-});
-
 test('a raised Agent deadline is honoured: an answer at 70 s still queues', async t => {
   await settings.update({ llm: { requestMatching: 'agentic', agentTimeoutMs: 120_000 } } as never);
   agentDelayMs = 70_000;
@@ -1774,7 +1694,7 @@ const vibes = [
   'got anything upbeat', 'any chill songs for tonight', "i'd love some jazz tonight",
   'something chill for the evening', 'play me some rock', 'put on something mellow for me please', 'hey dj something chill', 'something upbeat for the drive home',
   'please play something relaxing for my mum', 'some chill tunes for the evening',
-  'रोमांटिक गाने', 'рок музыка', 'música rock', 'something from the movie Titanic',
+  'रोमांटिक गाने', 'рок музыка', 'música rock',
   // Nothing marks these as vibes, which is why the default has to be the alternative.
   'lazy sunday', 'sunday brunch', 'late night jazz', 'top 40', 'funk', 'daaku',
 ];
@@ -1840,7 +1760,6 @@ test('"from" names no artist the library must hold, whatever a model reads', asy
   catalogueSongs = [filler];
   searchEmpty = true;
   for (const [text, reading] of [
-    ['something from the movie Titanic', { title: null, search_terms: ['Titanic'] }],
     ['something from Queen', { title: null, artist: 'Queen', search_terms: [] }],
     ['music from Iceland', { title: null, search_terms: [] }],
   ] as const) {
@@ -1859,12 +1778,15 @@ test('an act the interpreter reads, with no such act, is a miss', async () => {
   assert.equal((await submit('play Nobody Special')).outcome, 'no-match');
 });
 
-test('music from a film is a kind of music, a song from one is an identification', async () => {
+test('movie-context requests do not fall back when soundtrack lookup is disabled', async () => {
   catalogueSongs = [filler];
   searchEmpty = true;
-  modelOutput = { kind: 'track', title: null, search_terms: [], scope: 'song' };
-  assert.equal((await submit('music from the movie Titanic')).outcome, 'substituted');
-  assert.equal((await submit('a song from the movie Titanic')).outcome, 'unsupported');
+  for (const text of ['music from the movie Titanic', 'a song from the movie Titanic']) {
+    const result = await submit(text);
+    assert.equal(result.outcome, 'unsupported');
+    assert.match(result.message, /online soundtrack lookup enabled/i);
+    assert.equal(queue.upcoming.length, 0);
+  }
 });
 
 test('a generic ask gets no fuzzy reading of a title made of the same word', async () => {
@@ -1989,25 +1911,6 @@ for (const text of ['Bohemian Rhapsody', 'Queen Bohemian Rhapsody', 'Bohemian Rh
     assert.equal(queue.upcoming[0].track.id, exact.id);
   });
 }
-
-test('a stalled re-pick leaves a slow library its reserve at default deadlines', async t => {
-  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
-  agentDelayMs = 44_000;
-  agentResult = { object: { ack: 'x' }, ...searched, extras: { seen: new Map([[filler.id, filler]]) } };
-  modelStalls = true;
-  libraryDelayMs = 3000;
-  // Earlier tests leave the request breaker open, which would skip the agent
-  // and the re-pick this is about. An hour on, its cooldown has passed.
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 3_600_000 });
-  const entry = listenerEntry('Bohemian Rhapsody by Queen');
-  const settled = resolveListenerRequest(entry);
-  await advanceUntilSettled(t, entry, 91_000);
-  await settled;
-  assert.equal(agentCalls, 1);
-  assert.ok(bodies.length > 0, 'the re-pick reached the model');
-  assert.equal(entry.outcome, 'matched');
-  assert.equal(queue.upcoming[0].track.id, exact.id);
-});
 
 // The interpreter reads first, as it does on develop. Nothing the literal parse
 // or the catalogue finds outranks its reading, and a track called what the
@@ -2431,4 +2334,98 @@ test('with no model the rest of a request is an alternative once its genre is dr
   assert.equal(result.outcome, 'substituted');
   assert.match(result.ack, /alternative/);
   assert.equal(requestLog.snapshot(1)[0].pickSource, 'library-mood:calm');
+});
+
+// Keep this at the end: the soundtrack resolver bypasses the request agent, so
+// its test must not change the shared request-breaker state used above.
+test('explicit movie requests do not reach the request agent when soundtrack lookup is disabled', async () => {
+  await settings.update({ llm: { requestMatching: 'agentic', requestWebResolve: false } } as never);
+  const shapeOfWoman = { id: 'shape-of-woman', title: 'Shape of Woman', artist: 'Fixture Artist', album: 'The Devil Wears Prada 2' };
+  agentResult = {
+    object: { id: shapeOfWoman.id, ack: 'Found a track from that film.' },
+    steps: 1,
+    toolCalls: [{ name: 'identifyRequestedTrack', result: { candidates: [shapeOfWoman] } }],
+    extras: { seen: new Map([[shapeOfWoman.id, shapeOfWoman]]) },
+  };
+  for (const text of ['a song from the movie The Devil Wears Prada 2', 'a song from the movie The Devil Wears Prada2']) {
+    const result = await submit(text);
+    assert.equal(result.outcome, 'unsupported');
+    assert.match(result.message, /online soundtrack lookup enabled/i);
+    assert.equal(queue.upcoming.length, 0);
+  }
+  assert.equal(agentCalls, 0);
+});
+
+// The budget tests share the module-level breaker. Keep them with the other
+// deadline cases, after ordinary agent-route assertions.
+test('the request agent is given the time left before the catalogue reserve', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  const read: number[] = [];
+  agentRun = async args => {
+    read.push(args.timeLeftMs?.() ?? NaN);
+    await new Promise(resolve => setTimeout(resolve, 45_000));
+    read.push(args.timeLeftMs?.() ?? NaN);
+    return agentPicked(exact);
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 3_600_000 });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 50_000);
+  await settled;
+  assert.equal(entry.outcome, 'matched');
+  assert.ok(read[0] > 64_000 && read[0] <= 65_000, `90 s less 25 s at the start (${read[0]})`);
+  assert.ok(read[1] > 19_000 && read[1] <= 20_000, `20 s left once the primary spent its 45 s (${read[1]})`);
+});
+
+test('a backup rerun that never answers still leaves the request its catalogue fallback', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  agentRun = async args => {
+    await new Promise(resolve => setTimeout(resolve, 45_000));
+    const backupMs = args.timeLeftMs ? Math.min(45_000, args.timeLeftMs()) : 45_000;
+    await new Promise(resolve => setTimeout(resolve, backupMs));
+    throw Object.assign(new Error('djAgentRequest backup exceeded its deadline'), { name: 'AgentDeadlineError' });
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 7_200_000 });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 89_000);
+  await settled;
+  assert.equal(entry.outcome, 'matched', 'reached the catalogue, not the ceiling');
+  assert.equal(queue.upcoming[0].track.id, exact.id);
+  assert.equal(entry.interpretationFallback, true, 'the catalogue reserve went to the literal lookup');
+});
+
+test('a stalled re-pick leaves a slow library its reserve at default deadlines', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  agentDelayMs = 44_000;
+  agentResult = { object: { ack: 'x' }, ...searched, extras: { seen: new Map([[filler.id, filler]]) } };
+  modelStalls = true;
+  libraryDelayMs = 3000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 10_800_000 });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 91_000);
+  await settled;
+  assert.equal(agentCalls, 1);
+  assert.ok(bodies.length > 0, 'the re-pick reached the model');
+  assert.equal(entry.outcome, 'matched');
+  assert.equal(queue.upcoming[0].track.id, exact.id);
+});
+
+// This failure can open the module-level request breaker. Keep it after all
+// assertions that need the agent so the suite remains independent of ordering.
+test('an agent that fails at its deadline still leaves the interpreter 20 s and the library its 25 s', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  agentDelayMs = 45_000;
+  agentError = Object.assign(new Error('djAgentRequest exceeded 45000ms deadline'), { name: 'AgentDeadlineError' });
+  modelDelayMs = 19_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 14_400_000 });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 70_000);
+  await settled;
+  assert.equal(entry.outcome, 'matched');
+  assert.equal(queue.upcoming[0].track.id, exact.id);
+  assert.equal(bodies.length, 1, 'the interpreter was given its time');
+  agentError = null;
 });

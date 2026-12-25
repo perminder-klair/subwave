@@ -20,11 +20,12 @@ import {
   hasUnspacedNativeScript,
 } from './request-normalize.js';
 import { bpmCompat, keyCompat } from './mix.js';
+import type { SoundtrackRequestContext, SoundtrackResolution } from './request-soundtrack.js';
 
 // Keep the long-standing request-match exports stable for scripts and route
 // consumers while the shared normalization helpers live in their own module.
-export { requestName, looksLikeLyricRequest } from './request-normalize.js';
-export { isLyricOrFilmDescription } from './request-normalize.js';
+export { requestName, requestTextSimilarity, looksLikeLyricRequest } from './request-normalize.js';
+export { isLyricOrFilmDescription, isGreetingLikeRequest, isGenericRequestPhrase } from './request-normalize.js';
 
 export interface RequestMatch {
   kind?: string;
@@ -64,6 +65,11 @@ export interface RequestMatch {
   // be one, so with no interpreter resolveExactName offers them to the
   // catalogue, and the agent's searchLibrary looks for them.
   bareName?: string;
+  // A named movie/soundtrack context is resolved through structured external
+  // tracklists, then verified against this library. `explicit: false` is the
+  // safe fallback hypothesis for "a song from X": local artist resolution
+  // gets first refusal before the context is used.
+  soundtrackContext?: SoundtrackRequestContext;
   // A named similarity request is resolved through the same recording
   // identity verifier before its neighbours are considered.
   similarTo?: {
@@ -79,6 +85,7 @@ export type ListenerRequestClass =
   | 'named-song-or-artist'
   | 'lyrics-or-description'
   | 'attributes'
+  | 'soundtrack-context'
   | 'ambiguous-music'
   | 'non-music-chat';
 
@@ -174,7 +181,7 @@ function titleSearchVariants(value: string): string[] {
 export interface RequestSelection {
   track: RequestSong | null;
   source: string;
-  outcome: 'matched' | 'substituted' | 'cooldown' | 'already-queued' | 'no-match' | 'unsupported';
+  outcome: 'matched' | 'substituted' | 'cooldown' | 'already-queued' | 'no-match' | 'unsupported' | 'provider-error' | 'timeout';
   errors: string[];
   unmetPreferences?: string[];
   unsupported?: string[];
@@ -254,23 +261,54 @@ export function directRequestUnsupported(text: string, match: RequestMatch = {})
   // has lost its apostrophes, so '80s and 80's arrive as 80s.
   if (/(?<!\b(?:my|his|her|their|your|our)\s+(?:(?:early|mid|late)[\s-]+)?)(?<!\b(?:over|under)[\s-]+)(?<![\p{L}\p{N}])(?:[2-9]0s|(?:twen|thir|for|fif|six|seven|eigh|nine)ties)(?![\p{L}\p{N}])/iu.test(prose)) reasons.add('era');
   if (/\b(?:instrumental|acoustic|live)\s+(?:only|music|songs?|tracks?|versions?)\b|\b(?:only|strictly)\s+(?:instrumental|acoustic|live)\b|\bwithout\s+(?:vocals|singing|lyrics)\b/i.test(prose)) reasons.add('recording condition');
-  if (/\b(?:song|track|one)\s+(?:from|in)\s+(?:that|the|a)\s+(?:new\s+)?(?:film|movie|show|advert|commercial)\b|\b(?:song|track|one)\s+(?:with|containing|that has)\s+(?:the\s+)?(?:lyrics|words|line)\b/i.test(prose)) reasons.add('external identification');
+  if (!match.soundtrackContext
+    && /\b(?:song|track|one|music)\s+(?:from|in)\s+(?:(?:that|the|a)\s+)?(?:new\s+)?(?:film|movie|show|advert|commercial)\b|\b(?:song|track|one)\s+(?:with|containing|that has)\s+(?:the\s+)?(?:lyrics|words|line)\b/i.test(prose)) reasons.add('external identification');
   if (/\b(?:one|song|track|music)\s+(?:we|you|I)\s+(?:discussed|mentioned|requested|talked about)\s+(?:earlier|before|yesterday|last)\b/i.test(prose)) reasons.add('earlier conversation');
   return [...reasons];
 }
 
 const QUOTED_NAMES = /"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu;
 
-// The framing before a name: "could you play", "please put on".
+// The framing before a name: "could you play", "please put on". Keep the
+// expression deliberately narrow. In particular, "I Want It That Way" is a
+// real title, so a generic "I want" strip would damage the identity before
+// the catalogue gets a chance to prove it.
 const REQUEST_LEAD = /^\s*(?:(?:please\s+)?(?:can|could|would)\s+you\s+)?(?:(?:please\s+)?(?:play|put on|queue|request)\s+)?/i;
+
+function stripRequestLead(text: string): string {
+  let cleaned = text.trim();
+  const leads = [
+    /^(?:please\s+)?(?:can|could|would)\s+(?:you\s+)?(?:please\s+)?(?:play|put\s+on|queue|request|hear|listen\s+to)\s+/iu,
+    /^(?:please\s+)?(?:can|could|may)\s+i\s+(?:please\s+)?(?:play|put\s+on|queue|request|hear|listen\s+to)\s+/iu,
+    /^(?:please\s+)?i(?:['’]d|\s+would)?\s+(?:like|love|want|need)\s+(?:to\s+)?(?:play|put\s+on|queue|request|hear|listen\s+to)\s+/iu,
+    /^(?:please\s+)?i(?:['’]d|\s+would)?\s+(?:like|love|want|need)\s+(?=(?:a|an|the|any|some|something|anything|one|music|song|track)\b)/iu,
+    /^(?:please\s+)?(?:give\s+me|let\s+me\s+hear)\s+/iu,
+  ];
+  for (const lead of leads) {
+    const next = cleaned.replace(lead, '');
+    if (next !== cleaned) {
+      cleaned = next.trim();
+      break;
+    }
+  }
+  return cleaned.replace(REQUEST_LEAD, '').trim();
+}
 
 // The name quoted right after the request's framing, without whatever follows
 // its closing quote: `play "X" for my mum` names X. A bare "please" frames a
 // quote too (`please "X"`), though never an unquoted name ("Please Please Me").
 export function leadingQuotedName(text: string): string | null {
-  const head = text.replace(REQUEST_LEAD, '').replace(/^please\s+/i, '');
+  const head = stripRequestLead(text).replace(/^please\s+/iu, '');
   const span = head.match(QUOTED_NAMES)?.[0];
   return span && head.startsWith(span) ? span.slice(1, -1).trim() || null : null;
+}
+
+function lastUnquotedMatch(text: string, pattern: RegExp): RegExpMatchArray | null {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+  const global = new RegExp(pattern.source, flags);
+  let found: RegExpMatchArray | null = null;
+  for (const match of text.matchAll(global)) found = match;
+  return found;
 }
 
 // Replace whole names in the listener's text with `token`, and every quoted
@@ -289,6 +327,12 @@ function maskNames(text: string, names: Array<string | null | undefined>, token:
   return prose;
 }
 
+// Does the listener's text hold `term` as whole words? Only an occurrence of
+// this term is proof, never an unrelated quoted span.
+function inRequest(text: string, term: string): boolean {
+  return maskNames(text, [term], ' \u0000 ', false).includes('\u0000');
+}
+
 // Names are data, including exclusion-like words in titles and years in artist
 // names. Mask whole names, the reading's name search terms included, before
 // looking for conditions or attribute evidence.
@@ -301,12 +345,6 @@ function requestConditionProse(text: string, match: RequestMatch): string {
 const REQUEST_FRAME = new Set(['play', 'please', 'pls', 'can', 'could', 'would', 'will', 'you', 'i', 'id', 'im', 'like',
   'love', 'want', 'wanna', 'to', 'hear', 'listen', 'put', 'on', 'queue', 'request', 'me', 'us', 'some', 'a', 'an', 'the',
   'song', 'track', 'tune', 'by', 'from', 'of', 'next', 'now', 'up', 'hey', 'hi', 'dj', 'thanks', 'thank', 'cheers', 'just']);
-
-// Does the listener's text hold `term` as whole words? Only an occurrence of
-// this term is proof, never an unrelated quoted span.
-function inRequest(text: string, term: string): boolean {
-  return maskNames(text, [term], ' \u0000 ', false).includes('\u0000');
-}
 
 // Voice clients often append a dedication or a polite closing after the
 // recording name. These words are request framing, not part of the title or
@@ -519,6 +557,25 @@ function releaseContextFuzzyMatches(context: NonNullable<RequestMatch['releaseCo
   });
 }
 
+// Album names are resolved only inside an explicitly named artist catalogue.
+// Permit one small speech-recognition typo there, but keep numeric sequel and
+// edition markers exact and never fuzzy-match a bare album against the whole
+// library. The caller also requires a unique candidate before accepting this.
+function albumNameFuzzyMatches(want: string, got: string | undefined): boolean {
+  const wanted = requestName(want).split(' ').filter(Boolean);
+  const actual = requestName(got).split(' ').filter(Boolean);
+  if (!wanted.length || wanted.length !== actual.length) return false;
+  let edits = 0;
+  for (let index = 0; index < wanted.length; index++) {
+    const left = wanted[index]!;
+    const right = actual[index]!;
+    if (left === right) continue;
+    if (/^(?:\d+|[ivxlcdm]+)$/iu.test(left) || /^(?:\d+|[ivxlcdm]+)$/iu.test(right)
+      || left.length < 4 || right.length < 4 || !oneEditApart(left, right) || ++edits > 1) return false;
+  }
+  return edits === 1;
+}
+
 // Credits key through recency's shared name fold and split only on
 // feat./ft./featuring, the blocklist's rule: "&", "+" and commas sit inside
 // real band names, so "Fire" never names "Earth, Wind & Fire". A collaboration
@@ -622,6 +679,21 @@ function bridgedActNames(want: unknown, song: RequestSong): string[] {
   return candidateArtistCredits(song).flatMap(candidateArtistValues)
     .filter(credit => wanted.some(value => sameActName(value, credit) && !sameActName(value, credit, 'same')))
     .map(credit => artistIdentityKey(credit));
+}
+
+// A listener may use the short name of the lead credited artist when naming a
+// specific recording (for example, "Laung Da Lashkara by Jassi" for a row led
+// by "Jasbir Jassi"). This is deliberately narrower than normal artist
+// matching: one token of at least five letters, the token must occur in the
+// lead credit before collaboration separators, and the caller must have one
+// unique exact-title candidate. We never split commas or ampersands for the
+// ordinary artist matcher, so a short word such as "Fire" cannot select
+// "Earth, Wind & Fire".
+function requestPrimaryArtistAliasMatches(want: unknown, song: RequestSong): boolean {
+  const tokens = requestName(want).split(' ').filter(Boolean);
+  if (tokens.length !== 1 || tokens[0]!.length < 5) return false;
+  const lead = String(song.artist ?? '').split(/\s*(?:,|&|\+)\s*/u, 1)[0] || '';
+  return requestName(lead).split(' ').includes(tokens[0]!);
 }
 
 function requestCandidateArtistSimilarity(want: unknown, song: RequestSong): number {
@@ -1033,17 +1105,130 @@ export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): b
     && !asksForKindOfMusic(text);
 }
 
+// After an explicit `movie` or `film` marker, a relative clause usually
+// describes the film rather than naming it. Keep those requests on the
+// evidence path instead of querying providers with prose as a title.
+function isDescriptiveReleaseContext(value: string): boolean {
+  return /^(?:with|where|when|who|whose|which)\s+(?:the|a|an)\b/iu.test(value.trim());
+}
+
 export function modelFreeRequest(text: string): RequestMatch {
-  const cleaned = text.replace(REQUEST_LEAD, '').replace(/\s+please[.!?]*$/i, '').trim();
+  const cleaned = stripRequestLead(text).replace(/\s+please[.!?]*$/iu, '').trim();
   const unquote = (s: string) => s.replace(/^["'“‘]|["'”’][.!?]*$/g, '').trim();
+  const makeAlbumMatch = (albumValue: string, artistValue: string | null, titleValue: string | null = null): RequestMatch => {
+    const album = unquote(albumValue);
+    const artist = artistValue ? unquote(artistValue) : null;
+    const title = titleValue ? unquote(titleValue) : null;
+    return {
+      kind: 'track', title, album, artist, genre: null, language: null,
+      mood: null, sort: null, scope: title ? 'song' : 'album',
+      search_terms: [album, artist, title].filter((value): value is string => !!value),
+      intent: album ? `Wants a track from the album ${album}${artist ? ` by ${artist}` : ''}.` : 'Wants a track from an album.', ack: '',
+    };
+  };
+  const stripAlbumMarker = (value: string): string => {
+    const original = value.trim();
+    // A leading article belongs to the request frame in "from the album X",
+    // while an article before a trailing marker belongs to the same frame in
+    // "from the X album". Remove only that framing article; preserve a real
+    // title such as "The Wall" in "play the album The Wall".
+    const leadingMarker = original.replace(/^(?:the\s+)?(?:album|record|lp)\s+/iu, '');
+    if (leadingMarker !== original) return leadingMarker.trim();
+    const trailingMarker = original.replace(/\s+(?:album|record|lp)$/iu, '').trim();
+    return trailingMarker.replace(/^the\s+/iu, '').trim();
+  };
   const albumPhrase = cleaned.match(/^(?:the\s+)?album\s+(.+?)[.!?]*$/iu);
   if (albumPhrase) {
+    const masked = cleaned.replace(QUOTED_NAMES, name => '\u0000'.repeat(name.length));
+    const by = lastUnquotedMatch(masked, /\s+by\s+/iu);
+    if (by) return makeAlbumMatch(
+      cleaned.slice(0, by.index!).replace(/^(?:the\s+)?album\s+/iu, ''),
+      cleaned.slice(by.index! + by[0].length).replace(/[.!?]*$/u, ''),
+    );
     const album = unquote(albumPhrase[1]);
     return {
       kind: 'track', title: null, album, artist: null, genre: null, language: null,
       mood: null, sort: null, scope: 'album', search_terms: album ? [album] : [],
       intent: album ? `Wants a track from the album ${album}.` : 'Wants a track from an album.', ack: '',
     };
+  }
+  const maskedCleaned = cleaned.replace(QUOTED_NAMES, name => '\u0000'.repeat(name.length));
+  const releaseRelation = maskedCleaned.match(/\s+(?:from|off|of)\s+/iu);
+  if (releaseRelation) {
+    const before = cleaned.slice(0, releaseRelation.index).trim();
+    const afterStart = releaseRelation.index! + releaseRelation[0].length;
+    const after = cleaned.slice(afterStart).replace(/[.!?]*$/u, '').trim();
+    const genericFrame = /^(?:(?:a|an|any|some|one|the)\s+)?(?:song|track|tune|music|something|anything)$/iu.test(before);
+    const afterMasked = maskedCleaned.slice(afterStart);
+    const by = lastUnquotedMatch(afterMasked, /\s+by\s+/iu);
+    const releaseSpec = by
+      ? { release: after.slice(0, by.index).trim(), artist: after.slice(by.index! + by[0].length).trim() }
+      : { release: after, artist: '' };
+    const release = stripAlbumMarker(releaseSpec.release);
+    const explicitAlbum = /^(?:the\s+)?(?:album|record|lp)\b/iu.test(releaseSpec.release)
+      || /\b(?:album|record|lp)$/iu.test(releaseSpec.release);
+    const possessive = releaseSpec.release.match(/^(.+?)[’']s\s+(?:the\s+)?(.+?)\s+(?:album|record|lp)$/iu);
+    const artistFirst = releaseSpec.release.match(/^(.+?)\s+(?:album|record|lp)\s+(.+)$/iu);
+    if (possessive) {
+      return makeAlbumMatch(possessive[2], possessive[1], genericFrame ? null : before);
+    }
+    if (artistFirst && !by) {
+      return makeAlbumMatch(artistFirst[2], artistFirst[1], genericFrame ? null : before);
+    }
+    if (by && (genericFrame || explicitAlbum)) {
+      return makeAlbumMatch(release, releaseSpec.artist, genericFrame ? null : before);
+    }
+    // `a song from Album by Artist` is an album request even when the word
+    // album was omitted. For a named title, the same shape remains a release
+    // context and is verified by the normal title/context resolver below.
+    if (by && genericFrame && release) return makeAlbumMatch(release, releaseSpec.artist);
+  }
+  // A generic soundtrack request is a pool request, not a request for one
+  // model-identified song. Keep bare `from X` as an artist-first hypothesis,
+  // with a soundtrack context retained for the resolver if that artist is
+  // absent locally. Explicit movie/film/soundtrack wording is unambiguous.
+  const genericSoundtrack = cleaned.match(/^(?:(?:a|an|any|some|one|the)\s+)?(?:song|track|tune|music|something|anything)\s+(from|in)\s+(.+?)[.!?]*$/iu);
+  if (genericSoundtrack) {
+    const connector = genericSoundtrack[1].toLocaleLowerCase();
+    let contextName = genericSoundtrack[2].trim();
+    let kind: SoundtrackRequestContext['kind'] = 'unknown';
+    let explicit = false;
+    const leading = contextName.match(/^(?:the\s+)?(?:movie|film|soundtrack|ost)(?:\s+(?:of|from))?\s+(.+)$/iu);
+    const trailing = contextName.match(/^(.+?)\s+(movie|film|soundtrack|ost)$/iu);
+    if (leading) {
+      contextName = leading[1].trim();
+      kind = /soundtrack|ost/iu.test(genericSoundtrack[2]) ? 'soundtrack' : 'movie';
+      explicit = true;
+    } else if (trailing) {
+      contextName = trailing[1].trim();
+      kind = /soundtrack|ost/iu.test(trailing[2]) ? 'soundtrack' : 'unknown';
+      explicit = /soundtrack|ost/iu.test(trailing[2]);
+    }
+    if (explicit && isDescriptiveReleaseContext(contextName)) contextName = '';
+    // Keep vague remembered phrasing such as "the song from the new Dune
+    // movie" on the existing evidence lane. A request for any song from a
+    // named context uses this deterministic lane; a definite remembered song
+    // remains a description unless the context is explicitly marked.
+    if (!explicit && /^the\s+(?:song|track)\s+from\b/iu.test(cleaned)) contextName = '';
+    if (!explicit && /\b(?:19|20)\d0s\b|\b(?:the\s+)?(?:eighties|nineties|seventies|sixties|fifties)\b/iu.test(contextName)) contextName = '';
+    // `song in Punjabi` is a language request, not a soundtrack lookup. The
+    // `in` connector enters this lane only when the listener also names a
+    // movie, film, soundtrack, or OST explicitly.
+    if (!(connector === 'in' && !explicit)) {
+      if (/^(?:the\s+)?(?:album|record|lp)\s+/iu.test(contextName)
+        || /\s+(?:album|record|lp)$/iu.test(contextName)) {
+        return makeAlbumMatch(stripAlbumMarker(contextName), null);
+      }
+      if (contextName) {
+        const soundtrackContext: SoundtrackRequestContext = { name: contextName, kind, explicit };
+        return {
+          kind: 'track', title: null, album: null, artist: explicit ? null : contextName,
+          genre: null, language: null, mood: null, sort: null, scope: 'song',
+          search_terms: [contextName], soundtrackContext,
+          intent: explicit ? `Wants a song from ${contextName}.` : `Wants a song by or from ${contextName}.`, ack: '',
+        };
+      }
+    }
   }
   const attributeBody = cleaned
     .replace(/^(?:(?:some|something|music|songs?|tracks?|a\s+song|a\s+track)\s+)+/iu, '')
@@ -1151,7 +1336,7 @@ export function modelFreeRequest(text: string): RequestMatch {
   // `from` is a relationship in generic frames ("a song from Artist"), not
   // an identity separator. Treating it like `by` turns "Letter from America
   // by The Proclaimers" into the title "Letter" and artist "America by ...".
-  const by = pair(separators.match(/\s+by\s+/i), true);
+  const by = pair(lastUnquotedMatch(separators, /\s+by\s+/iu), true);
   const artistOnly = query.match(/^(?:some|(?:anything|something|music|a song|a track) (?:by|from))\s+(.+?)[.!?]*$/i);
   const describedArtist = query.match(/^(?:some|anything|something|music|a song|a track)\s+(.+?)\s+by\s+(.+?)[.!?]*$/i);
   // "Anything but Love" and "Something except ..." are literal title
@@ -1160,7 +1345,12 @@ export function modelFreeRequest(text: string): RequestMatch {
   const knownMood = describedArtist
     && !/^(?:anything|something)\s+(?:but|except|other than)\b/iu.test(describedArtist[0])
     && !!resolveRequestMood(describedArtist[1]);
-  const genericPair = by && /^(?:(?:the|a|some|my)\s+)?(?:song|track|tune|music)$/iu.test(unquote(by[1]));
+  const byIsTitleConnector = !!by && /^(?:me|you|us|him|her|them)$/iu.test(unquote(by[2]));
+  const genericPair = by && !byIsTitleConnector && /^(?:(?:the|a|some|my)\s+)?(?:song|track|tune|music)$/iu.test(unquote(by[1]));
+  if (byIsTitleConnector) {
+    return { kind: 'track', title: unquote(query), album: null, artist: null, genre: null, language: language?.[1] || null,
+      mood: null, sort: null, scope: 'song', search_terms: [unquote(query)], ack: '' };
+  }
   if (artistOnly || knownMood || genericPair) return { kind: 'track', artist: unquote(artistOnly?.[1] || describedArtist?.[2] || by![2]), title: null,
     unverifiedConditions, language: language?.[1] || null, mood: knownMood ? resolveRequestMood(describedArtist?.[1]) : null,
     album: null, search_terms: [], scope: 'song', ack: '' };
@@ -1168,8 +1358,15 @@ export function modelFreeRequest(text: string): RequestMatch {
   // the first identity hypothesis and retain the split form as verified
   // soundtrack/album context. The resolver only accepts the split form when
   // the local candidate proves that relationship.
-  const explicitContext = !by && query.match(/^(.+?)\s+from\s+(?:the\s+)?(movie|film|soundtrack|album)\s+(.+?)[.!?]*$/iu);
-  const genericContext = !by && !explicitContext && query.match(/^(.+?)\s+from\s+(.+?)[.!?]*$/iu);
+  const explicitContextCandidate = !by && query.match(/^(.+?)\s+from\s+(?:the\s+)?(movie|film|soundtrack|album)\s+(.+?)[.!?]*$/iu);
+  const explicitContext = explicitContextCandidate && !isDescriptiveReleaseContext(explicitContextCandidate[3])
+    ? explicitContextCandidate
+    : null;
+  const genericContextCandidate = !by && !explicitContext && query.match(/^(.+?)\s+from\s+(.+?)[.!?]*$/iu);
+  const genericContext = genericContextCandidate
+    && !/\b(?:19|20)\d0s\b|\b(?:the\s+)?(?:eighties|nineties|seventies|sixties|fifties)\b/iu.test(genericContextCandidate[2])
+    ? genericContextCandidate
+    : null;
   const context = explicitContext || genericContext;
   if (context) {
     const titleBefore = unquote(context[1]).trim();
@@ -1177,15 +1374,48 @@ export function modelFreeRequest(text: string): RequestMatch {
       ? String(explicitContext[2]).toLowerCase() as 'movie' | 'film' | 'soundtrack' | 'album'
       : 'unknown';
     const contextName = unquote(explicitContext ? explicitContext[3] : context[2]).trim();
-    const wholeTitle = unquote(query).trim();
+    const wholeTitle = leadingQuotedName(query) || unquote(query).trim();
     if (titleBefore && contextName) {
-      // "the song from the new Dune movie" names no recording, so there is no
-      // title for the context to qualify.
+      if (contextKind === 'unknown' && /^the\s+(?:song|track|music|one)\b/iu.test(titleBefore)) {
+        return {
+          kind: 'track', title: null, album: null, artist: null,
+          genre: null, language: null, mood: null, sort: null,
+          scope: 'song', search_terms: [], unsupported: ['film identification'],
+          intent: 'Identify a song from a film or show.', ack: '',
+        };
+      }
+      if (/^(?:a\s+)?(?:song|track|music|one)$/iu.test(titleBefore)) {
+        return {
+          kind: 'track', title: null, album: null, artist: null,
+          genre: null, language: null, mood: null, sort: null,
+          scope: 'song', search_terms: [],
+          soundtrackContext: contextKind === 'album' ? undefined : {
+            name: contextName,
+            kind: contextKind,
+            explicit: contextKind !== 'unknown',
+          },
+          intent: 'Identify a song from a film or show.', ack: '',
+        };
+      }
+      // A named title with an explicit release context remains a normal
+      // identity hypothesis; the structured soundtrack lane is reserved for
+      // generic "a song from ..." requests.
       if (!asksForKindOfMusic(titleBefore)) return {
         kind: 'track', title: wholeTitle, album: null, artist: null,
         genre: null, language: language?.[1] || null, mood: null, sort: null,
         reversible: false, search_terms: [wholeTitle], scope: 'song',
         releaseContext: { name: contextName, kind: contextKind, title: titleBefore, wholeTitle },
+        // An unqualified `from X` after a named title is still the ordinary
+        // artist/title relationship (`Bohemian Rhapsody from Queen`). Keep it
+        // on the normal interpreter and release-context lanes. The structured
+        // soundtrack resolver is reserved for an explicit movie/film/
+        // soundtrack context; generic pool requests are handled above.
+        soundtrackContext: contextKind === 'unknown' || contextKind === 'album' ? undefined : {
+          name: contextName,
+          kind: contextKind,
+          explicit: true,
+          title: titleBefore,
+        },
         intent: 'Wants a named recording with soundtrack or album context.', ack: '',
       };
     }
@@ -1221,6 +1451,7 @@ export function classifyListenerRequest(text: string, literal = modelFreeRequest
   if (!musicFraming && /^(?:hello|hi|hey|how|what|who|where|when|why|are|is|do|does|can|could|would)\b/iu.test(normalized)) {
     return 'non-music-chat';
   }
+  if (literal.soundtrackContext) return 'soundtrack-context';
   if (isLyricOrFilmDescription(normalized)
     || /\b(?:lyrics?|words|line)\s+(?:are|goes?|containing|that has)\b/iu.test(normalized)) {
     return 'lyrics-or-description';
@@ -1364,6 +1595,18 @@ export function repairRequestMatch(match: RequestMatch, text: string): RequestMa
   // omit soundtrack context or turn it into an artist, but it cannot rewrite
   // that relationship.
   if (literal.releaseContext && !match.releaseContext) match = { ...match, releaseContext: literal.releaseContext };
+  if (literal.soundtrackContext) {
+    match = {
+      ...match,
+      soundtrackContext: literal.soundtrackContext,
+      artist: literal.soundtrackContext.explicit ? (literal.artist || null) : (literal.artist || match.artist || null),
+      ...(literal.title ? { title: literal.title } : {}),
+      unsupported: (match.unsupported || []).filter(reason => reason !== 'film identification'),
+    };
+  }
+  if (literal.album) {
+    match = { ...match, album: literal.album, scope: literal.scope || match.scope };
+  }
   if (literal.similarTo) {
     return {
       ...match,
@@ -1444,17 +1687,17 @@ export function pinExplicitRequestMatch(match: RequestMatch, text: string): Requ
     kind: 'track',
     title: null,
     artist: exactArtist,
-    album: null,
-    scope: 'song',
+    album: literal.album || null,
+    scope: literal.scope || 'song',
   }, text);
   return {
     ...identity,
     kind: 'track',
     title: exactTitle,
     artist: exactArtist,
-    album: null,
-    scope: 'song',
-    search_terms: [exactTitle, exactArtist],
+    album: literal.album || null,
+    scope: literal.scope || 'song',
+    search_terms: [exactTitle, exactArtist, literal.album].filter((value): value is string => !!value),
     literal: true,
     reversible: literal.reversible,
     // The model can mistake title words such as "with no" for a condition.
@@ -1512,6 +1755,10 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   fallbackSongs(): Promise<RequestSong[]>;
   similarSongs?(): Promise<RequestSong[]>;
   similarSeedSongs?(seedId: string): Promise<RequestSong[]>;
+  // Structured soundtrack evidence is an identity lane. The provider adapter
+  // returns only local-library rows, so this resolver never turns web text into
+  // a queue id and never falls through to a recommendation pool.
+  soundtrackCandidates?(context: SoundtrackRequestContext): Promise<SoundtrackResolution>;
   // Named title+artist requests use this to prevent a miss from becoming an
   // unrelated artist, search, mood, or starred-track fallback.
   exactOnly?: boolean;
@@ -1589,9 +1836,13 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const contextProven = (song: RequestSong) => !match.releaseContext
     || title === match.releaseContext.wholeTitle
     || releaseContextMatches(match.releaseContext, song);
+  let resolvedAlbumName = match.album;
   const identity = (song: RequestSong, scripts: TitleScripts = 'across') => (!title || requestTitleMatches(title, song.title, scripts))
     && requestCandidateArtistMatches(resolvedArtistName, song)
-    && (!match.album || requestName(song.album) === requestName(match.album))
+    && (!resolvedAlbumName || requestName(song.album) === requestName(resolvedAlbumName))
+    && contextProven(song);
+  const identityWithoutArtist = (song: RequestSong) => (!title || requestTitleMatches(title, song.title))
+    && (!resolvedAlbumName || requestName(song.album) === requestName(resolvedAlbumName))
     && contextProven(song);
   const tags = (song: RequestSong) => [song.genre, ...(song.genres || []).map(g => typeof g === 'string' ? g : g.name)].map(requestName).filter(Boolean);
   let genre: string | null = null;
@@ -1724,7 +1975,14 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const tie = exact ? ambiguousBridges(judged, scripts) : { titles: false, acts: false };
     const isName = (s: RequestSong) => identity(s, scripts)
       && !(tie.titles && bridgedTitle(s)) && !(tie.acts && bridgedActs(s).length);
-    const found = unique(songs).filter(s => constraints(s, source) && (!exact || isName(s)));
+    const candidates = unique(songs).filter(s => constraints(s, source));
+    const exactPool = candidates.filter(s => !exact || isName(s));
+    const aliasPool = !exactPool.length && exact && title && resolvedArtistName
+      ? candidates.filter(s => identityWithoutArtist(s) && requestPrimaryArtistAliasMatches(resolvedArtistName, s))
+      : [];
+    // A title-anchored alias is accepted only when it identifies one local
+    // recording. Multiple rows remain an honest no-match rather than a guess.
+    const found = aliasPool.length === 1 ? aliasPool : exactPool;
     const pool = deps.heldBack ? found.filter(s => !deps.heldBack!(s)) : found;
     const track = choose(pool.filter(eligible));
     const named = exact && !standingIn;
@@ -1739,9 +1997,31 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     if (named && found.length && !pool.length && !heldByShow) heldByShow = { track: found[0], source };
     return null;
   };
+  const selectAlbumFuzzy = (songs: RequestSong[], source: string): RequestSelection | null => {
+    if (!match.album) return null;
+    const candidates = unique(songs).filter(song => constraints(song, source)
+      && albumNameFuzzyMatches(match.album!, song.album)
+      && (!resolvedArtistName || requestCandidateArtistMatches(resolvedArtistName, song))
+      // Without an artist, a near-identical track title makes the album
+      // reading ambiguous: the server may have returned that song for its
+      // title rather than proving the album relation. A title unrelated to
+      // the album name can still be selected from a unique local album.
+      && (!!resolvedArtistName || !albumNameFuzzyMatches(match.album!, song.title)));
+    // One typo may identify one album, but it must never choose between two
+    // similarly named releases. Multiple tracks from the same verified album
+    // are fine and are selected through the normal recency-aware chooser.
+    const albumNames = new Set(candidates.map(song => requestName(song.album)).filter(Boolean));
+    if (albumNames.size !== 1) return null;
+    const track = choose(candidates.filter(eligible));
+    if (track) {
+      return { track, source: `${source}:fuzzy`, outcome: 'matched', errors };
+    }
+    if (candidates.length && !held) held = { track: candidates[0]!, source };
+    return null;
+  };
   const selectFuzzyReleaseContext = (songs: RequestSong[], source: string): RequestSelection | null => {
     if (!match.releaseContext || !title) return null;
-    const pool = unique(songs).filter(song => constraints(song, source) && !deps.heldBack?.(song)
+    const pool = unique(songs).filter(song => constraints(song, source)
       && requestTitleMatches(title, song.title)
       && requestCandidateArtistMatches(resolvedArtistName, song)
       && releaseContextFuzzyMatches(match.releaseContext!, song));
@@ -1750,6 +2030,16 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     // merely because both soundtrack/album names are close.
     if (pool.length !== 1) return null;
     const track = pool[0]!;
+    if (deps.heldBack?.(track)) {
+      // An unqualified `from X` can describe either an artist or a release.
+      // Once its title and release typo identify one local recording, a clean
+      // show may replace that blocked recording from the same search results.
+      // `select(..., false)` labels the result as a substitution; explicit
+      // movie/album contexts remain strict.
+      return match.releaseContext.kind === 'unknown'
+        ? select(songs.filter(song => song.id !== track.id), 'search', false)
+        : null;
+    }
     if (!eligible(track)) {
       return {
         track,
@@ -1770,6 +2060,75 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const refusal = (): RequestSelection | null => held ? {
     ...held, outcome: queuedIds.has(held.track.id) || held.track.id === currentId ? 'already-queued' : 'cooldown', errors,
   } : heldByShow ? { ...heldByShow, outcome: 'matched', errors, unmetPreferences: [] } : null;
+
+  const resolveSoundtrack = async (): Promise<RequestSelection> => {
+    if (!match.soundtrackContext) {
+      return { track: null, source: 'soundtrack', outcome: 'no-match', errors, required, alternatives };
+    }
+    if (!deps.soundtrackCandidates) {
+      return {
+        track: null,
+        source: 'soundtrack:no-match',
+        outcome: 'no-match',
+        errors,
+        required,
+        alternatives,
+      };
+    }
+    let resolution: SoundtrackResolution;
+    try {
+      resolution = await deps.soundtrackCandidates(match.soundtrackContext);
+    } catch (error) {
+      if (deps.signal?.aborted) throw error;
+      errors.push(`soundtrack lookup: ${error instanceof Error ? error.message : String(error)}`);
+      return { track: null, source: 'soundtrack:provider-error', outcome: 'provider-error', errors, required, alternatives };
+    }
+    if (resolution.status === 'disabled') {
+      return {
+        track: null,
+        source: 'soundtrack:disabled',
+        outcome: 'unsupported',
+        errors,
+        unsupported: ['soundtrack identification'],
+        required,
+        alternatives,
+      };
+    }
+    if (resolution.status === 'provider-error') {
+      errors.push(`soundtrack ${resolution.provider}: ${resolution.reason}`);
+      return { track: null, source: `soundtrack:${resolution.provider}-error`, outcome: 'provider-error', errors, required, alternatives };
+    }
+    if (resolution.status === 'timeout') {
+      errors.push(`soundtrack ${resolution.provider || 'provider'} timeout`);
+      return { track: null, source: 'soundtrack:timeout', outcome: 'timeout', errors, required, alternatives };
+    }
+    if (resolution.status === 'no-match') {
+      return { track: null, source: `soundtrack:${resolution.reason}`, outcome: 'no-match', errors, required, alternatives };
+    }
+    const candidates = resolution.candidates;
+    const pick = candidates.find(eligible) || candidates[0];
+    if (!pick) return { track: null, source: 'soundtrack:no-local-match', outcome: 'no-match', errors, required, alternatives };
+    if (!eligible(pick)) {
+      return {
+        track: pick,
+        source: `soundtrack:${resolution.source}`,
+        outcome: queuedIds.has(pick.id) || pick.id === currentId ? 'already-queued' : 'cooldown',
+        errors,
+        confidence: pick.soundtrackConfidence,
+        required,
+        alternatives,
+      };
+    }
+    return {
+      track: pick,
+      source: `soundtrack:${resolution.source}`,
+      outcome: 'matched',
+      errors,
+      confidence: pick.soundtrackConfidence,
+      required,
+      alternatives,
+    };
+  };
 
   if (match.similarTo) {
     const seedRequest: RequestMatch = {
@@ -2022,7 +2381,21 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       }
       const full = await safe('artist albums', () => catalog.getArtist(artist.id, { signal: deps.signal }), null);
       let albums = full?.album || [];
-      if (match.album) albums = albums.filter(a => requestName(a.name || a.title) === requestName(match.album));
+      if (match.album) {
+        const exactAlbums = albums.filter(a => requestName(a.name || a.title) === requestName(match.album));
+        if (exactAlbums.length) {
+          albums = exactAlbums;
+          resolvedAlbumName = exactAlbums[0]!.name || exactAlbums[0]!.title || match.album;
+        } else {
+          const fuzzyAlbums = albums.filter(a => albumNameFuzzyMatches(match.album!, a.name || a.title));
+          if (fuzzyAlbums.length === 1) {
+            albums = fuzzyAlbums;
+            resolvedAlbumName = fuzzyAlbums[0]!.name || fuzzyAlbums[0]!.title || match.album;
+          } else {
+            albums = [];
+          }
+        }
+      }
       if (match.sort === 'latest' || match.sort === 'oldest') {
         const direction = match.sort === 'latest' ? -1 : 1;
         albums = [...albums].sort((a, b) => {
@@ -2073,6 +2446,26 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     searched = await search(match.album);
     const result = select(searched, 'search');
     if (result) return result;
+    const heldExact = refusal();
+    if (heldExact) return heldExact;
+    const fuzzy = selectAlbumFuzzy(searched, 'search');
+    if (fuzzy) return fuzzy;
+    if (catalog.fuzzySearch) {
+      const local = await safe('local fuzzy album search', () => catalog.fuzzySearch!(match.album!, { signal: deps.signal }), []);
+      const localFuzzy = selectAlbumFuzzy(local, 'local-fuzzy-album');
+      if (localFuzzy) return localFuzzy;
+    }
+  }
+  // A soundtrack context is a bounded identity request. Resolve it after the
+  // ordinary local title/artist lanes have had first refusal, but before any
+  // genre, mood, language, similarity, or starred fallback can substitute an
+  // unrelated recording.
+  if (match.soundtrackContext && (!match.soundtrackContext.title || match.soundtrackContext.explicit)) {
+    const soundtrack = await resolveSoundtrack();
+    // An unqualified `from X` can be an artist request. If external soundtrack
+    // lookup is disabled, preserve the ordinary listener fallback for that
+    // ambiguous form; explicit movie/film/soundtrack requests remain strict.
+    if (match.soundtrackContext.explicit || soundtrack.outcome !== 'unsupported') return soundtrack;
   }
   const identityRefusal = refusal();
   if (identityRefusal) return identityRefusal;

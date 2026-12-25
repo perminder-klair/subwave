@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, requestTextSimilarity, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -40,6 +40,7 @@ import * as requestLedger from '../broadcast/request-ledger.js';
 import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import type { RequestDedication, RequestReminder, RequestReminderConsent } from '../broadcast/request-ledger.js';
 import { requestsClosureNow } from '../util/requests-open.js';
+import { resolveSoundtrackCandidates } from '../music/request-soundtrack.js';
 
 // Why the line is shut while listeners.djCallsAllowed() is false. Off air there
 // is no stream to tune in to, so tuning in is not what reopens it.
@@ -732,7 +733,10 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // intentionally agent-first for the shipped request-matching contract;
   // deterministic-first routing belongs to a separate follow-up policy.
   const needsEvidenceIdentification = lyricLike && !framedTitleOnly;
-  if (djAgent.requestMatchingEnabled()) {
+  // Album and soundtrack relationships require the direct resolver to verify
+  // the requested release before it can queue a track. Other requests retain
+  // the existing agent-first route.
+  if (!literal.album && !literal.soundtrackContext && djAgent.requestMatchingEnabled()) {
     // A miss ends the request only when identifyRequestedTrack actually looked.
     // With requestWebResolve off the tool is never offered, and without this a
     // null answer on any four free-form words lost "Smells Like Teen Spirit".
@@ -857,7 +861,9 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // Search terms and nothing else: no title, artist, album or attribute.
   let modelReadTermsOnly = false;
   let readingBehind: typeof matched | null = null;
-  if (budget.requestsAllowed()) {
+  // Album and structured soundtrack contexts are already complete local
+  // resolution plans; do not let the interpreter rewrite them.
+  if (!literal.album && !literal.soundtrackContext && budget.requestsAllowed()) {
     try {
       // The race is what keeps the catalogue its reserve, since a provider can
       // ignore its signal, and withDeadline's error never reads as a reason to
@@ -1030,27 +1036,54 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       fuzzySearch: async (term, options = {}) => {
         await library.load();
         throwIfRequestResolutionAborted(options.signal);
-        // Keep the database walk local and bounded. The near-title lookup
-        // scores only the titles its prefilter cannot rule out, a slice at a
-        // time with the event loop between slices, and candidate
-        // ranking remains in request-match; this only avoids handing the
-        // resolver the entire library and excludes blocked rows at the source.
-        return (await nearTitleMatchesInSlices(term, library.trackTitles(), { signal: options.signal }))
+        // Album-context recovery scores the local catalogue on title, album,
+        // and artist, then lets the resolver verify the requested identity.
+        return library.candidateFilterTracks()
+          .filter(row => row.title)
+          .map(row => ({
+            row,
+            score: Math.max(
+              requestTextSimilarity(term, row.title),
+              requestTextSimilarity(term, row.album),
+              requestTextSimilarity(term, row.artist),
+            ),
+          }))
+          .filter(candidate => candidate.score >= 0.60)
+          .sort((a, b) => b.score - a.score || a.row.id.localeCompare(b.row.id))
           .slice(0, 250)
           .filter(({ row }) => !library.isBlockedId(row.id))
           .slice(0, 100)
-          .map(({ row }) => {
-            const track = library.get(row.id);
-            return {
-              id: row.id,
-              title: row.title ?? undefined,
-              artist: row.artist ?? undefined,
-              genres: track?.genres ?? [],
-              genre: track?.genre ?? undefined,
-              moods: track?.moods ?? [],
-            };
-          });
+          .map(({ row }) => ({
+            id: row.id,
+            title: row.title ?? undefined,
+            artist: row.artist ?? undefined,
+            album: row.album ?? undefined,
+            genres: row.genres,
+            genre: row.genre ?? undefined,
+            moods: row.moods,
+          }));
       },
+    },
+    soundtrackCandidates: async context => {
+      await library.load();
+      throwIfRequestResolutionAborted(signal);
+      const local = library.candidateFilterTracks()
+        .filter(row => row.title && !library.isBlockedId(row.id))
+        .map(row => {
+          return {
+            id: row.id,
+            title: row.title,
+            artist: row.artist,
+            album: row.album,
+            genres: row.genres,
+            genre: row.genre,
+            year: row.year,
+          };
+        });
+      return resolveSoundtrackCandidates(context, local, {
+        enabled: settings.get().llm?.requestWebResolve === true,
+        signal,
+      });
     },
     choose: (pool, { ranked = false } = {}) => {
       const isStandIn = matchedRequestStandIn(named(), {
@@ -1069,7 +1102,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     recentIds: requestCooldownIds(),
     queuedIds: queue.queuedIds(),
     currentId: queue.current?.track?.id,
-    exactOnly,
+    exactOnly: exactOnly || Boolean(matched.album) || Boolean(matched.releaseContext) || Boolean(matched.similarTo),
     signal,
     heldBack,
     moodSongs: async mood => { await library.load(); return library.songsByMood(mood); },
@@ -1202,7 +1235,16 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     entry.pickSource = pickSource;
     if (selection.outcome === 'unsupported') {
       entry.unsupported = selection.unsupported || [];
+      if (selection.unsupported?.includes('soundtrack identification')) {
+        return failed('I need online soundtrack lookup enabled to identify a song from that movie or soundtrack.');
+      }
       return failed(UNSUPPORTED_REFUSAL);
+    }
+    if (selection.outcome === 'provider-error') {
+      return failed('The soundtrack lookup provider could not resolve that request. Please try again shortly.');
+    }
+    if (selection.outcome === 'timeout') {
+      return failed('The soundtrack lookup took too long. Please try again shortly.');
     }
     if (selection.required?.length) {
       return failed('Could not verify a track meeting the requested language or genre requirements. Try simplifying the request.');
