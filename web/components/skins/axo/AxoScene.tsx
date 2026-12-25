@@ -49,6 +49,8 @@ export interface AxoSceneProps {
   tapeLabel: string;
   djName: string;
   bpm: number | null;
+  /** The song's cover, printed on the record's label; null for a plain one. */
+  cover: string | null;
   /** Lite or reduced motion: paint a still frame, run no loop. */
   calm: boolean;
   audioRef: RefObject<HTMLAudioElement | null>;
@@ -168,7 +170,6 @@ function AxoScene(props: AxoSceneProps) {
     const needles = all<SVGLineElement>('[data-needle]');
     const lcds = all<SVGTextElement>('[data-lcd]');
     const marquees = lcds.map(el => ({ el, text: '', len: 0, measured: -Infinity, t0: 0 }));
-    const pulses = all<SVGCircleElement>('[data-pulse]');
     const w = createWriter();
     const due = frameGate(FRAME_MS);
 
@@ -263,19 +264,6 @@ function AxoScene(props: AxoSceneProps) {
         const x = u < MARQUEE_HOLD ? 0 : Math.min(over, (u - MARQUEE_HOLD) * MARQUEE_SPEED);
         w.attr(m.el, 'transform', `translate(${(-x).toFixed(1)} 0)`);
       }
-
-      for (const el of pulses) {
-        if (p.phase === 'standby') {
-          const ph = (t % 1.6) / 1.6;
-          w.attr(el, 'r', (10 + ph * 12).toFixed(1));
-          w.style(el, 'opacity', ((1 - ph) * 0.9).toFixed(2));
-        } else if (p.phase === 'connecting') {
-          w.attr(el, 'r', '12');
-          w.style(el, 'opacity', (0.25 + 0.75 * Math.abs(Math.cos(t * Math.PI))).toFixed(2));
-        } else {
-          w.style(el, 'opacity', '0');
-        }
-      }
     };
     raf = requestAnimationFrame(tick);
 
@@ -290,7 +278,6 @@ function AxoScene(props: AxoSceneProps) {
         el.style.removeProperty('opacity');
         el.removeAttribute('transform');
       }
-      for (const el of pulses) el.style.removeProperty('opacity');
     };
   }, [calm]);
 
@@ -319,7 +306,7 @@ type StackProps = Omit<AxoSceneProps, 'ratio' | 'counter' | 'screen' | 'song'> &
 /** The drawing and the hit areas over its controls. */
 const Stack = memo(function Stack(props: StackProps) {
   const {
-    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, calm, like,
+    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, cover, calm, like,
     gateTap, onGateTap, onPower, onMute, onVolume, onRequest, onLike, rootRef, uid, paint, screenIds, focus,
   } = props;
   const mob = variant === 'mobile';
@@ -361,6 +348,7 @@ const Stack = memo(function Stack(props: StackProps) {
       >
         <defs>
           <Paints ids={paint} />
+          <clipPath id={`${uid}-label`}><circle r="17" /></clipPath>
           {focus && <ScreenDefs ids={screenIds} />}
         </defs>
 
@@ -407,15 +395,19 @@ const Stack = memo(function Stack(props: StackProps) {
               <Lamp cx={90} cy={72.4} r={2.2} lit={live} />
               <text x="95" y="74" fontSize={4.5} fontWeight={700} letterSpacing="0.16em" className={cn(styles.tx, styles.mono)}>STEREO</text>
 
-              <circle
-                data-pulse=""
-                cx="142"
-                cy="24"
-                r={calm ? (standby ? 13 : 12) : undefined}
-                opacity={calm ? (standby || connecting ? 0.8 : 0) : undefined}
-                strokeWidth={1.3}
-                className={cn(styles.fNone, styles.sAcc, styles.solid)}
-              />
+              {/* The ring asking for a press, then waiting on the stream. CSS
+                  moves it, a few times a second: the loop resized it on every
+                  frame it ran, which was most of what standby cost. */}
+              {(standby || connecting) && (
+                <circle
+                  cx="142"
+                  cy="24"
+                  r={standby ? 13 : 12}
+                  opacity={0.8}
+                  strokeWidth={1.3}
+                  className={cn(styles.fNone, styles.sAcc, styles.solid, standby ? styles.ringCall : styles.ringWait)}
+                />
+              )}
               <Boss on="L" cx={142} cy={24} r={9} t={3} className={styles.fW}>
                 <path
                   d="M-3.18 -3.18A4.5 4.5 0 1 0 3.18 -3.18M0 -6V-0.5"
@@ -539,7 +531,7 @@ const Stack = memo(function Stack(props: StackProps) {
               {/* The platter stands proud of the plinth and the record lies on
                   it. Only what looks different turned is turned (WebKit
                   repaints a turning node on the CPU every frame): the cylinder
-                  sides, the grooves and the label stay put. So do the strobe
+                  sides, the grooves and a plain label stay put. So do the strobe
                   dots round the platter's rim, as a strobe's do at speed;
                   turning, they repainted the whole platter. */}
               <Boss on="T" cx={96} cy={66} r={58} t={5} className={styles.fW}>
@@ -554,7 +546,22 @@ const Stack = memo(function Stack(props: StackProps) {
                 <circle r="23" strokeWidth={0.35} />
                 <circle r="18" className={cn(styles.fAcc, styles.ns)} />
                 <g data-spin={SPIN_PLATTER}>
-                  <line x1="0" y1="-17" x2="0" y2="-7" strokeWidth={1.8} className={cn(styles.sBg, styles.solid)} />
+                  {/* A cover that never loads draws nothing, and the plain
+                      label under it shows. */}
+                  {cover
+                    ? (
+                      <image
+                        key={cover}
+                        href={cover}
+                        x="-17"
+                        y="-17"
+                        width="34"
+                        height="34"
+                        preserveAspectRatio="xMidYMid slice"
+                        clipPath={url(`${uid}-label`)}
+                      />
+                    )
+                    : <line x1="0" y1="-17" x2="0" y2="-7" strokeWidth={1.8} className={cn(styles.sBg, styles.solid)} />}
                   <line x1="0" y1="-53" x2="0" y2="-45" strokeWidth={1.4} className={styles.solid} />
                 </g>
                 <circle r="2" className={cn(styles.fInk, styles.ns)} />

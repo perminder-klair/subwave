@@ -29,6 +29,7 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 import { useDynamicStyle } from '@/hooks/useDynamicStyle';
 import { useElapsed } from '@/hooks/useElapsed';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -125,6 +126,7 @@ export default function AxoSkin(_props: SkinProps) {
   const powered = isPowered(phase);
   const talk = live && onMic && !!voice;
   const calm = useSkinCalm();
+  const cover = useCoverSrc(offline ? null : nowPlaying?.subsonic_id);
 
   const title = offline ? '— off air —' : (nowPlaying?.title ?? 'Scanning the dial…');
   const artist = offline ? '' : (nowPlaying?.artist ?? '');
@@ -184,7 +186,10 @@ export default function AxoSkin(_props: SkinProps) {
   // Lyrics live on the cover's screen, so the station is asked only while it
   // is up. L shows or hides them; the header's button opens their settings.
   const layout = useLayout();
-  const lyricsOn = state.lyrics?.enabled === true && focus && layout === 'desk';
+  // Focus mode is drawn on the desktop tree alone. Off it, F would save a mode
+  // nobody can see, and Escape would spend itself undoing one.
+  const desk = layout === 'desk';
+  const lyricsOn = state.lyrics?.enabled === true && focus && desk;
   const lyricsPref = useLyricsPreference();
   const showLyrics = lyricsOn && lyricsPref.shown && !offline;
   const lyricsTrack = useTrackLyrics(showLyrics ? nowPlaying?.subsonic_id : null);
@@ -204,11 +209,11 @@ export default function AxoSkin(_props: SkinProps) {
     arrowdown: () => adjustVolume(-0.05),
     m: toggleMute,
     r: () => { if (!showTuneIn) setReqOpen(true); },
-    f: toggleFocus,
+    f: desk ? toggleFocus : undefined,
     ...(lyricsOn ? { l: () => void lyricsPref.toggle() } : {}),
     // Only while the card is up or focus is on, so Escape still reaches
     // menus otherwise. The card closes first.
-    escape: reqOpen ? closeReq : focus ? toggleFocus : undefined,
+    escape: reqOpen ? closeReq : desk && focus ? toggleFocus : undefined,
   });
 
   const shows = (l: Layout) => layout == null || layout === l;
@@ -240,6 +245,7 @@ export default function AxoSkin(_props: SkinProps) {
     tapeLabel: fit((artist || stationName).toUpperCase(), 22),
     djName,
     bpm: typeof nowPlaying?.bpm === 'number' ? nowPlaying.bpm : null,
+    cover,
     calm,
     audioRef,
     like: likeState,
@@ -389,7 +395,18 @@ export default function AxoSkin(_props: SkinProps) {
               focusMoved && styles.sideMoves,
             )}
           >
-            <div className="flex h-full w-[clamp(380px,32vw,460px)] flex-col gap-[26px] overflow-hidden px-6 pt-8 pb-6">
+            {/* A short window can't hold every bay, so the plate scrolls. A
+                browser makes a scrolling box a tab stop by itself; folded away
+                it is still here for a screen reader, but must not be one. */}
+            <div
+              tabIndex={focus ? -1 : undefined}
+              role="group"
+              aria-label="Now playing, booth and queue"
+              className={cn(
+                'v3-focus flex h-full w-[clamp(380px,32vw,460px)] flex-col gap-[26px] overflow-x-hidden overflow-y-auto overscroll-contain px-6 pt-8 pb-6',
+                styles.sideScroll,
+              )}
+            >
               <div className={cn(styles.bay, styles.glassBay, !powered && styles.dimGlass, 'flex flex-none flex-col gap-2.5 px-5 pt-6 pb-5')}>
                 <span className={styles.legend}>Display</span>
                 {eyebrowEl}
