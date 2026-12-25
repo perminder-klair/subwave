@@ -3,49 +3,51 @@ import SetupPage from './SetupPage';
 import CodeBlock from "@/components/CodeBlock";
 import { CloudCallout } from './CloudNote';
 
-const PLATFORMS = [
+// The overview sorts readers by where the station will live, then hands them to
+// one page. The app and the terminal get equal boxes: the app can't install on
+// Windows, and a server has no screen for it, so neither is the default. What
+// the app can install, and where, is DesktopApp.tsx's to say; keep them in step.
+
+const GUIDES = [
+  {
+    href: '/setup/desktop',
+    label: 'Desktop App',
+    blurb: 'the app installs the station, on macOS or Linux. No terminal.',
+  },
+  {
+    href: '/setup/quick-start',
+    label: 'Quick Start',
+    blurb: 'the CLI, prompt by prompt, or one sentence to your AI coding agent.',
+  },
   {
     href: '/setup/macos',
     label: 'macOS',
-    blurb: 'Docker Desktop or OrbStack, VM sizing, Apple Silicon.',
+    blurb: 'the app, or the CLI with Docker Desktop or OrbStack.',
   },
   {
     href: '/setup/windows',
     label: 'Windows',
-    blurb: 'WSL2 with the full CLI, or docker compose from PowerShell.',
+    blurb: 'WSL2 with the CLI, or docker compose from PowerShell. The app plays stations here but can’t install one.',
   },
   {
     href: '/setup/linux',
     label: 'Linux',
-    blurb: 'Docker Engine, firewall, SELinux, reboot persistence.',
+    blurb: 'Docker Engine, firewall, SELinux, and coming back after a reboot.',
   },
   {
     href: '/setup/unraid',
     label: 'Unraid',
-    blurb: 'One-click Community App, or the full compose stack.',
-  },
-];
-
-const PATHS = [
-  {
-    href: '/setup/quick-start',
-    label: 'Quick Start',
-    blurb: 'The standalone CLI. Install once, then init / setup / start.',
-  },
-  {
-    href: '/setup/desktop',
-    label: 'Desktop App',
-    blurb: 'No terminal: the desktop app installs the station for you, on macOS or Linux.',
+    blurb: 'the one-click Community App, or the full compose stack.',
   },
   {
     href: '/setup/manual',
     label: 'Manual Install',
-    blurb: 'No CLI on your host: plain docker compose, same result.',
+    blurb: 'plain docker compose, with no CLI on your host.',
   },
   {
     href: '/setup/development',
     label: 'Development',
-    blurb: 'Working on SUB/WAVE itself: the three compose files and hot reload.',
+    blurb: 'working on SUB/WAVE itself, with hot reload.',
   },
 ];
 
@@ -54,8 +56,8 @@ export default function SetupOverview() {
     <SetupPage
       eyebrow="SELF-HOSTED · OPEN SOURCE"
       title="Run your own SUB/WAVE."
-      meta="≈ 10 min · 4 commands · needs your music library + an LLM"
-      intro="SUB/WAVE points at your music library (Navidrome, Jellyfin or Plex) and a language model. The model is a local Ollama box by default, or any hosted provider you like. Once it's running, the AI DJ broadcasts from your homelab, picks tracks from your own collection, and takes requests from anyone you share the URL with."
+      meta="≈ 10 min · app or terminal · needs your music library + an LLM"
+      intro="SUB/WAVE points at your music library (Navidrome, Jellyfin or Plex) and a language model. The model is a local Ollama box by default, or any hosted provider you like. Once it's running, the AI DJ broadcasts from your own machine, picks tracks from your own collection, and takes requests from anyone you share the URL with."
       current="/setup"
       heroAside={
         <div className="bs-dj-glyph" aria-hidden="true">
@@ -64,93 +66,90 @@ export default function SetupOverview() {
       }
     >
       <section className="bs-section">
-        <div className="bs-faststart">
-          <p className="bs-eyebrow">THE FAST PATH</p>
-          <p>
-            Already have Docker, a music server, and an LLM reachable? One curl, two
-            Enters, and the station is on the air. The installer chains
-            straight into <code className="bs-code-inline">init</code> and{' '}
-            <code className="bs-code-inline">start</code>, then{' '}
-            <code className="bs-code-inline">setup</code> finishes the configuration.
-          </p>
-          <CodeBlock>{`curl -fsSL https://cli.getsubwave.com | sh`}</CodeBlock>
-          <CodeBlock>{`subwave setup`}</CodeBlock>
-          <p className="text-muted">
-            The installer drops the <code className="bs-code-inline">subwave</code>{' '}
-            binary, then prompts <em>Run subwave init now?</em> Say yes and it
-            walks the install dir (default{' '}
-            <code className="bs-code-inline">~/subwave</code>), deployment shape
-            (prod / prod-byo), and admin credentials.{' '}
-            <code className="bs-code-inline">init</code> ends with{' '}
-            <em>Bring the stack up now?</em> Yes again brings up Docker. Then{' '}
-            <code className="bs-code-inline">setup</code> prompts for Navidrome
-            and your LLM, persists everything, and renders the station jingles.
-            On Jellyfin or Plex? Choose it in the browser wizard or Admin → Music
-            source instead.{' '}
-            <Link href="/setup/quick-start" className="bs-link">
-              Full walkthrough →
-            </Link>
-          </p>
-          <p className="text-muted">
-            After that,{' '}
-            <code className="bs-code-inline">subwave status / logs / doctor / restart / update</code>{' '}
-            run the station from any shell. No{' '}
-            <code className="bs-code-inline">cd</code> into a project dir, no clone
-            needed. Prefer plain <code className="bs-code-inline">docker compose</code>?{' '}
-            <Link href="/setup/manual" className="bs-link">Manual Install</Link>{' '}
-            covers that path.
-          </p>
-          <p>
-            Rather not use a terminal?{' '}
-            <Link href="/setup/desktop" className="bs-link">The desktop app</Link>{' '}
-            can install the station for you, on macOS or Linux.
-          </p>
+        <p className="bs-eyebrow">TWO WAYS IN</p>
+        <h2>Where will the station live?</h2>
+        <p>
+          Both routes install the same station, and both finish by asking for your
+          music and your model. It is on the air only while its computer is awake, so
+          for a station that never stops, choose a machine that stays on.
+        </p>
+        <div className="bs-routes">
+          <div className="bs-faststart">
+            <p className="bs-eyebrow">ON THIS COMPUTER</p>
+            <h3>The desktop app</h3>
+            <p>
+              No terminal. Open the app, choose &ldquo;A station of your own&rdquo;, and it
+              installs the station, starts it and tunes in.
+            </p>
+            <p>
+              <Link href="/download" className="bs-link">
+                <strong>Download the app →</strong>
+              </Link>
+            </p>
+            <p className="text-muted">
+              A Mac needs nothing else. Linux needs Docker, and has had less testing.
+              On Windows, use the terminal route.{' '}
+              <Link href="/setup/desktop" className="bs-link">Step by step →</Link>
+            </p>
+          </div>
+          <div className="bs-faststart">
+            <p className="bs-eyebrow">ON A SERVER, A NAS, OR WINDOWS</p>
+            <h3>The terminal</h3>
+            <p>
+              With Docker running, install the CLI and say yes to its prompts. Then
+              connect your music and model:
+            </p>
+            <CodeBlock>{`curl -fsSL https://cli.getsubwave.com | sh`}</CodeBlock>
+            <CodeBlock>{`subwave setup`}</CodeBlock>
+            <p className="text-muted">
+              On Windows, run these inside WSL2.{' '}
+              <Link href="/setup/quick-start" className="bs-link">Full walkthrough →</Link>
+            </p>
+          </div>
         </div>
         <CloudCallout />
       </section>
 
       <section className="bs-section">
-        <p className="bs-eyebrow">WHERE ARE YOU INSTALLING?</p>
-        <h2>Follow your platform.</h2>
+        <p className="bs-eyebrow">WHICHEVER YOU CHOOSE</p>
+        <h2>Have your music and a model ready.</h2>
         <p>
-          The install is the same everywhere: Docker, one host port, a wizard.
-          What differs is the host: which runtime to install, how much memory the
-          VM gets, which architecture the optional heavy images run on, and the
-          firewall. Each page is the whole path start to finish, so you only need
-          the one:
+          SUB/WAVE connects to a music server and a language model; it doesn't ship
+          either.{' '}
+          <Link href="/setup/prerequisites" className="bs-link">Prerequisites</Link>{' '}
+          lists what to have running and which details to write down. No music server
+          yet? The setup wizard has a demo library, so you can hear the station first.
+        </p>
+      </section>
+
+      <section className="bs-section">
+        <p className="bs-eyebrow">THE GUIDES</p>
+        <h2>Pick the page for your machine.</h2>
+        <p>
+          Each one goes from start to finish, and they all end at the same station:
         </p>
         <ul className="bs-list">
-          {PLATFORMS.map((p) => (
-            <li key={p.href}>
-              <Link href={p.href} className="bs-link">
-                <strong>{p.label}</strong>
+          {GUIDES.map((g) => (
+            <li key={g.href}>
+              <Link href={g.href} className="bs-link">
+                <strong>{g.label}</strong>
               </Link>
-              {`: ${p.blurb}`}
+              {`: ${g.blurb}`}
             </li>
           ))}
         </ul>
       </section>
 
       <section className="bs-section">
-        <p className="bs-eyebrow">IF YOU'RE NEW HERE</p>
-        <h2>Start at Prerequisites.</h2>
+        <p className="bs-eyebrow">ONCE IT'S ON THE AIR</p>
+        <h2>The app works with any of them.</h2>
         <p>
-          SUB/WAVE talks to services it doesn't ship, so a couple of things need
-          to be running first.{' '}
-          <Link href="/setup/prerequisites" className="bs-link">Prerequisites</Link>{' '}
-          covers them. Then pick whichever install path suits you. They all end
-          up at the same place:
+          However you installed the station, the desktop app plays it, on macOS, Windows
+          or Linux, and its <Link href="/studio" className="bs-link">Studio</Link> runs it.
+          Listening is free. The Studio is free for 7 days
+          from your first sign-in, then takes a one-time licence.
+          The admin pages in your browser come with every station and stay free.
         </p>
-        <ul className="bs-list">
-          {PATHS.map((p) => (
-            <li key={p.href}>
-              <Link href={p.href} className="bs-link">
-                <strong>{p.label}</strong>
-              </Link>
-              {`: ${p.blurb}`}
-            </li>
-          ))}
-        </ul>
         <p>
           Just want to <em>listen</em> to a station, not run one?{' '}
           <Link href="/manual" className="bs-link">The manual</Link> covers tuning

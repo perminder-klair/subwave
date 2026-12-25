@@ -301,6 +301,7 @@ body {
 .bs-section h2,
 .bs-setup-hero h1,
 .bs-step-body h3,
+.bs-routes h3,
 .bs-news-hero h1,
 .bs-article-head h1,
 .bs-prose h2,
@@ -2005,6 +2006,22 @@ html.lite .sw-ripple-circle {
 }
 .bs-faststart p.text-muted {
     color: var(--muted);
+}
+
+/* The overview's two install routes, side by side while both fit. */
+.bs-routes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px;
+}
+.bs-routes > .bs-faststart {
+    min-width: 0;
+}
+.bs-routes h3 {
+    margin: 0;
+    font-size: clamp(22px, 2.2vw, 28px);
+    line-height: 1.1;
+    font-weight: 800;
 }
 
 /* Command reference — one copy box per command. */
@@ -5005,6 +5022,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 .bs-paper .bs-section h2,
 .bs-paper .bs-setup-hero h1,
 .bs-paper .bs-step-body h3,
+.bs-paper .bs-routes h3,
 .bs-paper .bs-news-hero h1 {
     font-weight: 400;
     font-style: normal;

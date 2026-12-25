@@ -12,6 +12,18 @@ export default function MacOs() {
       current="/setup/macos"
     >
       <section className="bs-section">
+        <div className="bs-callout">
+          <div className="bs-eyebrow">RATHER NOT USE A TERMINAL?</div>
+          <p>
+            The <Link href="/setup/desktop" className="bs-link">desktop app</Link> can install
+            the station on this Mac for you. It brings its own engine, so you can skip Docker
+            and the rest of this page. Carry on here if you want the CLI, or already run
+            Docker.
+          </p>
+        </div>
+      </section>
+
+      <section className="bs-section">
         <p className="bs-eyebrow">STEP BY STEP</p>
         <h2>From nothing to on-air.</h2>
 

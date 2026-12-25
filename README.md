@@ -34,7 +34,7 @@ self-host: paste one key in the setup wizard or Settings → DJ Brain, from $6/m
 - **Project site** — [getsubwave.com](https://www.getsubwave.com/)
 - **Demo player** — [getsubwave.com/listen](https://www.getsubwave.com/listen)
 - **Mobile apps** — native players — [iOS on the App Store](https://apps.apple.com/app/sub-wave/id6778786696), [Android on Google Play](https://play.google.com/store/apps/details?id=com.getsubwave.app) ([source](https://github.com/getsubwave/app))
-- **Desktop app** — native macOS / Windows / Linux player — [latest release](https://github.com/getsubwave/subwave-desktop/releases/latest) ([source](https://github.com/getsubwave/subwave-desktop))
+- **Desktop app** — native macOS / Windows / Linux player, which can also [install a station](https://www.getsubwave.com/setup/desktop) on macOS or Linux — [download](https://www.getsubwave.com/download) ([source](https://github.com/getsubwave/subwave-desktop))
 - **Setup walkthrough** — [getsubwave.com/setup](https://www.getsubwave.com/setup)
 - **Operator manual** — [getsubwave.com/manual](https://www.getsubwave.com/manual)
 - **Community** — [join the Discord](https://discord.gg/vjVbVKnMBa)
@@ -127,6 +127,14 @@ installed source plugins and a no-setup demo library.
 
 No clone, no Node on the host. `subwave status / logs / doctor / update`
 work from anywhere afterwards.
+
+## Quick start (desktop app, no terminal)
+
+On a Mac or a Linux desktop, the [desktop app](https://www.getsubwave.com/download) can
+install the same station for you: open "A station of your own" and choose "On this
+computer". A Mac needs nothing else; Linux needs Docker Engine running, and has had less
+testing. The app plays stations on Windows but can't install one there. The steps are at
+[getsubwave.com/setup/desktop](https://www.getsubwave.com/setup/desktop).
 
 ## Quick start (no CLI, raw docker)
 
