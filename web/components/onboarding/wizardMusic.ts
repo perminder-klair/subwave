@@ -66,3 +66,14 @@ export function musicSaveBody(music: WizardMusic, navidrome: NavidromeLogin, onF
     ...(music.saved?.mode === 'router' ? { music: { mode: 'navidrome' as const } } : {}),
   };
 }
+
+/** Nothing in the music step changed, so there is nothing to save or test. */
+export function musicUnchanged(music: WizardMusic, navidrome: NavidromeLogin, onFile: Omit<NavidromeLogin, 'pass'> | null): boolean {
+  return Object.keys(musicSaveBody(music, navidrome, onFile)).length === 0;
+}
+
+/** The station goes on with a Navidrome login that failed its test. A router
+ * source never does: the save refuses one that does not answer. */
+export function musicFailed(music: WizardMusic, test: { ok: boolean | null }): boolean {
+  return music.mode !== 'router' && test.ok === false;
+}

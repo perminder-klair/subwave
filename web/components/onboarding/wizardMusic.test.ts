@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMusic, hasOwnCard, musicFromSaved, musicSaveBody, type WizardMusic } from './wizardMusic';
+import { hasMusic, hasOwnCard, musicFailed, musicFromSaved, musicSaveBody, musicUnchanged, type WizardMusic } from './wizardMusic';
 
 const unread: WizardMusic = { mode: 'navidrome', merge: false, sources: [], label: '', saved: null };
 const creds = { url: 'http://nd:4533', user: 'u', pass: 'p' };
@@ -71,4 +71,22 @@ test('a station has music when its login is complete, the password on file inclu
   assert.equal(hasMusic(unread, creds, null), true);
   assert.equal(hasMusic(unread, { ...onFile, pass: '' }, onFile), true);
   assert.equal(hasMusic({ ...unread, mode: 'router', sources: [jf] }, blank, null), true);
+});
+
+test('what the station plays from already is told apart from a change', () => {
+  const direct = musicFromSaved({ mode: 'navidrome', merge: false, sources: [] }, null);
+  const kept = { ...onFile, pass: '' };
+  assert.equal(musicUnchanged(direct, kept, onFile), true);
+  assert.equal(musicUnchanged(direct, { ...kept, url: 'http://other:4533' }, onFile), false);
+  // The login on file, but the station plays from Jellyfin: going back to it is a change.
+  const routed = musicFromSaved({ mode: 'router', merge: false, sources: [jf] }, null);
+  assert.equal(musicUnchanged(routed, blank, null), true);
+  assert.equal(musicUnchanged({ ...routed, mode: 'navidrome' }, kept, onFile), false);
+});
+
+test('a failed Navidrome test counts only while the station goes on with Navidrome', () => {
+  assert.equal(musicFailed(unread, { ok: false }), true);
+  assert.equal(musicFailed(unread, { ok: true }), false);
+  assert.equal(musicFailed(unread, { ok: null }), false);
+  assert.equal(musicFailed({ ...unread, mode: 'router', sources: [jf] }, { ok: false }), false);
 });

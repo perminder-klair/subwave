@@ -16,6 +16,7 @@ export interface WizardData {
   // demo library).
   music: WizardMusic;
   navidrome: { url: string; user: string; pass: string };
+  // How the login above did when it was tested; null when it was not.
   navidromeTest: { ok: boolean | null; msg?: string };
 
   llm: {
@@ -420,27 +421,24 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     });
   }, []);
 
-  // Tests use live form values because wizard data updates only on Next. Catch failures into the
-  // result pill to clear the testing state.
+  // Tests use live form values because wizard data updates only on Next. Never throws: a failure is
+  // the answer. A blank password is the one on file, which only the admin route's test falls back to.
+  const onFile = data.saved.navidrome;
   const testNavidrome = useCallback(async (creds: WizardData['navidrome']) => {
     // 15s: clears the 5s server-side Subsonic probe; the hop has no default.
     try {
-      const r = await auth.adminFetch('/onboarding/test-navidrome', {
+      const r = await auth.adminFetch(!creds.pass && onFile ? '/settings/navidrome/test' : '/onboarding/test-navidrome', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(creds),
         signal: AbortSignal.timeout(15000),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; tracks?: number; error?: string };
-      const result = { ok: !!j.ok, msg: j.ok ? connectedLine(j) : (j.error || `controller returned HTTP ${r.status}`) };
-      patch({ navidromeTest: result });
-      return result;
+      return { ok: !!j.ok, msg: j.ok ? connectedLine(j) : (j.error || `controller returned HTTP ${r.status}`) };
     } catch (err: unknown) {
-      const result = { ok: false, msg: fetchErrorMsg(err) };
-      patch({ navidromeTest: result });
-      return result;
+      return { ok: false, msg: fetchErrorMsg(err) };
     }
-  }, [auth, patch]);
+  }, [auth, onFile]);
 
   // The test asks for the DJ's first line on this station; `station` is the
   // name as the Station step has it (the wizard commits a step on Next).

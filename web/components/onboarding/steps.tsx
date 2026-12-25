@@ -20,7 +20,6 @@ import {
 } from '@/components/ui/select';
 import {
   llmProbeSchema,
-  navidromeProbeSchema,
   TTS_ENGINES,
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
@@ -40,11 +39,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
-import { ADVANCED, DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, storedSource, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { ADVANCED, DIRECT_NAVIDROME, blankSource, missingFields, sentConfig, sourceOptions, storedSource, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { readingText, testSource } from '../admin/music/testSource';
 import { SourcePicker } from '../admin/music/SourcePicker';
-import { llmNext, nextStillApplies } from './llmGate';
-import { hasMusic, hasOwnCard } from './wizardMusic';
-import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
+import { gateNext, nextStillApplies } from './nextGate';
+import { hasMusic, hasOwnCard, musicFailed, musicUnchanged, type WizardMusic } from './wizardMusic';
+import { useTestGate, type Probe } from './useTestGate';
+import type { MusicPluginInfo } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
@@ -107,9 +108,9 @@ function NextButton({ disabled, label = 'Next →' }: { disabled: boolean; label
   );
 }
 
-// Skipping Navidrome mid-wizard is a supported path (only the PROBE needs all
+// Skipping Navidrome mid-wizard is a supported path (only the test needs all
 // three fields), so this step's schema carries no format rules and Next stays
-// enabled. The stricter shared navidromeProbeSchema gates only the Test button.
+// enabled.
 const navidromeStepSchema = z.object({
   url: z.string(),
   user: z.string(),
@@ -217,36 +218,34 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
     music.sources.find((s) => s.plugin === plugin.name)
     ?? (music.saved ? storedSource(music.saved, plugin.name) : undefined)
     ?? blankSource(plugin));
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
+  const [reading, setReading] = useState<{ count: number | null } | null>(null);
+  const gate = useTestGate(JSON.stringify(source.config));
   const missing = missingFields(source, plugin);
   const demo = plugin.name === 'mock';
 
-  const onTest = async () => {
-    setTesting(true);
-    setTest({ ok: null });
+  const probe: Probe = async (applies) => {
     try {
-      const r = await w.auth.adminFetch('/settings/music-source/test', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ plugin: source.plugin, config: source.config }),
-        signal: AbortSignal.timeout(30000),
-      });
-      const j = (await r.json().catch(() => ({}))) as RouterTestResult;
-      setTest(j.ok
-        ? { ok: true, msg: j.stats ? `${j.stats.songs.toLocaleString()} songs, ${j.stats.albums.toLocaleString()} albums` : 'connected' }
-        : { ok: false, msg: j.error || j.state });
-    } catch (err: unknown) {
-      setTest({ ok: false, msg: err instanceof Error ? err.message : 'test failed' });
+      const r = await testSource(w.auth.adminFetch, source, plugin, (count) => setReading({ count }), applies);
+      return r.ok
+        ? { ok: true, msg: r.stats ? `${r.stats.songs.toLocaleString()} songs, ${r.stats.albums.toLocaleString()} albums` : 'connected' }
+        : { ok: false, msg: r.error || r.state };
     } finally {
-      setTesting(false);
+      setReading(null);
     }
   };
 
-  const onNext = (ev: React.FormEvent) => {
+  const onNext = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (missing.length) return;
-    w.patch({ music: { ...music, mode: 'router', merge: false, sources: [source], label: demo ? 'Demo library' : plugin.label } });
+    if (missing.length || gate.busy) return;
+    // Text goes on trimmed, as the test sent it.
+    const chosen: WizardMusic = {
+      ...music, mode: 'router', merge: false, sources: [{ ...source, config: sentConfig(source, plugin) }], label: demo ? 'Demo library' : plugin.label,
+    };
+    // Strict: the save refuses a source that does not answer, so going on with
+    // one would only fail on the last step. The one on air got past that save.
+    const untested = !demo && !musicUnchanged(chosen, w.data.navidrome, w.data.saved.navidrome);
+    if (untested && !(await gate.next(probe, true))) return;
+    w.patch({ music: chosen });
     w.next();
   };
 
@@ -263,58 +262,48 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
             plugin={plugin}
             source={source}
             idPrefix="wizard-src"
-            onChange={(config) => {
-              setSource({ ...source, config });
-              setTest({ ok: null });
-            }}
+            onChange={(config) => setSource({ ...source, config })}
           />
         )}
         {!demo && (
           <div>
-            <Button type="button" variant="solid" onClick={onTest} disabled={testing || missing.length > 0}>
-              {testing ? 'Testing…' : 'Test connection'}
+            <Button type="button" variant="solid" onClick={() => void gate.run(probe)} disabled={gate.busy || missing.length > 0}>
+              {gate.busy ? 'Testing…' : 'Test connection'}
             </Button>
-            <TestPill result={test} />
+            <TestPill result={gate.answer ?? { ok: null }} />
+            {gate.busy && reading && <p role="status" className="mt-2 text-sm text-muted">{readingText(reading.count)} Nothing is wrong.</p>}
           </div>
         )}
         {!demo && <LicensingNote />}
-        <NextButton disabled={missing.length > 0} />
+        {gate.answer?.ok === false && (
+          <p role="alert" className="text-sm text-destructive">
+            The station only plays from a library that answers. Fix it above, or pick another source to go on and connect this one later in Admin → Music source.
+          </p>
+        )}
+        <NextButton disabled={gate.busy || missing.length > 0} label={gate.busy ? 'Testing…' : 'Next →'} />
       </div>
     </form>
   );
 }
 
 function NavidromeForm({ w }: { w: WizardController }) {
-  const [busy, setBusy] = useState(false);
+  const { music, saved } = w.data;
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
-  const navParsed = navidromeProbeSchema.safeParse(values);
-  // Track what was actually tested and hide the pill once the live values drift
-  // from it, or a stale "connection ok" survives an edit until the next Next.
-  const testedRef = useRef<string | null>(null);
-  const stale = testedRef.current !== JSON.stringify(values);
+  const gate = useTestGate(JSON.stringify(values));
+  const direct: WizardMusic = { ...music, mode: 'navidrome', label: '' };
+  const complete = hasMusic(direct, values, saved.navidrome);
 
-  const onTest = async () => {
-    if (!navParsed.success) return;
-    setBusy(true);
-    testedRef.current = JSON.stringify(values);
-    try {
-      await w.testNavidrome(navParsed.data);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onNext = form.handleSubmit(vals => {
-    // patch() merges with the existing data; the callback returns only the keys
-    // to overwrite, never the whole object.
-    w.patch({
-      navidrome: vals,
-      music: { ...w.data.music, mode: 'navidrome', label: '' },
-      // Commit clears the pill only when the committed values differ from what
-      // was last tested.
-      ...(testedRef.current !== JSON.stringify(vals) ? { navidromeTest: { ok: null } } : {}),
-    });
+  const onNext = form.handleSubmit(async (vals) => {
+    if (gate.busy) return;
+    // Nothing filled in is a choice: music comes later. A login already on file
+    // is tested too, because one that failed can have been saved.
+    const blank = !(vals.url.trim() || vals.user.trim() || vals.pass);
+    const answer = blank
+      ? { ok: null }
+      : await gate.next(async () => (complete ? w.testNavidrome(vals) : { ok: false, msg: 'Navidrome needs its URL, username and password' }));
+    if (!answer) return;
+    w.patch({ navidrome: vals, music: direct, navidromeTest: answer });
     w.next();
   });
 
@@ -341,21 +330,29 @@ function NavidromeForm({ w }: { w: WizardController }) {
           label="Password"
           type="password"
           autoComplete="current-password"
-          description={w.data.saved.navidrome ? 'blank keeps the password on file; type it to test the connection' : undefined}
+          description={w.data.saved.navidrome ? 'blank keeps the password on file' : undefined}
         />
         <div>
           <Button
             type="button"
             variant="solid"
-            onClick={onTest}
-            disabled={busy || !navParsed.success}
+            onClick={() => void gate.run(() => w.testNavidrome(values))}
+            disabled={gate.busy || !complete}
           >
-            {busy ? 'Testing…' : 'Test connection'}
+            {gate.busy ? 'Testing…' : 'Test connection'}
           </Button>
-          <TestPill result={stale ? { ok: null } : w.data.navidromeTest} />
+          <TestPill result={gate.answer ?? { ok: null }} />
         </div>
         <LicensingNote />
-        <NextButton disabled={!form.formState.isValid} />
+        {gate.held && (
+          <p role="alert" className="text-sm text-destructive">
+            The station couldn&apos;t connect to this library, so it would have nothing to play. Fix it above, or continue and connect it later in Admin → Music source.
+          </p>
+        )}
+        <NextButton
+          disabled={gate.busy || !form.formState.isValid}
+          label={gate.busy ? 'Testing…' : gate.held ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
@@ -431,12 +428,12 @@ export function LlmStep({ w }: { w: WizardController }) {
   const liveValues = form.watch();
   const liveKey = JSON.stringify(liveValues);
   const stale = testedRef.current !== liveKey;
-  // Next holds on these values once (llmGate.ts).
+  // Next holds on these values once (nextGate.ts).
   const held = heldFor === liveKey;
 
   // Next awaits a check (the LLM test, or the DJ Brain check) that can take
   // up to 45 s, while Back and the fields stay live: it acts on the answer only
-  // if the step is still here, on the same values (llmGate.ts nextStillApplies).
+  // if the step is still here, on the same values (nextGate.ts nextStillApplies).
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -503,10 +500,10 @@ export function LlmStep({ w }: { w: WizardController }) {
       djBrainPlanVoice = c.voice;
     } else {
       // Untested values are tested here; a failure holds the step once
-      // (llmGate.ts).
+      // (nextGate.ts).
       const key = liveKey;
       let ok = testedRef.current === key ? w.data.llmTest.ok : null;
-      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'test') {
+      if (gateNext(key, testedRef.current, ok, heldFor).kind === 'test') {
         setBusy(true);
         testedRef.current = key;
         try {
@@ -518,7 +515,7 @@ export function LlmStep({ w }: { w: WizardController }) {
         // step no longer shows, so Next neither holds nor goes on.
         if (!stillApplies(startedOn)) return;
       }
-      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
+      if (gateNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
         setHeldFor(key);
         return;
       }
@@ -1233,6 +1230,7 @@ export function ReviewStep({
     }
   };
   const skipped = !hasMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome);
+  const failed = !skipped && musicFailed(w.data.music, w.data.navidromeTest);
   const rows: Array<[StepId, string]> = [
     ['dj', [
       w.data.dj.stationName,
@@ -1241,7 +1239,7 @@ export function ReviewStep({
     ].filter(Boolean).join(' · ')],
     ['navidrome', w.data.music.mode === 'router'
       ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—')
-      : skipped ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}`],
+      : skipped ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}${failed ? ' · not connected' : ''}`],
     ...(w.hosted
       ? []
       : [
@@ -1279,9 +1277,10 @@ export function ReviewStep({
           </div>
         )}
       </dl>
-      {skipped && (
+      {(skipped || failed) && (
         <div className="mt-4">
-          <V3Alert title="No music connected">
+          <V3Alert title={failed ? "Navidrome didn't connect" : 'No music connected'}>
+            {failed && w.data.navidromeTest.msg && <>Its test said: {w.data.navidromeTest.msg.replace(/\.$/, '')}. </>}
             The station can&apos;t play until it has a library. Go on anyway and connect one in Admin → Music source, or{' '}
             <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
           </V3Alert>
