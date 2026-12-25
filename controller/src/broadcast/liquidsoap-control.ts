@@ -501,6 +501,12 @@ export async function hasPendingStemPart(file: string): Promise<boolean> {
   return false;
 }
 
+// Whether the rendered clip into this track is still in dj_queue. False once the
+// mixer has taken it for air, when only the track itself may follow it.
+export async function hasPendingStemClip(incomingId: string): Promise<boolean> {
+  return (await fetchDjQueue()).clipRidBySubsonicId.has(incomingId);
+}
+
 export async function removePendingStemClip(incomingId: string): Promise<boolean> {
   const pending = await fetchDjQueue();
   const entry = pending.clipRidBySubsonicId.get(incomingId);
