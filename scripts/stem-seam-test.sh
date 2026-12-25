@@ -112,9 +112,9 @@ else
   echo "Mixer source: this checkout ($ROOT/liquidsoap/radio.liq)"
 fi
 default_cross=$(py mixer /work/radio-source.liq /work)
-echo "== preparing tracks + real analyze_worker.render_transition clip"
-plan=$(py prepare /work /repo)
-echo "   worker: $plan"
+echo "== preparing tracks + clip"
+plan=$(py prepare /work)
+echo "   clip: $plan"
 read -r blend in_cue clip_sec < <(python3 -c 'import json,sys; p=json.loads(sys.argv[1]); print(p["blend_start_sec"], p["in_cue_sec"], p["clip_sec"])' "$plan")
 
 # STEM_SEAM_P_TRIMS: predecessor trims in samples, swept across a 20 ms frame

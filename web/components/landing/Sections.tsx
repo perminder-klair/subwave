@@ -8,6 +8,7 @@ import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
 import DoctorDemo from './DoctorDemo';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
+import PartSwap from './PartSwap';
 import PlayerShowcase from './PlayerShowcase';
 import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
@@ -112,6 +113,22 @@ export function TheDJ() {
           </li>
         </ol>
       </div>
+    </section>
+  );
+}
+
+// The stem dial: the DJ's hands, after its voice. On the accent, so the metal
+// of the record is what stands out.
+export function SongChanges() {
+  return (
+    <section id="changes" className={cn(styles.sec, styles.hot)}>
+      <PartSwap>
+        <h2 className={styles.h2}>It changes songs one part at a time.</h2>
+        <p className={styles.lede}>
+          A song is drums, bass, vocals and the rest. With stems on, the DJ can pull two songs
+          apart and hand them over part by part, so the singers don&rsquo;t compete.
+        </p>
+      </PartSwap>
     </section>
   );
 }

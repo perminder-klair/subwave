@@ -2263,6 +2263,17 @@ VOICE_GATE_MAX_SEC = 120.
 # reads (below the jingle_now switch), released as the playlist starts its next
 # clip or any other track starts there. The rotate's gate holds open for it.
 rotate_jingle_on_air = ref(false)
+
+# INSIDE A BLEND (#2799): true while the track on air ends at a rendered blend's
+# seam: the outgoing song, cut early into its clip, and the clip (or a Stem
+# Beats lead and entry), whose song resumes at its cue-in. All of them carry
+# `liq_clip_lead`, and nothing else does. A jingle at that change would stop a
+# song and resume it partway in, so both gates below stay shut and the jingle
+# takes the first change after the blend. Set where cross reads, like the flag
+# above, so a gate asked at a change still sees the track that is ending.
+# With the music starved the blend is broken already, and a press may air.
+clip_seam_ahead = ref(false)
+def inside_blend() = clip_seam_ahead() and not music_starved() end
 music =
   if jingle_ratio() > 0 then
     jingles_m3u = "#{state_dir}/jingles.m3u"
@@ -2357,7 +2368,8 @@ music =
     catch err do
       log(label="subwave", "jingles.m3u is not watched (#{err}); only jingles.reload re-reads it")
     end
-    # Unavailable while a bed is on air (can't split a bed from its song), while
+    # Unavailable while a bed is on air (can't split a bed from its song), inside
+    # a rendered blend (can't split the song its clip opens), while
     # a voice clip is on air (can't hand a stinger over the DJ), and while the
     # music chain is starved (can't serve stingers forever over dead air).
     #
@@ -2376,7 +2388,7 @@ music =
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
       not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and not jingle_now_on_air() and
-      time() > voice_until() and not music_starved()
+      not inside_blend() and time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
     # own for the gate's flag. music_meta is captured above this rotate, so the
@@ -2393,7 +2405,8 @@ music =
 
 # Manual presses wrap the automatic rotate so they win the next SAFE boundary,
 # even when dj_queue already holds tracks or the rotate is due. While speech or
-# a bed is live the press is not chosen but the request remains queued.
+# a bed is live, or inside a rendered blend, the press is not chosen but the
+# request remains queued.
 #
 # The gate is the switch's own predicate, which track_sensitive=true asks only
 # when choosing at a track boundary, so a press that started plays to its end.
@@ -2409,7 +2422,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and not inside_blend() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -2419,6 +2432,7 @@ music.on_track(synchronous=true, fun (m) -> if m["subwave_jingle"] == "true" the
 # clip is chosen, never on the playlist, which starts its next clip as this one
 # ends. Every other track releases it, a press included.
 music.on_track(synchronous=true, fun (m) -> rotate_jingle_on_air := m["subwave_jingle_rotate"] == "true")
+music.on_track(synchronous=true, fun (m) -> clip_seam_ahead := m["liq_clip_lead"] != "")
 
 # JINGLE MARKER — announce each jingle to the controller (#997): jingles are
 # otherwise invisible to it and play outside its airVoice serialiser. Written at

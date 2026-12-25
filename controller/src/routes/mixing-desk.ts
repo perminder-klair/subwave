@@ -66,7 +66,6 @@ function transitionTimingFor(id: string, listenerDelayMs = 0) {
     return {
       phase,
       kind: blend.kind ?? 'stem-blend',
-      mode: blend.mode ?? 'legacy',
       outgoingId: outgoing.track.id,
       incomingId,
       clipSec,
@@ -74,7 +73,6 @@ function transitionTimingFor(id: string, listenerDelayMs = 0) {
       forecastOffsetSec: outgoingLeadSec,
       beatsPlayback: blend.beatsPlayback,
       regular: blend.regular,
-      legacyTiming: blend.legacyTiming,
       preview: blend.preview,
       outgoingCueSec: blend.outCueSec,
       incomingCueSec,
@@ -367,17 +365,7 @@ async function stemBlendPreviewFile(outgoingId: string, incomingId: string, role
     && incoming?.stemSeam === true && outgoing.stemBlend?.kind !== 'stem-beats'
     && (outgoing.stemBlend?.incomingTrackId ?? outgoing.stemBlend?.preview?.incomingTrackId) === incomingId);
   if (!pair?.outgoing?.stemBlend || !pair.incoming?.stemSeam) return null;
-  if (pair.outgoing.stemBlend.mode === 'new-style') {
-    return extractedStemPreviewFile(outgoingId, incomingId, role, stem, 'stem-blend');
-  }
-  const id = role === 'outgoing' ? outgoingId : incomingId;
-  const window = role === 'outgoing' ? 'tail' : 'head';
-  if (!await stemCache.hasWindow(id, window)) return null;
-  const file = stemCache.stemPath(id, window, stem);
-  try {
-    const info = await lstat(file);
-    return !info.isSymbolicLink() && info.isFile() && info.size > 0 && info.size <= 64 * 1024 * 1024 ? file : null;
-  } catch { return null; }
+  return extractedStemPreviewFile(outgoingId, incomingId, role, stem, 'stem-blend');
 }
 
 async function decodeStemPreviewPeaks(file: string, signal: AbortSignal): Promise<Peaks> {
@@ -478,7 +466,8 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     incomingAtSec,
     outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate : pairTiming.clipSec,
     ...(pairTiming.clipAiredAt ? { incomingAiredAt: new Date(Date.parse(pairTiming.clipAiredAt) + incomingAtSec * 1000).toISOString() } : {}),
-    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb } : {}),
+    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb,
+      ...(beatsPlayback.vocalSwapSec === undefined ? {} : { vocalSwapSec: beatsPlayback.vocalSwapSec }) } : {}),
     ...(regular ? { regular, gainsDb: regular.gainsDb } : {}),
     ...(preview ? { sources: {
       outgoing: { startSec: preview.outgoing.startSample / preview.outgoing.sampleRate,

@@ -9,6 +9,7 @@ import {
   Galaxy,
   LivePlayer,
   Requests,
+  SongChanges,
   Studio,
   TheBox,
   TheDJ,
@@ -35,6 +36,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <LivePlayer stations={stations} />
         <Faces />
         <TheDJ />
+        <SongChanges />
         <Galaxy />
         <YourStack />
         <Requests />

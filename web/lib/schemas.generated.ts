@@ -5136,6 +5136,11 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
+  stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Dismissing the note is the only thing a client may do to it.
+  stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
+  // Replaced by stemMixes. Still checked, so an older client gets the answer it
+  // expects, and then ignored (settings/stem-mixes.ts).
   stemsEnabled: settingsBoolLike(),
   stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
   newStyleStemBlends: settingsBoolLike(),
@@ -8022,8 +8027,8 @@ export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 // ---------------------------------------------------------------- clip QA
 //
 // The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
-// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
-// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// step 5): what controller/scripts/clip_qa.py measured on a
+// Stem Blend or a Stem Beats clip, carried on the seam and logged.
 // Log only: nothing reads these numbers to decide anything yet. Thresholds and
 // a veto are later steps, in their own policy module.
 //

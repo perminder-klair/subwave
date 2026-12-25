@@ -25,6 +25,7 @@ import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
+import { leanBpmOf } from '../music/tempo-lean.js';
 import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
@@ -188,6 +189,19 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
   }
 }
 
+// What an unsigned request's prompt adds after the listener's words (#2644):
+// "an unnamed listener asked" alone never said not to invent a name, while the
+// system prompt says to greet a requester by name and the run's window carries
+// other listeners' named requests (`Listener "…" requests`) and the DJ's lines
+// greeting them. One rule for every request-agent call that writes lines (the
+// run's own answer, the corrective re-pick, the exact recording's speech), on
+// its per-request text, never the shared requestSystem(), which is the same
+// for every listener. Empty for a named request, whose prompt is unchanged. A
+// leading space, to follow the sentence before it.
+function unnamedRequesterRule(requester: string): string {
+  return isNamedRequester(requester) ? '' : ` ${dj.UNNAMED_REQUESTER_CLAUSE}`;
+}
+
 // Request-flavoured corrective re-pick (D1): mirrors repickFromSeen above, for
 // when the request agent returns an id outside its own discovery trail. Seen
 // live as the SAME hallucinated id recurring across independent requests hours
@@ -222,7 +236,7 @@ async function repickRequestFromSeen({ seen, badId, requester, text, persona, re
     const outcome: any = await djObject({
       system: requestSystem(persona),
       prompt: JSON.stringify({ candidates: [...seen.values()] }, null, 2)
-        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
+        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".${unnamedRequesterRule(requester)} ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
       schema,
       temperature: 0.3,
       kind: 'djAgentRequestRepick',
@@ -472,7 +486,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     audioWaypoint,
     // The predecessor's own tempo, never a mix run's target: the target sits
     // about 6 BPM away, which is already too far to blend.
-    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? leanBpmOf(pickAnchor) : null,
     genreLock,
     eraLock,
     moodLock,
@@ -1940,7 +1954,7 @@ async function exactRequestSpeech({ exactId, title, artist, requester, text, per
       prompt: `The library has exactly what the listener asked for, and it is already chosen and will play: "${title}"${artist ? ` by ${artist}` : ''} [id: ${exactId}]. `
         + `This is a music request, so "kind" is "track" and "id" is ${exactId}. Write the acknowledgement${autoVoiceAllowed() ? ' and the intro' : ''} for this track only: never another song, and never say it is missing.`
         + (cur ? ` Currently playing: "${cur.title}" by ${cur.artist}.` : '')
-        + ` ${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".`,
+        + ` ${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".${unnamedRequesterRule(requester)}`,
       schema: requestSchema(),
       temperature: 0.6,
       kind: 'djAgentRequestSpeech',
@@ -2004,10 +2018,14 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // system prompt now tells the agent to greet whoever the tail names
     // (REQUESTER_GREETING_CLAUSE), so handing it the ledger stand-in 'anon'
     // would put that word on air as a name (#1347).
+    // An unsigned request also says not to invent a name, at the end of this
+    // line and so after every named request the window carries (#2644).
+    const unnamedRule = unnamedRequesterRule(requester);
     const tail = (isNamedRequester(requester)
       ? `The request to resolve now — listener "${requester}" asks: "${text}"`
       : `The request to resolve now — an unnamed listener asks: "${text}"`)
-      + (cur ? ` (currently playing "${cur.title}" by ${cur.artist}${cur.id ? ` [id: ${cur.id}]` : ''})` : '');
+      + (cur ? ` (currently playing "${cur.title}" by ${cur.artist}${cur.id ? ` [id: ${cur.id}]` : ''})` : '')
+      + (unnamedRule ? `.${unnamedRule}` : '');
     const messages = session.windowMessages();
     const last = messages[messages.length - 1];
     if (last && last.role === 'user') last.content += '\n' + tail;

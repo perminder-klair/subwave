@@ -20,7 +20,10 @@
 //      already detected and is tried again in two minutes; one the server
 //      answers replaces it;
 //   6. a `done` or `emit` the model wrote as text in Gemma 4's own syntax is the
-//      agent's answer, and a discovery call written that way is not.
+//      agent's answer, and a discovery call written that way is not;
+//   7. a usable `done` in the done-only recovery's reply answers there, with no
+//      single-turn call after it, so a deadline that call would have hit
+//      never throws it away.
 //
 // No credentials and no external host.
 
@@ -39,6 +42,7 @@ const { openAICompatibleFetch, languageModel, llmCfg } = await import('../src/ll
 const { ollamaBehindCompatible } = await import('../src/llm/internal/provider/capabilities.js');
 const { detectCompatibleMode, resolveCompatibleMode, clearCompatDetectionCache } = await import('../src/llm/internal/provider/compat-detect.js');
 const { djAgent } = await import('../src/llm/internal/strategy/agent.js');
+const { recentCalls } = await import('../src/llm/log.js');
 const { generateText, tool } = await import('ai');
 const { z } = await import('zod');
 after(() => clearCompatDetectionCache());
@@ -240,11 +244,21 @@ test('a server down at the first look is looked at again in two minutes, whateve
   clearCompatDetectionCache();
 });
 
-// gemma4 behind Ollama's /v1 that writes every tool call as text.
-async function runLeakingAgent(t: any, doneText: string, emitText = doneText) {
+// gemma4 behind Ollama's /v1 that writes every tool call as text. `calls`
+// collects the tools each request offered, in order; `hangEmit` holds the
+// single-turn `emit` call open until the agent's deadline aborts it.
+interface LeakOpts { calls?: string[]; hangEmit?: boolean; timeoutMs?: number }
+async function runLeakingAgent(t: any, doneText: string, emitText = doneText, { calls = [], hangEmit = false, timeoutMs }: LeakOpts = {}) {
   await coldLoadSettings({ llm: { provider: 'openai-compatible', model: 'gemma4:latest', baseUrl: BASE, compatibleMode: 'local', reasoning: false, fallback: { enabled: false } } });
-  t.mock.method(globalThis, 'fetch', (async (_url: unknown, init: { body?: unknown }) => {
+  t.mock.method(globalThis, 'fetch', (async (_url: unknown, init: { body?: unknown; signal?: AbortSignal }) => {
     const names = (JSON.parse(String(init?.body)).tools || []).map((d: any) => d.function?.name);
+    calls.push(names.join('+'));
+    if (hangEmit && names.includes('emit')) {
+      await new Promise((_resolve, reject) => {
+        if (init.signal?.aborted) reject(init.signal.reason);
+        init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    }
     const content = names.includes('randomSongs') ? 'call:randomSongs{}<tool_call|><|tool_response>'
       : names.includes('emit') ? emitText : doneText;
     return chatCompletionResponse({ model: 'gemma4:latest', message: { role: 'assistant', content }, finishReason: 'stop' });
@@ -255,15 +269,29 @@ async function runLeakingAgent(t: any, doneText: string, emitText = doneText) {
       messages: [{ role: 'user', content: 'pick a track' }],
       schema: z.object({ id: z.string(), reason: z.string() }),
       tools: { randomSongs: tool({ description: 'random songs', inputSchema: z.object({}), execute: async () => ({ ids: ['tr-123'] }) }) },
+      ...(timeoutMs ? { timeoutMs } : {}),
     } as never) as any;
   } finally {
     t.mock.restoreAll();
   }
 }
 
-test('a done call written as text is the agent\'s answer', async (t) => {
-  const out = await runLeakingAgent(t, 'call:done{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>');
+const LEAKED_DONE = 'call:done{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>';
+
+test('a done call written as text is the agent\'s answer, read from the recovery reply', async (t) => {
+  const calls: string[] = [];
+  recentCalls.length = 0;
+  const out = await runLeakingAgent(t, LEAKED_DONE, undefined, { calls });
   assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  assert.deepEqual(calls, ['randomSongs', 'done'], 'the main run and the recovery, no single-turn call after them');
+  assert.equal(recentCalls[0]?.via, 'ai-sdk:agent:recovery:text');
+});
+
+test('it survives a single-turn call that would have run into the deadline', async (t) => {
+  const calls: string[] = [];
+  const out = await runLeakingAgent(t, LEAKED_DONE, undefined, { calls, hangEmit: true, timeoutMs: 2000 });
+  assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  assert.ok(!calls.includes('emit'), 'the single-turn call is never made');
 });
 
 test('so is the last attempt\'s emit, when the done before it said nothing usable', async (t) => {
@@ -274,5 +302,7 @@ test('so is the last attempt\'s emit, when the done before it said nothing usabl
 
 test('a leaked discovery call, or a done missing a field, still fails the run', async (t) => {
   await assert.rejects(runLeakingAgent(t, 'call:randomSongs{}<tool_call|>'), /did not call the done tool/);
-  await assert.rejects(runLeakingAgent(t, 'call:done{id:<|"|>tr-123<|"|>}<tool_call|>'), /did not call the done tool/);
+  const calls: string[] = [];
+  await assert.rejects(runLeakingAgent(t, 'call:done{id:<|"|>tr-123<|"|>}<tool_call|>', undefined, { calls }), /did not call the done tool/);
+  assert.deepEqual(calls, ['randomSongs', 'done', 'emit'], 'a done that fails the check still gets the single-turn call');
 });

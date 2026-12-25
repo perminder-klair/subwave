@@ -186,7 +186,7 @@ export function startBeatGridBackfill(
             if (settings.get().transitions.stemsEnabled === false
                 || settings.get().transitions.stemsStyle !== 'new-style'
                 || settings.get().transitions.newStyleStemBeats !== true) {
-              throw new Error('New Style Stem Beats was turned off.');
+              throw new Error('Stem Beats was turned off.');
             }
             const info = getTrackLite(id);
             if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) {

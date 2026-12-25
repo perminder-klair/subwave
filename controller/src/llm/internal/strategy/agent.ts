@@ -6,6 +6,8 @@
 // Each failover leg is a fresh run: its own deadline, its own tools (see
 // `buildTools`), and a primary that has not answered within
 // FIRST_ANSWER_SHARE of the budget gives the call to a waiting backup.
+// An agent that opts in (answerOnLastStep) gets a native last step that may
+// not call a tool, where the leg keeps its tools declared for 'none' (#2795).
 
 import { Output, isStepCount, hasToolCall, ToolLoopAgent, ToolChoiceViolationError, tool } from 'ai';
 import type { ModelMessage, ToolSet, ToolLoopAgentSettings } from 'ai';
@@ -18,7 +20,7 @@ import { attemptInFailoverPair, firstAnswerWatch, timedOutResendBarred } from '.
 import { FIRST_ANSWER_SHARE } from '../core/failover-policy.js';
 import { markFirstAnswerCut, stripThinking, extractJson, leakedToolCallArgs, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
-import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
+import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, nativeLastStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
 import type { Leg } from '../provider/legs.js';
 import { objectViaToolCall } from './object-via-tool.js';
 import { agentPlan } from './plan.js';
@@ -112,6 +114,16 @@ interface DjAgentOptions {
   // historical step. Opt-in per agent, OFF by default: a caller's step cap can
   // be load-bearing, so only pick/request ask for it.
   providerDiscoveryBudget?: boolean;
+  // Close the native pass's last step to tools (toolChoice 'none', where the
+  // leg keeps its tools declared for it: capabilities.ts noneKeepsTools), so a
+  // model still searching there answers from what it found instead of ending
+  // the run with no object and paying for the done-tool rescue (#2795).
+  // Opt-in per agent, OFF by default. Closing it is not free: a search that
+  // step makes still runs, and the rescue commits with its results in view,
+  // so the agent loses that round. An agent whose last round can matter keeps
+  // it: the request agent (it may find a named song), and an agent on a
+  // 2-step cap, whose last step is its only second fetch.
+  answerOnLastStep?: boolean;
   abortSignal?: AbortSignal;
   // The caller's own time left for this call, from a ceiling it owns (a
   // listener request keeps its catalogue reserve). Read as each leg starts,
@@ -255,7 +267,9 @@ export interface NativeMissStep extends StepLike {
   finishReason?: unknown;
   text?: string;
 }
-export function describeNativeMiss(err: unknown, steps: readonly NativeMissStep[], cap: number): string {
+// `closedLast`: the run's last step was sent toolChoice 'none', so a cap hit
+// there means the model (or a server in front of it) ignored it.
+export function describeNativeMiss(err: unknown, steps: readonly NativeMissStep[], cap: number, closedLast = false): string {
   const trail = steps.map((s) => {
     const names = (s.toolCalls || []).map((c) => c.toolName || '?');
     if (names.length) return names.join('+');
@@ -265,7 +279,8 @@ export function describeNativeMiss(err: unknown, steps: readonly NativeMissStep[
   const hitCap = steps.length >= cap && (last?.toolCalls || []).length > 0;
   const text = (err as { text?: unknown } | null)?.text;
   const quoted = typeof text === 'string' && text.trim() ? ` · text "${text.trim().replace(/\s+/g, ' ').slice(0, 120)}"` : '';
-  return `steps ${trail.length ? trail.join(' → ') : 'none'}${hitCap ? ` · hit the ${cap}-step cap still calling tools` : ''}${quoted}`;
+  const capNote = hitCap ? ` · hit the ${cap}-step cap still calling tools${closedLast ? ' (its last step was sent tool_choice none)' : ''}` : '';
+  return `steps ${trail.length ? trail.join(' → ') : 'none'}${capNote}${quoted}`;
 }
 
 // The done-tool run's discovery budget after a native miss: the leg's budget
@@ -308,6 +323,7 @@ export async function djAgent({
   kind = 'sdk.djAgent',
   timeoutMs,
   providerDiscoveryBudget = false,
+  answerOnLastStep = false,
   abortSignal = undefined,
   timeLeftMs,
   telemetry = {},
@@ -399,6 +415,14 @@ export async function djAgent({
         // Native-first structured output. A miss falls through to the done-tool
         // path below, which takes the attribution over from here.
         if (plan === 'native-then-done') {
+          // The last step answers (#2795), for an agent that opts in: the
+          // tools stay declared, so the prompt prefix and the earlier calls
+          // stay valid, but it may not call one. Judged against the native
+          // cap, so a one-discovery-step leg still gets its discovery on step
+          // 0. A leg where 'none' drops the tools keeps the step open
+          // (capabilities.ts). An unusable answer still falls through below
+          // with the trail, as an open step's would.
+          const lastStepChoice = answerOnLastStep ? nativeLastStepToolChoice(leg.cfg) : undefined;
           try {
             lastVia = 'ai-sdk:agent:native';
             const nativeAttempt = createAgentAttempt(meter);
@@ -424,9 +448,13 @@ export async function djAgent({
               // The schema rides every step, so an open step 0 lets the model
               // answer before it has explored; that run is discarded below and
               // the pick repeats in done-tool mode. Force discovery first, then
-              // leave later steps open to emit the object.
-              prepareStep: async ({ stepNumber }: { stepNumber: number }) =>
-                (stepNumber === 0 ? { toolChoice: nativeFirstStepToolChoice(leg.cfg) } : {}),
+              // leave later steps open to emit the object, the last one closed
+              // to tools where the agent asks for it.
+              prepareStep: async ({ stepNumber }: { stepNumber: number }) => {
+                if (stepNumber === 0) return { toolChoice: nativeFirstStepToolChoice(leg.cfg) };
+                if (lastStepChoice && stepNumber >= nativeCap - 1) return { toolChoice: lastStepChoice };
+                return {};
+              },
               // A run that ends on its step cap mid-exploration makes `output`
               // throw after every step was billed; nativeAttempt's callbacks
               // count each call as it ends and keep its trail.
@@ -468,7 +496,7 @@ export async function djAgent({
               };
             }
             if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
-            else console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap)}) — falling back to done-tool`);
+            else console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap, !!lastStepChoice)}) — falling back to done-tool`);
           } catch (e) {
             // The native leg's own cap is not the pick's deadline: while shared
             // time remains, the done-tool path runs with what native finished.
@@ -485,7 +513,7 @@ export async function djAgent({
             // that cut: it moves this call without marking the leg down.
             if (nativeCapHit && timedOutResendBarred()) throw markFirstAnswerCut(e);
             if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
-            else console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
+            else console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps), !!lastStepChoice)}) — falling back to done-tool`);
           }
         }
 
@@ -595,6 +623,16 @@ export async function djAgent({
         // Set only by the single-turn terminal collapse below.
         let terminalObject: unknown;
         let terminalPrompt: string | undefined;
+        // Set only by a `done` the done-only recovery wrote as text.
+        let recoveryAnswer: { value: unknown } | null = null;
+
+        // A complete call to `name` the model wrote as TEXT in Gemma 4's own
+        // syntax (#2575), schema-checked, or null when there is none.
+        const leakedAnswer = (text: string, name: 'done' | 'emit'): { value: unknown } | null => {
+          const leaked = leakedToolCallArgs(stripThinking(text), name);
+          const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
+          return answer?.success ? { value: answer.data } : null;
+        };
 
         // What the model said INSTEAD of calling `done`, one entry per declining
         // attempt. Surfaced on the eventual throw via err.text, which
@@ -632,13 +670,21 @@ export async function djAgent({
           captureTrail(result);
           noteIfDeclined('recovery', result);
 
+          // The recovery run offers only `done`, so a `done` it wrote as text
+          // is its answer, as a real call there would be. Read it now: the
+          // collapse below would spend another call on a question already
+          // answered, and on a slow rig run into the deadline and throw the
+          // answer away.
+          recoveryAnswer = doneCallOf(result) ? null : leakedAnswer(String(result.text || ''), 'done');
+          if (recoveryAnswer) lastVia = 'ai-sdk:agent:recovery:text';
+
           // Last resort — collapse the loop into ONE single-turn forced-tool
           // call (#1157). The models that land here decline a terminal `done`
           // whatever tool_choice says, yet call a forced tool reliably from a
           // single user prompt, so the fix is conversation SHAPE. Do not add a
           // fourth leg: every attempt draws on the same shared deadline, so it
           // would never be reached on the slow rigs that need this most.
-          if (!doneCallOf(result)) {
+          if (!doneCallOf(result) && !recoveryAnswer) {
             console.log(`[${kind}] recovery also stopped without calling done — collapsing to a single-turn terminal call`);
             recordAgentRetry();
             lastVia = 'ai-sdk:agent:terminal';
@@ -658,10 +704,9 @@ export async function djAgent({
               // fallback, so log and carry on rather than throwing past both.
               const why = (e as Error)?.message || String(e);
               // The forced `emit` itself, written as text (Gemma 4, #2575).
-              const leaked = leakedToolCallArgs(stripThinking(String((e as { text?: unknown })?.text || '')), 'emit');
-              const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
-              if (answer?.success) {
-                terminalObject = answer.data;
+              const leakedEmit = leakedAnswer(String((e as { text?: unknown })?.text || ''), 'emit');
+              if (leakedEmit) {
+                terminalObject = leakedEmit.value;
                 terminalPrompt = prompt;
                 lastVia = `${lastVia}:text`;
                 steps += 1;
@@ -688,6 +733,9 @@ export async function djAgent({
           const doneCall = doneCallOf(result);
           if (doneCall) {
             object = doneCall.input;
+          } else if (recoveryAnswer) {
+            // Schema-checked where it was read, after the recovery run.
+            object = recoveryAnswer.value;
           } else if (terminalObject !== undefined) {
             // objectViaToolCall already Zod-parsed it, so it lands here
             // schema-valid, same as a done call.

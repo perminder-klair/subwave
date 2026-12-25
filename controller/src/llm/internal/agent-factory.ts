@@ -46,6 +46,9 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // historical step — see DjAgentOptions.providerDiscoveryBudget in
   // strategy/agent.ts for why this is opt-in per agent.
   providerDiscoveryBudget?: boolean;
+  // Whether the native pass's last step may not call a tool (#2795) — see
+  // DjAgentOptions.answerOnLastStep. Opt-in, so every agent states it.
+  answerOnLastStep?: boolean;
 }
 
 export interface AgentRunResult<TExtras = any> {
@@ -63,6 +66,7 @@ export interface DjAgentInstance<TArgs = Record<string, any>, TExtras = any> {
   readonly temperature: number | undefined;
   readonly maxOutputTokens: number | undefined;
   readonly providerDiscoveryBudget: boolean;
+  readonly answerOnLastStep: boolean;
   // `timeLeftMs`: the caller's own ceiling for the call (djAgent's option of
   // that name); the listener request route passes it.
   run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal; timeLeftMs?: () => number }): Promise<AgentRunResult<TExtras>>;
@@ -96,6 +100,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
     temperature: def.temperature,
     maxOutputTokens: def.maxOutputTokens,
     providerDiscoveryBudget: def.providerDiscoveryBudget === true,
+    answerOnLastStep: def.answerOnLastStep === true,
     async run({ messages, telemetry, abortSignal, timeLeftMs, ...rest }) {
       const toolArgs = rest as TArgs;
       const system = timePhase(`${def.kind}.buildSystem`, () => def.buildSystem(toolArgs));
@@ -128,6 +133,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         ...(abortSignal ? { abortSignal } : {}),
         ...(timeLeftMs ? { timeLeftMs } : {}),
         providerDiscoveryBudget: def.providerDiscoveryBudget === true,
+        answerOnLastStep: def.answerOnLastStep === true,
         ...(def.settledWithoutTools ? { settledWithoutTools: def.settledWithoutTools } : {}),
         ...(def.validateObject
           ? { validate: (object: any, extras: unknown) => def.validateObject!(object, extras as TExtras) }

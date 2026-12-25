@@ -255,16 +255,10 @@ test('Broadcast & mixer and Stems split transitions at the leaf: each page sees 
   assert.equal(ownsErrorPath(broadcast, 'audio.stemCacheGb'), false);
 });
 
-test('New Style stem retention is off by default and saves from the Stems page', () => {
+test('keeping stems for reuse is off by default and saves from the Stems page', () => {
   assert.equal(settingsForm({}).transitions.cacheNewStyleStems, false);
   const form = settingsForm({ transitions: { cacheNewStyleStems: true } });
   assert.equal(stemsSavePayload(form).patch.transitions.cacheNewStyleStems, true);
-});
-
-test('the Stem Blend tempo match is off by default and saves from the Stems page', () => {
-  assert.equal(settingsForm({}).transitions.newStyleTempoMatch, false);
-  const form = settingsForm({ transitions: { newStyleTempoMatch: true } });
-  assert.equal(stemsSavePayload(form).patch.transitions.newStyleTempoMatch, true);
 });
 
 test('the Stems page loads and saves the pick-time Beat Grid device', () => {
@@ -279,8 +273,8 @@ test('the Stems save and the Broadcast save post disjoint fields, so neither com
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'newStyleTempoMatch', 'pairDrain', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
-  assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCache', 'stemCacheGb']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'pairDrain', 'stemMixes']);
+  assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   assert.equal('audio' in danger, false);
   assert.deepEqual(Object.keys(stems).sort(), ['audio', 'transitions']);
@@ -293,12 +287,12 @@ test('the Stems save bar owns its fields through one list, alias paths included'
   const errors = {
     'audio.stemCacheGb': 'must be a number',
     'transitions.pairDrain': 'bad',
-    'transitions.newStyleStemBlends': 'bad blend value',
+    'transitions.stemMixes': 'bad switch value',
     'transitions.equalPowerCrossfade': 'not this page',
     'audio.vocalActivity': 'not this page',
   };
   assert.deepEqual(ownedFieldErrors(errors, STEM_FORM_KEYS).map(([path]) => path).sort(),
-    ['audio.stemCacheGb', 'transitions.newStyleStemBlends', 'transitions.pairDrain']);
+    ['audio.stemCacheGb', 'transitions.pairDrain', 'transitions.stemMixes']);
 });
 
 test('pair-aware transitions hydrate on unless saved false, and save from the Stems page', () => {
@@ -316,24 +310,19 @@ test('pair-aware transitions hydrate on unless saved false, and save from the St
   assert.deepEqual(dirtyPaths(on, off, stems), ['transitions.pairDrain']);
 });
 
-test('pick-time stems (#2197) hydrates off unless saved true, and saves from the Stems page', async () => {
-  // Absent, or anything but true, is the pre-existing behaviour: off.
-  assert.equal(settingsForm({}).transitions.pickTimeStems, false);
-  assert.equal(settingsForm({ transitions: { pickTimeStems: 'yes' as unknown as boolean } }).transitions.pickTimeStems, false);
-  const on = settingsForm({ transitions: { pickTimeStems: true } });
-  assert.equal(on.transitions.pickTimeStems, true);
-  assert.equal(stemsSavePayload(on).patch.transitions.pickTimeStems, true);
-  assert.equal('pickTimeStems' in dangerSavePayload(on).patch.transitions, false);
+test('stem mixes hydrate off unless saved true, and save from the Stems page alone', async () => {
+  assert.equal(settingsForm({}).transitions.stemMixes, false);
+  assert.equal(settingsForm({ transitions: { stemMixes: 'yes' as unknown as boolean } }).transitions.stemMixes, false);
+  const on = settingsForm({ transitions: { stemMixes: true } });
+  assert.equal(on.transitions.stemMixes, true);
+  assert.deepEqual(stemsSavePayload(on).patch.transitions, { stemMixes: true, pairDrain: true, cacheNewStyleStems: false },
+    'and none of the switches it replaced');
+  assert.equal('stemMixes' in dangerSavePayload(on).patch.transitions, false);
   // Its dirty state and its errors belong to the Stems page.
-  const stems = sectionById('stems')!.formKeys;
-  const broadcast = sectionById('broadcast')!.formKeys;
   const baseline = settingsForm({});
-  const flipped = structuredClone(baseline);
-  flipped.transitions.pickTimeStems = true;
-  assert.deepEqual(dirtyPaths(flipped, baseline, stems), ['transitions.pickTimeStems']);
-  assert.deepEqual(dirtyPaths(flipped, baseline, broadcast), []);
+  assert.deepEqual(dirtyPaths(on, baseline, sectionById('stems')!.formKeys), ['transitions.stemMixes']);
+  assert.deepEqual(dirtyPaths(on, baseline, sectionById('broadcast')!.formKeys), []);
   const { ownedFieldErrors } = await import('../components/admin/settings/shared');
   const { STEM_FORM_KEYS } = await import('../components/admin/settings/registry');
-  assert.deepEqual(ownedFieldErrors({ 'transitions.pickTimeStems': 'bad' }, STEM_FORM_KEYS).map(([path]) => path),
-    ['transitions.pickTimeStems']);
+  assert.deepEqual(ownedFieldErrors({ 'transitions.stemMixes': 'bad' }, STEM_FORM_KEYS).map(([path]) => path), ['transitions.stemMixes']);
 });

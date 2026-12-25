@@ -3,6 +3,7 @@
 // and the filesystem interception used to hold an ordinary save before migration.
 
 import { createTempDir } from './test-utils/temp-dir.js';
+import { createLibraryFile } from './test-utils/library-file.js';
 import assert from 'node:assert/strict';
 import { deferred } from './test-utils/async.js';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +24,8 @@ const NEW_PL = '7rke2SAWaicSeSYzkhww6R';
 const self = fileURLToPath(import.meta.url);
 
 function child(mode: string, state: string, store?: string) {
+  // The library a station's controller made first: a child never creates it.
+  createLibraryFile(state);
   const result = spawnSync(process.execPath, ['--import', 'tsx', self, mode, ...(store ? [store] : [])], {
     env: { ...process.env, STATE_DIR: state }, encoding: 'utf8', timeout: store ? 15_000 : 30_000,
   });
@@ -205,6 +208,10 @@ async function orderedSaveScenario(mode: string, store: string) {
 }
 
 if (process.argv[2]) {
+  // A scenario child plays the controller, whose replay (applyRotation) writes the
+  // station playlists: only the process that claimed creation may (#2794).
+  const { claimLibraryCreation } = await import('../src/music/library-db/creator.js');
+  claimLibraryCreation('controller (scenario child)');
   if (process.argv[3]) await orderedSaveScenario(process.argv[2], process.argv[3]);
   else await recoveryScenario(process.argv[2]);
 } else {
