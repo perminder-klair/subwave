@@ -276,9 +276,7 @@ const newQid = () => randomBytes(6).toString('hex');
 function libraryMixOf(id: string | null | undefined): QueueItem['libraryMix'] {
   if (!id) return undefined;
   try {
-    const rec = library.getPlaybackMeta(id);
-    if (!rec || (rec.bpm == null && rec.musicalKey == null)) return undefined;
-    return { bpm: rec.bpm ?? null, musicalKey: rec.musicalKey ?? null };
+    return library.queueTempoStamp(id);
   } catch {
     return undefined;
   }
@@ -1560,7 +1558,7 @@ class Queue {
 
   // Resolve {bpm, key} for a queued track: from the track object if it carries
   // analysis, else a library lookup (queued items hold only id/title/artist).
-  mixAnalysisFor(track: Track | null): mix.Analysis {
+  mixAnalysisFor(track: Track | null, side: 'head' | 'tail' = 'tail'): mix.Analysis {
     if (!track) return { bpm: null, key: null };
     const rec = track.id ? library.get(track.id) : null;
     // Measured ending (outro analysis) — track object first, else the library
@@ -1578,6 +1576,7 @@ class Queue {
     const durMs = durSec > 0 ? durSec * 1000 : null;
     return {
       ...base,
+      bpm: library.playbackBpm(track, side),
       keyStart: mix.openingKeyFrom(keyRanges, base.key),
       keyEnd: mix.endingKeyFrom(keyRanges, durMs, base.key),
       ending,
@@ -1973,7 +1972,8 @@ class Queue {
     }
 
     const cur = this.mixAnalysisFor(prevTrack);
-    const next = this.mixAnalysisFor(item.track);
+    const next = this.mixAnalysisFor(item.track, 'head');
+    const exit = this.mixAnalysisFor(item.track);
 
     // The pair-sized adaptive blend is NOT computed here — liq_cross_duration
     // governs the crossfade at the STAMPED track's OWN end, and at this point in
@@ -2051,9 +2051,9 @@ class Queue {
         // applyLoudnessGain (track object first, else the library row).
         let bodyLufs = item.track.loudnessLufs;
         if (bodyLufs == null && item.track.id) bodyLufs = library.get(item.track.id)?.loudnessLufs ?? null;
-        // Bar-snap to the TAIL tempo when measured — outros drift/ritard.
+        // Only reviewed Tail measurements can override the Track tempo.
         const exitSecs = mix.endingCrossSecondsFor(
-          { bpm: outro.bpm ?? next.bpm, key: next.key, ending: outro.ending },
+          { bpm: exit.bpm, key: next.key, ending: outro.ending },
           windDownSec,
           { maxSec, tailLufs: outro.lufs ?? null, bodyLufs, vocalTail: next.vocalTail, audibleEnd },
         );
@@ -2198,24 +2198,24 @@ class Queue {
     // loop needs the track's measured BPM — an arbitrary-length loop of an
     // unmeasured track is noise, not craft (editorial otherwise, like the
     // washout — the variety ledger rations it).
-    if (djFlags?.loop && seamAsk.exitVeto('loop', next.bpm)) {
+    if (djFlags?.loop && seamAsk.exitVeto('loop', exit.bpm)) {
       stripDj('loop');
       armCapWashout(djFlags);
     }
-    if (item.track.loop && seamAsk.exitVeto('loop', next.bpm)) {
+    if (item.track.loop && seamAsk.exitVeto('loop', exit.bpm)) {
       this.noteDrop(item.track, 'loop', 'no-tempo');
       delete item.track.loop;
       this.log('mix', 'loop dropped (no measured tempo — a loop needs a bar length)');
       armCapWashout();
     }
     if (item.track.loop) {
-      item.track.crossSec = mix.loopCrossSecondsFor(next, maxSec);
-      item.track.loopBar = mix.loopBarFor(next.bpm);
+      item.track.crossSec = mix.loopCrossSecondsFor(exit, maxSec);
+      item.track.loopBar = mix.loopBarFor(exit.bpm);
       this.log('mix', `loop armed on own exit of "${item.track.title}"${successorTrack ? ` before "${successorTrack.title}"` : ''}: ${item.track.crossSec}s canvas, ${item.track.loopBar}s bar`, exitEffectMeta);
     }
     if (item.track.washout) {
-      item.track.crossSec = mix.washoutCrossSecondsFor(next, maxSec);
-      item.track.washoutDelay = mix.washoutDelayFor(next.bpm);
+      item.track.crossSec = mix.washoutCrossSecondsFor(exit, maxSec);
+      item.track.washoutDelay = mix.washoutDelayFor(exit.bpm);
       const why = item.track.washoutAuto ? ' (length-cap exit)' : '';
       this.log('mix', `washout armed${why} on own exit of "${item.track.title}"${successorTrack ? ` before "${successorTrack.title}"` : ''}: ${item.track.crossSec}s canvas, ${item.track.washoutDelay}s tap`, exitEffectMeta);
     }
@@ -2570,7 +2570,7 @@ class Queue {
     if (!settings.getEffectivePersona()?.djMode) return;
     if (item.track.washout || item.track.loop) return;
     const cur = this.mixAnalysisFor(item.track);
-    const next = this.mixAnalysisFor(successor.track);
+    const next = this.mixAnalysisFor(successor.track, 'head');
     let energyDelta = 0;
     try { energyDelta = energyForDaypart().speed - 1; } catch { /* context optional */ }
     const nextIntroMs = this.successorIntroMs(successor);
@@ -7927,22 +7927,31 @@ class Queue {
     })();
   }
 
-  // Background whole-track grid preparation, one track per tick at most. The
+  // Background Librosa or whole-track grid preparation, one track per tick at most. The
   // gates are beat-grid-background-policy.ts's: settings and the queue first,
   // then the worker's owners (the tagger, a CLI pass's pidfile).
   async maybePrepareQueuedBeatGrid(): Promise<void> {
     const audio = settings.get().audio;
     if (beatGridBackground.stationVeto({
-      enabled: wholeBeatGridEnabled(),
+      enabled: true,
       paused: audio.beatGridBackgroundPaused,
       queued: !!(this.upcoming[0] || this.current),
       quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),
     })) return cancelAnalyzerJobWait('pick-time-grid');
     const tracks = [this.upcoming[0]?.track, this.current?.track];
-    prioritizeQueuedWholeBeatGrid(tracks);
+    if (wholeBeatGridEnabled()) prioritizeQueuedWholeBeatGrid(tracks);
+    else cancelAnalyzerJobWait('pick-time-grid');
     const { tagger } = await import('./tagger.js');
     if (beatGridBackground.busyVeto({ taggerRunning: tagger.running, bulkPassRunning: bulkPassRunning() })) return cancelAnalyzerJobWait('pick-time-grid');
     if (settings.get().audio.beatGridBackgroundPaused) return cancelAnalyzerJobWait('pick-time-grid');
+    if (!wholeBeatGridEnabled()) {
+      const { prepareQueuedLibrosa } = await import('../music/bpm-review.js');
+      return prepareQueuedLibrosa(tracks.flatMap(t => t?.id ? [t.id] : []), () => {
+        const current = settings.get().audio;
+        return !wholeBeatGridEnabled() && !current.beatGridBackgroundPaused && !tagger.running
+          && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, current) && !bulkPassRunning();
+      });
+    }
     await prepareQueuedWholeBeatGrid(tracks, (kind, message) => this.log(kind, message));
   }
 
@@ -8334,7 +8343,7 @@ class Queue {
       prev,
       djMode: settings.getEffectivePersona()?.djMode === true,
       enabled: gesture ? settings.effectEnabled(gesture) : true,
-      fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prevTrack), this.mixAnalysisFor(item.track)),
+      fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prevTrack), this.mixAnalysisFor(item.track, 'head')),
       bpm: item ? this.mixAnalysisFor(item.track).bpm : null,
       stationCrossSec: settings.get()?.crossfadeDuration ?? null,
     });

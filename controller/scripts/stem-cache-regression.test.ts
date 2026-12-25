@@ -45,7 +45,12 @@ const fixture = createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/analyze') {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const body = requestSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (raw.compare_librosa_tempos || raw.score_librosa_pulse) {
+      res.end(JSON.stringify({ ok: false, error: 'BPM comparison unsupported' }));
+      return;
+    }
+    const body = requestSchema.parse(raw);
     assert.ok(body.stems_dir, 'analysis must allocate a stem directory');
     payload(body.stems_dir, writeWindow, writeBytes);
     res.setHeader('Content-Type', 'application/json');

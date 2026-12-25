@@ -26,9 +26,11 @@ export const TEMPO_LEAN_DRAW = 60;
 // blend is planned on, else the library's. The library's is a coarse estimate
 // (steps of 4 to 5%), and on 1,238 songs holding both it was past the blend's
 // 6% on 198.
-export function leanBpmOf(track: { id?: string | null }): number | null {
+// The library's is read for the side that meets the seam: the anchor's exit, a
+// candidate's entry.
+export function leanBpmOf(track: { id?: string | null }, side: 'track' | 'head' | 'tail' = 'track'): number | null {
   const grid = cachedWholeBeatGrid(track?.id);
-  return (grid && gridBpm(grid)) ?? library.bpmKeyFor(track).bpm;
+  return (grid && gridBpm(grid)) ?? library.bpmKeyFor(track, side).bpm;
 }
 
 // `list` is already freshness-shuffled and filtered. The first TEMPO_LEAN_DRAW

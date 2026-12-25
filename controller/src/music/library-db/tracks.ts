@@ -1,6 +1,9 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
+import { edgeCorrection } from '../bpm-trust.js';
+import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
 import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, wideTrackColumns } from './handle.js';
 import {
@@ -498,12 +501,12 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     const size = positiveInt(fileSize);
     if (size != null) d.prepare('UPDATE tracks SET file_size = ? WHERE id = ?').run(size, id);
     d.prepare(
-      `UPDATE tracks SET bpm = NULL, musical_key = NULL, intro_ms = NULL, analysis_confidence = NULL,
+      `UPDATE tracks SET bpm = NULL, head_bpm = NULL, track_bpm = NULL, track_bpm_estimate = NULL, musical_key = NULL, intro_ms = NULL, analysis_confidence = NULL,
          analysis_version = NULL, loudness_lufs = NULL, peak_db = NULL, ${CLEAR_WHOLE_FILE_EXTRAS},
          structure_json = NULL, vocal_ranges_json = NULL, pace_json = NULL, beats_json = NULL,
          bars_json = NULL, grid_provenance_json = NULL, key_ranges_json = NULL, audio_moods = NULL, audio_mood_scores_json = NULL,
          audio_descriptors = NULL, audio_descriptor_scores_json = NULL,
-         outro_json = NULL, tail_silence_ms = NULL, tail_start_ms = NULL, tail_version = NULL, lead_silence_ms = NULL,
+         tail_bpm = NULL, outro_json = NULL, tail_silence_ms = NULL, tail_start_ms = NULL, tail_version = NULL, lead_silence_ms = NULL,
          edge_lead_ms = NULL, edge_tail_ms = NULL, decoded_duration_ms = NULL,
          stems_at = NULL, stems_tail_misses = NULL, map_x = NULL, map_y = NULL,
          analyze_error = NULL, analyze_failed_at = NULL, analyze_fail_count = NULL
@@ -511,6 +514,9 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
     d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    d.prepare('DELETE FROM bpm_upgrade WHERE track_id = ?').run(id);
+    d.prepare('DELETE FROM bpm_review WHERE track_id = ?').run(id);
+    d.prepare('DELETE FROM bpm_listening_evidence WHERE track_id = ?').run(id);
     if (stemBeatsCuesReady(d)) d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(id);
     // The analysis rows (and the unmeasurable answers they carry) described the
     // old file; the year row is not an audio measurement (a failed lookup's
@@ -1220,6 +1226,8 @@ export function markTrackUntaggable(id: string, key: string | null): void {
 }
 
 interface TrackAnalysisWrite {
+  preserveTempo?: boolean;
+  trackBpm?: number | null;
   bpm?: number | null;
   musicalKey?: string | null;
   introMs?: number | null;
@@ -1363,7 +1371,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
   d
     .prepare(
       `UPDATE tracks SET
-        bpm                 = ?,
+        ${a.preserveTempo ? '' : 'bpm = COALESCE(?, ?, track_bpm, ?), track_bpm = COALESCE(?, track_bpm), head_bpm = ?,'}
         musical_key         = ?,
         intro_ms            = ?,
         analysis_confidence = ?,
@@ -1390,6 +1398,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
         -- window: kept, unless this answer was placed too (then it replaces
         -- it). A NULL stamp the tolerance covers is end-of-file columns, so an
         -- end-of-file answer still replaces it.
+        tail_bpm            = CASE WHEN (${SQL_PLACED_TAIL_STAMP} AND ? = 0) OR ? = 0 THEN tail_bpm END,
         outro_json          = CASE WHEN ${SQL_PLACED_TAIL_STAMP} AND ? = 0 THEN outro_json ELSE COALESCE(?, outro_json) END,
         tail_silence_ms     = CASE WHEN ${SQL_PLACED_TAIL_STAMP} AND ? = 0 THEN tail_silence_ms ELSE COALESCE(?, tail_silence_ms) END,
         tail_start_ms       = CASE WHEN ${SQL_PLACED_TAIL_STAMP} AND ? = 0 THEN tail_start_ms ELSE COALESCE(?, tail_start_ms) END,
@@ -1412,7 +1421,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       WHERE id = ?`,
     )
     .run(
-      Number.isFinite(a.bpm as number) ? (a.bpm as number) : null,
+      ...(a.preserveTempo ? [] : tempoBindings(id, a)),
       a.musicalKey ?? null,
       Number.isFinite(a.introMs as number) ? Math.round(a.introMs as number) : null,
       Number.isFinite(a.confidence as number) ? (a.confidence as number) : null,
@@ -1426,6 +1435,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       a.keyRanges && a.keyRanges.length ? JSON.stringify(a.keyRanges) : null,
       Number.isFinite(a.leadSilenceMs as number) ? Math.max(0, Math.round(a.leadSilenceMs as number)) : null,
       a.vocalRanges != null ? JSON.stringify(a.vocalRanges) : null,
+      placed, outro != null ? 1 : 0,
       placed, outro != null ? JSON.stringify(outro) : null,
       placed, Number.isFinite(a.tailSilenceMs as number) ? Math.max(0, Math.round(a.tailSilenceMs as number)) : null,
       placed, Number.isFinite(a.tailStartMs as number) ? Math.max(0, Math.round(a.tailStartMs as number)) : null,
@@ -1435,6 +1445,8 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       ANALYSIS_VERSION,
       id,
     );
+  if (outro && !a.preserveTempo) alignMeasuredEdges(id, a, outro, placed === 1);
+  restoreReviewedEdges(id, true, !!outro);
   // Mirror into track_facet_status in the same transaction. Only what this
   // pass actually measured is "fresh"; a tail/vocal kept by COALESCE keeps the
   // version it was measured at. Every analysis pass decodes for the tail, so a
@@ -1477,6 +1489,7 @@ const CLEAR_WHOLE_FILE_EXTRAS = WHOLE_FILE_LOUDNESS_EXTRAS.map((c) => `${c} = NU
 // facets that came back unavailable are simply absent (nothing to record).
 export interface FacetWrite {
   head?: {
+    trackBpm?: number | null;
     bpm: number | null;
     musicalKey: string | null;
     introMs: number | null;
@@ -1557,12 +1570,12 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
     if (w.head) {
       const h = w.head;
       d.prepare(
-        `UPDATE tracks SET bpm = ?, musical_key = ?, intro_ms = ?, analysis_confidence = ?,
+        `UPDATE tracks SET bpm = COALESCE(?, ?, track_bpm, ?), track_bpm = COALESCE(?, track_bpm), head_bpm = ?, musical_key = ?, intro_ms = ?, analysis_confidence = ?,
            structure_json = ?, pace_json = ?, beats_json = ?, bars_json = ?, grid_provenance_json = ?, key_ranges_json = ?,
            lead_silence_ms = ?, analysis_version = ?
          WHERE id = ?`,
       ).run(
-        finite(h.bpm), h.musicalKey ?? null,
+        ...tempoBindings(id, h), h.musicalKey ?? null,
         finite(h.introMs) != null ? Math.round(h.introMs as number) : null,
         finite(h.confidence),
         jsonOrNull(h.sections), jsonOrNull(h.pace), jsonOrNull(h.beats), jsonOrNull(h.bars), gridProvenanceJson(h.gridProvenance), jsonOrNull(h.keyRanges),
@@ -1609,13 +1622,14 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
           outro = kept;
         }
         // A fresh measurement off a proven end: overwrite, never COALESCE.
-        d.prepare('UPDATE tracks SET outro_json = ?, tail_silence_ms = ?, tail_start_ms = ?, tail_version = ? WHERE id = ?').run(
+        d.prepare('UPDATE tracks SET tail_bpm = NULL, outro_json = ?, tail_silence_ms = ?, tail_start_ms = ?, tail_version = ? WHERE id = ?').run(
           outro ? JSON.stringify(outro) : null,
           finite(w.tail.tailSilenceMs) != null ? Math.max(0, Math.round(w.tail.tailSilenceMs as number)) : null,
           finite(w.tail.tailStartMs) != null ? Math.max(0, Math.round(w.tail.tailStartMs as number)) : null,
           isPlacedTailStamp(tailVersion) ? Math.round(tailVersion) : null,
           id,
         );
+        if (w.head && outro) alignMeasuredEdges(id, w.head, outro, isPlacedTailStamp(tailVersion));
         fresh.push('tail');
         if (w.tail.outro?.vocalRanges != null) {
           // Tail vocals complete a head-only row, which then counts as measured
@@ -1682,6 +1696,7 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
         d.prepare('UPDATE tracks SET tail_version = 1 WHERE id = ?').run(id);
       }
     }
+    if (w.head || w.tail) restoreReviewedEdges(id, !!w.head, !!w.tail);
     if (w.failed) {
       d.prepare(
         `UPDATE tracks SET analyze_error = ?, analyze_failed_at = ?,
@@ -1836,7 +1851,7 @@ export function analysisFailures(limit = 200): AnalysisFailureRow[] {
 // columns ride the outro decode and share its rule.
 // `clearStems` is the mirror: only a pass that will rewrite stems may reset the
 // stamps, or the whole library re-separates when the cache is next enabled.
-export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean } = {}): void {
+export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean; preserveBpm?: boolean } = {}): void {
   const d = requireDb();
   const vocalCol = opts.keepVocal ? '' : ' vocal_ranges_json = NULL,';
   // keepVocal keeps the tail with the vocal evidence it carries (#2255). A tail
@@ -1844,11 +1859,12 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean 
   // whole-file loudness: a flat analysis can only re-measure the end-of-file
   // window.
   const keepPlacedTail = (col: string) => ` ${col} = CASE WHEN ${SQL_PLACED_TAIL_STAMP} THEN ${col} END,`;
-  const tailCols = opts.keepVocal ? '' : ['outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
+  const tailCols = opts.keepVocal || opts.preserveBpm ? '' : ['tail_bpm', 'outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
   const stemsCol = opts.clearStems ? ' stems_at = NULL, stems_tail_misses = NULL,' : '';
   d.transaction(() => {
+  const bpmCols = opts.preserveBpm ? '' : ' bpm = NULL, head_bpm = NULL, track_bpm = NULL, track_bpm_estimate = NULL,';
   d.prepare(
-    `UPDATE tracks SET bpm = NULL, musical_key = NULL, intro_ms = NULL,
+    `UPDATE tracks SET${bpmCols} musical_key = NULL, intro_ms = NULL,
       analysis_confidence = NULL,
       -- Whole-file loudness (v2) is not the analysis being redone: kept, like
       -- the edges columns, which this clear does not touch.
@@ -1950,4 +1966,42 @@ export function upsertTrackAudioVector(id: string, vector: number[] | Float32Arr
     d.prepare(`INSERT INTO track_audio_vectors (id, embedding) VALUES (?, ?)`).run(id, buf);
     syncTrackFacets(id, { fresh: ['clap'], source: 'analyzer' });
   })();
+}
+
+// Only combine measurements returned together. An unplaced answer cannot
+// contribute when the flat write preserved a previously placed tail. Keep
+// the raw outro (including its beat positions) intact for future comparisons.
+function alignMeasuredEdges(id: string, head: { bpm?: number | null; trackBpm?: number | null },
+  outro: TrackOutro, placed: boolean) {
+  const correction = edgeCorrection({ track: head.trackBpm ?? null, head: head.bpm ?? null, tail: outro.bpm });
+  if (!correction || reviewedBpm(id) != null) return;
+  const column = correction.edge === 'head' ? 'head_bpm' : 'tail_bpm';
+  requireDb().prepare(`UPDATE tracks SET ${column} = ? WHERE id = ?
+    AND (? = 1 OR NOT ${SQL_PLACED_TAIL_STAMP})
+    AND NOT EXISTS (SELECT 1 FROM whole_track_beat_grids WHERE track_id = tracks.id AND status = 'ready')`)
+    .run(correction.bpm, id, placed ? 1 : 0);
+}
+
+// Keep the most recent qualified whole-file reading across opening-only passes.
+// Manual review governs the catalogue. Neither override changes the local pulse.
+function tempoBindings(id: string, result: { bpm?: number | null; trackBpm?: number | null }) {
+  const valid = (v?: number | null) => v != null && Number.isFinite(v) && v > 0 ? v : null;
+  const track = valid(result.trackBpm);
+  const head = valid(result.bpm);
+  return [reviewedBpm(id), track, head, track, head];
+}
+
+// `stored_bpm` is the raw catalogue value, set beside a null `bpm` when a scan
+// found no suitable beat and playback must not use it.
+const queueTemposSql = `SELECT ${trackTempoSql()} AS bpm, t.bpm AS stored_bpm, t.musical_key,
+  ${reviewedEdgeSql('head')} AS head_bpm, ${reviewedEdgeSql('tail')} AS tail
+  FROM tracks t WHERE t.id = ?`;
+let queueTemposStatement: ReturnType<ReturnType<typeof requireDb>['prepare']> | undefined;
+
+export function getQueueTempos(id: string) {
+  const db = requireDb();
+  if (queueTemposStatement?.database !== db) queueTemposStatement = db.prepare(queueTemposSql);
+  return queueTemposStatement.get(id) as {
+    bpm: number | null; stored_bpm: number | null; head_bpm: number | null; musical_key: string | null; tail: number | null;
+  } | undefined;
 }

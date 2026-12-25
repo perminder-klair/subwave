@@ -153,7 +153,7 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
       ? !!(currentGrid && incomingGrid && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid,
         null, newStyleTempoMatchEnabled()))
       : !!(outro?.bars?.length && incomingTrack.bars?.length
-        && mix.bpmCompat(outro.bpm ?? currentTrack.bpm, incomingTrack.bpm) >= 0.7);
+        && mix.bpmCompat(library.playbackBpm(currentTrack, 'tail'), library.playbackBpm(incomingTrack, 'head')) >= 0.7);
   }
   let beatsSuitable = false;
   if (stemBeatsEnabled()

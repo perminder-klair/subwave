@@ -183,7 +183,7 @@ export interface QueueItem {
   // mix decisions keep resolving through queue.mixAnalysisFor, which reads the
   // library live, so a reanalysis while the track waits still reaches the mix.
   // Absent on a queue.json written before it, and when the library has no row.
-  libraryMix?: { bpm: number | null; musicalKey: string | null };
+  libraryMix?: { headBpm?: number; tailBpm?: number; bpm: number | null; musicalKey: string | null };
   intent?: string | null;
   introScript?: string | null;
   // Persist the one-label pass so retries/recovery cannot eat a second label

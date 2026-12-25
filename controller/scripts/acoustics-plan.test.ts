@@ -44,6 +44,8 @@ let facetsCapable = false;
 // Per-facet answers the stub gives for a facet request (default: ok).
 let facetAnswers: Record<string, Record<string, unknown>> = {};
 let rejectSharedPath = false;
+let flatBpm: number | null = 120;
+let bpmRequests = 0;
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
     res.setHeader('Content-Type', 'application/json');
@@ -59,6 +61,11 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const r = JSON.parse(body);
+      if (r.compare_librosa_tempos || r.score_librosa_pulse) {
+        bpmRequests++;
+        res.end(JSON.stringify({ ok: false, error: 'BPM comparison unsupported' }));
+        return;
+      }
       requests.push(r);
       res.setHeader('Content-Type', 'application/json');
       if (rejectSharedPath && r.path) {
@@ -92,7 +99,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       res.end(JSON.stringify({
-        ok: true, bpm: 120, key: 'Am', intro_ms: 1000, confidence: 0.9,
+        ok: true, bpm: flatBpm, key: 'Am', intro_ms: 1000, confidence: 0.9,
         loudness_lufs: -10, peak_db: -1,
         tail_silence_ms: 1500, tail_start_ms: 200_000,
         outro: { startMs: 190_000, ending: 'fade' },
@@ -239,6 +246,7 @@ test('analyses exactly the planned tracks, with per-track flags', async () => {
 
 test('a tail redo turns CLAP and vocals explicitly off and fixes the tail facet', async () => {
   requests.length = 0;
+  const before = bpmRequests;
   const p = plan('tail', 'unmeasurable:capped');
   const stats = await runAnalysisPass({ plan: p });
   assert.equal(stats.analyzed, 1);
@@ -246,6 +254,8 @@ test('a tail redo turns CLAP and vocals explicitly off and fixes the tail facet'
   assert.equal(requests[0].embed, false);
   assert.equal(requests[0].vocal, false);
   assert.ok(!requests[0].embedding_only);
+  assert.equal(bpmRequests, before);
+  assert.equal(db.getTrack('b')?.bpm, 100);
   const tail = sql().prepare(`SELECT status FROM track_facet_status WHERE track_id = 'b' AND facet = 'tail'`).get() as { status: string };
   assert.equal(tail.status, 'ok');
 });
@@ -312,6 +322,22 @@ test('a stems plan on an unmounted stems share sends no stems_dir', async () => 
     sql().prepare(`UPDATE tracks SET stems_at = NULL WHERE id = 'a'`).run();
     vocalCapable = false;
     analyzer._resetBackendCacheForTests();
+  }
+});
+
+test('flat Head comparison still runs when the opening has no pulse', async () => {
+  const id = 'silent-opening';
+  db.upsertTrackMeta(id, { title: id, duration: 214 });
+  const before = bpmRequests;
+  const p = P.planAcoustics({ ids: [id], facets: ['head'], where: { kind: 'all' },
+    state: db.loadFacetState(['head']), capabilities: { clap: true, demucs: false, tailVocal: false } });
+  flatBpm = null;
+  try {
+    await runAnalysisPass({ plan: p });
+    assert.equal(bpmRequests, before + 1);
+    assert.equal(db.getTrack(id)?.musicalKey, 'Am');
+  } finally {
+    flatBpm = 120;
   }
 });
 

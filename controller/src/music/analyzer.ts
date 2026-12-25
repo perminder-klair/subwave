@@ -50,6 +50,7 @@ export interface KeyRange {
 // must read null as "no signal, behave as today", which is what keeps a lean
 // backend byte-identical.
 export interface AnalysisResult {
+  trackBpm?: number | null;
   bpm: number | null;
   musicalKey: string | null;
   introMs: number | null;
@@ -287,6 +288,7 @@ interface WorkerMessage {
   ready?: boolean;
   fatal?: boolean;
   error?: string;
+  track_bpm?: number | null;
   // Ready-line capability flags (find_spec probes, no model load); the sidecar
   // surfaces the same fields via /health.
   audio_embedding_capable?: boolean;
@@ -549,6 +551,7 @@ export interface AnalyzeRequestOpts {
   source_size?: number;
   // Baseline analysis is already current; compute only the CLAP vector.
   embedding_only?: boolean;
+  skip_track_bpm?: boolean;
   // Where the music stops (from the stored edges): the tail window ends there.
   // `stream_url` is what the worker decodes that window from when the staged
   // copy cannot prove it reaches it. Both from flatTailOpts().
@@ -570,7 +573,7 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
   const fine = msg.fine_levels == null ? null : parseFineLevels(msg.fine_levels);
   const outro = parseOutro(msg.outro);
   return {
-          bpm: msg.bpm ?? null,
+          bpm: msg.bpm ?? null, trackBpm: parseFinite(msg.track_bpm),
           musicalKey: msg.key ?? null,
           introMs: msg.intro_ms ?? null,
           confidence: msg.confidence ?? null,
@@ -809,7 +812,7 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
   if (!resBody.ok) throw new Error(resBody.error || 'analysis failed');
   const outro = parseOutro(resBody.outro);
   return {
-    bpm: resBody.bpm ?? null,
+    bpm: resBody.bpm ?? null, trackBpm: parseFinite(resBody.track_bpm),
     musicalKey: resBody.key ?? null,
     introMs: resBody.intro_ms ?? null,
     confidence: resBody.confidence ?? null,
@@ -1371,6 +1374,7 @@ export function pickTimeStemDevice(): 'cpu' | undefined {
 export type StemWindow = 'head' | 'tail';
 
 export interface FacetRequestOpts {
+  skipTrackBpm?: boolean;
   facets: FacetName[];
   // Tail facet: place the window from the stored edges.
   tailWindow?: TailWindow | null;
@@ -1487,6 +1491,66 @@ async function facetRequest(body: Record<string, unknown>, timeoutMs?: number): 
   return parseFacetAnswer(await rawFacetRequest(body, { timeoutMs }));
 }
 
+export interface LibrosaTempos {
+  legacy_head?: number;
+  exit_pulse?: { fit: number; peak: number };
+  stale_tail_window?: boolean;
+  duration_reconciled?: boolean;
+  pulse_evidence?: string;
+  reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
+  head?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  tail?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  vanilla_full?: number;
+  track?: { bpm: number | null; median: number | null; support: number; supporting?: number | null; accent?: number; sections: [number, number, number][] };
+  windows?: { headEnd: number; tailStart: number; tailEnd: number };
+}
+
+// Optional BPM refinement must not hold ordinary analysis for minutes.
+const LIBROSA_COMPARE_TIMEOUT_MS = 30_000;
+const LIBROSA_PULSE_TIMEOUT_MS = 10_000;
+
+export async function compareLibrosaTempos(
+  songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
+  includeLegacyFallback = false,
+): Promise<LibrosaTempos> {
+  const msg = await rawFacetRequest({
+    ...(completePath ? { path: completePath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    compare_librosa_tempos: true, embed: false, vocal: false,
+    ...(includePulseEvidence && { include_pulse_evidence: true }),
+    ...(includeLegacyFallback && { include_legacy_fallback: true }),
+    ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
+  }, { deadlineMs: Date.now() + LIBROSA_COMPARE_TIMEOUT_MS });
+  const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;
+  if (!result) throw new Error('Analyzer does not support librosa tempo comparison');
+  return result;
+}
+
+export interface PulseScore {
+  scores?: [number, number][];
+  version: 'librosa-pulse-v1'; bpm: number; margin: number; switched: boolean;
+}
+
+export interface PulseScoreContext {
+  base: number; stored: number | null; head: number | null; tail: number | null; vanilla: number | null;
+  support: number; headAccent: number; tailAccent: number;
+}
+
+// The second request scores the transient onset bands. The worker never fetches
+// or decodes the recording again for this operation.
+export async function scoreLibrosaPulse(
+  songId: string, evidence: string, context: PulseScoreContext,
+): Promise<PulseScore> {
+  const msg = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
+    pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
+  }, { deadlineMs: Date.now() + LIBROSA_PULSE_TIMEOUT_MS });
+  const score = (msg as unknown as { pulse_score?: PulseScore }).pulse_score;
+  if (!score || score.version !== 'librosa-pulse-v1' || !Number.isFinite(score.bpm)
+    || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)
+    || typeof score.switched !== 'boolean') throw new Error('Pulse score unavailable');
+  return score;
+}
+
 export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
 
 export async function requestWholeBeatGrid(
@@ -1566,6 +1630,7 @@ export async function analyzeFacets(
   localPath?: string,
 ): Promise<FacetAnalysis> {
   const body: Record<string, unknown> = { facets: opts.facets };
+  if (opts.skipTrackBpm) body.skip_track_bpm = true;
   if (opts.tailVocals) body.tail_vocals = true;
   if (opts.tailWindow && usesTailWindow(opts.facets)) {
     body.tail_window = { end_ms: opts.tailWindow.endMs, duration_ms: opts.tailWindow.durationMs };

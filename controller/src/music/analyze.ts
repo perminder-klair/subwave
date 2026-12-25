@@ -478,7 +478,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   if (plan && opts.reAnalyze) console.log('[analyze] facet plan given — ignoring --re-analyze');
   if (opts.reAnalyze && !plan) {
     if (opts.rescan) reAnalyzeScope = db.analysedIds();
-    db.clearAnalysis({ keepVocal: !vocalBackfill, clearStems: stemCache });
+    db.clearAnalysis({ keepVocal: !vocalBackfill, clearStems: stemCache, preserveBpm: opts.rescan === true });
     console.log(
       `[analyze] --re-analyze: cleared existing analysis${vocalBackfill ? '' : ' (kept vocal ranges)'}` +
         (reAnalyzeScope ? ` — re-scan scope: ${reAnalyzeScope.length} already-analysed tracks` : ''),
@@ -599,7 +599,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // Only ids pulled in solely by the CLAP widening may take the fast path;
   // vocal and stem work applies to every id, so those runs stay full.
-  const fullAnalysisIds = new Set(bpmIds);
+  const headIds = new Set(bpmIds);
+  const fullAnalysisIds = new Set(headIds);
   if (vocalBackfill || stemCache) {
     for (const id of ids) fullAnalysisIds.add(id);
   }
@@ -678,6 +679,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   let analyzed = 0;
   let failed = 0;
   let orderedDone = 0;
+  let lastProgressAt = 0;
   // Failures since the last success in THIS pass: bad file vs bad pass.
   let consecutiveFailures = 0;
   // Failure stamps held back until the pass proves it may hand them out: a
@@ -760,6 +762,14 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // One planned track over the facet protocol: ask for exactly its facets,
   // write each answer to its own columns + facet row (writeFacetResults).
+  // Only refresh BPM when measuring Head, never on an embedding,
+  // loudness, vocal, stem or Tail-only maintenance pass.
+  let bpmPass: Promise<ReturnType<typeof import('./bpm-review.js').libraryBpmPass>> | undefined;
+  const writeWithTempo = async (id: string, write: () => void, path?: string, window?: analyzer.TailWindow | null) => {
+    bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
+    await (await bpmPass)(id, write, path, window);
+  };
+
   const runFacetTrack = async (
     id: string,
     localPath: string | null,
@@ -784,7 +794,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const res = requestedFacets.length ? await analyzer.analyzeFacets(
       id,
       {
-        facets: requestedFacets, tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
+        facets: requestedFacets, skipTrackBpm: requestedFacets.includes('head'), tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
         tailWindow,
       },
       localPath ?? undefined,
@@ -823,7 +833,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       const r = a.result;
       if (f === 'head') {
         w.head = {
-          bpm: r.bpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
+          bpm: r.bpm, trackBpm: r.trackBpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
           sections: r.sections, pace: r.paceCurve, beats: r.beats, bars: r.bars, gridProvenance: r.gridProvenance, keyRanges: r.keyRanges,
           leadSilenceMs: r.leadSilenceMs,
         };
@@ -897,7 +907,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       db.setAudioEmbeddingMeta(audioModelLabel, db.AUDIO_EMBEDDING_DIM);
       audioMetaStamped = true;
     }
-    db.writeFacetResults(id, w);
+    if (w.head) await writeWithTempo(id, () => db.writeFacetResults(id, w), localComplete ? localPath ?? undefined : undefined,
+      w.edges ? analyzer.tailWindowFor({ edgeTailMs: Math.max(0, Math.round(w.edges.tailMs)),
+        decodedDurationMs: Math.max(0, Math.round(w.edges.durationMs)) }) : undefined);
+    else db.writeFacetResults(id, w);
     return { kind: 'analyzed', audioEmbedded: wroteClap, vocalAnalyzed: !!w.vocal };
   };
 
@@ -954,6 +967,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             stems_dir,
             stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
+            skip_track_bpm: !embeddingOnly || undefined,
             ...placement,
           }, () => { viaUrl = true; })
         : await analyzer.analyze(id, {
@@ -962,6 +976,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             stems_dir,
             stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
+            skip_track_bpm: !embeddingOnly || undefined,
             ...(placement.tail_window ? { tail_window: placement.tail_window } : {}),
           });
       let storedVocal = false;
@@ -978,8 +993,12 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           tailStems: a.tailStemsLanded ?? null,
           priorTailMisses: db.trackStemTailMisses(id),
         });
-        db.upsertTrackAnalysis(id, {
-          bpm: a.bpm,
+        // Flat analyzers return a Head even for Tail or stems maintenance.
+        // Only the requested work can refresh the catalogue tempo.
+        const measureHead = plan ? plannedFacets.get(id)?.includes('head') : headIds.has(id);
+        const writeAnalysis = () => db.upsertTrackAnalysis(id, {
+          preserveTempo: !measureHead,
+          bpm: a.bpm, trackBpm: a.trackBpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
           confidence: a.confidence,
@@ -1011,6 +1030,11 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             ? 'url'
             : (localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown'),
         });
+        if (measureHead) {
+          await writeWithTempo(id, writeAnalysis, localComplete && !viaUrl ? localPath ?? undefined : undefined);
+        } else {
+          writeAnalysis();
+        }
         storedVocal = vocalRanges != null;
         // Surface the tail-vocal stuck case rather than retargeting it forever.
         if (a.outro == null && (lyricVocal != null || (vocal && a.vocalRanges != null))) {
@@ -1074,7 +1098,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     }
     const done = index + 1;
     orderedDone = done;
-    if (done % 25 === 0 || done === ids.length) {
+    // Slow batches can take minutes to reach 25 tracks. Report on completion only.
+    const now = Date.now();
+    if (done === 1 || done % 25 === 0 || done === ids.length || now - lastProgressAt >= 10_000) {
+      lastProgressAt = now;
       console.log(`[analyze] ${done}/${ids.length} (ok=${analyzed} fail=${failed})`);
       reportProgress({
         phase: 'analyze',
