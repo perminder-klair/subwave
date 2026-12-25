@@ -109,7 +109,7 @@ import {
   voiceLevellingUnset,
   type SettingPath,
 } from './settings/defaults-upgrade.js';
-import { stemMixFields, storedStemMixes } from './settings/stem-mixes.js';
+import { storedStemMixes } from './settings/stem-mixes.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
 import { FISH_AUDIO_ID_MAX } from './schemas/onboarding.js';
@@ -1367,7 +1367,6 @@ export async function load() {
     transitions: {
       stemMixes: stemMixes.on,
       stemMixesNotice: stemMixes.movedFromLegacy || (stemMixes.on && stored.transitions?.stemMixesNotice === true),
-      ...stemMixFields(stemMixes.on),
       cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
@@ -2704,14 +2703,12 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Turning stem mixes on turns on what they cannot run without, unless the
-    // same save says otherwise. The switches they replaced are written from
-    // this one and never from a patch (settings/stem-mixes.ts).
+    // same save says otherwise.
     if (next.transitions.stemMixes && !cur.transitions.stemMixes) {
       if (tr.pairDrain === undefined) next.transitions.pairDrain = true;
       if ((patch.audio as Record<string, unknown> | undefined)?.wholeTrackBeatGrids === undefined) next.audio.wholeTrackBeatGrids = true;
     }
     if (!next.transitions.stemMixes) next.transitions.stemMixesNotice = false;
-    Object.assign(next.transitions, stemMixFields(next.transitions.stemMixes));
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),
     // so only an actual change costs a restart, as with crossfadeDuration: the
     // admin form posts the whole block on every save.

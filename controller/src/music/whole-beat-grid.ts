@@ -204,10 +204,7 @@ export async function prepareQueuedWholeBeatGrid(
     if (firstQueuedGridUpgrade(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
     return;
   }
-  const transitions = settings.get().transitions;
-  const prepareCues = transitions.stemsEnabled !== false
-    && transitions.stemsStyle === 'new-style'
-    && transitions.newStyleStemBeats === true;
+  const prepareCues = settings.get().transitions.stemMixes;
   const gridUpgrade = firstQueuedGridUpgrade(tracks, dbNonce);
   const orderedTracks = gridUpgrade ? [gridUpgrade, ...tracks.filter(track => track !== gridUpgrade)] : tracks;
   for (const track of orderedTracks) {
@@ -339,12 +336,10 @@ export async function prepareStemPairEvidence(
     return audio.beatGridBackgroundPaused || quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
   };
   if (preparingPairEvidence || !wholeBeatGridEnabled() || !getDb() || bulkPassRunning() || automaticPrepPaused()) return;
-  const transitions = settings.get().transitions;
-  if (transitions.stemsEnabled === false || transitions.stemsStyle !== 'new-style') return;
+  if (!settings.get().transitions.stemMixes) return;
   const canContinue = () => Date.now() < deadlineMs && stillAdjacent() && !bulkPassRunning()
     && !automaticPrepPaused();
-  const fitCues = transitions.newStyleStemBeats === true && tracks.every(track => !!track?.id);
-  if (!fitCues && transitions.newStyleStemBlends !== true) return;
+  const fitCues = tracks.every(track => !!track?.id);
 
   preparingPairEvidence = true;
   try {
@@ -575,9 +570,8 @@ export async function prepareStemBeatsCues(
   deadlineMs?: number,
 ): Promise<StemBeatsCuePreparation> {
   if (!wholeBeatGridEnabled()) return { outcome: 'unavailable', reason: 'Beat This is off.' };
-  const transitions = settings.get().transitions;
-  if (transitions.stemsEnabled === false || transitions.stemsStyle !== 'new-style' || transitions.newStyleStemBeats !== true) {
-    return { outcome: 'unavailable', reason: 'Stem Beats is off.' };
+  if (!settings.get().transitions.stemMixes) {
+    return { outcome: 'unavailable', reason: 'Stem mixes are off.' };
   }
   if (!getDb() || !stemBeatsCuesReady()) {
     return { outcome: 'unavailable', reason: 'The Stem Beats cue table is not ready yet; the next library open creates it.' };

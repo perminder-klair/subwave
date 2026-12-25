@@ -3,7 +3,7 @@ import type { WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import type { TrackRecord } from '../music/library-db/types.js';
 import { musicEndMs } from '../music/curve-ending.js';
 import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
-import { tempoMatch, TEMPO_LOCKED_SHARE } from '../music/mix.js';
+import { tempoMatch } from '../music/mix.js';
 import { fitBeatLine, tempoMatchMap, TEMPO_MATCH_MAX_SHARE, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
 
 const SAMPLE_RATE = 44_100;
@@ -24,12 +24,12 @@ export interface RegularStemPlan {
   incoming: StemWindow;
   style: RegularStemBlendStyle;
   sampleRate: number;
-  /** The outgoing window's time map onto the clip. Absent: no tempo match, and
-   *  the clip is the outgoing window's length. */
-  stretch?: StretchPoint[];
-  /** With it, the incoming bar lines the plan was made on, for the clip
-   *  verifier: the grid's own may hold extra marks inside a bar. */
-  incomingGrid?: { bars_sec: number[]; beats_per_bar: number };
+  /** The outgoing window's time map onto the clip, which lasts as long as the
+   *  incoming window. */
+  stretch: StretchPoint[];
+  /** The incoming bar lines the plan was made on, for the clip verifier: the
+   *  grid's own may hold extra marks inside a bar. */
+  incomingGrid: { bars_sec: number[]; beats_per_bar: number };
 }
 
 function barWindow(bars: readonly number[], startMs: number, endMs: number, side: 'head' | 'tail', count = BLEND_BARS) {
@@ -68,9 +68,6 @@ export function planRegularStemBlend(
   out: AcousticEvidence, inn: AcousticEvidence,
   outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
   outTrimEndSec?: number | null,
-  // transitions.newStyleTempoMatch: the outgoing side stretched onto the
-  // incoming tempo, or no blend. Off, both sides play at their own tempo.
-  tempoMatched = false,
   refused: Refused = () => {},
 ): RegularStemPlan | null {
   const no = (why: string): null => { refused(why); return null; };
@@ -94,30 +91,11 @@ export function planRegularStemBlend(
     || tail.startMs + CLIP_SEAM_CROSS_SEC * 1000 >= Math.min(outGrid.durationMs, (outTrimEndSec ?? Infinity) * 1000)) return no('the outgoing track is too short, or its ending is trimmed inside the blend');
   const styleIndex = createHash('sha256').update(JSON.stringify([out.id, inn.id])).digest()[0] % STYLES.length;
   const style = STYLES[styleIndex];
-  if (tempoMatched) return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), style, no);
-  const outBpm = windowBpm(outGrid.beatsMs, tail.startMs, tail.endMs);
-  const inBpm = windowBpm(inGrid.beatsMs, head.startMs, head.endMs);
-  const tempo = tempoMatch(outBpm, inBpm);
-  if (!tempo || tempo.share > TEMPO_LOCKED_SHARE) return no(tooFarApart(outBpm, inBpm, TEMPO_LOCKED_SHARE));
-
-  const toSample = (ms: number) => Math.round(ms * SAMPLE_RATE / 1000);
-  const tailStart = toSample(tail.startMs);
-  const tailEnd = toSample(tail.endMs);
-  const headStart = toSample(head.startMs);
-  const headEnd = Math.max(toSample(head.endMs), headStart + tailEnd - tailStart);
-  if (headEnd > toSample(inGrid.durationMs) || headEnd - headStart > 120 * SAMPLE_RATE
-    || tailEnd > 1200 * SAMPLE_RATE || headEnd > 1200 * SAMPLE_RATE
-    || tailEnd - tailStart <= 2 * SAMPLE_RATE) return no(OUTSIDE);
-  return {
-    outgoing: { trackId: out.id, source: outGrid.source, startSample: tailStart, endSample: tailEnd },
-    incoming: { trackId: inn.id, source: inGrid.source, startSample: headStart, endSample: headEnd },
-    style,
-    sampleRate: SAMPLE_RATE,
-  };
+  return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), style, no);
 }
 
-const tooFarApart = (out: number | null, inn: number | null, most: number) =>
-  `the tempos are too far apart (${tempoGapText(out, inn)}, at most ${most * 100}% allowed)`;
+const tooFarApart = (out: number, inn: number) =>
+  `the tempos are too far apart (${tempoGapText(out, inn)}, at most ${TEMPO_MATCH_MAX_SHARE * 100}% allowed)`;
 const OUTSIDE = 'the eight-bar windows run outside the recordings or the renderer\'s limits';
 
 // How much music a tempo-matched blend may step over to find a steady window:
@@ -167,13 +145,12 @@ function steadyWindow(
   return line && { line, metre, bars, barsMs };
 }
 
-// The tempo-matched form of the same blend: eight outgoing bars, the incoming
-// bars that last as long (eight, or four or sixteen at half or double time),
-// and the map that carries the first onto the second. Each side takes the
-// outermost steady window, a bar at a time inwards. The windows start on the
-// fitted beat lines, not on single grid beats, which are up to 10 ms off. null
-// whenever the two cannot be locked: the setting's promise is no unsynced
-// overlap, so the seam is then the normal transition.
+// Eight outgoing bars, the incoming bars that last as long (eight, or four or
+// sixteen at half or double time), and the map that carries the first onto the
+// second. Each side takes the outermost steady window, a bar at a time inwards.
+// The windows start on the fitted beat lines, not on single grid beats, which
+// are up to 10 ms off. null whenever the two cannot be locked: the promise is
+// no unsynced overlap, so the seam is then the normal transition.
 function planTempoMatched(
   outId: string, inId: string, outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
   tail: { startMs: number; endMs: number }, earliestMs: number, style: RegularStemBlendStyle,
@@ -208,7 +185,7 @@ function planTempoMatched(
   if (inn.metre !== out.metre) return no(`the tracks have different metres (${out.metre} beats a bar into ${inn.metre})`);
   const tempo = tempoMatch(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs);
   if (!tempo || tempo.factor !== octave || tempo.share > TEMPO_MATCH_MAX_SHARE) {
-    return no(tooFarApart(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs, TEMPO_MATCH_MAX_SHARE));
+    return no(tooFarApart(60_000 / out.line.beatMs, 60_000 / inn.line.beatMs));
   }
 
   const outMs = out.bars * out.metre * out.line.beatMs;

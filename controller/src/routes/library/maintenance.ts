@@ -159,10 +159,8 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
   const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (((trackIds || cuesOnly) && !retaggedOnly) && (settings.get().transitions.stemsEnabled === false
-    || settings.get().transitions.stemsStyle !== 'new-style'
-    || settings.get().transitions.newStyleStemBeats !== true)) {
-    return res.status(409).json({ error: 'This station does not use Stem Beats, so it has no cues to prepare.' });
+  if (((trackIds || cuesOnly) && !retaggedOnly) && !settings.get().transitions.stemMixes) {
+    return res.status(409).json({ error: 'Stem mixes are off, so there are no cues to prepare.' });
   }
   const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
   if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });

@@ -18,12 +18,11 @@ process.env.LRCLIB_URL = 'http://127.0.0.1:9';
 process.env.NAVIDROME_URL = 'http://127.0.0.1:9';
 
 const settings = await import('../src/settings.js');
-const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
 await settings.load();
-await updateReplacedStems({
+await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   // This scenario requires the pair to be held until its render is planned.
   transitions: { pairDrain: true },
@@ -59,9 +58,7 @@ async function rendersTried(blend: object | null) {
   const previous = settings.get().transitions;
   const originals = [q._renderStemBeats, q._renderBlend];
   const order: string[] = [];
-  await updateReplacedStems({ transitions: {
-    stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: true,
-  } });
+  await settings.update({ transitions: { stemMixes: true } });
   q._renderStemBeats = async () => { order.push('beats'); return null; };
   q._renderBlend = async () => { order.push('blend'); return blend; };
   try {
@@ -71,10 +68,7 @@ async function rendersTried(blend: object | null) {
     return { order, kind: x.stemBlend?.kind };
   } finally {
     [q._renderStemBeats, q._renderBlend] = originals;
-    await updateReplacedStems({ transitions: {
-      stemsEnabled: previous.stemsEnabled, stemsStyle: previous.stemsStyle,
-      newStyleStemBeats: previous.newStyleStemBeats, newStyleStemBlends: previous.newStyleStemBlends,
-    } });
+    await settings.update({ transitions: { stemMixes: previous.stemMixes } });
   }
 }
 
