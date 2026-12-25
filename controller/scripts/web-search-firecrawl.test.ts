@@ -148,10 +148,16 @@ test('searchWeb: a request deadline reaches Firecrawl, and its failure is typed'
   let sent: AbortSignal | null | undefined;
   mock.mockImplementation(async (_input, init) => {
     sent = init?.signal;
-    return new Response(JSON.stringify(fixture('firecrawl-artist.json')), { status: 200 });
+    await new Promise<never>((_resolve, reject) => {
+      if (sent?.aborted) reject(sent.reason);
+      else sent?.addEventListener('abort', () => reject(sent?.reason), { once: true });
+    });
+    throw new Error('unreachable');
   });
-  await searchWeb('signal probe', { signal: deadline.signal });
-  deadline.abort();
+  const pending = searchWeb('signal probe', { signal: deadline.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  deadline.abort(new Error('caller deadline'));
+  await assert.rejects(pending, /caller deadline/);
   assert.equal(sent?.aborted, true);
 
   mock.mockImplementation(async () => new Response('nope', { status: 500 }));

@@ -29,7 +29,7 @@ import {
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
 import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestedRecording, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
-import { canonicalLanguage } from '../music/request-normalize.js';
+import { canonicalLanguage, type RequestEnergy } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
 import { ARTIST_VARIETY_WINDOW, drawRankedRequestCandidate, drawRequestCandidate } from '../broadcast/dj-agent/artist-guard.js';
@@ -76,6 +76,7 @@ export interface ListenerRequestEntry {
   classification?: string;
   intent?: string | null;
   mood?: string | null;
+  energy?: RequestEnergy | null;
   scope?: string | null;
   sort?: string | null;
   artist?: string | null;
@@ -392,6 +393,7 @@ function recordOutcome(entry) {
       pickSource: entry.pickSource || null,
       intent: entry.intent ?? null,
       mood: entry.mood ?? null,
+      energy: entry.energy ?? null,
       scope: entry.scope ?? null,
       sort: entry.sort ?? null,
       artist: entry.artist ?? null,
@@ -938,6 +940,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   }
   queue.log('intent', `"${text}" → ${matched.intent || '(no intent)'}`, {
     mood: matched.mood,
+    energy: matched.energy,
     scope: matched.scope,
     sort: matched.sort,
     artist: matched.artist,
@@ -964,6 +967,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   const recordReading = () => {
     entry.intent = matched.intent || null;
     entry.mood = matched.mood || null;
+    entry.energy = matched.energy || null;
     entry.scope = matched.scope || null;
     entry.sort = matched.sort || null;
     entry.artist = matched.artist || null;
@@ -1048,6 +1052,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
               genres: track?.genres ?? [],
               genre: track?.genre ?? undefined,
               moods: track?.moods ?? [],
+              energy: track?.energy ?? undefined,
             };
           });
       },
@@ -1073,6 +1078,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     signal,
     heldBack,
     moodSongs: async mood => { await library.load(); return library.songsByMood(mood); },
+    energySongs: async energy => { await library.load(); return library.songsByEnergy(energy); },
     languageSongs: async language => {
       await library.load();
       return requestSongs(library.songsByLanguage(canonicalLanguage(language) || language));
@@ -1178,9 +1184,9 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // "by" keeps its credit behind a reading of search terms alone too, as it
   // does behind a title-only one: "Vertigo by Queen" read as ["Vertigo",
   // "Queen"] finds U2's "Vertigo", which is an alternative, never a match. The
-  // same track goes out; only its label changes. The recording their words name
-  // is one under a joint credit too.
-  if (selection.outcome === 'matched' && selection.track && modelReadTermsOnly
+  // same track goes out; only its label changes. A recording their words name
+  // exactly remains named, including one under a joint artist credit.
+  if ((selection.outcome === 'matched' || selection.outcome === 'partial') && selection.track && modelReadTermsOnly
     && explicitNamedRequest && !literal.reversible && !carriesListenerCredit(literal.artist!, selection.track)
     && !requestedRecording(text)?.isExact(selection.track)) {
     selection = { ...selection, outcome: 'substituted' };
@@ -1252,10 +1258,13 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // Substitutions need honest fixed copy. A real match keeps the screened
   // persona-language acknowledgement; optional preference misses stay private.
   let ack = `Couldn't match that request exactly — here's an alternative from the library.`;
-  if (selection.outcome === 'matched') {
+  if (selection.outcome === 'matched' || selection.outcome === 'partial') {
     const screened = screenAck(matched.ack, text, 'Found a match — your track is on the way.');
     if (screened.guard) flagGuard(entry, screened.guard);
     ack = screened.ack;
+    if (selection.outcome === 'partial' && selection.unmetPreferences?.length) {
+      ack += ' I matched the song, but not every preference was available.';
+    }
   }
 
   // 3. DJ intro. On a miss, flag it (and pass the cleaned name, when one

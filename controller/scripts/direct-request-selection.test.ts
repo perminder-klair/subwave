@@ -56,7 +56,7 @@ test('a translated word in a title does not harden an inferred language', async 
   const r = await resolveDirectRequest({ title: named.title, artist: 'Queen', language: 'French' },
     { ...f.deps, text: 'Play Français by Queen' });
   assert.equal(r.track?.id, named.id);
-  assert.equal(r.outcome, 'matched');
+  assert.equal(r.outcome, 'partial');
 });
 
 test('a fuzzy artist resolution cannot prove a name hiding an exclusion', async () => {
@@ -327,7 +327,7 @@ test('an unmet artist mood preference is diagnostic', async () => {
   const f = fixture();
   const result = await resolveDirectRequest({ artist: 'Queen', mood: 'calm' }, f.deps);
   assert.equal(result.track?.artist, 'Queen');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.deepEqual(result.unmetPreferences, ['mood']);
 });
 
@@ -336,7 +336,7 @@ test('a named recording stays selected when its mood cannot be verified', async 
   f.deps.moodSongs = async () => { throw Error('mood database unavailable'); };
   const result = await resolveDirectRequest({ ...songRequest, mood: 'calm' }, f.deps);
   assert.equal(result.track?.id, exact.id);
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.deepEqual(result.unmetPreferences, ['mood']);
   assert.equal(result.errors.length, 1);
 });
@@ -807,11 +807,12 @@ test('model-free artist requests do not invent a song title', () => {
   assert.equal(modelFreeRequest('play the song by Taylor Swift').artist, 'Taylor Swift');
 });
 
-test('model-free requests recognise multilingual genre, language, and mood forms', () => {
+test('model-free requests recognise multilingual genre, language, mood, and energy forms', () => {
   assert.equal(modelFreeRequest('play some Punjabi music').genre, 'punjabi');
   assert.equal(modelFreeRequest('play some Punjabi music').language, 'Punjabi');
   assert.equal(modelFreeRequest('play some rock music').genre, 'rock');
   assert.equal(modelFreeRequest('play something chill').mood, 'calm');
+  assert.equal(modelFreeRequest('play something upbeat').energy, 'high');
   assert.equal(modelFreeRequest('कुछ शांत संगीत बजाओ').mood, 'calm');
   assert.equal(modelFreeRequest('ਪੰਜਾਬੀ ਸੰਗੀਤ ਚਲਾਓ').language, 'Punjabi');
 });
@@ -843,10 +844,25 @@ test('free-form title words do not become a genre or mood plan', () => {
   assert.equal(match.mood, null);
 });
 
-test('model-free requests retain combined genre and language constraints', () => {
+test('model-free requests retain combined genre, energy, and language constraints', () => {
+  const energeticPunjabi = modelFreeRequest('play something energetic in Punjabi');
+  assert.equal(energeticPunjabi.energy, 'high');
+  assert.equal(energeticPunjabi.language, 'Punjabi');
   const rockPunjabi = modelFreeRequest('play some rock in Punjabi');
   assert.equal(rockPunjabi.genre, 'rock');
   assert.equal(rockPunjabi.language, 'Punjabi');
+});
+
+test('energy-only interpretation terms are not promoted to a title', () => {
+  assert.equal(requestedTitle({
+    title: null,
+    artist: null,
+    genre: null,
+    language: null,
+    mood: null,
+    energy: 'high',
+    search_terms: ['upbeat'],
+  }), null);
 });
 
 test('model-free requests recognise album framing', () => {
@@ -869,9 +885,9 @@ test('short transliterated lyric prose is routed to evidence resolution', () => 
 test('model interpretation cannot erase combined deterministic conditions', () => {
   const repaired = repairRequestMatch(
     { kind: 'track', genre: 'rock', title: null, artist: null },
-    'play something rock in Punjabi',
+    'play something energetic rock in Punjabi',
   );
-  assert.equal(repaired.genre, 'rock');
+  assert.equal(repaired.energy, 'high');
   assert.equal(repaired.language, 'Punjabi');
 });
 
@@ -1273,6 +1289,20 @@ test('same-title local fuzzy collisions remain no-match instead of guessing', as
   assert.equal(f.fallbackCalls(), 0);
 });
 
+test('energy is a soft preference for named tracks and a selectable pool for generic requests', async () => {
+  const low = { id: 'low', title: 'Slow Song', artist: 'Band', energy: 'low' as const };
+  const high = { id: 'high', title: 'Fast Song', artist: 'Band', energy: 'high' as const };
+  const f = fixture({
+    searchPage: async query => ({ songs: /slow/i.test(query) ? [low] : [], rawCount: 1 }),
+    getSongsByGenreSampled: async () => [high],
+  });
+  const named = await resolveDirectRequest({ title: low.title, artist: low.artist, energy: 'high', search_terms: [low.title], scope: 'song' }, f.deps);
+  assert.equal(named.track?.id, low.id);
+  assert.deepEqual(named.unmetPreferences, ['energy']);
+  const generic = await resolveDirectRequest({ energy: 'high', scope: 'song' }, { ...f.deps, energySongs: async () => [high] });
+  assert.equal(generic.track?.id, high.id);
+});
+
 test('a long lyric beginning with a discourse comma is not an explicit artist-title pair', () => {
   const text = "No, it’s not a bad time at all I heard somebody saying there's trouble in paradise And my lips are sealed tight now";
   const parsed = modelFreeRequest(text);
@@ -1439,9 +1469,9 @@ test('quoted soundtrack requests cannot substitute an unrelated title', async ()
 });
 
 test('named similarity verifies its seed and ranks neighbours with audio and tags', async () => {
-  const seed = { id: 'seed', title: 'Tum Hi Ho', artist: 'Arijit Singh', genre: 'Bollywood', moods: ['romantic'], energy: 'medium', bpm: 80, musicalKey: '8A' };
-  const close = { id: 'close', title: 'Close Song', artist: 'Other Artist', genre: 'Bollywood', moods: ['romantic'], energy: 'medium', bpm: 82, musicalKey: '8A', _similarity: 0.88 };
-  const far = { id: 'far', title: 'Far Song', artist: 'Other Artist', genre: 'Jazz', moods: ['calm'], energy: 'low', bpm: 140, musicalKey: '1B', _similarity: 0.30 };
+  const seed = { id: 'seed', title: 'Tum Hi Ho', artist: 'Arijit Singh', genre: 'Bollywood', moods: ['romantic'], energy: 'medium' as const, bpm: 80, musicalKey: '8A' };
+  const close = { id: 'close', title: 'Close Song', artist: 'Other Artist', genre: 'Bollywood', moods: ['romantic'], energy: 'medium' as const, bpm: 82, musicalKey: '8A', _similarity: 0.88 };
+  const far = { id: 'far', title: 'Far Song', artist: 'Other Artist', genre: 'Jazz', moods: ['calm'], energy: 'low' as const, bpm: 140, musicalKey: '1B', _similarity: 0.30 };
   const parsed = modelFreeRequest('play something like Tum Hi Ho');
   const f = fixture({ searchPage: async query => query === seed.title ? { songs: [seed], rawCount: 1 } : { songs: [], rawCount: 0 } });
   const result = await resolveDirectRequest(parsed, { ...f.deps, exactOnly: true, similarSeedSongs: async () => [far, close] });
@@ -1456,7 +1486,7 @@ test('an artist spelt without its "The" is not a song title beside a guessed moo
   const r = await resolveDirectRequest({ title: null, artist: 'The Beatles', mood: 'celebratory', search_terms: ['Beatles'] },
     { ...f.deps, text: 'play some Beatles for my birthday' });
   assert.equal(r.track?.id, beatles.id);
-  assert.equal(r.outcome, 'matched');
+  assert.equal(r.outcome, 'partial');
 });
 
 test('punctuation-only identities stay distinct and survive literal parsing', () => {
@@ -1599,5 +1629,5 @@ test('a joint credit read as search terms alone still names the recording', asyn
   const f = fixture(page(namesake, joint));
   const r = await resolveDirectRequest({ title: null, artist: null, mood: 'calm', search_terms: ['Misunderstood', 'Tegi Pannu'], scope: 'song' },
     { ...f.deps, text: 'Misunderstood by Tegi Pannu' });
-  assert.deepEqual([r.track?.id, r.outcome], ['joint', 'matched']);
+  assert.deepEqual([r.track?.id, r.outcome], ['joint', 'partial']);
 });
