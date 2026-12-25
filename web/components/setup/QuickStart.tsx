@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import SetupPage from './SetupPage';
 import CodeBlock from "@/components/CodeBlock";
 
@@ -20,6 +21,11 @@ export default function QuickStart() {
           installer finishes, Docker is up and the controller reports on-air.
           That leaves <code className="bs-code-inline">setup</code>, which
           configures the station rather than starting or stopping it.
+        </p>
+        <p>
+          No terminal? On a Mac or a Linux desktop, the{' '}
+          <Link href="/setup/desktop" className="bs-link">desktop app</Link> installs the
+          same station.
         </p>
         <div className="bs-faststart">
           <p className="bs-eyebrow">TWO COMMANDS</p>
