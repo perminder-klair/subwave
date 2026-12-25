@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { STEM_NAMES } from '../admin/mixing-desk/stem-preview';
 import { DEMO_LEAD_SEC, DEMO_SEC, type DemoMode } from '../admin/stems/stem-demo';
 import { DEMO_SWAPS, demoDial, demoDialLine } from '../admin/stems/demo-dial';
-import { PUSH, RINGS, ringAt, swapPose, swapTimes } from './geometry';
+import { GIVE, PUSH, RINGS, giveUnder, ringAt, ringName, swapPose, swapTimes } from './geometry';
 
 const all = new Set(STEM_NAMES);
 const MODES: DemoMode[] = ['crossfade', 'stem-blend', 'stem-beats'];
@@ -54,4 +54,25 @@ test('a press finds the ring under it, flat or leaning', () => {
   }
   assert.equal(ringAt(0, 0), null);
   assert.equal(ringAt(103, 0), null);
+});
+
+test('a short name goes round as often as it can, and a long one is cut to fit', () => {
+  for (const ring of RINGS) {
+    assert.deepEqual(ringName(ring, 'SONG A'), { text: `SONG A · ${ring.label}`, copies: ring.copies });
+    for (const song of ['BOHEMIAN RHAPSODY', 'X'.repeat(200), '夜に駆ける夜に駆ける夜に駆ける夜に駆ける夜に駆ける夜に駆ける夜に駆ける']) {
+      const { text, copies } = ringName(ring, song);
+      assert.ok(text.endsWith(` · ${ring.label}`));
+      assert.ok(copies >= 2);
+      assert.ok([...text].length * (ring.size * 0.6 + 0.6) < (Math.PI * 2 * ring.name) / copies, `${ring.stem}: ${text}`);
+    }
+  }
+  assert.match(ringName(RINGS[0]!, 'BOHEMIAN RHAPSODY').text, /^BOHEMIAN.*… · VOCALS$/);
+});
+
+test('the record gives under the mouse: not in the middle, most at the rim, and never more', () => {
+  assert.ok(Math.hypot(giveUnder(0, 0).rx, giveUnder(0, 0).ry) === 0);
+  assert.equal(giveUnder(100, 0).ry, GIVE);
+  assert.equal(giveUnder(0, -100).rx, GIVE);
+  const corner = giveUnder(104, 104);
+  assert.ok(Math.hypot(corner.rx, corner.ry) <= GIVE + 1e-9);
 });

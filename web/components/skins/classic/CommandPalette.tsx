@@ -27,6 +27,9 @@ export interface CommandPaletteProps {
   /** This listener's choice to show them (AmbientLyrics). */
   lyricsShown?: boolean;
   onToggleLyrics?: () => void;
+  /** Focus mode (RecordStage) is on. */
+  focus: boolean;
+  onToggleFocus: () => void;
 }
 
 interface PaletteItem {
@@ -49,6 +52,8 @@ export default function CommandPalette({
   lyrics = false,
   lyricsShown = true,
   onToggleLyrics,
+  focus,
+  onToggleFocus,
 }: CommandPaletteProps) {
   const run = (fn: () => void) => () => {
     onOpenChange(false);
@@ -64,6 +69,7 @@ export default function CommandPalette({
     ...(lyrics && onToggleLyrics
       ? [{ label: lyricsShown ? 'Hide lyrics' : 'Show lyrics', hint: 'L', onSelect: run(onToggleLyrics) }]
       : []),
+    { label: focus ? 'Leave focus mode' : 'Focus mode', hint: 'F', onSelect: run(onToggleFocus) },
     { label: muted ? 'Unmute' : 'Mute', hint: 'M', onSelect: run(onToggleMute) },
     { label: 'Keyboard shortcuts', hint: '?', onSelect: run(onShowShortcuts) },
   ];

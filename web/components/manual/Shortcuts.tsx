@@ -12,6 +12,7 @@ const SHORTCUTS = [
   { keys: ['2'], action: 'Open Booth feed', note: 'What the DJ has been saying on air.' },
   { keys: ['3', 'R'], action: 'Make a request', note: 'Opens the request panel.' },
   { keys: ['4'], action: 'Open Schedule', note: 'The lineup of upcoming and recent shows.' },
+  { keys: ['F'], action: 'Focus mode', note: 'On the Classic skin, clears the page for a turning record of the song on air. Press it again to go back.' },
   { keys: ['?'], action: 'Shortcuts help', note: 'The in-player list of every shortcut.' },
   { keys: ['⌘K', 'Ctrl K'], action: 'Command palette', note: 'A searchable menu of every player action.' },
   { keys: ['Esc'], action: 'Close', note: 'Dismisses the open drawer or dialog.' },
