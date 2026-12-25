@@ -200,7 +200,9 @@ export async function prepareQueuedWholeBeatGrid(
   cancelAnalyzerJobWait('pick-time-grid');
   if (!wholeBeatGridEnabled() || !getDb()) return;
   const dbNonce = getDbNonce();
-  if (preparing) {
+  // A stem mix holds the analyzer for half a minute and more. Trying anyway
+  // fails at once and is tried again on every tick, a warning each time.
+  if (preparing || analyzerJobActive('pick-time-stems')) {
     if (firstQueuedGridUpgrade(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
     return;
   }

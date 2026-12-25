@@ -8,14 +8,15 @@ sixteen beats (or eight), the incoming music comes up under that, and the
 incoming singer and bass arrive together on the bar line it ends on.
 
 `choose` picks the bars from the separated vocals; `render` mixes them. Both
-answer None when the songs do not say clearly enough, and the caller then makes
-the plain blend from the same audio.
+raise NoHandover when the songs do not say clearly enough, and the caller then
+makes the plain blend from the same audio and passes the reason on.
 """
 import numpy as np
 
 import stem_beats_audition as audition
 
 SR = audition.SR
+NoHandover = audition.NoHandover
 INSTRUMENTS = ("drums", "bass", "other")
 LEAD_BARS = 4                 # the outgoing song alone, singing its last line
 RUN_BARS = (4, 2)             # sixteen beats, or eight where sixteen has no music
@@ -100,18 +101,21 @@ def _runs_on(lines, start, bars, bar, at=None):
 
 
 def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
-    """The handover as frames in the two windows, or None. `out_lines` and
+    """The handover as frames in the two windows, or NoHandover. `out_lines` and
     `in_lines` are (frame, frames a beat or None) from the windows' starts;
     `goes_on` says the outgoing song has more after the last of them."""
     out_bars, in_bars = _bars(outgoing, out_lines), _bars(incoming, in_lines)
     sung = [i for i, yes in enumerate(_sung(outgoing, out_bars)) if yes]
     sings = _sung(incoming, in_bars)
     enters = next((i for i in range(len(sings) - 1) if sings[i] and sings[i + 1]), None)
-    if not sung or enters is None:
-        return None
+    if not sung:
+        raise NoHandover("no clear singer near the end of the outgoing song")
+    if enters is None:
+        raise NoHandover("no clear singer near the start of the incoming song")
     ends = sung[-1] + 1
     if goes_on and ends == len(out_bars):
-        return None  # still singing where the search stops: no last line
+        # Still singing where the search stops: no last line.
+        raise NoHandover("the outgoing song is still being sung where the search ends")
     in_usual = float(np.median([bar[2] for bar in in_bars]))
     pickup_beats = 1
     # Some songs open on the voice alone and drop the beat a bar later. The
@@ -119,13 +123,17 @@ def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
     if in_bars[enters][2] < in_usual - LATE_BEAT_UNDER_USUAL_DB and enters + 1 < len(in_bars):
         enters, pickup_beats = enters + 1, 2
     leaves, comes = _bar_at(out_lines, ends, 4, 2), _bar_at(in_lines, enters, 2, 5)
-    if leaves is None or comes is None:
-        return None
+    if leaves is None:
+        raise NoHandover("no steady beat where the outgoing song's last line ends")
+    if comes is None:
+        raise NoHandover("no steady beat where the incoming singer starts")
     (end_at, out_bar), (enter_at, in_bar) = leaves, comes
     if abs(in_bar / out_bar - 1) > MAX_TEMPO_SHARE:
-        return None
-    if end_at - LEAD_BARS * out_bar < 0 or enter_at + ARRIVED_BARS * in_bar > incoming["vocals"].shape[1]:
-        return None
+        raise NoHandover("the tempos are too far apart at the handover")
+    if end_at - LEAD_BARS * out_bar < 0:
+        raise NoHandover("the outgoing song's last line ends too early in what was heard")
+    if enter_at + ARRIVED_BARS * in_bar > incoming["vocals"].shape[1]:
+        raise NoHandover("the incoming singer starts too late in what was heard")
 
     out_usual = float(np.median([bar[2] for bar in out_bars[max(0, ends - 8):ends]]))
     steady = _runs_on(out_lines, ends, RUN_BARS[0], out_bar, end_at)
@@ -153,7 +161,7 @@ def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
         out_from = [end_at + k * out_bar if k < keeps else end_at + (k % 2 - 2) * out_bar for k in range(run)]
         return {"run": run, "end_at": end_at, "enter_at": enter_at, "out_bar": out_bar, "in_bar": in_bar,
                 "out_from": out_from, "in_from": intro, "pickup_beats": pickup_beats}
-    return None
+    raise NoHandover("the incoming song has too little steady music for an intro")
 
 
 def _cut(stems, start, frames, names=audition.STEMS):
@@ -205,18 +213,16 @@ def _kicks_apart(out_drums, in_drums, bars_sec, frames):
 
 def render(req, outgoing, incoming, levels, started):
     """The handover's mix, its placed parts for the verifier and what the
-    controller cues from; or None, for the plain blend."""
+    controller cues from; or NoHandover, for the plain blend."""
     wanted = req.get("handover")
     if not isinstance(wanted, dict):
-        return None
+        raise ValueError("Invalid handover request")
     out_start, in_start = req["outgoing"]["startSample"], req["incoming"]["startSample"]
     out_lines, in_lines = _lines(wanted.get("outgoingLines"), out_start), _lines(wanted.get("incomingLines"), in_start)
     if (len(out_lines) < 2 or len(in_lines) < 3 or out_lines[0][0] < 0 or in_lines[0][0] < 0
             or out_lines[-1][0] > outgoing["vocals"].shape[1] or in_lines[-1][0] > incoming["vocals"].shape[1]):
         raise ValueError("Handover bar lines are outside their windows")
     plan = choose(outgoing, incoming, out_lines, in_lines, wanted.get("outgoingGoesOn") is True)
-    if plan is None:
-        return None
     run, out_bar, in_bar = plan["run"], plan["out_bar"], plan["in_bar"]
     out_level, in_level = levels
     join = round(JOIN_SEC * SR)
@@ -241,7 +247,7 @@ def render(req, outgoing, incoming, levels, started):
     native = round(.35 * SR)
     points = [[native, native], [round(out_bar), round(in_bar)], [out_at[-1], arrive]]
     if any(abs((b[0] - a[0]) / (b[1] - a[1]) - 1) > audition.MAX_TEMPO_BEND for a, b in zip(points, points[1:])):
-        return None
+        raise NoHandover("the tempos are too far apart at the handover")
     shift = 0
     try:
         shift = audition._kick_shift(tail["drums"], head["drums"][:, :arrive], points, arrive, bars_sec, 4)
@@ -249,8 +255,7 @@ def render(req, outgoing, incoming, levels, started):
         audition._log(f"New Style Stem Blend: handover kicks not aligned ({e})")
     tail = audition._tempo_matched(tail, points, arrive, req, started, shift)
     if _kicks_apart(tail["drums"], head["drums"][:, :arrive], bars_sec, arrive):
-        audition._log("New Style Stem Blend: the kicks do not meet at the handover")
-        return None
+        raise NoHandover("the kicks do not meet at the handover")
     tail = {name: np.pad(data, ((0, 0), (0, frames - arrive))) for name, data in tail.items()}
 
     at = np.arange(frames, dtype=np.float32)

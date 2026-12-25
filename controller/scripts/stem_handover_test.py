@@ -156,24 +156,28 @@ class HandoverTests(unittest.TestCase):
                 inn[name][round(bar * IN_BAR * SR) + 2205:round((bar + 1) * IN_BAR * SR)] *= .02
         self.assertEqual(self.render(self.out(), inn)[0]["handover"]["beats"], 8)
 
-    def assert_plain(self, out, inn, **more):
+    def assert_plain(self, why, out, inn, **more):
         result, audio, parts = self.render(out, inn, **more)
         self.assertNotIn("handover", result)
+        self.assertEqual(result["no_handover"], why)
         self.assertEqual(parts, [])
         plain, plain_audio, _ = self.render(out, inn, wide=False)
+        self.assertNotIn("no_handover", plain)
         self.assertEqual(result["clip_sec"], plain["clip_sec"])
         np.testing.assert_array_equal(audio, plain_audio)
 
     def test_an_unclear_pair_gets_the_same_plain_blend_as_from_its_own_windows(self):
-        self.assert_plain(self.out(), self.inn(voice=()))
-        self.assert_plain(self.out(voice=((0, OUT_BARS),)), self.inn(), goes_on=True)
+        self.assert_plain("no clear singer near the start of the incoming song", self.out(), self.inn(voice=()))
+        self.assert_plain("no clear singer near the end of the outgoing song", self.out(voice=()), self.inn())
+        self.assert_plain("the outgoing song is still being sung where the search ends",
+                          self.out(voice=((0, OUT_BARS),)), self.inn(), goes_on=True)
 
     def test_kicks_that_do_not_meet_get_the_plain_blend(self):
-        self.assert_plain(self.out(), self.inn(late=.055))
+        self.assert_plain("the kicks do not meet at the handover", self.out(), self.inn(late=.055))
 
     def test_a_handover_that_fails_gets_the_plain_blend(self):
         with patch("stem_handover.choose", side_effect=RuntimeError("boom")):
-            self.assert_plain(self.out(), self.inn())
+            self.assert_plain("the handover could not be made", self.out(), self.inn())
 
 
 if __name__ == "__main__":
