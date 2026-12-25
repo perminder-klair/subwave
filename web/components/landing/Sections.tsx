@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
+import { gaClick } from '@/lib/gaEvents';
 import type { ShowcaseStation } from '@/lib/stations';
 import { PRESS_RUN_PLATES } from '@/lib/press-run-plates';
 import Record from '../art/Record';
@@ -259,7 +260,7 @@ export function Studio() {
               For macOS, Windows and Linux. It can also install a station on this computer and
               run it.
             </p>
-            <Link href="/download" className={styles.btn}>
+            <Link href="/download" className={styles.btn} {...gaClick('get_apps_click', 'studio')}>
               Get the desktop app <span aria-hidden="true">→</span>
             </Link>
             <Link href="/studio" className={styles.textLink}>
@@ -353,7 +354,7 @@ export function TuneIn() {
           <div className={styles.way} data-way="desk">
             <h3>On your desk</h3>
             <p>The desktop app, for macOS, Windows and Linux.</p>
-            <Link href="/download" className={styles.btn}>
+            <Link href="/download" className={styles.btn} {...gaClick('get_apps_click', 'closing')}>
               Get the desktop app <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -361,13 +362,13 @@ export function TuneIn() {
             <h3>In your pocket</h3>
             <p>iPhone, iPad and Android, and an Apple Watch app for your wrist.</p>
             <span className={styles.wayLinks}>
-              <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className={styles.btnPaper}>
+              <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className={styles.btnPaper} {...gaClick('store_click', 'ios')}>
                 App Store <span aria-hidden="true">↗</span>
               </a>
-              <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={styles.btnPaper}>
+              <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={styles.btnPaper} {...gaClick('store_click', 'android')}>
                 Google Play <span aria-hidden="true">↗</span>
               </a>
-              <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={styles.textLink}>
+              <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={styles.textLink} {...gaClick('store_click', 'apk')}>
                 Android APK <span aria-hidden="true">↗</span>
               </a>
             </span>
@@ -379,7 +380,7 @@ export function TuneIn() {
               <Link href="/stations" className={styles.textLink}>
                 <span aria-hidden="true">▶&nbsp;</span> Browse the stations
               </Link>
-              <Link href="/setup" className={styles.textLink}>
+              <Link href="/setup" className={styles.textLink} {...gaClick('setup_click', 'closing')}>
                 Run your own from the source
               </Link>
             </span>

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import { gaClick } from '@/lib/gaEvents';
 import Wordmark from './Wordmark';
 import styles from './landing.module.css';
 
@@ -21,12 +22,12 @@ export default function Hero() {
       </div>
 
       <div className={styles.heroActs}>
-        <Link href="/setup" className={styles.btn}>
+        <Link href="/setup" className={styles.btn} {...gaClick('setup_click', 'hero')}>
           Set up your station <span aria-hidden="true">→</span>
         </Link>
         {/* A plain anchor: this page answers at / and at /landing, and a
             routed link to either one reloads it at the top. */}
-        <a href="#tune-in" className={styles.btnPaper}>
+        <a href="#tune-in" className={styles.btnPaper} {...gaClick('get_apps_click', 'hero')}>
           Get the apps <span aria-hidden="true">↓</span>
         </a>
         <p className={styles.heroApps}>Apps for macOS, Windows, Linux, iPhone and Android</p>

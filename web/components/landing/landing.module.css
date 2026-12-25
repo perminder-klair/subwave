@@ -735,9 +735,20 @@
   text-transform: uppercase;
   opacity: 0.8;
 }
+/* On a phone the two buttons share a row, so the player starts higher. */
 @media (max-width: 700px) {
+  .heroActs {
+    gap: 8px;
+  }
+  .heroActs .btn,
+  .heroActs .btnPaper {
+    gap: 8px;
+    min-height: 52px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
   .heroApps {
-    margin-left: 0;
+    margin: 4px 0 0;
   }
 }
 
@@ -1175,7 +1186,6 @@
   cursor: pointer;
 }
 .dialKey small {
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.12em;
@@ -1223,7 +1233,6 @@
 }
 .log b {
   display: block;
-  color: var(--accent);
   font-weight: 700;
   text-transform: uppercase;
 }

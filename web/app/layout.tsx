@@ -13,6 +13,7 @@ import ServiceWorkerRegister from '@/components/ServiceWorkerRegister';
 import MotionProvider from '@/components/MotionProvider';
 import ThemeProvider from '@/components/ThemeProvider';
 import ThemeFinishFilters from '@/components/ThemeFinishFilters';
+import GaClicks from '@/components/GaClicks';
 import JsonLd from '@/components/JsonLd';
 import { Toaster } from '@/components/ui/toaster';
 
@@ -244,6 +245,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
             {/* Keep one root toaster to avoid duplicate notifications. */}
             <Toaster />
+            {GA_ID ? <GaClicks /> : null}
           </ThemeProvider>
         </MotionProvider>
       </body>
