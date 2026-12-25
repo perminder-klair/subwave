@@ -226,6 +226,10 @@ globalThis.fetch = (input, init) => {
 }
 
 if (process.argv[2]) {
+  // A scenario child plays the controller, whose replay (applyRotation) writes the
+  // station playlists: only the process that claimed creation may (#2794).
+  const { claimLibraryCreation } = await import('../src/music/library-db/creator.js');
+  claimLibraryCreation('controller (scenario child)');
   await scenario(process.argv[2]);
 } else {
   for (const [mode, name] of [

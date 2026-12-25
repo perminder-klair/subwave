@@ -16,7 +16,7 @@ import * as settings from '../settings.js';
 import * as manager from '../stations/manager.js';
 import { restartLiquidsoap } from '../broadcast/liquidsoap-control.js';
 import { flushPendingState } from '../state-flush.js';
-import { holdLibraryFileCheck } from '../music/library-file-watch.js';
+import { holdStateFileCheck } from '../music/library-file-watch.js';
 
 export const router = express.Router();
 
@@ -101,11 +101,11 @@ router.get('/stations', requireAdmin, (req, res) => {
 // createStation runs the same schema again as the chokepoint, since it is
 // reachable without this route.
 router.post('/stations', requireAdmin, validateBody(stationCreateSchema), async (req, res) => {
-  // A first create converts the root, which renames the open library.db into
-  // stations/main before the switch exit: the library file watch must not read
-  // that as the file going missing. Held from before anything moves; released
-  // unless a switch follows (music/library-file-watch.ts).
-  const releaseFileCheck = holdLibraryFileCheck('station conversion');
+  // A first create converts the root, which renames the open library.db and
+  // playlists.db into stations/main before the switch exit: the state file watch
+  // must not read that as the files going missing. Held from before anything
+  // moves; released unless a switch follows (music/library-file-watch.ts).
+  const releaseFileCheck = holdStateFileCheck('station conversion');
   let switching = false;
   try {
     const { name, mode } = req.body as StationCreate;

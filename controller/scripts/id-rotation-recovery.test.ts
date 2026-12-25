@@ -208,6 +208,10 @@ async function orderedSaveScenario(mode: string, store: string) {
 }
 
 if (process.argv[2]) {
+  // A scenario child plays the controller, whose replay (applyRotation) writes the
+  // station playlists: only the process that claimed creation may (#2794).
+  const { claimLibraryCreation } = await import('../src/music/library-db/creator.js');
+  claimLibraryCreation('controller (scenario child)');
   if (process.argv[3]) await orderedSaveScenario(process.argv[2], process.argv[3]);
   else await recoveryScenario(process.argv[2]);
 } else {
