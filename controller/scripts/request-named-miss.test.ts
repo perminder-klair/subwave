@@ -253,6 +253,16 @@ test('standInForNamedAsk: by the run\'s lines, or by its lookups when no line de
   assert.equal(standInForNamedAsk({ ...ask('more like this please', mera, [vibe('more like this', [mera])]), standIn: false }), false);
 });
 
+test('admitsNamedMiss: a title and artist are met only by that recording, never by a name that looks like theirs', () => {
+  const text = 'Standard by Sahib';
+  const neighbour = { id: 'n', title: 'Sahibaan', artist: 'Kanishk Seth & Devashri Manohar' };
+  const calls = [{ name: 'searchLibrary', args: { query: 'Sahib' }, result: { tracks: [neighbour], note: 'held' } }];
+  const base = { id: null, toolCalls: calls, requestText: text, lookups: requestLookups(calls, text) };
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour] }), true);
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour, { id: 'o', title: 'Picha Ni Chad De', artist: 'Sahib' }] }), true);
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour, { id: 's', title: 'Standard', artist: 'Sahib' }] }), false, 'a forgotten id');
+});
+
 test('admitsNamedMiss: an open ask with a forgotten id keeps the re-pick', () => {
   const text = 'play something chill';
   const calls = [vibe('chill', [mera])];
