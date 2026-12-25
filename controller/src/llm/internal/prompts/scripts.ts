@@ -93,7 +93,7 @@ export const REQUESTER_GREETING_CLAUSE = ' When the request comes with a name, s
 
 const PERSONA_GROUNDING_RULE = 'FACTUAL GROUNDING: Treat supplied facts, including Sleeve Notes, as the factual ground truth for the current task. For factual claims about music, supplied facts are your only source of truth. Do not supplement them with your own knowledge of an artist, track, album or music history, even when you believe that knowledge is correct. You may naturally rephrase supplied facts, but do not expand, strengthen, upgrade or generalise them into unsupported claims, explanations, causes, relationships or historical context. “First station play” is not a premiere or a world premiere, and an album title does not make that album belong to the station or presenter. Do not invent or assume release dates, albums, chart history, credits, artist biography, lyrics, instrumentation, production details or other music trivia unless supplied. Sleeve Notes are optional material for natural conversation, not a checklist. Use only what helps the current on-air line. You do not need to mention them at all. You may freely express subjective, in-character reactions and musical impressions provided they are not presented as additional facts; describe the presenter’s response to the music, not an invented world around the station. Do not invent weather, season, date, clock time, programme state, people being present or events around the station. If approximate air time is supplied, you may infer the corresponding time of day but never make it more precise than supplied. Style or Tone instructions never override these factual-grounding rules. Use local colour, time, weather or other contextual texture only when the necessary information has been supplied.';
 
-function verifiedContextPacket(context: any, current: any = null, clockIsAirTime = false): string {
+function verifiedContextPacket(context: any, current: any = null, clockIsAirTime = false, previous: any = null): string {
   const moment: string[] = [];
   const day = String(context?.date?.dayLabel || "").trim();
   if (day) moment.push("Day: " + day + ".");
@@ -101,6 +101,8 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   if (airTime) moment.push("Approximate air time: " + airTime + ".");
   const showName = String(context?.activeShow?.name || "").trim();
   if (showName) moment.push("Current show: \"" + showName + "\".");
+  const showTopic = String(context?.activeShow?.topic || "").trim();
+  if (showTopic) moment.push("Show format & premise: " + showTopic);
   const handover = context?.showHandover;
   const hasFollowingShow = handover?.phase === "final-quarter-hour" && handover?.nextShow?.name && handover?.nextShow?.presenter;
   if (hasFollowingShow) {
@@ -117,16 +119,30 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   const stationHistoryNote = current
     ? stationHistoryNoteFor(current, library.lastAiredInfo(), stationDate)
     : null;
+  const libTrack = current?.id && typeof (library as any).getTrack === 'function'
+    ? (library as any).getTrack(current.id)
+    : null;
+  const enrichedCurrent = libTrack ? { ...libTrack, ...current, genres: current?.genres ?? libTrack.genres, moods: current?.moods ?? libTrack.moods, energy: current?.energy ?? libTrack.energy } : current;
   const releaseYearMentions = settings.get().djBehaviour.releaseYearMentions;
   const sleeves = selectSleeveNotes(
-    contextSleeveNotesFor(current, stationHistoryNote, stationYear(context?.date)),
-    releaseYearMentionEligible(current, context, releaseYearMentions),
+    contextSleeveNotesFor(enrichedCurrent, stationHistoryNote, stationYear(context?.date)),
+    releaseYearMentionEligible(enrichedCurrent, context, releaseYearMentions),
   );
   const sections = [
     "Verified Facts:",
     "Current Context:\n" + (moment.length ? moment.map((fact) => "- " + fact).join("\n") : "- No additional verified moment facts."),
   ];
   sections.push("Sleeve Notes:\n" + (sleeves.length ? sleeves.map((fact) => "- " + fact).join("\n") : "- None selected for this line."));
+  if (previous?.title && previous?.artist && (previous.title !== current?.title || previous.artist !== current?.artist)) {
+    const prevLib = previous?.id && typeof (library as any).getTrack === 'function' ? (library as any).getTrack(previous.id) : null;
+    const prevGenresRaw = previous?.genres ?? prevLib?.genres;
+    let prevGenreStr = '';
+    if (Array.isArray(prevGenresRaw) && prevGenresRaw.length) prevGenreStr = prevGenresRaw.join(', ').replace(/_/g, ' / ');
+    else if (typeof prevGenresRaw === 'string' && prevGenresRaw.startsWith('[')) {
+      try { const a = JSON.parse(prevGenresRaw); if (Array.isArray(a) && a.length) prevGenreStr = a.join(', ').replace(/_/g, ' / '); } catch {}
+    }
+    sections.push("Previous track (just finished):\n- " + String(previous.title) + " by " + String(previous.artist) + (prevGenreStr ? " [" + prevGenreStr + "]" : "") + ".");
+  }
   if (current?.title || current?.artist) {
     sections.push("Track on air:\n- " + String(current?.title || "Unknown") + " by " + String(current?.artist || "unknown") + ".");
   }
@@ -375,6 +391,7 @@ export function fuzzyAirTime(clock: any): string | null {
 // helpers add operational mood, station-wide history, rotating creative angles
 // and other context that this clean boundary is designed to exclude.
 export function linkPrompt({
+  previous = null,
   current,
   context = null,
   clockIsAirTime = false,
@@ -388,17 +405,18 @@ export function linkPrompt({
   const speaker = persona || settings.getEffectivePersona();
   const rules = [
     'Output only the words to be spoken on air.',
-    'The named track is already playing. Focus on it and do not refer to the previous track.',
+    'The named track is already playing. Focus on it directly — do not force a comparison or transition from the previous track. Never invent a time of day (e.g. evening) or claim a track is being repeated.',
     'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
     'Never strengthen an approved station-history fact: “First station play” is not a premiere or a world premiere, and an album fact never means the album belongs to the station or presenter.',
-    'Do not describe instrumentation, production, lyrics or other audio properties unless they are explicitly supplied. Subjective reaction is welcome, but do not present it as observation.',
+    'Do not describe instrumentation, production, lyrics or other audio properties unless they are explicitly supplied. Do not invent artist biographies, chart history, or unverified lyrics.',
     'Prefer a plain, accurate introduction to invented atmosphere. Do not add weather, season, local scenery, programme progress or station activity unless it appears in Current Context.',
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
     PERSONA_GROUNDING_RULE,
-    lengthPhrase('link', speaker) + '.',
+    lengthPhrase('link', speaker) + '. Keep it human, concrete, and brief — no adjective padding, no press-release clichés, no forced track-to-track contrast, and do not repeat the show name in every link.',
+    'This is a SOLO track link — you are alone at the mic. Never address a co-host or colleague by name and never ask them a question (nobody can answer in a solo link).',
   ];
   // Automatic links are attached to the track start, where measured intro and
   // first-vocal timing is meaningful. An on-demand link can be fired anywhere
@@ -409,7 +427,7 @@ export function linkPrompt({
     : '';
   if (budget) rules.push(budget);
 
-  const facts = verifiedContextPacket(context, current, clockIsAirTime);
+  const facts = verifiedContextPacket(context, current, clockIsAirTime, previous);
   if (clockIsAirTime && fuzzyAirTime(context?.clock)) {
     rules.push("If you mention the time, use only the approximate phrase supplied in Current Context; do not turn it into an exact minute.");
   } else {

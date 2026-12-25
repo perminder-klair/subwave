@@ -38,21 +38,21 @@ export const ANGLES = {
     // known, reaches the model through the event/prompt clause instead. No
     // "the weather" either: it isn't in the link context (issue #471), so the
     // model would only invent it.
-    'Lead with one specific image from right now — the light, the day, the season — and let the track answer it.',
+    'Start straight with the track or the artist — crisp and direct, no atmospheric buildup.',
     'Drop one detail about the track now starting (its era, its scene, how its first seconds feel), woven into a sentence, not announced like a title card.',
     'Make one small, true observation that has nothing to do with music, then let the song pick it up.',
     'Name the artist only in passing, folded into a thought — never "this is X by Y".',
     'Pose a tiny question or thought and let the track be the answer.',
     'Acknowledge what this point in the day might feel like for a listener, using only the supplied current context, then ease in.',
-    'Say one honest sentence about how this track lands right now, and get out of the way.',
-    'React to the shift in the room as it comes on — how it lifts, settles, darkens, or opens things up.',
+    'Say one short, grounded sentence about this track and get out of the way.',
+    'React briefly to the groove or energy of this track — one concrete impression, no poetic filler.',
   ],
   station_id: [
     'Plain ident — say the station name and the DJ name, nothing else.',
     'Anchor the ident to the current moment (a Tuesday afternoon, a quiet evening, the slow part of Sunday).',
     'Make it a near-aside: like someone reminding themselves where they are.',
     'Open with the time of day, then drop the station name in the middle of the sentence.',
-    'One small observation about the station itself — its scale, its late hours, its one-room intimacy — with the name woven in.',
+    'Keep the ident crisp and natural, with the station name woven in cleanly.',
     'Address the listener directly for once — wherever they are, whatever they\'re doing, they found the right place.',
     'Say it like a signature at the bottom of a letter — brief, warm, done.',
     'Fold the ident into a quiet promise of what the next stretch holds — more of this, whatever this is.',

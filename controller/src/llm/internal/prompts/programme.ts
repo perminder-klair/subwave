@@ -14,7 +14,7 @@ import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
-const PROGRAMME_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival', 'listeners'];
+const PROGRAMME_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival'];
 
 // A plan is bounded: one feature per scheduled hour, capped so a marathon
 // scheduling mistake can't make the producer write a 24-item rundown.
@@ -137,7 +137,7 @@ export function featureKindsClause(skillKinds: { kind: string; desc: string }[] 
 
 export function programmePlanSystem(language?: string): string {
   const langClause = language
-    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut" (for Russian, use natural words like «рубрика», «история альбома», «редкая пластинка из фонотеки»).`
+    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut" (for Russian, use natural words like «рубрика», «тема выпуска», «разбор»; stay grounded in the show's standing brief and rotating themes — never invent fake albums, vinyl shelves, cookies, or poetic metaphors about sound).`
     : "";
   return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan: the mood/theme of this airing, what the opening sets up, one editorial story or music rubric per hour, and how the sign-off wraps.${langClause} Notes are for a live human-sounding host — concrete, natural, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
 }
@@ -237,9 +237,11 @@ export async function generateProgrammeIntro({ show, plan = null, persona = null
 }
 
 export function outroTask({ show, plan = null, speaker = null, nextShowName = null }: any): string {
-  const teaseClause = nextShowName ? ` "${nextShowName}" is up next — give it a quick nod.` : '';
+  const afterClause = nextShowName
+    ? ` "${nextShowName}" is up next — give it a quick nod. Music keeps playing after you.`
+    : ' The broadcast pauses after this show until the next programme — simply say a brief, natural goodbye. Never say that music keeps playing or moves to another room or hall.';
   return `Task: your show "${show.name}" is wrapping up in the next few minutes — sign the episode off.${planClause(plan, plan?.outroNote)}\n` +
-    `Wrap the hour like a host who was actually here for it — a callback to what the episode was about lands better than a generic goodbye.${teaseClause} ${lengthPhrase('link', speaker)}. Music keeps playing after you — you're closing the show, not the station. ${PROGRAMME_GROUNDING_RULE}`;
+    `Wrap the hour briefly and naturally — do not repeat opening metaphors or generic clichés.${afterClause} ${lengthPhrase('link', speaker)}. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeOutro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, nextShowName = null }: any) {
@@ -374,7 +376,7 @@ export async function generateProgrammeExchange({
   ].join('\n');
 
   const beatTask = beat === 'outro'
-    ? `The show is wrapping up in the next few minutes: sign the episode off together — a callback to what the hour was about, quick thanks between hosts, done.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod.` : ''} Music keeps playing after — you're closing the show, not the station.`
+    ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
     : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`;
 
   const system = exchangeSystem({ host, show, castBlock, beatTask });
