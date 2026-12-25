@@ -1,9 +1,7 @@
 // Public, unauthenticated endpoints: liveness, now-playing, station/DJ info,
 // queue state, the cover-art and avatar proxies, and the weekly schedule.
 import express from 'express';
-import { existsSync } from 'node:fs';
 import { stat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as subsonic from '../music/subsonic.js';
 import { fetchCover } from '../music/cover-art.js';
@@ -45,16 +43,9 @@ import {
 } from '../util/similar-tracks.js';
 import { checkAuthRateLimit, clientIp, listenerAuthFailureDelayMs } from '../middleware/ratelimit.js';
 import { requireStationAuth } from '../middleware/station-auth.js';
-import { STATE_ROOT } from '../config.js';
-import { activeStationId } from '../stations/resolve.js';
+import { BOOT_MULTI_STATION, BOOT_STATION_ID, configuredSiteUrl } from '../stations/identity.js';
 
 export const router = express.Router();
-
-// Boot-frozen: /state must report the station this process is running, not the
-// pointer file's current value (the pointer flips first during a switch, and the
-// admin UI reads "station.id === target" as "the new controller is up").
-const BOOT_STATION_ID = activeStationId(STATE_ROOT);
-const BOOT_MULTI_STATION = existsSync(join(STATE_ROOT, 'stations'));
 
 // 1x1 transparent PNG for personas with no avatar, so the UI can render an <img>.
 const TRANSPARENT_PNG = Buffer.from(
@@ -96,7 +87,7 @@ const HOST_RE = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:
 // its cache key. The scheme may still come from X-Forwarded-Proto — TLS ends at
 // the edge — but only as http/https.
 export function publicOrigin(req: express.Request): string {
-  const fromEnv = (process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  const fromEnv = configuredSiteUrl();
   if (fromEnv) return fromEnv;
   const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   const proto = xfProto === 'https' || xfProto === 'http' ? xfProto : (req.protocol === 'https' ? 'https' : 'http');

@@ -2,6 +2,7 @@
 // Voice timestamps are live-edge (#1382); listener time adds streamBufferSeconds.
 // airedAt marks the first word. Estimated events omit measured timestamps, and
 // voice.queued remains an uncorrected forecast. Pair queue/start/end by voiceId.
+// Every payload, the test fire included, says which station sent it: `station` { id, name, url }.
 import express from 'express';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
