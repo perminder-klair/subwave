@@ -1,0 +1,710 @@
+/* /cloud. The grounds, headlines, ledes and buttons are the landing page's
+   (landing.module.css); this file holds what only this page has: the homework
+   pad, the plans and the two floors, the talk meter and the address sign.
+   Resting CSS is the finished still frame; motion layers on under
+   prefers-reduced-motion: no-preference, and html.lite stills it. */
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.note {
+  max-width: 60ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* ── Hero ────────────────────────────────────────────────────────────────── */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 40px clamp(28px, 5vw, 88px);
+}
+
+section.hero {
+  padding-block: clamp(36px, 4.6vw, 72px) clamp(48px, 5.4vw, 84px);
+}
+.heroSay {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(20px, 2.4vw, 34px);
+  min-width: 0;
+}
+.h1 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(58px, 8.5vw, 152px);
+  font-weight: 400;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+.h1 span {
+  display: block;
+  white-space: nowrap;
+}
+.balance {
+  text-wrap: balance;
+}
+
+/* The pad: three sheets, the top one written on. */
+.homework {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 0 0 auto;
+}
+.homework figcaption {
+  max-width: 40ch;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.sheets {
+  position: relative;
+  padding: 12px 12px 6px 0;
+}
+.under {
+  position: absolute;
+  inset: 12px 12px 6px 0;
+  border: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--bg) 82%, var(--ink));
+  transform: rotate(4.4deg) translate(8px, -2px);
+}
+.under + .under {
+  background: color-mix(in oklab, var(--bg) 91%, var(--ink));
+  transform: rotate(1.6deg) translate(3px, -5px);
+}
+.page {
+  position: relative;
+  padding: 18px 26px 26px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  transform: rotate(-1.8deg);
+}
+.pageHead {
+  margin: 0 -26px 8px;
+  padding: 0 26px 14px;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.4vw, 34px);
+  line-height: 1;
+  text-transform: uppercase;
+}
+.page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page li {
+  padding: 11px 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 24%, var(--bg));
+  font-size: clamp(18px, 1.55vw, 22px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+.page s {
+  position: relative;
+  color: color-mix(in oklab, var(--ink) 68%, var(--bg));
+  text-decoration: none;
+}
+.page s::after {
+  content: '';
+  position: absolute;
+  inset: 52% -8px auto;
+  height: 4px;
+  background: var(--accent);
+  transform: rotate(-0.9deg);
+  transform-origin: left;
+}
+.page .left {
+  position: relative;
+  width: fit-content;
+  margin-top: 12px;
+  padding: 12px 18px;
+  border: 0;
+  font-weight: 800;
+}
+.left svg {
+  position: absolute;
+  inset: -4px -12px;
+  width: calc(100% + 24px);
+  height: calc(100% + 8px);
+  overflow: visible;
+}
+.left path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+
+/* ── The plans ───────────────────────────────────────────────────────────── */
+.hand {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(20px, 2.4vw, 32px);
+}
+.pay {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: start;
+  border: 2px solid var(--ink);
+}
+.pay button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pay button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+/* The stops share their borders, like the preset keys on a receiver. */
+.stops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 2px;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+}
+.stop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 18px 18px;
+  border: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stopName {
+  font-size: 17px;
+  font-weight: 800;
+}
+.stopPrice {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.stopPrice b {
+  margin-right: 4px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(44px, 4.6vw, 70px);
+  font-weight: 400;
+  line-height: 0.95;
+}
+.stop:hover {
+  background: color-mix(in oklab, var(--ink) 9%, var(--bg));
+}
+.stop[aria-checked='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.stop[aria-checked='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 7px;
+  background: var(--accent);
+}
+.stop:focus-visible {
+  z-index: 1;
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.scene {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  align-items: center;
+  gap: 28px clamp(24px, 4vw, 64px);
+}
+/* The drawing holds its place while the words beside it change length: it is
+   pinned to the top, and the readout is always as tall as the longest plan's. */
+.floors {
+  align-self: start;
+  min-width: 0;
+}
+.whole {
+  white-space: nowrap;
+}
+.figure {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.places {
+  /* Each name sits under its floor's centre: 24% in from either side. */
+  display: grid;
+  grid-template-columns: 47.8% 47.8%;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(20px, 2.2vw, 32px);
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+}
+.places span:last-child {
+  color: var(--accent);
+}
+/* 336 is SEPARATION in HandOverFigure.tsx: an SVG user unit is a CSS px. */
+.mover[data-ours='true'] {
+  transform: translateX(336px);
+}
+.lead {
+  stroke-width: 3.4;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+.lead[data-on] {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+.extra {
+  opacity: 0;
+}
+.extra[data-on] {
+  opacity: 1;
+}
+
+.readout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.gets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 2px solid var(--ink);
+}
+.gets li {
+  padding: 10px 0;
+  border-top: 2px solid var(--ink);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* Who has what, a cell for each part, under the drawing of it. */
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  list-style: none;
+}
+.ledger li {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  background: var(--bg);
+}
+.icon {
+  width: 58px;
+  height: 66px;
+}
+.job {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.job b {
+  display: block;
+  font-size: 18px;
+  font-weight: 800;
+}
+.who {
+  align-self: start;
+  padding: 5px 10px;
+  border: 2px solid var(--ink);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.ledger li[data-ours] .who {
+  background: var(--accent);
+}
+
+/* ── The talk meter ──────────────────────────────────────────────────────── */
+.talk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 40px clamp(28px, 5vw, 88px);
+}
+.talkLeft,
+.talkRight {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.day {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 4px;
+  height: clamp(150px, 17vw, 240px);
+}
+.day i {
+  position: relative;
+  border: 1px solid color-mix(in oklab, var(--ink) 34%, var(--bg));
+  overflow: hidden;
+}
+.day i[data-on] {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.day i[data-on]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: scaleY(var(--talk, 0.03));
+  transform-origin: bottom;
+}
+.dayNote {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: -10px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.dials {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dials label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-top: 10px;
+  font-size: 17px;
+}
+.dials b {
+  font-size: clamp(20px, 1.9vw, 26px);
+  font-weight: 800;
+}
+.dials input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(var(--ink), var(--ink)) center / 100% 3px no-repeat;
+  cursor: pointer;
+}
+.dials input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 40px;
+  border: 3px solid var(--ink);
+  border-radius: 0;
+  background: var(--accent);
+}
+.dials input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 26px;
+  height: 40px;
+  border: 3px solid var(--ink);
+  border-radius: 0;
+  background: var(--accent);
+}
+.dials input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+.sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  margin: 0;
+}
+.sum b {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(96px, 12vw, 190px);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 0.86;
+}
+.sum span {
+  font-size: clamp(20px, 1.9vw, 26px);
+  font-weight: 800;
+}
+.bars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 2px solid var(--ink);
+}
+.bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 20px;
+  padding: 14px 0;
+  border-top: 2px solid var(--ink);
+}
+.barName b {
+  margin-right: 6px;
+  font-size: 19px;
+  font-weight: 800;
+}
+.bar {
+  position: relative;
+  height: 14px;
+  border: 2px solid var(--ink);
+  overflow: hidden;
+}
+.bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  transform: scaleX(var(--used, 0));
+  transform-origin: left;
+}
+.bars li:not([data-kind='fits']) .bar::after {
+  background: var(--accent);
+}
+.verdict {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+/* ── The address ─────────────────────────────────────────────────────────── */
+.name {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.name label {
+  font-size: clamp(20px, 1.9vw, 26px);
+  font-weight: 800;
+}
+.name input {
+  width: 100%;
+  max-width: 560px;
+  min-height: 60px;
+  padding: 0 18px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+}
+.name input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.name input:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: 3px;
+}
+.sign {
+  container-type: inline-size;
+  padding: clamp(18px, 2.6vw, 38px) clamp(16px, 2.6vw, 38px);
+  background: var(--ink);
+  color: var(--bg);
+}
+/* An Anton letter is a shade under half its size wide. */
+.address {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: min(190px, calc(100cqi / (var(--len, 18) * 0.47)));
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.address span {
+  color: var(--accent);
+}
+
+/* ── The small print ─────────────────────────────────────────────────────── */
+.print {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 0 clamp(28px, 4vw, 64px);
+  margin: 0;
+}
+.print > div {
+  padding: 20px 0 30px;
+  border-top: 2px solid var(--ink);
+}
+.print dt {
+  margin-bottom: 10px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(28px, 2.7vw, 40px);
+  line-height: 1.02;
+  text-transform: uppercase;
+}
+.print dd {
+  max-width: 46ch;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.45;
+}
+.print a {
+  color: inherit;
+  font-weight: 800;
+}
+
+/* ── Narrower ────────────────────────────────────────────────────────────── */
+@media (min-width: 901px) {
+  .floors {
+    padding-top: 24px;
+  }
+  .readout {
+    justify-content: center;
+    min-height: 600px;
+  }
+}
+@media (max-width: 1180px) {
+  .ledger {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .hero,
+  .scene,
+  .talk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .h1 {
+    font-size: clamp(40px, 13.9vw, 124px);
+  }
+  .homework {
+    margin: 0;
+  }
+}
+@media (max-width: 620px) {
+  .stops {
+    grid-template-columns: 1fr 1fr;
+  }
+  .stop:first-child {
+    grid-column: 1 / -1;
+  }
+  .stop {
+    gap: 6px;
+    padding: 14px;
+  }
+  .ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pay {
+    align-self: stretch;
+  }
+  .pay button {
+    flex: 1 1 auto;
+    padding: 0 12px;
+  }
+  .day {
+    gap: 2px;
+  }
+  .bars li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: no-preference) {
+  :global(html:not(.lite)) .page s::after {
+    animation: strike 260ms cubic-bezier(0.3, 0.7, 0.3, 1) backwards;
+  }
+  :global(html:not(.lite)) .page li:nth-child(1) s::after { animation-delay: 500ms; }
+  :global(html:not(.lite)) .page li:nth-child(2) s::after { animation-delay: 740ms; }
+  :global(html:not(.lite)) .page li:nth-child(3) s::after { animation-delay: 980ms; }
+  :global(html:not(.lite)) .page li:nth-child(4) s::after { animation-delay: 1220ms; }
+  :global(html:not(.lite)) .page li:nth-child(5) s::after { animation-delay: 1460ms; }
+  :global(html:not(.lite)) .left path {
+    animation: circle 620ms 1900ms ease-out backwards;
+  }
+
+  /* A part lifts, crosses and sets down, each a beat after the one before. */
+  :global(html:not(.lite)) .mover {
+    transition: transform 620ms cubic-bezier(0.6, 0, 0.2, 1);
+  }
+  :global(html:not(.lite)) .mover[data-ours='true'] .hop {
+    animation: hop-over 620ms ease-in-out;
+  }
+  :global(html:not(.lite)) .mover[data-ours='false'] .hop {
+    animation: hop-back 620ms ease-in-out;
+  }
+  :global(html:not(.lite)) .mover[data-part='voice'],
+  :global(html:not(.lite)) .mover[data-part='voice'] .hop {
+    transition-delay: 70ms;
+    animation-delay: 70ms;
+  }
+  :global(html:not(.lite)) .mover[data-part='server'],
+  :global(html:not(.lite)) .mover[data-part='server'] .hop {
+    transition-delay: 140ms;
+    animation-delay: 140ms;
+  }
+  :global(html:not(.lite)) .mover[data-part='records'],
+  :global(html:not(.lite)) .mover[data-part='records'] .hop {
+    transition-delay: 210ms;
+    animation-delay: 210ms;
+  }
+  :global(html:not(.lite)) .lead[data-on] {
+    transition: stroke-dashoffset 480ms 560ms ease-out;
+  }
+  :global(html:not(.lite)) .extra[data-on] {
+    animation: drop 300ms 760ms cubic-bezier(0.3, 0, 0.4, 1.3) backwards;
+  }
+  :global(html:not(.lite)) .day i::after,
+  :global(html:not(.lite)) .bar::after {
+    transition: transform 180ms ease-out;
+  }
+}
+@keyframes strike {
+  from { transform: rotate(-0.9deg) scaleX(0); }
+}
+@keyframes circle {
+  from { stroke-dashoffset: 1; opacity: 0; }
+  1% { opacity: 1; }
+}
+@keyframes hop-over {
+  50% { transform: translateY(-46px); }
+}
+@keyframes hop-back {
+  50% { transform: translateY(-46px); }
+}
+@keyframes drop {
+  from { transform: translateY(-60px); opacity: 0; }
+}
