@@ -9,14 +9,18 @@ import type { WizardController } from './useWizard';
 const g = globalThis as unknown as Record<string, unknown>;
 const stored = new Map<string, string>([['subwave_admin_auth', 'token']]);
 g.btoa ??= (s: string) => Buffer.from(s).toString('base64');
-Object.defineProperty(globalThis, 'localStorage', {
-  configurable: true,
-  value: {
-    getItem: (k: string) => stored.get(k) ?? null,
-    setItem: (k: string, v: string) => { stored.set(k, v); },
-    removeItem: (k: string) => { stored.delete(k); },
-  },
-});
+// What this tab keeps across a reload.
+const tab = new Map<string, string>();
+for (const [name, store] of [['localStorage', stored], ['sessionStorage', tab]] as const) {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    },
+  });
+}
 
 const SAVED = {
   station: 'SUB/WAVE',
@@ -79,6 +83,7 @@ const station = () => {
 const INKWELL = { stationName: 'Inkwell FM', locationName: 'Leeds', personaId: 'wren', personaName: 'Wren' };
 
 beforeEach(() => {
+  tab.clear();
   hits = {};
   answerSettings = async () => json({ values: SAVED });
   musicSource = { mode: 'navidrome', merge: false, sources: [], router: null };
@@ -279,4 +284,78 @@ test('a blank password is tested as the one on file, a typed one as typed', asyn
   assert.deepEqual(hits, { '/settings/navidrome/test': 1, '/onboarding/test-navidrome': 1 });
   // The answer belongs to the form until Next: Review speaks of what was kept.
   assert.equal(w.data.navidromeTest.ok, null);
+});
+
+test('a re-run asks again until the station can be read, never opening on defaults', async () => {
+  answerSettings = async () => json({ error: 'boom' }, 502);
+  await open(false);
+  await until('the failed read', () => !!w.stationError);
+  assert.equal(w.stationRead, false);
+  answerSettings = async () => json({ values: { ...SAVED, station: 'Night Drive' } });
+  await until('the next read', () => w.stationRead);
+  assert.equal(w.data.dj.stationName, 'Night Drive');
+});
+
+// ── A reload of the page part-way ──
+
+// A real reload runs no React cleanup, which is what clears the draft.
+async function reload(fresh = true): Promise<void> {
+  const kept = new Map(tab);
+  await root.unmount();
+  assert.equal(tab.size, 0, 'leaving the wizard forgets the draft');
+  for (const [k, v] of kept) tab.set(k, v);
+  await open(fresh);
+  await until('the station and the draft', () => w.stationRead);
+  await settle();
+}
+
+test('a reload keeps the answers and the step', async () => {
+  await open(true);
+  await until('the saved station', () => w.stationRead && w.musicRead);
+  answerStation();
+  await until('the music step', () => w.step === 'navidrome');
+  w.next();
+  await until('the brain step', () => w.step === 'llm');
+  await settle();
+  await reload();
+  assert.deepEqual(station(), INKWELL);
+  assert.equal(w.step, 'llm');
+  assert.deepEqual(w.retype, []);
+  // A step not gone through still opens on the station as it is saved.
+  assert.equal(w.data.llm.model, 'saved-model');
+});
+
+test('a reload after a password was typed goes back to ask for it, however often', async () => {
+  await open(true);
+  await until('the saved station', () => w.stationRead && w.musicRead);
+  answerStation();
+  await until('the music step', () => w.step === 'navidrome');
+  w.patch({ navidrome: { url: 'http://nd', user: 'u', pass: 'SECRET' } });
+  w.next();
+  await until('the brain step', () => w.step === 'llm');
+  await settle();
+  assert.doesNotMatch([...tab.values()].join(), /SECRET/);
+  for (let i = 0; i < 2; i++) {
+    await reload();
+    assert.equal(w.step, 'navidrome');
+    assert.deepEqual(w.retype, ['navidrome']);
+    assert.equal(w.reached, 1);
+    assert.deepEqual(w.data.navidrome, { url: 'http://nd', user: 'u', pass: '' });
+  }
+  w.next();
+  await until('the brain step', () => w.step === 'llm');
+  assert.deepEqual(w.retype, []);
+});
+
+test('nothing is kept before the first Next, or once setup is saved', async () => {
+  await open(true);
+  await until('the saved station', () => w.stationRead && w.musicRead);
+  await settle();
+  assert.equal(tab.size, 0);
+  answerStation();
+  await until('the draft', () => tab.size === 1);
+  w.forgetDraft();
+  w.patch({ djLine: 'later' });
+  await settle();
+  assert.equal(tab.size, 0);
 });

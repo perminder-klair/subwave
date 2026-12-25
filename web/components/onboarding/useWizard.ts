@@ -6,6 +6,7 @@ import { fishAudioIssue, type MusicPluginInfo } from '@/lib/schemas.generated';
 import { LLM_ENV_VARS } from '../admin/llm/providerMeta';
 import type { SavedSelectionView } from '../admin/music/sourceDraft';
 import { musicFromSaved, musicSaveBody, type WizardMusic } from './wizardMusic';
+import { answersOf, clearDraft, readDraft, reopenAt, secretsTyped, withAnswers, writeDraft } from './wizardDraft';
 import { djBrainSettingsPatch, isBrainRoute, isBrainVoice, isDjBrainUrl, type DjBrainCheckResult } from '@/lib/djBrain';
 
 // Every step reads and writes through the `set` updater rather than its own
@@ -86,7 +87,7 @@ export interface WizardData {
 }
 
 export const DEFAULT_DATA: WizardData = {
-  music: { mode: 'navidrome', merge: false, sources: [], label: '', saved: null },
+  music: { mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [], saved: null },
   navidrome: { url: '', user: '', pass: '' },
   navidromeTest: { ok: null },
   llm: {
@@ -160,6 +161,9 @@ function fetchErrorMsg(err: unknown): string {
   const m = err instanceof Error ? err.message : '';
   return `could not reach the controller${m ? ` (${m})` : ''}`;
 }
+
+// Between two reads of a station that did not answer.
+const READ_RETRY_MS = 1500;
 
 // The part of GET /settings the wizard opens on.
 interface SettingsAnswer {
@@ -287,14 +291,26 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
   // again for ever, writing the saved station over every answer (#2787).
   const { auth: token, adminFetch } = auth;
   const [data, setData] = useState<WizardData>(DEFAULT_DATA);
-  const [stepIdx, setStepIdx] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
+  // The answers given before a reload of this page (wizardDraft.ts).
+  const [at] = useState(() => globalThis.location?.search ?? '');
+  const [draft] = useState(() => readDraft(at));
+  const [opening] = useState(() => {
+    const order = hosted ? HOSTED_STEP_ORDER : STEP_ORDER;
+    if (draft) return reopenAt(draft, order);
+    const step = openingStep(order, startAt);
+    return { step, reached: step };
+  });
+  const [answered, setAnswered] = useState<StepId[]>(draft?.answered ?? []);
+  const [retype, setRetype] = useState<StepId[]>(draft?.retype ?? []);
+  const [stepIdx, setStepIdx] = useState(opening.step);
   // The furthest step reached, so the chain lets a finished stage be reopened
   // and never a stage ahead of the one being worked on.
-  const [reached, setReached] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
+  const [reached, setReached] = useState(opening.reached);
   // The saved station was read (or could not be). WizardShell shows no step
   // before this, so every step opens on the saved values and none can be
   // answered while the read could still land on top of it.
   const [stationRead, setStationRead] = useState(false);
+  const [stationError, setStationError] = useState<string | null>(null);
   // Read once: signing in again part-way keeps the answers given so far.
   const stationReadRef = useRef(false);
   // The same for what it plays from: the Music step waits for this.
@@ -306,14 +322,19 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
   useEffect(() => {
     if (!token || stationReadRef.current) return;
     let live = true;
-    (async () => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
       let refused = false;
+      let failed = '';
       try {
         const r = await adminFetch('/settings', { signal: AbortSignal.timeout(20000) });
         // A stored password the station no longer takes: the sign-in form is
         // next, and the read runs again after it.
         refused = r.status === 401;
-        if (!r.ok) return;
+        if (!r.ok) {
+          failed = `controller returned HTTP ${r.status}`;
+          return;
+        }
         // GET /settings answers the stored settings under `values`.
         const answer = (await r.json()) as SettingsAnswer;
         const saved = answer.values ?? {};
@@ -357,17 +378,27 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
               : {}),
           },
         }));
-      } catch {
-        // The wizard still works, on its defaults.
+      } catch (err: unknown) {
+        failed = fetchErrorMsg(err);
       } finally {
         if (live && !refused) {
-          stationReadRef.current = true;
-          setStationRead(true);
+          if (failed && !fresh) {
+            // A station already set up is never offered the wizard's defaults,
+            // which the save would write over it: ask until it answers.
+            setStationError(failed);
+            retry = setTimeout(() => void read(), READ_RETRY_MS);
+          } else {
+            // A new station opens on the defaults when it could not be read.
+            stationReadRef.current = true;
+            setStationRead(true);
+          }
         }
       }
-    })();
+    };
+    void read();
     return () => {
       live = false;
+      clearTimeout(retry);
     };
   }, [token, adminFetch, fresh]);
 
@@ -399,20 +430,48 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     };
   }, [token, adminFetch]);
 
+  // The answers from before a reload go on top once both reads are in, and no
+  // step opens before that.
+  const [restored, setRestored] = useState(draft === null);
+  const bothRead = stationRead && musicRead;
+  if (!restored && draft && bothRead) {
+    setRestored(true);
+    setData((d) => withAnswers(d, draft.data));
+  }
+  const ready = stationRead && restored;
+
   const steps = hosted ? HOSTED_STEP_ORDER : STEP_ORDER;
   const step = steps[stepIdx];
   const next = useCallback(() => {
+    if (step) {
+      setAnswered((a) => (a.includes(step) ? a : [...a, step]));
+      setRetype((r) => r.filter((s) => s !== step));
+    }
     setStepIdx(i => {
       const to = Math.min(i + 1, steps.length - 1);
       setReached(r => Math.max(r, to));
       return to;
     });
-  }, [steps]);
+  }, [steps, step]);
   const back = useCallback(() => setStepIdx(i => Math.max(i - 1, 0)), []);
   const goto = useCallback((id: StepId) => {
     const i = steps.indexOf(id);
     if (i >= 0 && i <= reached) setStepIdx(i);
   }, [steps, reached]);
+
+  const forgotten = useRef(false);
+  const forgetDraft = useCallback(() => {
+    forgotten.current = true;
+    clearDraft();
+  }, []);
+  useEffect(() => {
+    const [on, far] = [steps[stepIdx], steps[reached]];
+    if (!ready || forgotten.current || !answered.length || !on || !far) return;
+    const again = [...new Set([...retype, ...secretsTyped(data, answered)])];
+    writeDraft({ v: 1, at, answered, retype: again, step: on, reached: far, data: answersOf(data, answered) });
+  }, [ready, at, data, answered, retype, steps, stepIdx, reached]);
+  // Leaving for another page of the app ends the run; a reload never gets here.
+  useEffect(() => clearDraft, []);
 
   const patch = useCallback((p: Partial<WizardData> | ((d: WizardData) => Partial<WizardData>)) => {
     setData(d => {
@@ -595,7 +654,10 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     patch,
     hosted,
     fresh,
-    stationRead,
+    stationRead: ready,
+    stationError,
+    retype,
+    forgetDraft,
     musicRead,
     reached,
     steps,

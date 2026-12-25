@@ -45,6 +45,7 @@ import { SourcePicker } from '../admin/music/SourcePicker';
 import { gateNext, nextStillApplies } from './nextGate';
 import { hasMusic, hasOwnCard, musicFailed, musicUnchanged, type WizardMusic } from './wizardMusic';
 import { useTestGate, type Probe } from './useTestGate';
+import { currentZone, zoneCity } from './zoneGuess';
 import type { MusicPluginInfo } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
@@ -164,7 +165,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
   const keepOnAir = (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!onAirNow) return;
-    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label } });
+    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label, secretKeys: [] } });
     w.next();
   };
 
@@ -240,6 +241,7 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
     // Text goes on trimmed, as the test sent it.
     const chosen: WizardMusic = {
       ...music, mode: 'router', merge: false, sources: [{ ...source, config: sentConfig(source, plugin) }], label: demo ? 'Demo library' : plugin.label,
+      secretKeys: plugin.config.filter((f) => f.type === 'secret').map((f) => f.key),
     };
     // Strict: the save refuses a source that does not answer, so going on with
     // one would only fail on the last step. The one on air got past that save.
@@ -291,7 +293,7 @@ function NavidromeForm({ w }: { w: WizardController }) {
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
   const gate = useTestGate(JSON.stringify(values));
-  const direct: WizardMusic = { ...music, mode: 'navidrome', label: '' };
+  const direct: WizardMusic = { ...music, mode: 'navidrome', label: '', secretKeys: [] };
   const complete = hasMusic(direct, values, saved.navidrome);
 
   const onNext = form.handleSubmit(async (vals) => {
@@ -1050,13 +1052,6 @@ interface RosterPersona {
   tagline: string;
 }
 
-/** The city a time zone is named for: "Europe/London" → "London". Empty for
- * a zone with no city in it (UTC, Etc/GMT+1). */
-function zoneCity(zone: string): string {
-  if (!zone.includes('/') || zone.startsWith('Etc/')) return '';
-  return (zone.split('/').pop() ?? '').replace(/_/g, ' ');
-}
-
 export function DjStep({ w }: { w: WizardController }) {
   const { adminFetch } = w.auth;
   const form = useZodForm(djStepSchema, {
@@ -1106,7 +1101,7 @@ export function DjStep({ w }: { w: WizardController }) {
     const untouched = () => form.getValues('lat') === DEFAULT_DATA.dj.lat && form.getValues('lng') === DEFAULT_DATA.dj.lng;
     let zone = '';
     try {
-      zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      zone = currentZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
     } catch {
       return;
     }
@@ -1223,6 +1218,7 @@ export function ReviewStep({
     setErr(null);
     const r = await w.save();
     if (r.ok) {
+      w.forgetDraft();
       onDone();
     } else {
       setErr(r.error || 'save failed');
