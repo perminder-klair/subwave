@@ -167,6 +167,24 @@ test('a stop cuts the line on air: marked, timed and out of the DJ memory', asyn
   assert.deepEqual(pressLines(), ['The DJ was stopped mid-line by the operator']);
 });
 
+test('the desk is told speech is on air while a stop would end it', async () => {
+  assert.equal(queue.deskSpeechStatus().speechOnAir, false, 'nothing is being said');
+  await queue.announce('Something to stop.', 'weather');
+  await until('the line', () => spoken().length === 1);
+  assert.equal(queue.deskSpeechStatus().speechOnAir, true);
+  assert.equal((await stop()).status, 200);
+  assert.equal(queue.deskSpeechStatus().speechOnAir, false, 'stopped, though its fade still holds the chain');
+});
+
+test('an exchange is speech on air between its speakers too', async () => {
+  const said = queue.announceExchange(exchange);
+  await until('the first line', () => spoken().length === 1);
+  playing = [];
+  assert.equal(queue.deskSpeechStatus().speechOnAir, true);
+  assert.equal((await stop()).status, 200);
+  await said;
+});
+
 test('a stopped line leaves the listener feed, with the pick note that quotes it, and stays in the console', async () => {
   session.appendTurn({ role: 'dj', kind: 'pick', text: 'A warm one for the rain.', meta: { trackId: 't1', say: 'Nova: Words that must   not stand.' } });
   session.appendTurn({ role: 'dj', kind: 'request', text: 'Words that must not stand.', meta: { requester: 'Sam' } });

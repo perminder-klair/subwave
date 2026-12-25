@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { NowPlayingTrack } from '../../lib/types';
 import { Btn } from './ui';
 import { latencyZone } from './dash/latency-gauge';
+import { StopSpeechButton } from './dash/StopSpeechButton';
 
 export interface HealthMetrics {
   /** current listeners */
@@ -297,14 +298,7 @@ export default function StationHeader({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Btn
-            lg
-            disabled={!!busy}
-            onClick={onStopSpeech}
-            title="Fade out what the DJ is saying and drop the rest of it. The song plays on."
-          >
-            {busy === 'stop-speech' ? 'stopping…' : 'Stop speech'}
-          </Btn>
+          <StopSpeechButton np={np} busy={busy} onStop={onStopSpeech} />
           <Btn
             lg
             tone="danger"

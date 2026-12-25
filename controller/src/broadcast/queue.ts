@@ -235,6 +235,7 @@ import {
   endSpeechHold,
   speechBetweenLines,
   speechHandoffLanded,
+  speechStoppable,
   adoptSpeech,
   speechSegment,
   measuredClipDurationMs,
@@ -3850,6 +3851,8 @@ class Queue {
       if (Date.parse(forecast.expectedAt) + forecast.durationMs + 90_000 < now) this._speechForecasts.delete(voiceId);
     }
     return {
+      // Shows the Dash's Stop speech button.
+      speechOnAir: speechStoppable(),
       speechForecasts: [...this._speechForecasts.values()],
       speechPreparing: this._talkInFlight > 0,
       preparedSpeech: this._speechForecasts.size > 0
