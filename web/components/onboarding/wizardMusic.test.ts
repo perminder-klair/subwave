@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasMusic, hasOwnCard, musicFailed, musicFromSaved, musicSaveBody, musicUnchanged, type WizardMusic } from './wizardMusic';
 
-const unread: WizardMusic = { mode: 'navidrome', merge: false, sources: [], label: '', saved: null };
+const unread: WizardMusic = { mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [], saved: null };
 const creds = { url: 'http://nd:4533', user: 'u', pass: 'p' };
 const blank = { url: '', user: '', pass: '' };
 const onFile = { url: 'http://nd:4533', user: 'u' };
@@ -50,7 +50,7 @@ test('Navidrome through the router is not the Navidrome card, which is the direc
 
 test('choosing Navidrome on a router station switches it back', () => {
   const m = musicFromSaved({ mode: 'router', merge: false, sources: [jf] }, null);
-  const chosen: WizardMusic = { ...m, mode: 'navidrome', label: '' };
+  const chosen: WizardMusic = { ...m, mode: 'navidrome', label: '', secretKeys: [] };
   assert.deepEqual(musicSaveBody(chosen, creds, null), { navidrome: creds, music: { mode: 'navidrome' } });
   // On the login already on file, only the switch is news.
   assert.deepEqual(musicSaveBody(chosen, { ...onFile, pass: '' }, onFile), { music: { mode: 'navidrome' } });

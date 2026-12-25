@@ -12,6 +12,10 @@ import WizardShell from '@/components/onboarding/WizardShell';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
 
+const RETRY_MS = 3000;
+// Failures in a row before the page says something is wrong: about a minute.
+const PATIENT_TRIES = 20;
+
 type Status = { needsSetup: boolean; setupCompletedAt: string | null; hosted?: boolean };
 
 // rerun=1 reopens the wizard; WizardShell and the save endpoint still require admin authentication.
@@ -21,21 +25,48 @@ function SetupPageInner() {
   // A stage to open on (useWizard.ts openingStep); an unknown one is the first.
   const startAt = params.get('step');
   const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The last failed ask, and how many failed in a row.
+  const [down, setDown] = useState<{ error: string; tries: number } | null>(null);
 
+  // Asked until it answers: right after an install or an update the page is up
+  // before the controller is.
   useEffect(() => {
-    fetch(`${API_URL}/onboarding/status`)
-      .then(r => (r.ok ? r.json() : Promise.reject(`${r.status}`)))
-      .then(setStatus)
-      .catch(err => setError(String(err)));
+    let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      try {
+        const r = await fetch(`${API_URL}/onboarding/status`, { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const answer = (await r.json()) as Status;
+        if (live) setStatus(answer);
+      } catch (err: unknown) {
+        if (!live) return;
+        const error = err instanceof Error ? err.message : String(err);
+        setDown((d) => ({ error, tries: (d?.tries ?? 0) + 1 }));
+        retry = setTimeout(() => void ask(), RETRY_MS);
+      }
+    };
+    void ask();
+    return () => {
+      live = false;
+      clearTimeout(retry);
+    };
   }, []);
 
-  if (error) {
+  if (!status && down) {
+    const long = down.tries > PATIENT_TRIES;
     return (
-      <div role="alert" className="mx-auto max-w-2xl px-4 py-12">
-        <h1 className="text-2xl font-semibold text-ink">Couldn&apos;t reach the controller</h1>
+      <div role={long ? 'alert' : 'status'} className="mx-auto max-w-2xl px-4 py-12">
+        <h1 className="text-2xl font-semibold text-ink">{long ? "Couldn't reach the controller" : 'The station is starting'}</h1>
         <p className="mt-2 text-sm text-ink/70">
-          Open <code>{API_URL}/onboarding/status</code> in another tab to confirm it&apos;s up. Error: <code>{error}</code>
+          {long ? (
+            <>
+              Still trying every few seconds. Open <code>{API_URL}/onboarding/status</code> in another tab to confirm it&apos;s up. Error:{' '}
+              <code>{down.error}</code>
+            </>
+          ) : (
+            'This can take a minute after an install or an update. Setup opens here as soon as it answers.'
+          )}
         </p>
       </div>
     );

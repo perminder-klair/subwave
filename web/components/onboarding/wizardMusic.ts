@@ -18,6 +18,8 @@ export interface WizardMusic {
   merge: boolean;
   sources: DraftSource[];
   label: string;
+  /** Which source settings are passwords or keys, for the draft a reload keeps. */
+  secretKeys: string[];
   /** What the station plays from now; null until known (or if it could not be read). */
   saved: (SavedSelectionView & { label: string }) | null;
 }
@@ -31,7 +33,7 @@ export interface NavidromeLogin {
 /** The wizard opens on what the station plays from. */
 export function musicFromSaved(saved: SavedSelectionView, plugins: readonly MusicPluginInfo[] | null): WizardMusic {
   const label = saved.mode === 'router' ? selectionLabel(saved, plugins) : '';
-  return { mode: saved.mode, merge: saved.merge, sources: saved.sources, label, saved: { ...saved, label } };
+  return { mode: saved.mode, merge: saved.merge, sources: saved.sources, label, secretKeys: [], saved: { ...saved, label } };
 }
 
 /**
