@@ -17,7 +17,7 @@ import { useCoverColors } from '@/hooks/useCoverColors';
 import { ease, levelsFromBins, restPulse, stepPulse, syntheticLevels } from '../levels';
 import {
   DISC, DIVE_SEC, LINE_SPAN, PLAIN_LEVEL, REST_RADIUS, RISE_SEC, SHAPE_POINTS, armAt, changeAt, clamp, discFor,
-  grooveInks, lerp, linesNear, needleRadius, pose, seat, smooth, turnSeen, type Disc, type WallLine,
+  fullSharpness, grooveInks, lerp, linesNear, needleRadius, pose, seat, sharpen, smooth, turnSeen, type Disc, type WallLine,
 } from './groove';
 import { FRAGMENT, UNIFORM_NAMES, VERTEX } from './grooveShader';
 import { ROWS, ROW, drawLabel, wordPress } from './prints';
@@ -59,8 +59,6 @@ type Uniforms = Record<(typeof UNIFORM_NAMES)[number], WebGLUniformLocation | nu
 /** Real pixels: a large laptop screen, and less for a phone or a tablet. */
 const MOST = 3_000_000;
 const MOST_TOUCH = 1_300_000;
-/** The detail it may fall to when the frames come slowly. */
-const LEAST_DETAIL = 0.4;
 /** From above, a touch screen gets every other frame: the record's turn is all
  *  that moves, and its battery is what pays. */
 const TOUCH_FRAME_MS = 30;
@@ -244,8 +242,8 @@ function start(canvas: HTMLCanvasElement, props: Now, wake: () => void): Show | 
   const pulse = restPulse();
   const lean: [number, number] = [0, 0];
   const point: [number, number] = [0, 0];
-  let detail = 1;
-  let slow = { frames: 0, time: 0, good: 0 };
+  let sharp = fullSharpness();
+  let slow = { frames: 0, time: 0 };
   // What each texture holds, so a render that changed nothing uploads nothing.
   let shapeUp: Uint8Array | null = null;
   let labelUp = '';
@@ -336,7 +334,7 @@ function start(canvas: HTMLCanvasElement, props: Now, wake: () => void): Show | 
     if (!pipe || gl.isContextLost() || !stage || at.width < 1 || at.height < 1) return;
     const { u } = pipe;
     const full = Math.min(window.devicePixelRatio || 1, Math.sqrt(most / (at.width * at.height)));
-    const scale = full * detail;
+    const scale = full * sharp.detail;
     const w = Math.max(1, Math.round(at.width * scale));
     const h = Math.max(1, Math.round(at.height * scale));
     if (canvas.width !== w) canvas.width = w;
@@ -413,19 +411,14 @@ function start(canvas: HTMLCanvasElement, props: Now, wake: () => void): Show | 
     };
   };
 
-  /** Frames that come slowly cost detail, and ones that don't win it back. */
   const watch = (dt: number) => {
     slow.frames += 1;
     slow.time += dt;
     if (slow.time < 0.8) return;
-    const fps = slow.frames / slow.time;
     // From above on a touch screen the loop itself is what holds the rate down.
     const held = most === MOST_TOUCH && !props.current.dive;
-    const good = fps > (held ? 28 : 56);
-    const poor = fps < (held ? 22 : 42);
-    slow = { frames: 0, time: 0, good: good ? slow.good + 1 : 0 };
-    if (poor) detail = Math.max(LEAST_DETAIL, detail * 0.84);
-    else if (slow.good >= 5 && detail < 1) { detail = Math.min(1, detail * 1.08); slow.good = 0; }
+    sharp = sharpen(sharp, slow.frames / slow.time, held ? 30 : 60);
+    slow = { frames: 0, time: 0 };
   };
 
   const onPoint = (e: PointerEvent) => {
@@ -544,7 +537,7 @@ function start(canvas: HTMLCanvasElement, props: Now, wake: () => void): Show | 
       Object.assign(pulse, restPulse());
       level = 0.5;
       lean[0] = lean[1] = 0;
-      detail = 1;
+      sharp = fullSharpness();
       colour(0);
       draw(0, { slide: 0, drop: 0 });
     },

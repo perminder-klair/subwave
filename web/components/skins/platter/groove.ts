@@ -211,6 +211,49 @@ export function pose(view: View, disc: Disc, radius: number, armAngle: number, k
   };
 }
 
+/* ── How sharp the picture is ──────────────────────────────────────── */
+
+/** The detail it may fall to when the frames come slowly. */
+const LEAST_DETAIL = 0.4;
+/** Cuts made before asking whether they helped. Three leave a third of the
+ *  pixels, which any picture held up by its pixels shows in its frame rate. */
+const TRIAL_CUTS = 3;
+
+export interface Sharpness {
+  /** Of the canvas's full resolution, along each side. */
+  detail: number;
+  /** Measures in a row that came fast enough. */
+  good: number;
+  /** The cuts being tried: the rate and the detail they set out from. */
+  trial: { fps: number; detail: number; cuts: number } | null;
+  /** Frames a second that fewer pixels didn't raise: the browser's own limit
+   *  (iOS holds a page to 30 in Low Power Mode), so it is no reason to cut. */
+  cap: number | null;
+}
+
+export const fullSharpness = (): Sharpness => ({ detail: 1, good: 0, trial: null, cap: null });
+
+/** The next detail, from one measure of the frame rate. `asked` is the rate the
+ *  loop itself draws at. Slow frames cost detail, and ones that aren't win it
+ *  back; cuts that buy no speed are undone. */
+export function sharpen(s: Sharpness, fps: number, asked: number): Sharpness {
+  const cap = s.cap != null && fps <= s.cap * 1.2 ? s.cap : null;
+  const rate = Math.min(asked, cap ?? asked);
+  if (fps >= rate * 0.7) {
+    const good = fps > rate * 0.93 ? s.good + 1 : 0;
+    return good >= 5 && s.detail < 1
+      ? { detail: Math.min(1, s.detail * 1.08), good: 0, trial: null, cap }
+      : { detail: s.detail, good, trial: null, cap };
+  }
+  let trial = s.trial ?? { fps, detail: s.detail, cuts: 0 };
+  if (trial.cuts >= TRIAL_CUTS) {
+    if (fps < trial.fps * 1.15) return { detail: trial.detail, good: 0, trial: null, cap: fps };
+    trial = { fps, detail: s.detail, cuts: 0 };
+  }
+  if (s.detail <= LEAST_DETAIL) return { detail: s.detail, good: 0, trial: null, cap };
+  return { detail: Math.max(LEAST_DETAIL, s.detail * 0.84), good: 0, trial: { ...trial, cuts: trial.cuts + 1 }, cap };
+}
+
 /* ── One record for the next ───────────────────────────────────────── */
 
 export interface Change {

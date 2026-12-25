@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PublicLyricsPayload } from '@/lib/schemas.generated';
 import {
-  DISC, LINE_SPAN, REST_RADIUS, SHAPE_POINTS, armAt, changeAt, cutShape, discFor, grooveInks, linesNear, needleRadius, pose, seat, turnSeen, wallLines,
+  DISC, LINE_SPAN, REST_RADIUS, SHAPE_POINTS, armAt, changeAt, cutShape, discFor, fullSharpness, grooveInks, linesNear, needleRadius, pose, seat, sharpen, turnSeen, wallLines,
 } from './groove';
 
 const VIEW = { width: 1440, height: 900, centre: [420, 460] as const, radius: 460 };
@@ -151,6 +151,51 @@ describe('wallLines', () => {
     const near = linesNear(lines, 30);
     assert.ok(near.length <= 4);
     assert.ok(near.some(({ line }) => line.from <= 30 && line.to > 30));
+  });
+});
+
+describe('sharpen', () => {
+  /** `rate` answers the frame rate a picture of this detail comes at. */
+  const run = (rate: (detail: number) => number, measures: number, asked = 60, from = fullSharpness()) => {
+    let s = from;
+    for (let i = 0; i < measures; i++) s = sharpen(s, rate(s.detail), asked);
+    return s;
+  };
+  const gpu = (full: number) => (detail: number) => Math.min(60, full / (detail * detail));
+
+  it('cuts detail for a GPU that can’t keep up, until it can', () => {
+    const s = run(gpu(20), 12);
+    assert.ok(s.detail < 0.75 && gpu(20)(s.detail) >= 42);
+    assert.equal(s.cap, null);
+  });
+
+  it('stays at its least for one that never will', () => {
+    assert.equal(run(gpu(3), 40).detail, 0.4);
+  });
+
+  it('gives the detail back where the browser is what holds the rate', () => {
+    for (const cap of [20, 30, 40]) {
+      const s = run(() => cap, 4);
+      assert.equal(s.detail, 1);
+      assert.equal(run(() => cap, 60, 60, s).detail, 1);
+    }
+  });
+
+  it('still cuts under such a limit when the GPU falls behind it', () => {
+    const limited = run(() => 30, 4);
+    assert.ok(run(d => Math.min(30, 12 / (d * d)), 8, 60, limited).detail < 1);
+  });
+
+  it('forgets the limit once frames come faster', () => {
+    assert.equal(run(() => 60, 1, 60, run(() => 30, 4)).cap, null);
+  });
+
+  it('asks no more than the loop draws', () => {
+    assert.equal(run(() => 30, 20, 30).detail, 1);
+  });
+
+  it('wins detail back when the frames are fast again', () => {
+    assert.equal(run(() => 60, 80, 60, run(gpu(3), 40)).detail, 1);
   });
 });
 

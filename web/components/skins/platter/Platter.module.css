@@ -74,7 +74,9 @@
 .gone { pointer-events: none; }
 /* Behind the open sleeve, which covers half of it. */
 .aside { opacity: 0.18; }
-.faded:focus-within { opacity: 1; }
+/* Only for focus the keyboard put there: a clicked button keeps focus, and would
+   hold them up for good. */
+.faded:has(:focus-visible) { opacity: 1; }
 
 /* What is being sung or said, over a picture that may be any colour: it brings
    its own ground. */

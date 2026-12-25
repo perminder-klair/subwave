@@ -15,7 +15,7 @@
 // GrooveCanvas draws all of it on one canvas behind the page. With no real GPU
 // the record is FlatDeck, and there is no dive.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { ArrowDownToLine, ArrowUpFromLine, Captions, CaptionsOff, Heart, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import { usePlayerActions, usePlayerAudio, usePlayerFeed } from '@/components/player/PlayerCore';
@@ -174,23 +174,40 @@ export default function PlatterSkin(_props: SkinProps) {
 
   /* Down there the controls stand back once nothing is touched. */
   const [idle, setIdle] = useState(false);
+  const quiet = under && idle && !side && !lyricsOpen;
+  const quietRef = useRef(quiet);
+  quietRef.current = quiet;
+  // A press that finds them gone only brings them back: a finger has no way to
+  // see that it is on Stop.
+  const wakingRef = useRef(false);
   useEffect(() => {
     if (!under) { setIdle(false); return; }
     let timer = 0;
-    const touch = () => {
+    const touch = (e?: Event) => {
+      if (e?.type === 'pointerdown') wakingRef.current = quietRef.current;
+      else if (e?.type === 'keydown') wakingRef.current = false;
       setIdle(false);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setIdle(true), IDLE_MS);
     };
     touch();
     const events = ['pointermove', 'pointerdown', 'keydown', 'focusin'] as const;
-    events.forEach(e => window.addEventListener(e, touch, { passive: true }));
+    // Captured, so it is settled whether a press wakes them before they hear it.
+    events.forEach(e => window.addEventListener(e, touch, { capture: true, passive: true }));
     return () => {
       window.clearTimeout(timer);
-      events.forEach(e => window.removeEventListener(e, touch));
+      wakingRef.current = false;
+      events.forEach(e => window.removeEventListener(e, touch, { capture: true }));
     };
   }, [under]);
-  const quiet = under && idle && !side && !lyricsOpen;
+  const unlessWaking = (e: SyntheticEvent) => {
+    if (!wakingRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Spent: a screen reader's click comes with no press before it.
+    if (e.type === 'click') wakingRef.current = false;
+  };
+  const wakes = { onPointerDownCapture: unlessWaking, onClickCapture: unlessWaking };
 
   useKeyboardShortcuts({
     space: handleTune,
@@ -245,7 +262,7 @@ export default function PlatterSkin(_props: SkinProps) {
         />
       )}
 
-      <header className={cn('relative z-10 flex flex-none items-center justify-between gap-6 px-5 py-3 sm:px-8', styles.fades, quiet && styles.faded)}>
+      <header {...wakes} className={cn('relative z-10 flex flex-none items-center justify-between gap-6 px-5 py-3 sm:px-8', styles.fades, quiet && styles.faded)}>
         <div className="flex min-w-0 items-baseline gap-3">
           <span className={cn('truncate text-[17px] font-extrabold', under && 'rounded-full bg-bg px-3 py-1')}>{stationName}</span>
           <span className={cn('hidden items-baseline gap-2 text-[13px] whitespace-nowrap text-muted sm:flex', under && 'sm:hidden')}>
@@ -349,10 +366,12 @@ export default function PlatterSkin(_props: SkinProps) {
         )}
         <p className="sr-only" aria-live="polite">{dive ? `${title}${artist ? `, ${artist}` : ''}` : ''}</p>
 
+        {/* In the page's flow below lg even in the groove: out of it, the
+            record's box would grow and the record jump as the dive begins. */}
         <div
+          {...wakes}
           className={cn(
             'relative z-10 flex flex-none items-center gap-2.5 px-5 pt-4 pb-5 sm:px-8 lg:absolute lg:bottom-6 lg:left-[58%] lg:p-0 lg:pl-4',
-            under && 'absolute inset-x-0 bottom-0 lg:bottom-6',
             styles.fades,
             quiet && styles.faded,
             // The gate's own button stands where these do.
