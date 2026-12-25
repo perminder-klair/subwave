@@ -140,7 +140,7 @@ test('LLM_LEG_FIELDS is every field applyLlmLegPatch reads, less the derived bas
   assert.deepEqual([...read].sort(), [...LLM_LEG_FIELDS].sort(), 'a per-leg field the swap would leave behind');
 
   // The three-edits rule gives every per-leg field a DEFAULTS entry too.
-  const perLeg = Object.keys(DEFAULTS.llm.fallback).filter(k => !['enabled', 'apiKey', 'baseUrl'].includes(k));
+  const perLeg = Object.keys(DEFAULTS.llm.fallback).filter(k => !['enabled', 'shareTagging', 'apiKey', 'baseUrl'].includes(k));
   assert.deepEqual(perLeg.sort(), [...LLM_LEG_FIELDS].sort());
 });
 

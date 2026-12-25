@@ -695,6 +695,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           : {}),
         fallback: {
           enabled: form.llm.fallback.enabled,
+          shareTagging: form.llm.fallback.shareTagging,
           provider: activeFallbackProvider,
           model: form.llm.fallback.model,
           ollamaUrl: form.llm.fallback.ollamaUrl,
@@ -1177,8 +1178,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
                 When the primary host can&apos;t be reached (refused, DNS failure, timeout), the call is
                 retried once on this backup, and the next call goes back to the primary. A primary that is
-                up but rate-limited or erroring is <em>not</em> failed over. Library tagging stays on the
-                primary, so a smaller backup model is fine.
+                up but rate-limited or erroring is <em>not</em> failed over. Library tagging uses both,
+                unless you turn that off below.
               </div>
             </div>
             <Seg
@@ -1196,6 +1197,28 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
 
           {form.llm.fallback.enabled && (
             <>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+                <div>
+                  <div className="text-[13px] font-bold">Share library tagging</div>
+                  <div className="field-hint mt-1 max-w-[480px]">
+                    On, a tagging run hands tracks to both models at once, which is faster. Turn it off
+                    if the backup is smaller or costs more: the primary then tags everything, and the
+                    backup steps in only when the primary can&apos;t be reached.
+                  </div>
+                </div>
+                <Seg
+                  accent
+                  value={form.llm.fallback.shareTagging ? 'on' : 'off'}
+                  options={[
+                    { id: 'off', label: 'Off' },
+                    { id: 'on', label: 'On' },
+                  ]}
+                  onChange={v =>
+                    setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, shareTagging: v === 'on' } } }))
+                  }
+                />
+              </div>
+
               <div className="field">
                 <Label>Backup provider</Label>
                 <Select

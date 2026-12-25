@@ -1202,6 +1202,8 @@ export async function load() {
         const fb = stored.llm?.fallback || {};
         return {
           enabled: typeof fb.enabled === 'boolean' ? fb.enabled : DEFAULTS.llm.fallback.enabled,
+          shareTagging:
+            typeof fb.shareTagging === 'boolean' ? fb.shareTagging : DEFAULTS.llm.fallback.shareTagging,
           provider: LLM_PROVIDERS.includes(fb.provider)
             ? fb.provider
             : DEFAULTS.llm.fallback.provider,
@@ -2415,6 +2417,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       const fb = l.fallback || {};
       if (fb.enabled !== undefined) {
         next.llm.fallback.enabled = !!fb.enabled;
+      }
+      if (fb.shareTagging !== undefined) {
+        next.llm.fallback.shareTagging = !!fb.shareTagging;
       }
       applyLlmLegPatch(next.llm.fallback, fb, 'llm.fallback');
       // Fallback inline key shares the same per-provider map (keys live at

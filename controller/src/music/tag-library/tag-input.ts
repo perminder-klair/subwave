@@ -34,6 +34,7 @@
 
 import { createHash } from 'node:crypto';
 import * as db from '../library-db.js';
+import * as settings from '../../settings.js';
 import { promptVocabHash } from '../embeddings.js';
 import { fallbackLeg } from '../../llm/provider.js';
 import { tagModelLabel } from './tag-model-label.js';
@@ -62,6 +63,14 @@ export function tagPromptStamp(): string {
   return promptVocabHash(TAGGER_CONTRACT_VERSION);
 }
 
+// The backup leg a run shares its tag batches with, or null: none configured, or
+// `llm.fallback.shareTagging` is off (#2453). The one place that switch is read,
+// so the run and the labels below can't disagree about who tags.
+export function sharedTagLeg() {
+  if (settings.get()?.llm?.fallback?.shareTagging === false) return null;
+  return fallbackLeg(TAG_CALL_KIND);
+}
+
 // Every label a run may stamp a marker with, from settings alone: the
 // primary's, and in dual-LLM mode a configured fallback's. The run itself
 // narrows this to the legs it can reach (resolveTagConsumers). Without that
@@ -71,7 +80,7 @@ export function tagPromptStamp(): string {
 // those rows again through the primary, so they are work this count misses.
 export function tagModelLabels(): string[] {
   const labels = [tagModelLabel()];
-  const fb = fallbackLeg(TAG_CALL_KIND);
+  const fb = sharedTagLeg();
   if (fb && !labels.includes(fb.label)) labels.push(fb.label);
   return labels;
 }

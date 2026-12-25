@@ -9,6 +9,7 @@
 //
 // What moves is exactly LLM_LEG_FIELDS. What stays put:
 //   - `fallback.enabled` (the swap needs it on, and keeps it on);
+//   - `fallback.shareTagging` (whether tagging runs on both LLMs, whichever is primary);
 //   - API keys: `llm.keys` is keyed by PROVIDER and read by both legs, so a key
 //     follows its provider to whichever leg now names it;
 //   - every station-wide LLM field (timeouts, budgets, maxOutputTokens, picker
