@@ -32,6 +32,9 @@ interface DocChatValue {
   signals: ShellSignals;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** The operator just opened or closed him here, so he slides. After a reload
+   *  or a page change he is simply there. */
+  moved: boolean;
   chatId: string | null;
   title: string | null;
   messages: DoctorChatMessage[];
@@ -67,6 +70,7 @@ export function DocChatProvider({ adminFetch, pathname, signals: { navidromeOk, 
 }) {
   const client = useQueryClient();
   const [open, setOpenState] = useState(false);
+  const [movedOn, setMovedOn] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [live, setLive] = useState<{ chatId: string; message: DoctorChatMessage } | null>(null);
   const [asking, setAsking] = useState<DoctorChatMessage | null>(null);
@@ -91,7 +95,11 @@ export function DocChatProvider({ adminFetch, pathname, signals: { navidromeOk, 
   }, []);
   useEffect(() => () => reading.current?.abort(), []);
 
-  const setOpen = useCallback((next: boolean) => { setOpenState(next); keep(OPEN_KEY, next ? '1' : null); }, []);
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState(next);
+    setMovedOn(pathname);
+    keep(OPEN_KEY, next ? '1' : null);
+  }, [pathname]);
   const pick = useCallback((id: string | null) => {
     reading.current?.abort();
     reading.current = null;
@@ -257,14 +265,14 @@ export function DocChatProvider({ adminFetch, pathname, signals: { navidromeOk, 
   const last = messages.at(-1);
   const value = useMemo<DocChatValue>(() => ({
     signals: { navidromeOk, musicStarved },
-    open, setOpen, chatId, title: saved?.title ?? null, messages,
+    open, setOpen, moved: movedOn !== null && movedOn === pathname, chatId, title: saved?.title ?? null, messages,
     chats: list.data ?? [],
     loading: !!chatId && one.isPending && active,
     running: !!asking || (last?.role === 'assistant' && last.status === 'running'),
     error, send, stop, decide,
     deciding: decision.isPending ? decision.variables.actionId : null,
     pick, remove, glass, lookInto, waveAway,
-  }), [active, asking, chatId, decide, decision.isPending, decision.variables, error, glass, last, list.data, lookInto, messages, musicStarved, navidromeOk, one.isPending, open, pick, remove, saved?.title, send, setOpen, stop, waveAway]);
+  }), [active, asking, chatId, decide, decision.isPending, decision.variables, error, glass, last, list.data, lookInto, messages, movedOn, musicStarved, navidromeOk, one.isPending, open, pathname, pick, remove, saved?.title, send, setOpen, stop, waveAway]);
 
   return <Ctx value={value}>{children}</Ctx>;
 }

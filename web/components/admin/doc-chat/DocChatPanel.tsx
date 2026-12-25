@@ -3,8 +3,7 @@
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { Maximize2, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
-import { cn } from '../../../lib/cn';
+import { useEffect, useRef, useState } from 'react';
 import { ChatMenu, HEAD_BTN } from './ChatMenu';
 import { DocGlass } from './DocGlass';
 import { useDocChatState } from './DocChatProvider';
@@ -13,13 +12,28 @@ import { useDocChatState } from './DocChatProvider';
 // doesn't close him. The frame is always mounted, because it is named for page
 // turns and a named element that unmounts mid-turn drops the turn.
 
-const DocChat = dynamic(() => import('./DocChat'), { ssr: false });
+const loadChat = () => import('./DocChat');
+const DocChat = dynamic(loadChat, { ssr: false });
+/** Fetches the conversation ahead of the press, so he doesn't slide in empty. */
+export const warmDocChat = () => { void loadChat().catch(() => {}); };
+
+/** A little past the slide in globals.css. */
+const SLIDE_MS = 300;
 
 export default function DocChatPanel({ pathname }: { pathname: string | null }) {
-  const { open, setOpen } = useDocChatState();
+  const { open, setOpen, moved, glass } = useDocChatState();
   // The doctor page has the conversation in full.
   const shown = open && !pathname?.startsWith('/admin/doctor');
   const panel = useRef<HTMLElement>(null);
+  // The conversation stays drawn until he has slid out.
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (shown) { setLeaving(true); return; }
+    const t = window.setTimeout(() => setLeaving(false), SLIDE_MS);
+    return () => window.clearTimeout(t);
+  }, [shown]);
+  const drawn = shown || (leaving && moved);
+  useEffect(() => { if (glass) warmDocChat(); }, [glass]);
   useEffect(() => {
     if (!shown) return;
     const node = panel.current;
@@ -32,15 +46,17 @@ export default function DocChatPanel({ pathname }: { pathname: string | null }) 
   return (
     <>
     {!open && !pathname?.startsWith('/admin/doctor') && (
-      <DocGlass className="fixed top-14 right-3 z-40 w-[19rem] max-w-[calc(100vw_-_1.5rem)] border" />
+      <DocGlass className="fixed top-14 right-3 z-40 w-[19rem] max-w-[calc(100vw_-_1.5rem)] animate-in border duration-200 fade-in slide-in-from-top-2 motion-reduce:animate-none" />
     )}
     <aside
       ref={panel}
       aria-label="DJ Doc"
       data-doc-panel={shown ? 'open' : 'shut'}
-      className={cn('screen-edges fixed inset-y-0 right-0 z-40 w-full flex-col border-l border-ink bg-[var(--bg)] text-ink sm:w-[25rem]', shown ? 'flex' : 'hidden')}
+      data-doc-motion={moved ? '' : undefined}
+      inert={!shown}
+      className="screen-edges fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-ink bg-[var(--bg)] text-ink sm:w-[25rem]"
     >
-      {shown && (
+      {drawn && (
         <>
           <header className="flex items-center gap-0.5 border-b border-ink bg-[var(--card-bg)] pt-[env(safe-area-inset-top)] pr-1.5 pl-4">
             <h2 className="min-w-0 flex-1 truncate text-[13px] font-bold tracking-[0.1em] uppercase">DJ Doc</h2>

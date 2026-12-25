@@ -9,6 +9,7 @@ import type { NowPlayingTrack } from '@/lib/types';
 import OnAirBuddy from './OnAirBuddy';
 import { SpeechBubble, usePassingLine } from '../booth-buddy/SpeechBubble';
 import { pokeLine } from './doctor-lines';
+import { warmDocChat } from './doc-chat/DocChatPanel';
 import type { StationBuddy } from './doctor-mood';
 import type { DoctorSummary } from './doctor-queries';
 
@@ -37,6 +38,8 @@ export default function DoctorBadge({ buddy, summary, nowPlaying, open, onOpen }
         <button
           type="button"
           onClick={onOpen}
+          onPointerEnter={warmDocChat}
+          onFocus={warmDocChat}
           aria-expanded={open}
           aria-label={`Talk to DJ Doc: ${buddy.note}`}
           className="v3-focus group inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-inherit sm:min-h-0"
