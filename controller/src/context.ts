@@ -3,38 +3,37 @@
 
 import { config } from './config.js';
 import { fetchWithTimeout } from './util/fetch-timeout.js';
-import { resolveActiveShow, resolveOnAirLocation, get as getSettings, moodScheduleFor, weatherMoodFor } from './settings.js';
+import { resolveActiveShow, resolveOnAirLocation, get as getSettings, moodScheduleFor, periodStarts, weatherMoodFor } from './settings.js';
 import { buildOutlook, conditionForCode, describeCode, outlookEvents, OUTLOOK_HOURS, type HourlyForecast, type OutlookHour, type OutlookNoteKind } from './weather-codes.js';
 import * as session from './broadcast/session.js';
 import { getListenerCount } from './broadcast/listeners.js';
 import { zonedParts, zonedISODate, clockDisplay, spokenHourPhrase, spokenTimePhrases, spokenDaypartPhrase } from './time.js';
 import { daylightAt, type Daylight } from './util/daylight-policy.js';
 import { nextShowChangeMs } from './broadcast/show-boundary.js';
-import { festivalActiveOn } from './schemas/settings.js';
+import { festivalActiveOn, periodAt, type SettingsMoodPeriod } from './schemas/settings.js';
 
 // The day-period → {vibe, show} table stays in code (these feed spoken-segment
 // prompts and show resolution). Each period's MOOD is operator-editable
-// (settings.moodSchedule via moodScheduleFor). Note the 'drive-time' vibe reads
+// (settings.moodSchedule via moodScheduleFor), and so is when it starts
+// (settings.periodStarts, #2410; periodAt is the rule). Note the 'drive-time' vibe reads
 // 'end of the workday', not 'drive home': the vibe string lands in every
 // spoken-segment prompt and the commute framing had the DJ doing traffic-jockey
 // patter for two hours a day. The period names keep driving pick energy, not talk.
-const PERIOD_TABLE: Array<{ from: number; to: number; period: string; vibe: string; show: string }> = [
-  { from: 5, to: 9, period: 'early-morning', vibe: 'gentle waking', show: 'breakfast' },
-  { from: 9, to: 12, period: 'morning', vibe: 'productive', show: 'morning' },
-  { from: 12, to: 14, period: 'midday', vibe: 'lunch hour', show: 'midday' },
-  { from: 14, to: 17, period: 'afternoon', vibe: 'sustained energy', show: 'afternoon' },
-  { from: 17, to: 19, period: 'drive-time', vibe: 'end of the workday', show: 'drive-time' },
-  { from: 19, to: 22, period: 'evening', vibe: 'wind down', show: 'evening' },
-];
+const PERIOD_TABLE: Record<SettingsMoodPeriod, { vibe: string; show: string }> = {
+  'early-morning': { vibe: 'gentle waking', show: 'breakfast' },
+  morning: { vibe: 'productive', show: 'morning' },
+  midday: { vibe: 'lunch hour', show: 'midday' },
+  afternoon: { vibe: 'sustained energy', show: 'afternoon' },
+  'drive-time': { vibe: 'end of the workday', show: 'drive-time' },
+  evening: { vibe: 'wind down', show: 'evening' },
+  'late-evening': { vibe: 'late hours', show: 'late' },
+  'after-hours': { vibe: 'after hours', show: 'graveyard' },
+};
 
 export function getTimeContext(date = new Date()) {
-  const h = zonedParts(date).hour;
-  const slot =
-    PERIOD_TABLE.find((s) => h >= s.from && h < s.to) ??
-    (h >= 22 || h < 1
-      ? { period: 'late-evening', vibe: 'late hours', show: 'late' }
-      : { period: 'after-hours', vibe: 'after hours', show: 'graveyard' });
-  return { period: slot.period, mood: moodScheduleFor(slot.period), vibe: slot.vibe, show: slot.show };
+  const { hour, minute } = zonedParts(date);
+  const period = periodAt(periodStarts(), hour * 60 + minute);
+  return { period: period as string, mood: moodScheduleFor(period), ...PERIOD_TABLE[period] };
 }
 
 // Festival calendar — read from persisted settings so the operator can

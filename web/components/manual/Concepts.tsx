@@ -310,14 +310,16 @@ export default function Concepts() {
         <p className="bs-eyebrow">THE SHAPE OF THE DAY</p>
         <h2>Dayparts don&rsquo;t move with the sun.</h2>
         <p>
-          The station divides the day into eight named periods, on fixed wall-clock hours
-          in your station&rsquo;s timezone.
+          The station divides the day into eight named periods, on wall-clock hours in your
+          station&rsquo;s timezone. These are the hours it starts with; move any of them, to
+          the minute, under Admin &rarr; Moods &rarr; Moments. A period runs until the next
+          one starts.
         </p>
         <table className="bs-doc-table">
           <thead>
             <tr>
               <th>Period</th>
-              <th>Hours</th>
+              <th>Default hours</th>
             </tr>
           </thead>
           <tbody>
@@ -330,8 +332,8 @@ export default function Concepts() {
           </tbody>
         </table>
         <p>
-          These boundaries are not derived from sunrise or sunset, and they aren&rsquo;t
-          configurable. Which reads oddly above about 55&deg; north or south, where
+          These boundaries are not derived from sunrise or sunset, whatever you set them
+          to. Which reads oddly above about 55&deg; north or south, where
           &ldquo;evening&rdquo; is full daylight in June and pitch dark in December.
         </p>
         <p>

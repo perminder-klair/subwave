@@ -109,7 +109,7 @@ export default function AdminSettings() {
             <strong>Moods</strong> — the station's mood vocabulary and how the autonomous
             DJ reaches for it. Four tabs: <strong>Vocabulary</strong> (the moods every
             track is tagged with, each with an optional sound description for audio
-            tagging), <strong>Moments</strong> (which mood each part of the day and each
+            tagging), <strong>Moments</strong> (when each part of the day starts, and the mood it and each
             weather condition leans into), <strong>Festivals</strong> (the calendar that
             nudges the mood on the day), and <strong>Speech</strong> (pronunciation fixes
             applied to every spoken line). Edit the vocabulary and every show, festival,

@@ -27,8 +27,13 @@ import FestivalsSection from './FestivalsSection';
 import {
   moodsSchema,
   moodScheduleSchema,
+  normalizePeriodStarts,
+  periodStartsSchema,
   weatherMoodsSchema,
   SETTINGS_MOODS_LIMIT,
+  SETTINGS_PERIOD_START_DEFAULTS,
+  type SettingsMoodPeriod,
+  type SettingsPeriodStarts,
   SETTINGS_MOOD_NAME_MAX,
   SETTINGS_MOOD_PROMPT_MAX,
 } from '@/lib/schemas.generated';
@@ -57,6 +62,7 @@ interface Correction {
 interface MoodsFormValues {
   moods: MoodEntry[];
   schedule: Record<string, string>;
+  starts: SettingsPeriodStarts;
   weather: Record<string, string>;
   corrections: Correction[];
 }
@@ -67,6 +73,7 @@ interface MoodSettingsData {
     personas?: unknown;
     moods?: unknown;
     moodSchedule?: unknown;
+    periodStarts?: unknown;
     weatherMoods?: unknown;
     tts?: {
       corrections?: unknown;
@@ -80,18 +87,23 @@ interface MoodSettingsData {
   };
 }
 
-// The 8 fixed day-periods (controller context.ts getTimeContext). Only each
-// period's MOOD is editable here; hour ranges and vibe/show names stay in code.
-const PERIODS: Array<{ id: string; label: string; hours: string }> = [
-  { id: 'early-morning', label: 'Early morning', hours: '05–09' },
-  { id: 'morning', label: 'Morning', hours: '09–12' },
-  { id: 'midday', label: 'Midday', hours: '12–14' },
-  { id: 'afternoon', label: 'Afternoon', hours: '14–17' },
-  { id: 'drive-time', label: 'Drive-time', hours: '17–19' },
-  { id: 'evening', label: 'Evening', hours: '19–22' },
-  { id: 'late-evening', label: 'Late evening', hours: '22–01' },
-  { id: 'after-hours', label: 'After hours', hours: '01–05' },
+// The 8 fixed day-periods (controller context.ts getTimeContext), in their order
+// around the clock. Each one's mood and start are editable here; the vibe and
+// show names stay in code.
+const PERIODS: Array<{ id: SettingsMoodPeriod; label: string }> = [
+  { id: 'early-morning', label: 'Early morning' },
+  { id: 'morning', label: 'Morning' },
+  { id: 'midday', label: 'Midday' },
+  { id: 'afternoon', label: 'Afternoon' },
+  { id: 'drive-time', label: 'Drive-time' },
+  { id: 'evening', label: 'Evening' },
+  { id: 'late-evening', label: 'Late evening' },
+  { id: 'after-hours', label: 'After hours' },
 ];
+
+// "05:00–09:00": a period runs until the next one starts.
+const periodHours = (starts: SettingsPeriodStarts, idx: number) =>
+  `${starts[PERIODS[idx]!.id]}–${starts[PERIODS[(idx + 1) % PERIODS.length]!.id]}`;
 
 // The 6 fixed weather conditions (controller weather-codes.ts conditionForCode).
 const CONDITIONS: Array<{ id: string; label: string }> = [
@@ -211,13 +223,16 @@ export default function MoodsPanel() {
       z.object({
         moods: moodsSchema,
         schedule: moodScheduleSchema({ moodNames: savedMoodNames }),
+        starts: periodStartsSchema,
         weather: weatherMoodsSchema({ moodNames: savedMoodNames }),
         corrections: correctionsSchema,
       }),
     [savedMoodNames],
   );
-  const form = useZodForm(schema, { moods: [], schedule: {}, weather: {}, corrections: [] });
-  // The three mirrored schemas are z.unknown().superRefine().transform(), so the
+  const form = useZodForm(schema, {
+    moods: [], schedule: {}, starts: { ...SETTINGS_PERIOD_START_DEFAULTS }, weather: {}, corrections: [],
+  });
+  // The mirrored schemas are z.unknown().superRefine().transform(), so the
   // form's declared field-values type collapses to `unknown`. These casts widen
   // it back to the real output shape at the type level only.
   const arrayControl = form.control as unknown as Control<MoodsFormValues>;
@@ -237,6 +252,8 @@ export default function MoodsPanel() {
   // Live (unsaved-included) corrections for the "Test corrections" preview, so
   // an edit updates the sample without a save round trip.
   const liveCorrections = useWatch({ control: arrayControl, name: 'corrections' }) ?? [];
+  // Live too, so the hours beside each mood follow the starts as they are typed.
+  const liveStarts = useWatch({ control: arrayControl, name: 'starts' }) ?? SETTINGS_PERIOD_START_DEFAULTS;
 
   const saveMutation = useSettingsMutation<MoodSettingsData>({ adminFetch });
 
@@ -268,6 +285,7 @@ export default function MoodsPanel() {
     const next: MoodsFormValues = {
       moods: loadedMoods,
       schedule: loadedSchedule,
+      starts: normalizePeriodStarts(v.periodStarts),
       weather: loadedWeather,
       corrections: loadedCorr,
     };
@@ -385,6 +403,13 @@ export default function MoodsPanel() {
     await persistPatch('schedule', 'schedule', { moodSchedule: value }, value, 'Time-of-day moods saved');
   };
 
+  const saveStarts = async () => {
+    const ok = await form.trigger('starts');
+    if (!ok) return;
+    const value = getFormValue('starts');
+    await persistPatch('starts', 'starts', { periodStarts: value }, value, 'Day hours saved');
+  };
+
   const saveWeather = async () => {
     const ok = await form.trigger('weather');
     if (!ok) return;
@@ -422,6 +447,7 @@ export default function MoodsPanel() {
 
   const moodsCard = cardState('moods');
   const scheduleCard = cardState('schedule');
+  const startsCard = cardState('starts');
   const weatherCard = cardState('weather');
   const correctionsCard = cardState('corrections');
   const effectiveCorr = liveCorrections
@@ -525,12 +551,12 @@ export default function MoodsPanel() {
         <>
           <Card title="Time of day → mood" sub="the mood your station leans into through the day">
             <div className="grid gap-3">
-              {PERIODS.map(p => (
+              {PERIODS.map((p, i) => (
                 <SelectField
                   key={p.id}
                   control={arrayControl}
                   name={`schedule.${p.id}`}
-                  label={`${p.label} · ${p.hours}`}
+                  label={`${p.label} · ${periodHours(liveStarts, i)}`}
                   options={moodOptions}
                 />
               ))}
@@ -542,6 +568,49 @@ export default function MoodsPanel() {
                   onClick={() => void saveSchedule()}
                 >
                   {busy === 'schedule' ? 'Saving…' : 'Save time-of-day moods'}
+                </Btn>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Hours of the day" sub="when each part of the day starts, in station time">
+            <div className="grid gap-3">
+              <div className="field-hint">
+                Each part runs until the next one starts, so keep them in this order around the
+                clock. The mood above and the DJ&rsquo;s pace follow these hours. Shows keep their
+                own times.
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {PERIODS.map(p => (
+                  <TextField
+                    key={p.id}
+                    control={arrayControl}
+                    name={`starts.${p.id}`}
+                    label={p.label}
+                    type="time"
+                  />
+                ))}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <Btn
+                  tone="accent"
+                  className="min-h-9 sm:min-h-0"
+                  disabled={busy !== null || !startsCard.dirty || startsCard.invalid}
+                  onClick={() => void saveStarts()}
+                >
+                  {busy === 'starts' ? 'Saving…' : 'Save hours'}
+                </Btn>
+                <Btn
+                  className="min-h-9 sm:min-h-0"
+                  disabled={busy !== null || PERIODS.every(p => liveStarts[p.id] === SETTINGS_PERIOD_START_DEFAULTS[p.id])}
+                  onClick={() => {
+                    for (const p of PERIODS) {
+                      form.setValue(`starts.${p.id}` as never, SETTINGS_PERIOD_START_DEFAULTS[p.id] as never, { shouldDirty: true });
+                    }
+                    void form.trigger('starts');
+                  }}
+                >
+                  Default hours
                 </Btn>
               </div>
             </div>

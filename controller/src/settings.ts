@@ -142,6 +142,7 @@ import {
   type TtsPatch,
   stripSecretControlChars,
   ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
+  normalizePeriodStarts,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
@@ -254,6 +255,7 @@ export {
   moodPromptFor,
   moodScheduleFor,
   moodVocab,
+  periodStarts,
   resolveMaxOutputTokens,
   weatherMoodFor,
 } from './settings/store.js';
@@ -781,6 +783,7 @@ export async function load() {
     // empty); the two maps fill missing keys from their seed defaults.
     moods: normalizeMoods(stored.moods),
     moodSchedule: normalizeMoodMap(stored.moodSchedule, MOOD_PERIODS, PERIOD_MOOD_DEFAULTS),
+    periodStarts: normalizePeriodStarts(stored.periodStarts),
     weatherMoods: normalizeMoodMap(stored.weatherMoods, WEATHER_CONDITIONS, WEATHER_MOOD_DEFAULTS),
     ui: {
       boothBuddy:
@@ -1823,6 +1826,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
   const moodCtx = { moodNames, showIds: null };
   if ('moodSchedule' in patch) {
     next.moodSchedule = parseSettingsPatchKey('moodSchedule', patch.moodSchedule, moodCtx);
+  }
+  if ('periodStarts' in patch) {
+    next.periodStarts = parseSettingsPatchKey('periodStarts', patch.periodStarts);
   }
   if ('weatherMoods' in patch) {
     next.weatherMoods = parseSettingsPatchKey('weatherMoods', patch.weatherMoods, moodCtx);

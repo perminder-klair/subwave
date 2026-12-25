@@ -23,8 +23,8 @@ export function sceneById(id: SceneId): Scene {
   return SCENES.find(s => s.id === id) ?? SCENES[0]!;
 }
 
-/** The controller's day periods (context.ts PERIOD_TABLE), for when the feed
- *  hasn't said which one it is. */
+/** The controller's day periods at their default hours (schemas/settings.ts
+ *  SETTINGS_PERIOD_START_DEFAULTS), for when the feed hasn't said which one it is. */
 export function periodForHour(h: number): string {
   if (h >= 5 && h < 9) return 'early-morning';
   if (h >= 9 && h < 12) return 'morning';

@@ -1696,6 +1696,105 @@ export function moodScheduleSchema(ctx: SettingsMoodContext) {
   return settingsMoodMap(SETTINGS_MOOD_PERIODS, 'moodSchedule', false, ctx);
 }
 
+// When each part of the day starts (#2410), on the station clock. Only starts
+// are stored: a period ends where the next one begins, so the eight always cover
+// the day with no gap or overlap.
+export type SettingsMoodPeriod = (typeof SETTINGS_MOOD_PERIODS)[number];
+export type SettingsPeriodStarts = Record<SettingsMoodPeriod, string>;
+export const SETTINGS_PERIOD_START_DEFAULTS: Readonly<SettingsPeriodStarts> = Object.freeze({
+  'early-morning': '05:00',
+  morning: '09:00',
+  midday: '12:00',
+  afternoon: '14:00',
+  'drive-time': '17:00',
+  evening: '19:00',
+  'late-evening': '22:00',
+  'after-hours': '01:00',
+});
+
+const PERIOD_DAY_MINUTES = 24 * 60;
+
+/** `HH:MM` (24-hour) as minutes after midnight, or null when it isn't one. */
+export function periodStartMinutes(raw: unknown): number | null {
+  const s = String(raw ?? '').trim();
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) return null;
+  return Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+}
+
+/**
+ * The period on at `minuteOfDay`: the last to have started, and before the day's
+ * first start the one still running from the evening before. The one rule for
+ * the controller (getTimeContext) and the admin panel.
+ */
+export function periodAt(starts: SettingsPeriodStarts, minuteOfDay: number): SettingsMoodPeriod {
+  let on: SettingsMoodPeriod | null = null;
+  let onAt = -1;
+  let last: SettingsMoodPeriod = SETTINGS_MOOD_PERIODS[0];
+  let lastAt = -1;
+  for (const period of SETTINGS_MOOD_PERIODS) {
+    const at = periodStartMinutes(starts[period]) ?? 0;
+    if (at <= minuteOfDay && at > onAt) { on = period; onAt = at; }
+    if (at > lastAt) { last = period; lastAt = at; }
+  }
+  return on ?? last;
+}
+
+/**
+ * `periodStarts`: every period, each `HH:MM`, in their order around the clock.
+ * Any of them may be the one that crosses midnight. Two can't start together,
+ * which would leave one of them no time at all.
+ */
+export const periodStartsSchema = z
+  .unknown()
+  .superRefine((raw, issues) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      issues.addIssue({ code: 'custom', message: 'periodStarts must be an object' });
+      return;
+    }
+    const src = raw as Record<string, unknown>;
+    let whole = true;
+    for (const period of SETTINGS_MOOD_PERIODS) {
+      if (periodStartMinutes(src[period]) != null) continue;
+      whole = false;
+      issues.addIssue({
+        code: 'custom',
+        message: `periodStarts.${period} must be a 24-hour time, HH:MM`,
+        path: [period],
+      });
+    }
+    if (!whole) return;
+    // Walk the ring from the first period: each start is the wait since the one
+    // before it, and in order those add up to less than a day.
+    let walked = 0;
+    let before: SettingsMoodPeriod = SETTINGS_MOOD_PERIODS[0];
+    for (const period of SETTINGS_MOOD_PERIODS.slice(1)) {
+      const wait = (periodStartMinutes(src[period])! - periodStartMinutes(src[before])! + PERIOD_DAY_MINUTES)
+        % PERIOD_DAY_MINUTES;
+      walked += wait;
+      if (wait === 0 || walked >= PERIOD_DAY_MINUTES) {
+        issues.addIssue({
+          code: 'custom',
+          message: `periodStarts.${period} must come after ${before} and before the day comes round to ${SETTINGS_MOOD_PERIODS[0]}`,
+          path: [period],
+        });
+        return;
+      }
+      before = period;
+    }
+  })
+  .transform((raw) => {
+    const src = raw as Record<string, unknown>;
+    return Object.fromEntries(
+      SETTINGS_MOOD_PERIODS.map((period) => [period, String(src[period]).trim()]),
+    ) as SettingsPeriodStarts;
+  });
+
+/** Stored starts, or the defaults. All or nothing: one bad time says nothing certain about the rest. */
+export function normalizePeriodStarts(raw: unknown): SettingsPeriodStarts {
+  const parsed = periodStartsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { ...SETTINGS_PERIOD_START_DEFAULTS };
+}
+
 export function weatherMoodsSchema(ctx: SettingsMoodContext) {
   return settingsMoodMap(SETTINGS_WEATHER_CONDITIONS, 'weatherMoods', true, ctx);
 }
