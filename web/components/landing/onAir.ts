@@ -9,29 +9,16 @@ import { defaultStationClient } from '@/lib/stationClient';
 export interface OnAir {
   title: string;
   artist: string;
-  /** The persona hosting the show on air, when the station names one. */
-  host: string | null;
-  /** The show on air, when the station names one. */
-  show: string | null;
-  /** The track's Subsonic id, for its cover; null when the station gives none. */
-  coverId: string | null;
 }
 
-// One poll for every reader (the header chip and the landing hero mount
-// together), started by the first subscriber and stopped by the last.
+// One poll for every reader, started by the first subscriber and stopped by the last.
 let current: OnAir | null = null;
 let stopPoll: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
 function same(a: OnAir | null, b: OnAir | null): boolean {
   if (!a || !b) return a === b;
-  return (
-    a.title === b.title &&
-    a.artist === b.artist &&
-    a.host === b.host &&
-    a.show === b.show &&
-    a.coverId === b.coverId
-  );
+  return a.title === b.title && a.artist === b.artist;
 }
 
 function publish(next: OnAir | null): void {
@@ -51,9 +38,6 @@ async function read(): Promise<void> {
     publish({
       title: t.title,
       artist: t.artist ?? '',
-      host: r.activeShow?.persona?.name ?? null,
-      show: r.activeShow?.name || null,
-      coverId: t.subsonic_id || null,
     });
   } catch {
     // Unreachable controller: keep what we last knew; the next poll retries.

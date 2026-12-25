@@ -706,21 +706,32 @@
   align-items: end;
   gap: 16px 64px;
 }
-.heroLead {
-  display: flex;
+.heroLine {
   flex: 3 1 520px;
-  flex-direction: column;
-  gap: clamp(16px, 1.8vw, 24px);
   min-width: 0;
+  margin: 0;
+  font-size: clamp(30px, 3.4vw, 50px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+}
+.heroSub {
+  flex: 2 1 340px;
+  min-width: 0;
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 .heroActs {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
 }
 /* Says where "Get the apps" leads: the desktop and phone downloads. */
 .heroApps {
-  margin: -4px 0 0;
+  margin: 0 0 0 8px;
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 12px;
   font-weight: 700;
@@ -728,133 +739,21 @@
   text-transform: uppercase;
   opacity: 0.8;
 }
-.heroLine {
-  margin: 0;
-  font-size: clamp(30px, 3.4vw, 50px);
-  font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -0.03em;
-}
-.heroSide {
-  display: flex;
-  flex: 2 1 340px;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
-}
-.heroSub {
-  margin: 0;
-  font-size: 19px;
-  line-height: 1.45;
-}
-/* The on-air card: ink on the accent, like the hero's buttons, with the cover
-   on the left and a play key on the right. */
-.airCard {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 460px;
-  padding: 10px 14px 10px 10px;
-  background: var(--ink);
-  color: var(--bg);
-  text-decoration: none;
-}
-.airCover {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  overflow: hidden;
-  background: color-mix(in oklab, var(--bg) 12%, var(--ink));
-}
-.airCover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.airCover .disc {
-  width: 48px;
-  height: 48px;
-}
-.airText {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.airText > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Its dot sends out a ring, which a clipped line would cut in half. */
-.airText > .airLabel {
-  overflow: visible;
-}
-.airLabel {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 3px;
-  color: var(--accent);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-.airTitle {
-  font-size: 18px;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-.airArtist {
-  font-size: 15px;
-  opacity: 0.85;
-}
-.airHost {
-  margin-top: 2px;
-  font-size: 13px;
-  opacity: 0.6;
-}
-.airPlay {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--ink);
-  font-size: 14px;
-  transition: transform 160ms;
-}
-.airCard:hover .airPlay,
-.airCard:focus-visible .airPlay {
-  transform: scale(1.08);
-}
-/* The rule between the hero and the player: what is on air, pointing down. */
-.heroAir {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0;
-  padding-top: 14px;
-  border-top: 4px solid var(--ink);
-  font-size: clamp(16px, 1.5vw, 20px);
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-.heroAir span span {
-  font-weight: 500;
-}
-.heroAir .dot {
-  background: var(--ink);
-}
-.heroDown {
-  margin-left: auto;
+/* On a phone the two buttons share a row, so the player starts higher. */
+@media (max-width: 700px) {
+  .heroActs {
+    gap: 8px;
+  }
+  .heroActs .btn,
+  .heroActs .btnPaper {
+    gap: 8px;
+    min-height: 52px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
+  .heroApps {
+    margin: 4px 0 0;
+  }
 }
 
 /* ── Live player ───────────────────────────────────────────────────────────
@@ -1205,19 +1104,21 @@
   text-transform: uppercase;
 }
 /* ── The DJ ──────────────────────────────────────────────────────────────── */
+/* The line on the mic: an ink panel, like the dials beside it. Its label is
+   paper, not accent: small accent text falls short of 4.5:1 on either ground. */
 .mic {
   display: flex;
   flex-direction: column;
   gap: 18px;
   margin: 0;
   padding: clamp(20px, 2.6vw, 36px);
-  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--bg);
 }
 .mic figcaption {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 13px;
   font-weight: 700;
@@ -1239,8 +1140,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--bg);
+  color: var(--ink);
   font: inherit;
   cursor: pointer;
 }
@@ -1289,7 +1190,6 @@
   cursor: pointer;
 }
 .dialKey small {
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.12em;
@@ -1337,7 +1237,6 @@
 }
 .log b {
   display: block;
-  color: var(--accent);
   font-weight: 700;
   text-transform: uppercase;
 }

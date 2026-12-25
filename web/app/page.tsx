@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import PlayerApp from '@/components/PlayerApp';
 import PlayerPageEffects from '@/components/player/PlayerPageEffects';
 import Landing from '@/components/Landing';
-import { absoluteUrl } from '@/lib/seo';
+import { LANDING_DESCRIPTION, absoluteUrl } from '@/lib/seo';
 import { fetchStationMeta } from '@/lib/station';
 import { getShowcaseStations } from '@/lib/stations';
 
@@ -19,6 +19,18 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 
   const mode = (process.env.SUBWAVE_HOMEPAGE || 'player').toLowerCase();
+  if (mode === 'landing') {
+    return {
+      ...base,
+      description: LANDING_DESCRIPTION,
+      openGraph: { ...base.openGraph, description: LANDING_DESCRIPTION },
+      twitter: {
+        card: 'summary_large_image',
+        title: 'SUB/WAVE — A real internet radio station',
+        description: LANDING_DESCRIPTION,
+      },
+    };
+  }
   if (mode !== 'player') return base;
 
   // allowPersonaTagline: issue #272 shipped tagline-personalised previews, so

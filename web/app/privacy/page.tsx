@@ -1,3 +1,4 @@
+import { GA_ID } from '@/lib/ga';
 import { pageMeta } from '@/lib/seo';
 
 export const metadata = pageMeta({
@@ -24,9 +25,10 @@ export default function PrivacyPage() {
           SUB/WAVE is a player for SUB/WAVE internet radio stations, and it is
           made to be boring about your data: no account, no sign-up, no ads, no
           third-party trackers. Here is the little that does happen.
+          {GA_ID ? ' This website is separate from the apps and does count its visits.' : null}
         </p>
         <p className="bs-article-byline">
-          <time dateTime="2026-12-23">Last updated 23 December 2026</time>
+          <time dateTime="2026-12-25">Last updated 25 December 2026</time>
         </p>
       </header>
 
@@ -122,7 +124,31 @@ export default function PrivacyPage() {
           us.
         </p>
 
-        <h2>What we don&apos;t do</h2>
+        {/* Only where gtag.js loads (app/layout.tsx); the events are lib/gaEvents.ts. */}
+        {GA_ID ? (
+          <>
+            <h2>This website</h2>
+            <p>
+              This website uses Google Analytics to see how many people visit and
+              what they use. It records the pages you open, the site you came
+              from, your rough location, and your type of device and browser. It
+              also records when you press play, a setup link or an app link. It
+              sets cookies to tell one visit from another. We don&apos;t send it
+              your name or anything you type.
+            </p>
+            <p>
+              Google handles this data for us, and explains{' '}
+              <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noreferrer">
+                how it uses it
+              </a>
+              . If you block cookies or use a content blocker, the site and the
+              player still work. The iPhone, iPad and Android apps don&apos;t
+              contain Google Analytics.
+            </p>
+          </>
+        ) : null}
+
+        <h2>What the apps don&apos;t do</h2>
         <ul>
           <li>No accounts with us and no email collection.</li>
           <li>No analytics or usage-tracking SDKs.</li>
