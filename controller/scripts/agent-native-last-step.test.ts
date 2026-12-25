@@ -6,6 +6,9 @@
 // (answerOnLastStep) now sends its last step tool_choice 'none' with the tools
 // still declared, on a leg whose SDK mapping keeps them (capabilities.ts
 // noneKeepsTools). Everything an unusable answer did before, it still does.
+// Closing it costs that round's search, which the rescue commits from, so the
+// agents on a 2-step cap (the autonomous director, the co-hosted skill) keep
+// it open: their step 1 is a real second fetch.
 //
 // The model is a fetch mock answering by what each request asks for, so the
 // tests read the tool_choice each step was really sent.
@@ -30,6 +33,9 @@ const { recentCalls } = await import('../src/llm/log.js');
 const { pickerAgent, requestAgent } = await import('../src/broadcast/dj-agent/agents.js');
 const { directorAgent, forcedDirectorAgent } = await import('../src/skills/_agent.js');
 const { runCohostedCapability } = await import('../src/skills/cohosted.js');
+const { claudeModelId } = await import('../src/schemas/reasoning.js');
+const { primaryLeg, fallbackLeg } = await import('../src/llm/internal/provider/legs.js');
+const { resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
 const { tool } = await import('ai');
 const { z } = await import('zod');
 
@@ -121,10 +127,11 @@ test('the closed step is the last of the real cap, and step 0 still forces disco
   // A pick: maxSteps 2 is only a floor; the cap is discovery + 1 = 4.
   const pick = await run(t, HOSTED, searchesUntilClosed);
   assert.deepEqual(pick.calls.map((c) => c.choice), ['auto', 'auto', 'auto', 'none']);
-  // The segment director: one discovery step, so step 0 searches and step 1 answers.
-  const director = await run(t, HOSTED, searchesUntilClosed, { providerDiscoveryBudget: false });
-  assert.deepEqual(director.calls.map((c) => c.choice), ['auto', 'none']);
-  assert.equal(director.out.object.id, 't1');
+  // One discovery step (no provider budget), asked to close: step 0 searches
+  // and step 1 answers.
+  const oneStep = await run(t, HOSTED, searchesUntilClosed, { providerDiscoveryBudget: false });
+  assert.deepEqual(oneStep.calls.map((c) => c.choice), ['auto', 'none']);
+  assert.equal(oneStep.out.object.id, 't1');
   // A forced segment run passes no maxSteps: djAgent's default 8 is the cap.
   const forced = await run(t, HOSTED, searchesUntilClosed, { providerDiscoveryBudget: false, maxSteps: undefined });
   assert.deepEqual(forced.calls.map((c) => c.choice), [...Array(7).fill('auto'), 'none']);
@@ -210,6 +217,13 @@ test('which legs close the last step: only where tool_choice none keeps the tool
     [{ provider: 'gateway', model: 'anthropic/claude-sonnet-4.5' }, undefined],
     [{ provider: 'requesty', model: 'anthropic/claude-sonnet-4-5' }, undefined],
     [{ provider: 'cheaperinference', model: 'claude-sonnet-5-5' }, undefined],
+    // Bedrock's spelling of a Claude id, with and without a region prefix.
+    [{ provider: 'requesty', model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' }, undefined],
+    [{ provider: 'gateway', model: 'anthropic.claude-3-5-haiku-20241022-v1:0' }, undefined],
+    [{ provider: 'gateway', model: 'bedrock/eu.anthropic.claude-opus-4-1-20250805-v1:0' }, undefined],
+    [{ provider: 'openrouter', model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' }, undefined],
+    [{ provider: 'cheaperinference', model: 'anthropic.claude-sonnet-4-5-20250929-v1:0' }, undefined],
+    [{ provider: 'gateway', model: 'amazon.nova-pro-v1:0' }, 'none'],
     // The done-tool providers never run a native pass.
     [{ provider: 'ollama', model: 'qwen3:8b' }, undefined],
     [{ provider: 'openai-compatible', compatibleMode: 'local', model: 'qwen3' }, undefined],
@@ -217,6 +231,10 @@ test('which legs close the last step: only where tool_choice none keeps the tool
     [{ provider: 'no-such-provider', model: 'x' }, undefined],
   ];
   for (const [cfg, want] of table) assert.equal(nativeLastStepToolChoice(cfg), want, JSON.stringify(cfg));
+  // The Bedrock spelling is this rule's alone: claudeModelId, which picks
+  // reasoning levels elsewhere, means what it meant.
+  assert.equal(claudeModelId('us.anthropic.claude-sonnet-4-5-20250929-v1:0'), false);
+  assert.equal(claudeModelId('anthropic/claude-sonnet-4.5'), true);
 });
 
 test('a native Anthropic leg keeps its last step open, with its tools', async (t) => {
@@ -255,11 +273,11 @@ test('a native Anthropic leg keeps its last step open, with its tools', async (t
   assert.ok(native.every((b) => b.tool_choice?.type !== 'none'));
 });
 
-test('the request agent keeps its open last step; pick and segment agents close theirs', async (t) => {
+test('the picker and the forced director close their last step; the request agent and the 2-step agents keep theirs', async (t) => {
   assert.equal(pickerAgent.answerOnLastStep, true);
-  assert.equal(directorAgent.answerOnLastStep, true);
-  assert.equal(forcedDirectorAgent.answerOnLastStep, true);
+  assert.equal(forcedDirectorAgent.answerOnLastStep, true, 'cap 8: seven tool rounds stay open');
   assert.equal(requestAgent.answerOnLastStep, false, 'a last search may be the one that finds a named song');
+  assert.equal(directorAgent.answerOnLastStep, false, 'cap 2: step 1 is its only second fetch');
   // The flag travels from the definition to djAgent: an agent defined like the
   // request agent leaves the step open and pays the rescue, as before.
   const asRequest = defineAgent({ kind: 'djAgentRequest', schema, maxSteps: 2, providerDiscoveryBudget: true, answerOnLastStep: requestAgent.answerOnLastStep, buildSystem: () => 'Resolve.', buildTools: () => ({ tools: tools() }) });
@@ -283,7 +301,7 @@ test('the request agent keeps its open last step; pick and segment agents close 
     }
     assert.deepEqual(calls.filter((c) => !isDoneRun(c)).map((c) => c.choice), want, agent.kind);
   }
-  // The co-hosted skill calls djAgent itself and opts in there.
+  // The co-hosted skill calls djAgent itself and keeps the step open there.
   let seen: Record<string, unknown> = {};
   await useLeg(HOSTED);
   await runCohostedCapability({
@@ -292,5 +310,126 @@ test('the request agent keeps its open last step; pick and segment agents close 
     context: {}, situation: 'Talk.', segmentState: {},
     runAgent: async (args) => { seen = args; return { object: { air: false, reason: 'test' } }; },
   }).catch(() => {});
-  assert.equal(seen.answerOnLastStep, true);
+  assert.equal(seen.answerOnLastStep, false);
+});
+
+// --- The 2-step agents: step 1 is a real second fetch -------------------------
+
+// A chat endpoint for the skill agents: `answer` reads the request it answers,
+// `openStep` says what an open step calls.
+function skillModel(t: any, answer: (body: any) => unknown, openStep: (body: any) => Response) {
+  const calls: Call[] = [];
+  t.mock.method(globalThis, 'fetch', (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    const call: Call = { body, names: (body.tools || []).map((x: any) => x.function?.name), choice: body.tool_choice };
+    calls.push(call);
+    if (call.names.includes('done')) return reply(body, { role: 'assistant', content: null, tool_calls: [{ id: `d${++callSeq}`, type: 'function', function: { name: 'done', arguments: JSON.stringify(answer(body)) } }] });
+    if (call.choice === 'none') return reply(body, { role: 'assistant', content: JSON.stringify(answer(body)) });
+    return openStep(body);
+  }) as typeof fetch);
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  return calls;
+}
+const callTool = (body: any, name: string, args: unknown) => reply(body, { role: 'assistant', content: null, tool_calls: [{ id: `c${++callSeq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+const sawHeadline = (body: any) => JSON.stringify(body.messages).includes('HEADLINE');
+const toolTurns = (body: any) => body.messages.filter((m: any) => m.role === 'tool').length;
+
+for (const [legName, leg] of [['hosted Claude proxy', HOSTED], ['Requesty', REQUESTY]] as const) {
+  test(`a co-hosted news run whose first fetch is unavailable retries on step 1 and airs (${legName})`, async (t) => {
+    await useLeg(leg);
+    let fetches = 0;
+    const calls = skillModel(t,
+      (body) => (sawHeadline(body)
+        ? { reason: 'fresh', air: true, lines: [{ speaker: 'h', text: 'HEADLINE, take one.' }, { speaker: 'g', text: 'HEADLINE, take two.' }] }
+        : { reason: 'nothing usable', air: false, lines: [] }),
+      // Step 0 asks for one topic; an open step 1 asks again for another.
+      (body) => callTool(body, 'getNews', { topic: toolTurns(body) ? 'music' : 'world' }));
+    const result: any = await runCohostedCapability({
+      capability: {
+        kind: 'news', skill: 'news', toolName: 'getNews', toolDesc: 'news headlines', toolInputs: { topic: 'topic' }, config: {},
+        toolFn: async () => (++fetches === 1 ? { available: false, reason: 'no fresh headlines for that topic' } : { headlines: ['HEADLINE: a real story'] }),
+      },
+      host: { id: 'h', name: 'Host' } as never, guests: [{ id: 'g', name: 'Guest' } as never],
+      context: {}, situation: 'Talk about the news.', segmentState: {},
+    } as never);
+    assert.equal(fetches, 2, 'the second fetch ran');
+    assert.ok(!calls.some((c) => c.choice === 'none'), 'step 1 stayed open');
+    assert.equal(result.aired, true, result.reason);
+    assert.equal(result.lines.length, 2);
+  });
+
+  test(`an autonomous director that reads the weather, then fetches news on step 1, commits the news (${legName})`, async (t) => {
+    await useLeg(leg);
+    const calls = skillModel(t,
+      (body) => (sawHeadline(body)
+        ? { reason: 'news is fresh', air: true, segment: { kind: 'news', text: 'HEADLINE, in a line.', sfx: null } }
+        : { reason: 'weather unchanged', air: false, segment: { kind: '', text: '', sfx: null } }),
+      (body) => callTool(body, toolTurns(body) ? 'getNews' : 'getWeather', {}));
+    const caps = [
+      { kind: 'weather', skill: 'weather', desc: 'the weather', toolName: 'getWeather', toolDesc: 'weather now', config: {}, toolFn: async () => ({ available: false, reason: 'unchanged since the last report' }) },
+      { kind: 'news', skill: 'news', desc: 'the news', toolName: 'getNews', toolDesc: 'news headlines', config: {}, toolFn: async () => ({ headlines: ['HEADLINE: a real story'] }) },
+    ];
+    const out: any = await directorAgent.run({
+      messages: [{ role: 'user', content: 'Tick.' }],
+      persona: { id: 'h', name: 'Host' }, caps, freq: 'normal', sfxCatalog: [], ctx: {}, segmentState: {}, onData: () => {},
+    } as never);
+    assert.ok(!calls.some((c) => c.choice === 'none'), 'step 1 stayed open');
+    assert.ok(calls.some((c) => JSON.stringify(c.body.messages).includes('HEADLINE')), 'the news fetch ran');
+    assert.equal(out.object.air, true, out.object.reason);
+    assert.equal(out.object.segment.kind, 'news');
+  });
+}
+
+// --- Failover: each leg decides from its own settings --------------------------
+
+test('after a failover the backup decides for itself whether its last step is closed', async (t) => {
+  const retired = () => Object.assign(new Error('model last-step-primary has been retired'), { statusCode: 503, data: { error: { code: 'model_terminated' } } });
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+  const toolCall = (toolName: string, input: string) => ({ content: [{ type: 'tool-call', toolCallId: `f${++callSeq}`, toolName, input }], finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage, warnings: [] });
+  const text = (value: string) => ({ content: [{ type: 'text', text: value }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] });
+  // OpenAI keeps its tools for 'none'; native Anthropic drops them, so it never gets one.
+  const OPENAI = { provider: 'openai', model: 'gpt-5.1' };
+  const ANTHROPIC = { provider: 'anthropic', model: 'claude-sonnet-4-6' };
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  t.after(() => resetFailoverStickyForTest());
+  for (const [primary, backup, want] of [
+    [OPENAI, ANTHROPIC, { primary: 'none', backup: 'auto' }],
+    [ANTHROPIC, OPENAI, { primary: 'auto', backup: 'none' }],
+  ] as const) {
+    const defaults = settings.getDefaults();
+    setCache({ ...defaults, llm: { ...defaults.llm, ...primary, fallback: { ...defaults.llm.fallback, enabled: true, ...backup } } });
+    resetFailoverStickyForTest();
+    const legs = { primary: primaryLeg(), backup: fallbackLeg()! };
+    const native: Record<'primary' | 'backup', string[]> = { primary: [], backup: [] };
+    const mocks: Array<{ mock: { restore(): void } }> = [];
+    for (const side of ['primary', 'backup'] as const) {
+      for (const model of new Set([legs[side].model, legs[side].noThinkModel].filter(Boolean))) {
+        mocks.push(t.mock.method(model as any, 'doGenerate', async (options: any) => {
+          const names = (options.tools || []).map((x: any) => x.name);
+          if (names.includes('done')) return toolCall('done', '{"id":"t1"}');
+          const choice = options.toolChoice?.type ?? 'auto';
+          native[side].push(choice);
+          // The primary reaches its last native step, then its model is retired.
+          if (side === 'primary' && native.primary.length === 4) throw retired();
+          return choice === 'none' ? text('{"id":"t1"}') : toolCall('searchLibrary', '{"query":"q"}');
+        }));
+      }
+    }
+    try {
+      const out: any = await djAgent({
+        system: 'Pick.', messages: [{ role: 'user', content: 'Pick the next track.' }], schema, tools: tools(),
+        maxSteps: 2, kind: 'djAgentPick', providerDiscoveryBudget: true, answerOnLastStep: true,
+        validate: (o: any) => o?.id === 't1',
+      } as never);
+      assert.equal(out.object.id, 't1');
+    } finally {
+      for (const m of mocks) m.mock.restore();
+    }
+    const label = `${primary.provider} → ${backup.provider}`;
+    assert.equal(native.primary.length, 4, label);
+    assert.equal(native.primary[3], want.primary, `${label}: the primary's own last step`);
+    assert.equal(native.backup[3], want.backup, `${label}: the backup's own last step`);
+  }
 });

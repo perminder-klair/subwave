@@ -53,8 +53,9 @@ export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   // since a caller's pinned step cap can be load-bearing.
   providerDiscoveryBudget: true,
   // The native pass's last step answers (#2795). A pick that searched there
-  // ended with no object, and the done-tool rescue then committed from the
-  // same results at nearly twice the tokens.
+  // ended with no object, and the done-tool rescue committed with that fourth
+  // round in view at nearly twice the tokens. Closing it trades the fourth
+  // round for an answer from three, measured in #2795.
   answerOnLastStep: true,
   timeoutMs: agentDeadline,
   // Discovery deliberately has no Musical Leanings. They are applied exactly

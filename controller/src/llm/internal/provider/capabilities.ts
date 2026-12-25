@@ -114,8 +114,13 @@ export interface ProviderCapabilities {
 }
 
 const ALWAYS = (): boolean => true;
-// A gateway that routes a Claude id on to a server we cannot read.
-const UNLESS_ROUTED_CLAUDE = (modelId: string): boolean => !claudeModelId(modelId);
+// A gateway that routes a Claude id on to a server we cannot read. A routed
+// gateway may also name Claude as Bedrock does (`anthropic.claude-…`, with a
+// region prefix such as `us.anthropic.claude-…`), which claudeModelId does not
+// match. The Bedrock spelling is matched here only: claudeModelId's other
+// callers choose reasoning levels for ids a Claude proxy serves.
+const BEDROCK_CLAUDE_RE = /(?:^|[/.])anthropic\.claude-/i;
+const UNLESS_ROUTED_CLAUDE = (modelId: string): boolean => !claudeModelId(modelId) && !BEDROCK_CLAUDE_RE.test(modelId);
 
 // Floor is the historical global value and what every forced-tool provider keeps.
 // The ceiling exists because each step is a billable call against

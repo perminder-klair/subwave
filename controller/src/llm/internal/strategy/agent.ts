@@ -118,9 +118,11 @@ interface DjAgentOptions {
   // leg keeps its tools declared for it: capabilities.ts noneKeepsTools), so a
   // model still searching there answers from what it found instead of ending
   // the run with no object and paying for the done-tool rescue (#2795).
-  // Opt-in per agent, OFF by default: a search that step makes still reaches
-  // the rescue today, and an agent whose last search can matter (the request
-  // agent, for a named song) keeps it until it is measured.
+  // Opt-in per agent, OFF by default. Closing it is not free: a search that
+  // step makes still runs, and the rescue commits with its results in view,
+  // so the agent loses that round. An agent whose last round can matter keeps
+  // it: the request agent (it may find a named song), and an agent on a
+  // 2-step cap, whose last step is its only second fetch.
   answerOnLastStep?: boolean;
   abortSignal?: AbortSignal;
   // The caller's own time left for this call, from a ceiling it owns (a

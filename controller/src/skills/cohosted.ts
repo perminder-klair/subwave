@@ -122,8 +122,10 @@ export async function runCohostedCapability({
       // comply on the first forced attempt, and was the direct cause of a run
       // burning the FULL agentTimeoutMs before recovery got a turn (#555).
       maxSteps: 2,
-      // Step 1 answers (#2795), as on directorAgent.
-      answerOnLastStep: true,
+      // Kept open (#2795), as on directorAgent: on this 2-step cap, step 1 is
+      // a real second fetch (a retry after an unavailable answer) whose
+      // results the done-tool rescue commits from.
+      answerOnLastStep: false,
       temperature: 0.9,
       kind: 'generateCohostedSkill',
       timeoutMs: agentDeadlineMs(),
