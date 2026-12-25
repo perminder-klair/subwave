@@ -58,6 +58,12 @@ export default function WizardShell({
     );
   }
 
+  // A step fills its form in once, when it opens, so none opens before the
+  // saved station is known (useWizard.ts stationRead).
+  if (!w.stationRead) {
+    return <div role="status" className="p-8 text-sm text-muted">Loading…</div>;
+  }
+
   if (done) {
     return (
       <AdminQueryProvider key={w.auth.auth}>

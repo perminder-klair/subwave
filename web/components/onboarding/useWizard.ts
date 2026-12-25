@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAdminAuth } from '@/lib/adminAuth';
 import { fishAudioIssue, type MusicPluginInfo } from '@/lib/schemas.generated';
 import { LLM_ENV_VARS } from '../admin/llm/providerMeta';
@@ -202,23 +202,34 @@ export function openingStep(steps: readonly StepId[], startAt: string | null | u
  * asks the name and the music while the station downloads. */
 export function useWizard(hosted = false, fresh = false, startAt: string | null = null) {
   const auth = useAdminAuth();
+  // The effects below depend on these two, never on `auth` itself: it is a new
+  // object on every render, so an effect that stores what it read would run
+  // again for ever, writing the saved station over every answer (#2787).
+  const { auth: token, adminFetch } = auth;
   const [data, setData] = useState<WizardData>(DEFAULT_DATA);
   const [stepIdx, setStepIdx] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
   // The furthest step reached, so the chain lets a finished stage be reopened
   // and never a stage ahead of the one being worked on.
   const [reached, setReached] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
-  // The saved station was read (or could not be): the Station step waits for
-  // this before it offers a guess, so a guess never lands under a saved value.
+  // The saved station was read (or could not be). WizardShell shows no step
+  // before this, so every step opens on the saved values and none can be
+  // answered while the read could still land on top of it.
   const [stationRead, setStationRead] = useState(false);
+  // Read once: signing in again part-way keeps the answers given so far.
+  const stationReadRef = useRef(false);
 
   // A re-run opens on what the station is called and where it is now; before
   // this the wizard opened on its own defaults and a save renamed the station.
   useEffect(() => {
-    if (!auth.auth) return;
+    if (!token || stationReadRef.current) return;
     let live = true;
     (async () => {
+      let refused = false;
       try {
-        const r = await auth.adminFetch('/settings', { signal: AbortSignal.timeout(20000) });
+        const r = await adminFetch('/settings', { signal: AbortSignal.timeout(20000) });
+        // A stored password the station no longer takes: the sign-in form is
+        // next, and the read runs again after it.
+        refused = r.status === 401;
         if (!r.ok) return;
         // GET /settings answers the stored settings under `values`.
         const saved = ((await r.json()) as { values?: SavedStation }).values ?? {};
@@ -272,21 +283,25 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
       } catch {
         // The wizard still works, on its defaults.
       } finally {
-        if (live) setStationRead(true);
+        if (live && !refused) {
+          stationReadRef.current = true;
+          setStationRead(true);
+        }
       }
     })();
     return () => {
       live = false;
     };
-  }, [auth, fresh]);
+  }, [token, adminFetch, fresh]);
 
   // What the station plays from now, so the music step opens on it and a
   // Navidrome choice on a router station actually switches it back.
   useEffect(() => {
+    if (!token) return;
     let live = true;
     (async () => {
       try {
-        const r = await auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        const r = await adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
         if (!r.ok) return;
         const saved = (await r.json()) as SavedSelectionView & { router?: { plugins: MusicPluginInfo[] } | null };
         if (!live) return;
@@ -300,7 +315,7 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
     return () => {
       live = false;
     };
-  }, [auth]);
+  }, [token, adminFetch]);
 
   const steps = hosted ? HOSTED_STEP_ORDER : STEP_ORDER;
   const step = steps[stepIdx];

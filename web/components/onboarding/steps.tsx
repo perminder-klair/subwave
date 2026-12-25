@@ -120,6 +120,7 @@ const navidromeStepSchema = z.object({
 // are served by the SUB/WAVE music router. The demo library needs no setup, so
 // a newcomer without a server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
+  const { adminFetch } = w.auth;
   const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
   const [routerError, setRouterError] = useState<string | null>(null);
   // Follows the wizard's music mode, which opens on what the station plays
@@ -131,7 +132,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
     let live = true;
     (async () => {
       try {
-        const r = await w.auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        const r = await adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
         const j = (await r.json().catch(() => ({}))) as { router?: { plugins: MusicPluginInfo[] } | null; routerError?: string | null };
         if (!live) return;
         if (j.router) setPlugins(j.router.plugins);
@@ -141,7 +142,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
       }
     })();
     return () => { live = false; };
-  }, [w.auth]);
+  }, [adminFetch]);
 
   const loading = !plugins && !routerError;
   const options = sourceOptions(plugins, routerError).map((o) => (loading && o.id !== DIRECT_NAVIDROME ? { ...o, disabled: 'checking the music router…' } : o));
@@ -1008,42 +1009,30 @@ function zoneCity(zone: string): string {
 }
 
 export function DjStep({ w }: { w: WizardController }) {
-  const seed = () => ({
+  const { adminFetch } = w.auth;
+  const form = useZodForm(djStepSchema, {
     stationName: w.data.dj.stationName,
     locationName: w.data.dj.locationName,
     lat: w.data.dj.lat,
     lng: w.data.dj.lng,
     timezone: w.data.dj.timezone,
   });
-  const form = useZodForm(djStepSchema, seed());
   const stationName = form.watch('stationName');
   const locationName = form.watch('locationName');
   const lat = form.watch('lat');
   const lng = form.watch('lng');
   const timezone = form.watch('timezone');
-  const dirty = form.formState.isDirty;
 
   const [roster, setRoster] = useState<RosterPersona[]>([]);
   const [personaId, setPersonaId] = useState(w.data.dj.personaId);
   const [guessed, setGuessed] = useState('');
-
-  // This is the first step, so it can mount before the saved station is read.
-  // When that lands, an untouched form takes it; a typed one is left alone.
-  const seededRef = useRef(w.stationRead);
-  useEffect(() => {
-    if (!w.stationRead || seededRef.current) return;
-    seededRef.current = true;
-    if (!dirty) form.reset(seed());
-    setPersonaId((p) => p || w.data.dj.personaId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the saved station arrives
-  }, [w.stationRead]);
 
   // Who can be on the mic: the station's own roster.
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const r = await w.auth.adminFetch('/personas', { signal: AbortSignal.timeout(15000) });
+        const r = await adminFetch('/personas', { signal: AbortSignal.timeout(15000) });
         if (!r.ok) return;
         const j = (await r.json()) as { personas?: RosterPersona[]; activePersonaId?: string };
         if (!live) return;
@@ -1055,7 +1044,7 @@ export function DjStep({ w }: { w: WizardController }) {
       }
     })();
     return () => { live = false; };
-  }, [w.auth]);
+  }, [adminFetch]);
 
   // A new station opens on a place, not on the wizard's default: the city the
   // browser's time zone is named for, when the geocoder knows a city of that
