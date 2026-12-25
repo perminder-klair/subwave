@@ -221,7 +221,7 @@ test('a write of one facet leaves the other facets dated as they were', () => {
   measured('clap');
   sql(`UPDATE track_facet_status SET at = '2026-10-01T00:00:00Z' WHERE track_id = 'clap'`).run();
   db.upsertTrackAudioVector('clap', new Float32Array(db.AUDIO_EMBEDDING_DIM).fill(0.2));
-  db.writeFacetResults('clap', { source: 'url', stems: { attempted: true } });
+  db.writeFacetResults('clap', { source: 'url', edges: { leadMs: 0, tailMs: 0, durationMs: 214_000 } });
   assert.equal(db.lastMeasuredAt('clap'), '2026-10-01T00:00:00Z');
   assert.ok(policy.changedAfterMeasure('2026-10-28T15:01:20Z', db.lastMeasuredAt('clap')));
 });
@@ -239,31 +239,19 @@ test('a failed attempt measures nothing: a kept measurement keeps its date, and 
 test('an accepted file keeps its analysis, stores its size, and is not found again', () => {
   measured('accepted');
   measured('dated');
-  sql(`UPDATE tracks SET stems_tail_misses = 2 WHERE id = 'accepted'`).run();
   sql(`UPDATE track_facet_status SET at = '2026-10-01T00:00:00Z' WHERE track_id IN ('accepted', 'dated')`).run();
   const changed = '2026-10-28T15:01:20Z';
   assert.equal(db.upsertTrackMeta('accepted', meta(4_000)), true);
   assert.ok(policy.changedAfterMeasure(changed, db.lastMeasuredAt('dated')));
 
   // The walk's candidates: the size signal's size, and null from the change time.
-  assert.equal(db.acceptReplacedFiles(new Map<string, number | null>([['accepted', 4_000], ['dated', null]])), 1);
+  db.acceptReplacedFiles(new Map<string, number | null>([['accepted', 4_000], ['dated', null]]));
   assert.ok(db.transitionRefreshDueIds().includes('accepted'), 'accepted replacements owe a transition refresh');
   assert.ok(!db.transitionRefreshDueIds().includes('dated'), 'a time-only change does not invalidate transition data');
 
-  const t = sql(`SELECT file_size, bpm, stems_at FROM tracks WHERE id = 'accepted'`).get() as Record<string, unknown>;
+  const t = sql(`SELECT file_size, bpm FROM tracks WHERE id = 'accepted'`).get() as Record<string, unknown>;
   assert.equal(t.file_size, 4_000);
   assert.equal(t.bpm, 100);
-  // Its stems were stamped with the old size, so they are separated again
-  // (#2238): left stamped, no backfill would ever redo them.
-  assert.equal(t.stems_at, null);
-  assert.equal(db.trackStemTailMisses('accepted'), null);
-  assert.ok(!rows('accepted').some(r => r.startsWith('stems:')), 'the stems facet is due again');
-  assert.ok(db.needsStemsIds().includes('accepted'), 'back in the stem backfill');
-  // A change-time candidate keeps its row size, so its stamps still match:
-  // its stems stand, never separated again for nothing.
-  assert.ok(!db.needsStemsIds().includes('dated'), 'same size: its stems stand');
-  assert.equal(sql(`SELECT stems_at FROM tracks WHERE id = 'dated'`).get()!.stems_at, '2026-10-01T00:00:00Z');
-  assert.ok(rows('dated').includes('stems:ok'));
   assert.equal(sql(`SELECT file_size FROM tracks WHERE id = 'dated'`).get()!.file_size, 1_000, 'no size to store: the old one stands');
   assert.equal(db.upsertTrackMeta('accepted', meta(4_000)), false, 'the size signal is answered');
   for (const id of ['accepted', 'dated']) {
@@ -318,7 +306,7 @@ test('a walk reporting the same size keeps every measurement', () => {
 
 test('a replaced file: its audio analysis is due again, its metadata and year stay', () => {
   measured('swap');
-  assert.ok(rows('swap').includes('loudness:ok') && rows('swap').includes('clap:ok') && rows('swap').includes('stems:ok'), rows('swap').join());
+  assert.ok(rows('swap').includes('loudness:ok') && rows('swap').includes('clap:ok'), rows('swap').join());
   // The whole-file pass's figures too: left set, the clear's own facet sync
   // would mark loudness v2 and edges measured again on the new file.
   sql(`UPDATE tracks SET loudness_version = 2, loudness_range_lu = 6, sample_peak_db = -1,

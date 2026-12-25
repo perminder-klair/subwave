@@ -19,7 +19,6 @@ import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
-import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { Mp4IndexProbe, stagingLimit } from './mp4-index.js';
 
@@ -76,15 +75,6 @@ export interface AnalysisResult {
   audioEmbedding: number[] | null;
   // Tail features, measured off the END of a COMPLETE file only.
   outro: OutroInfo | null;
-  // true when head stems were written to the requested stems_dir. null = none
-  // requested / backend predates the feature.
-  stemsCached: boolean | null;
-  // Whether the tail stems (and their meta) landed (`tail_stems_landed`), said
-  // only when the tail was proven and asked for: false = a tail that could
-  // have landed did not (stem-stamp-policy.ts retries it). null/absent = no
-  // tail to cut, or an analyzer from before #2238. Not the facet's older
-  // `tail_stems`, which an older analyzer also sends false for an unproven tail.
-  tailStemsLanded?: boolean | null;
   // Dead-air gaps at the file's edges (ms), measured against an ABSOLUTE dBFS
   // floor — never the relative gates behind introMs / outro.startMs, which ask
   // where the MUSIC starts and would read a quiet intro as silence. The tail is
@@ -354,8 +344,6 @@ interface WorkerMessage {
   lead_silence_ms?: unknown;
   tail_silence_ms?: unknown;
   tail_start_ms?: unknown;
-  stems_cached?: boolean;
-  tail_stems_landed?: boolean;
   text_embeddings?: unknown;
 }
 
@@ -536,19 +524,6 @@ export interface AnalyzeRequestOpts {
   // Whether the handed-over `path` holds the COMPLETE file; false vetoes outro
   // analysis. Omitted on the url path: the backend's own fetch decides.
   complete?: boolean;
-  // Stem-cache target dir on the shared volume; implies the Demucs separation
-  // even without `vocal`.
-  stems_dir?: string;
-  stem_cache_gate?: string;
-  // Write stems only if the stems root (the parent of stems_dir) carries the
-  // `.subwave-stems` marker (music/stem-cache.ts). Lets an analyzer on another
-  // machine refuse to write into its own unmounted share; an older backend
-  // ignores the field.
-  stems_require_marker?: boolean;
-  // The library's size for the file (tracks.file_size), set with stems_dir by
-  // withStemSource, never by a caller: the stamp the worker writes beside the
-  // stems (#2238). An older backend ignores it.
-  source_size?: number;
   // Baseline analysis is already current; compute only the CLAP vector.
   embedding_only?: boolean;
   skip_track_bpm?: boolean;
@@ -591,8 +566,6 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
           leadSilenceMs: parseSilenceMs(msg.lead_silence_ms),
           tailSilenceMs: parseSilenceMs(msg.tail_silence_ms),
           tailStartMs: parseSilenceMs(msg.tail_start_ms),
-          stemsCached: typeof msg.stems_cached === 'boolean' ? msg.stems_cached : null,
-          tailStemsLanded: typeof msg.tail_stems_landed === 'boolean' ? msg.tail_stems_landed : null,
           loudnessVersion: parseFinite(msg.loudness_version),
           samplePeakDb: parseFinite(msg.sample_peak_db),
           loudnessRangeLu: parseFinite(msg.lra_lu),
@@ -830,8 +803,6 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
     leadSilenceMs: parseSilenceMs(resBody.lead_silence_ms),
     tailSilenceMs: parseSilenceMs(resBody.tail_silence_ms),
     tailStartMs: parseSilenceMs(resBody.tail_start_ms),
-    stemsCached: typeof resBody.stems_cached === 'boolean' ? resBody.stems_cached : null,
-    tailStemsLanded: typeof resBody.tail_stems_landed === 'boolean' ? resBody.tail_stems_landed : null,
     tailPlaced: resBody.tail_window === 'edges',
     tailCurveUnavailable: tailCurveUnavailableOf(resBody.outro, outro, resBody.tail_curve_unavailable),
   };
@@ -1115,27 +1086,11 @@ export async function embedTexts(
 
 // Analyse one track by id over the URL path (the backend fetches the audio).
 // Throws on failure — the caller leaves the row NULL and retries next run.
-// Stem provenance (#2238): a request that writes stems carries the library's
-// size for the file, which the worker stamps on each window it writes
-// (head-meta.json/tail-meta.json) and stem-cache.hasWindow checks against the
-// row. The raw stream's bytes are the file, so this is the size even when the
-// worker only holds a capped prefix (most lossless files) or cuts a placed
-// tail from the stream, where it could not measure one itself. Unknown (no
-// row size, no library open) sends nothing, and the worker falls back to what
-// it can prove.
-// One place, keyed on the song id, so no request path can leave it out.
-function withStemSource<T extends { stems_dir?: string }>(songId: string, opts: T): T & { source_size?: number; stem_cache_gate?: string } {
-  if (!opts.stems_dir) return opts;
-  const size = getDb() ? trackFileSize(songId) : null;
-  return { ...opts, ...(size != null ? { source_size: size } : {}), stem_cache_gate: stemCacheGatePath };
-}
-
 export async function analyze(songId: string, opts: AnalyzeRequestOpts = {}): Promise<AnalysisResult> {
   const backend = await resolveBackend();
   if (!backend) throw new Error('no analysis backend available');
   const url = subsonic.getRawStreamUrl(songId);
-  const req = withStemSource(songId, opts);
-  return backend === 'sidecar' ? analyzeViaSidecar(url, req) : analyzeViaLocal(url, req);
+  return backend === 'sidecar' ? analyzeViaSidecar(url, opts) : analyzeViaLocal(url, opts);
 }
 
 // Navidrome answers a request for a file missing on disk with an HTTP 200
@@ -1252,8 +1207,8 @@ let pathFallbackWarned = false;
 // Prefer the shared-path handoff, degrading a sidecar that cannot see the
 // controller's state mount to the URL input. Only the machine-readable
 // path-unavailable response earns the retry; a decode/model failure must not be
-// doubled. `complete` and `stems_dir` are dropped: neither is valid when the
-// sidecar downloads its own copy.
+// doubled. `complete` is dropped: it is not valid when the sidecar downloads
+// its own copy.
 export async function analyzePathWithUrlFallback(
   songId: string,
   localPath: string,
@@ -1263,23 +1218,20 @@ export async function analyzePathWithUrlFallback(
   onUrlFallback?: () => void,
 ): Promise<AnalysisResult> {
   try {
-    return await analyzePath(localPath, withStemSource(songId, opts));
+    return await analyzePath(localPath, opts);
   } catch (err) {
     if (!(err instanceof AnalyzerPathUnavailableError)) throw err;
     if (!pathFallbackWarned) {
       pathFallbackWarned = true;
       console.error(
         '[analyze] analyzer cannot read controller staging paths; using URL downloads ' +
-        '(slower, and stem caching still requires shared state)',
+        '(slower)',
       );
     }
     const urlOpts = { ...opts };
     // The url input IS the stream; the placement still applies.
     delete urlOpts.stream_url;
     delete urlOpts.complete;
-    delete urlOpts.stems_dir;
-    delete urlOpts.stems_require_marker;
-    delete urlOpts.source_size;
     onUrlFallback?.();
     return analyze(songId, urlOpts);
   }
@@ -1291,7 +1243,7 @@ export async function analyzePathWithUrlFallback(
 // the backend advertises it; callers fall back to the flat request otherwise.
 // ---------------------------------------------------------------------------
 
-export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges';
+export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'edges';
 // Read off one decode of the WHOLE file (the stream URL, or a staged copy
 // known to be complete), not the analysis windows.
 const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
@@ -1346,12 +1298,12 @@ export interface TailWindow {
 }
 
 // The facets the worker reads the tail window for: the tail itself, and the
-// Demucs tail pass behind vocal (tail vocal ranges) and stems (tail stems),
-// which separates that same window. A vocal- or stems-only request without the
+// Demucs tail pass behind vocal (tail vocal ranges), which separates that same
+// window. A vocal-only request without the
 // placement had the worker find the end on its own copy: on a capped download
 // it never reached it, no tail vocals came back, and the vocal row stayed
 // head-only, re-planned on every run.
-const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
+const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal'];
 export const usesTailWindow = (facets: readonly string[]): boolean =>
   facets.some(f => (TAIL_WINDOW_FACETS as readonly string[]).includes(f));
 
@@ -1371,8 +1323,6 @@ export function pickTimeStemDevice(): 'cpu' | undefined {
   return getSettings().audio.beatGridPickTimeDevice === 'cpu' ? 'cpu' : undefined;
 }
 
-export type StemWindow = 'head' | 'tail';
-
 export interface FacetRequestOpts {
   skipTrackBpm?: boolean;
   facets: FacetName[];
@@ -1380,11 +1330,6 @@ export interface FacetRequestOpts {
   tailWindow?: TailWindow | null;
   // Tail facet also carries the outro's vocal ranges (Demucs on the tail only).
   tailVocals?: boolean;
-  stems_dir?: string;
-  // Which windows the stems facet separates; omitted = both. Only sent with a
-  // stems_dir. A worker that predates it separates both.
-  stems_windows?: StemWindow[];
-  stems_device?: 'cpu';
   complete?: boolean;
   // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS.
   timeoutMs?: number;
@@ -1621,9 +1566,7 @@ export async function requestStemBeatsAudition(request: Record<string, unknown>,
 
 // Facet request for one track. A pre-fetched `localPath` is preferred, with
 // the same url retry as the flat path when the sidecar can't see the
-// controller's staging dir. A stems target always travels with
-// stems_require_marker, as on the flat path, so an unmounted share on the
-// analyzer's machine is never written to as if it were the cache.
+// controller's staging dir.
 export async function analyzeFacets(
   songId: string,
   opts: FacetRequestOpts,
@@ -1635,17 +1578,9 @@ export async function analyzeFacets(
   if (opts.tailWindow && usesTailWindow(opts.facets)) {
     body.tail_window = { end_ms: opts.tailWindow.endMs, duration_ms: opts.tailWindow.durationMs };
   }
-  const stems = opts.stems_dir
-    ? withStemSource(songId, {
-        stems_dir: opts.stems_dir,
-        stems_require_marker: true,
-        ...(opts.stems_device ? { stems_device: opts.stems_device } : {}),
-        ...(opts.stems_windows?.length ? { stems_windows: opts.stems_windows } : {}),
-      })
-    : {};
   const url = subsonic.getRawStreamUrl(songId);
   const timeoutMs = opts.timeoutMs; // undefined: facetRequest's default
-  if (!localPath) return facetRequest({ url, ...body, ...stems }, timeoutMs);
+  if (!localPath) return facetRequest({ url, ...body }, timeoutMs);
   try {
     return await facetRequest({
       path: localPath,
@@ -1654,14 +1589,10 @@ export async function analyzeFacets(
       // The whole-file facets read the stream URL unless the staged copy is
       // known to be complete; the worker decides, never the sidecar.
       ...(readsStream(body) ? { stream_url: url } : {}),
-      ...stems,
     }, timeoutMs);
   } catch (err) {
     if (!(err instanceof AnalyzerPathUnavailableError)) throw err;
-    // Same degrade as analyzePathWithUrlFallback: no stems without shared state.
-    const facets = opts.facets.filter(f => f !== 'stems');
-    return facets.length ? facetRequest({ url, ...body, facets }, timeoutMs)
-      : { facets: {}, source: { kind: 'unknown', durationS: null, complete: null } };
+    return facetRequest({ url, ...body }, timeoutMs);
   }
 }
 

@@ -6,13 +6,11 @@ import { claimStemCacheGate } from './stem-cache-gate.js';
 import { readFile, rm } from 'node:fs/promises';
 import * as db from './library-db.js';
 import * as analyzer from './analyzer.js';
-import * as stemCacheStore from './stem-cache.js';
 import * as subsonic from './subsonic.js';
 import * as settings from '../settings.js';
 import { config } from '../config.js';
 import { wholeFileWanted } from './whole-file-switch.js';
 import { deriveVocalFromLyrics, clipRangesToTail, type LyricVocalResult } from './lyric-vocal.js';
-import { stemStampDecision } from './stem-stamp-policy.js';
 import { runAudioMoodPass } from './audio-moods.js';
 import { runAudioDescriptorPass } from './audio-descriptor-pass.js';
 import { audioEnergyOptions, runAudioEnergyPass } from './propagated-energy.js';
@@ -30,7 +28,6 @@ import { probeListenerCount } from '../broadcast/listeners.js';
 import {
   planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
-import { regularStemWorkingMode, stemsEnabled } from '../broadcast/regular-stem-mode.js';
 import { servedFilter } from './held-rows.js';
 
 // Status events for the panel, mirrored to the `[analyze] …` console line.
@@ -445,31 +442,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     backend,
   });
   const vocalBackfill = vocalDecision.widen;
-  // Stem cache: shares Demucs' separation with vocal detection, so the spend is
-  // disk, LRU-swept below. Same three-way capability question as audio/vocal.
-  const stemDecision = backfillDecision({
-    dimension: 'stem',
-    wanted: stemsEnabled() && !regularStemWorkingMode() && settings.get()?.audio?.stemCache === true,
-    capable: analyzer.vocalActivityAvailable(),
-    error: analyzer.vocalActivityError(),
-    backend,
-  });
-  let stemCache = stemDecision.widen;
-  // No stem write, backfill or sweep without the cache root's marker: an
-  // unmounted stems share must not read as an empty cache (stem-cache.ts).
-  // Checked before --re-analyze clears the stems stamps, so an offline cache
-  // keeps them.
-  if (stemCache) {
-    const root = await stemCacheStore.stemsRootStatus({ prepare: true });
-    if (!root.online) {
-      stemCache = false;
-      logEvent('warning', root.message ?? 'Stem cache offline: stems skipped this pass');
-    } else if (root.message) {
-      logEvent('warning', root.message);
-    } else if (root.action === 'create' || root.action === 'adopt') {
-      console.log(`[analyze] stem cache: ${root.action === 'create' ? 'created' : 'marked existing cache at'} ${stemCacheStore.stemsRoot()} (${stemCacheStore.STEMS_MARKER})`);
-    }
-  }
 
   // Snapshot the already-analysed ids BEFORE the clear wipes the bpm marker.
   // A raw --re-analyze leaves the scope null and redoes the whole library.
@@ -478,7 +450,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   if (plan && opts.reAnalyze) console.log('[analyze] facet plan given — ignoring --re-analyze');
   if (opts.reAnalyze && !plan) {
     if (opts.rescan) reAnalyzeScope = db.analysedIds();
-    db.clearAnalysis({ keepVocal: !vocalBackfill, clearStems: stemCache, preserveBpm: opts.rescan === true });
+    db.clearAnalysis({ keepVocal: !vocalBackfill, preserveBpm: opts.rescan === true });
     console.log(
       `[analyze] --re-analyze: cleared existing analysis${vocalBackfill ? '' : ' (kept vocal ranges)'}` +
         (reAnalyzeScope ? ` — re-scan scope: ${reAnalyzeScope.length} already-analysed tracks` : ''),
@@ -537,78 +509,17 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     logEvent(analyzer.vocalActivityError() ? 'warning' : 'info', vocalDecision.notice);
   }
 
-  // Stem backfill: the fourth widening. `stemCache` already carries the Demucs
-  // gate; suppressed under a fixed re-scan scope like the others. Capped at what
-  // the budget holds, and the cap is ANNOUNCED. That same headroom figure gates
-  // EVERY stem write in the loop below (#1257), decremented per NET-NEW dir.
-  let stemSlotsLeft = 0;
-  let existingStemDirs: Set<string> = new Set();
-  // Sizing the budget walks every file in the stem cache. A facet plan decides
-  // stems per track and sizes the budget itself below, only when it asks for
-  // stems: walked here, a tail-only plan waited 12 min on a 45k-dir NFS cache
-  // before its first request (5 Oct 2026) for figures it never reads.
-  if (stemCache && !plan) {
-    stemSlotsLeft = await stemCacheStore.headroomTracks();
-    existingStemDirs = await stemCacheStore.cachedTrackIdSet();
-  }
-  // Net-new stem dirs this pass allocated (settled at the end of the pass).
-  const newStemIds: string[] = [];
-  let rewroteExistingStems = false;
-  if (stemCache && !reAnalyzeScope && !plan) {
-    // The loop spends stemSlotsLeft in ids order and the earlier widenings'
-    // tracks run FIRST, draining slots before this slice is reached. Reserve
-    // them up front, or the announcement over-promises.
-    const reserved = ids.filter(id => !existingStemDirs.has(id)).length;
-    const backfillSlots = Math.max(0, stemSlotsLeft - reserved);
-    if (backfillSlots <= 0) {
-      console.log(
-        stemSlotsLeft <= 0
-          ? `[analyze] stem backfill skipped — cache is at its ${settings.get()?.audio?.stemCacheGb ?? 15} GB budget ` +
-              '(raise it in Settings → Stems to cache more tracks)'
-          : `[analyze] stem backfill skipped — the ${reserved} ride-along stem writes already queued this pass ` +
-              `claim the budget's remaining ~${stemSlotsLeft} track slots`,
-      );
-    } else {
-      const seen = new Set(ids);
-      // Priority-ordered (#1622 FR 14): the budget always binds on a real
-      // library, so this slice IS which tracks ever get stems. The ranking and
-      // the never-starve reasoning live in music/stem-priority.ts; the like
-      // signals it reads are resolved here because library-db must not import
-      // the likes store.
-      const needing = db.needsStemsIds(undefined, stemCacheStore.likeSignals())
-        .filter(id => !seen.has(id));
-      // Under --limit, only the slots the bpm/CLAP/vocal scopes haven't already
-      // spent are available — sizing off the raw cap would log stem tracks a
-      // final slice then silently drops, the exact "reads as finished"
-      // truncation the announcement exists to avoid.
-      const room = cap ? Math.min(Math.max(0, cap - ids.length), backfillSlots) : backfillSlots;
-      const stemIds = needing.slice(0, room);
-      if (stemIds.length > 0) {
-        ids = [...ids, ...stemIds];
-        const left = needing.length - stemIds.length;
-        console.log(
-          `[analyze] stem backfill: +${stemIds.length} tracks with no cached stems` +
-            (left > 0 ? ` (${left} left for later passes — budget holds ~${backfillSlots} more)` : ''),
-        );
-      }
-    }
-  } else if (stemDecision.notice && !reAnalyzeScope && !plan) {
-    // Same warn/info split as audio and vocal above.
-    logEvent(analyzer.vocalActivityError() ? 'warning' : 'info', stemDecision.notice);
-  }
-
   // Only ids pulled in solely by the CLAP widening may take the fast path;
-  // vocal and stem work applies to every id, so those runs stay full.
+  // vocal work applies to every id, so those runs stay full.
   const headIds = new Set(bpmIds);
   const fullAnalysisIds = new Set(headIds);
-  if (vocalBackfill || stemCache) {
+  if (vocalBackfill) {
     for (const id of ids) fullAnalysisIds.add(id);
   }
 
   // A facet plan replaces everything the widenings above decided: the plan's
   // tracks, in the plan's order, each with its own request flags.
   const planned = new Map<string, WorkRequest>();
-  let planStemsOffline = false;
   const plannedFacets = new Map<string, db.AnalysisFacet[]>();
   if (plan) {
     for (const item of plan.items) {
@@ -622,22 +533,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       `Facet plan: ${plan.facets.join(', ')} where ${plan.where.kind}` +
         `${plan.where.reason ? ':' + plan.where.reason : ''} — ${ids.length} tracks`,
     );
-    const wantsStems = plan.items.some(i => i.request.stems);
-    if (wantsStems) {
-      // The plan's own root check: the one above only runs with the settings
-      // toggle on, and an unmounted share must not read as an empty cache.
-      const root = await stemCacheStore.stemsRootStatus({ prepare: true });
-      if (!root.online) {
-        planStemsOffline = true;
-        logEvent('warning', root.message ?? 'Stem cache offline: stems skipped this plan');
-      } else {
-        if (root.message) logEvent('warning', root.message);
-        // The only place a plan sizes the budget (the widening above skips plans),
-        // whether or not the settings toggle is on: an explicit stems plan needs it.
-        stemSlotsLeft = await stemCacheStore.headroomTracks();
-        existingStemDirs = await stemCacheStore.cachedTrackIdSet();
-      }
-    }
   }
   // A facet plan on a backend that speaks the facet protocol asks for exactly
   // the planned facets; an older backend gets the flat request (flags above).
@@ -651,8 +546,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     );
   }
 
-  // Pass-wide flags the tail of the pass reports on (sweep, Demucs warning).
-  const passStems = plan ? !planStemsOffline && plan.items.some(i => i.request.stems) : stemCache;
+  // What the end of the pass reports on (the Demucs warning).
   const passVocal = plan ? plan.items.some(i => i.request.vocal) : vocalBackfill;
 
   // Say what the scope leaves out: "all tracks current" is also true of a
@@ -672,7 +566,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     await scoreAudioMoods();
     return { available: true, backend, analyzed: 0, failed: 0, scope: 0, audioEmbedded: 0, vocalAnalyzed: 0 };
   }
-  if (passStems) await stemCacheStore.markPassPending();
   logEvent('info', `Analysing audio for ${ids.length.toLocaleString('en-GB')} tracks…`);
   reportProgress({ phase: 'analyze', label: 'Analysing audio', done: 0, total: ids.length });
 
@@ -712,8 +605,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // Stamp the provenance row once, on the first vector written this run.
   let audioMetaStamped = false;
   const audioModelLabel = AUDIO_MODEL_LABEL;
-  // One announcement when the stem budget gate first closes mid-pass.
-  let stemGateAnnounced = false;
 
   // Concurrent sidecar jobs stage only AFTER admission, so a quiet-time pause
   // never keeps downloading work that has not started.
@@ -736,34 +627,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     vocalAnalyzed: boolean;
   };
 
-  const allocateStems = (id: string): string | undefined => {
-    const want = planned.get(id);
-    // A planned track gets stems only when its plan asks for them.
-    if (plan && (!want?.stems || planStemsOffline)) return undefined;
-    const trackStemDecision = stemCacheStore.stemWriteDecision({
-      cacheOn: plan ? true : stemCache,
-      slotsLeft: stemSlotsLeft,
-      hasExistingDir: existingStemDirs.has(id),
-    });
-    if (trackStemDecision.consumesSlot) {
-      stemSlotsLeft -= 1;
-      newStemIds.push(id);
-    }
-    if (trackStemDecision.want && existingStemDirs.has(id)) rewroteExistingStems = true;
-    if ((plan ? true : stemCache) && !trackStemDecision.want && !stemGateAnnounced) {
-      stemGateAnnounced = true;
-      console.log(
-        `[analyze] stem cache budget reached mid-pass — stems skipped for the remaining net-new tracks ` +
-          '(raise audio.stemCacheGb in Settings → Stems to cache more)',
-      );
-    }
-    return trackStemDecision.want ? stemCacheStore.dirFor(id) : undefined;
-  };
-
   // One planned track over the facet protocol: ask for exactly its facets,
   // write each answer to its own columns + facet row (writeFacetResults).
   // Only refresh BPM when measuring Head, never on an embedding,
-  // loudness, vocal, stem or Tail-only maintenance pass.
+  // loudness, vocal or Tail-only maintenance pass.
   let bpmPass: Promise<ReturnType<typeof import('./bpm-review.js').libraryBpmPass>> | undefined;
   const writeWithTempo = async (id: string, write: () => void, path?: string, window?: analyzer.TailWindow | null) => {
     bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
@@ -774,12 +641,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     id: string,
     localPath: string | null,
     localComplete: boolean | undefined,
-    admittedStems?: { dir: string | undefined },
   ): Promise<TrackWorkResult> => {
     const facets = plannedFacets.get(id)!;
-    const stems_dir = facets.includes('stems')
-      ? (admittedStems ? admittedStems.dir : allocateStems(id))
-      : undefined;
     // A tail measured on its own also brings the outro's vocal ranges when the
     // station uses vocal activity — otherwise the vocal facet turns head-only
     // and the regular vocal backfill would chase these tracks forever.
@@ -787,14 +650,13 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const tailVocals = facets.includes('tail') && !wantsVocal && vocalBackfill;
     const lyricVocal = await lyricVocalFor(id, wantsVocal || tailVocals);
     // The tail window ends where the music stops, when the edges are known
-    // (also for the Demucs tail pass behind vocal and stems: TAIL_WINDOW_FACETS).
+    // (also for the Demucs tail pass behind vocal: TAIL_WINDOW_FACETS).
     const tailWindow = analyzer.usesTailWindow(facets) ? analyzer.tailWindowFor(db.getTrack(id)) : null;
-    const requestedFacets = facets.filter(f =>
-      !(f === 'vocal' && lyricVocal) && !(f === 'stems' && !stems_dir));
+    const requestedFacets = facets.filter(f => !(f === 'vocal' && lyricVocal));
     const res = requestedFacets.length ? await analyzer.analyzeFacets(
       id,
       {
-        facets: requestedFacets, skipTrackBpm: requestedFacets.includes('head'), tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
+        facets: requestedFacets, skipTrackBpm: requestedFacets.includes('head'), tailVocals: tailVocals && !lyricVocal, complete: localComplete,
         tailWindow,
       },
       localPath ?? undefined,
@@ -869,15 +731,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         // separated the placed window (tail_window), else the file's end.
         w.vocal = { vocalRanges: r.vocalRanges ?? [], tailVocalRanges: a.tailVocalRanges,
           tailWindow: r.tailPlaced ? 'placed' : 'end' };
-      } else if (f === 'stems') {
-        const stemStamp = stemStampDecision({
-          stemsCached: r.stemsCached,
-          tailStems: r.tailStemsLanded ?? null,
-          priorTailMisses: db.trackStemTailMisses(id),
-          okAnswer: true,
-        });
-        if (stemStamp.stamp) w.stems = { attempted: true };
-        if (stemStamp.tailMisses !== undefined) w.stemsTailMisses = stemStamp.tailMisses;
       }
     }
     if (lyricVocal) {
@@ -917,7 +770,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   const runTrack = async (
     id: string,
     downloadPromise?: Prefetch,
-    admittedStems?: { dir: string | undefined },
   ): Promise<TrackWorkResult> => {
     const want = planned.get(id);
     const embeddingOnly = want
@@ -939,7 +791,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         localComplete = settled.complete;
       }
       if (useFacets && plannedFacets.has(id)) {
-        return await runFacetTrack(id, localPath, localComplete, admittedStems);
+        return await runFacetTrack(id, localPath, localComplete);
       }
       // embed:true lazy-loads CLAP on the backend; omitted when audio is off so
       // it keeps its env-driven default.
@@ -948,14 +800,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       const vocalWantedHere = want ? want.vocal : vocalBackfill;
       // Lyric-first vocal ranges (#1125), before spending a Demucs separation.
       const lyricVocal = await lyricVocalFor(id, vocalWantedHere);
-      // The concurrent path reserved headroom at admission; serial spends here.
-      const stems_dir = admittedStems ? admittedStems.dir : allocateStems(id);
-      // A lyric-decided track skips Demucs unless stem caching needs it anyway.
-      // Planned: vocal off unless asked — except that a stems request needs the
-      // separation, which an explicit vocal=false would veto in the worker.
-      const vocal = want
-        ? (want.vocal ? (lyricVocal && !stems_dir ? false : true) : (stems_dir ? undefined : false))
-        : vocalBackfill ? (lyricVocal && !stems_dir ? false : true) : undefined;
+      // A lyric-decided track skips Demucs. Planned: vocal off unless asked.
+      const vocal = want ? want.vocal && !lyricVocal : vocalBackfill ? !lyricVocal : undefined;
       let viaUrl = !localPath;
       // The tail window ends where the music stops, when the edges are known.
       const placement = embeddingOnly ? {} : analyzer.flatTailOpts(id, analyzer.tailWindowFor(db.getTrack(id)));
@@ -964,8 +810,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             embed,
             vocal,
             complete: localComplete,
-            stems_dir,
-            stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
             skip_track_bpm: !embeddingOnly || undefined,
             ...placement,
@@ -973,8 +817,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         : await analyzer.analyze(id, {
             embed,
             vocal,
-            stems_dir,
-            stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
             skip_track_bpm: !embeddingOnly || undefined,
             ...(placement.tail_window ? { tail_window: placement.tail_window } : {}),
@@ -988,12 +830,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         if (lyricVocal && outro) {
           outro = { ...outro, vocalRanges: lyricTailRanges(id, outro, lyricVocal) };
         }
-        const stemStamp = stemStampDecision({
-          stemsCached: a.stemsCached,
-          tailStems: a.tailStemsLanded ?? null,
-          priorTailMisses: db.trackStemTailMisses(id),
-        });
-        // Flat analyzers return a Head even for Tail or stems maintenance.
+        // Flat analyzers return a Head even for Tail maintenance.
         // Only the requested work can refresh the catalogue tempo.
         const measureHead = plan ? plannedFacets.get(id)?.includes('head') : headIds.has(id);
         const writeAnalysis = () => db.upsertTrackAnalysis(id, {
@@ -1023,8 +860,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           tailSilenceMs: a.tailSilenceMs,
           tailStartMs: a.tailStartMs,
           tailVersion: a.tailPlaced ? db.placedTailVersion(outro, a.tailCurveUnavailable) : null,
-          stemsAttempted: stemStamp.stamp,
-          stemsTailMisses: stemStamp.tailMisses,
           // Recorded on the facet rows; 'capped' explains a missing tail.
           source: viaUrl
             ? 'url'
@@ -1145,19 +980,11 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     }
   } else {
     logEvent('info', `Analyzer concurrency: ${effectiveConcurrency} in-flight sidecar jobs`);
-    const admittedStems = new Map<number, { dir: string | undefined }>();
     await dispatchAnalysis(ids, {
       concurrency: effectiveConcurrency,
-      beforeStart: async (index) => {
-        await waitForQuiet(quietGate, { done: orderedDone, total: ids.length });
-        // Reserve the pass-wide stem budget in source order, before the race.
-        admittedStems.set(index, { dir: allocateStems(ids[index]) });
-      },
-      run: (id, index) => runTrack(id, undefined, admittedStems.get(index)),
-      onOutcome: (outcome, id, index) => {
-        admittedStems.delete(index);
-        return commitOutcome(outcome, id, index);
-      },
+      beforeStart: () => waitForQuiet(quietGate, { done: orderedDone, total: ids.length }),
+      run: (id) => runTrack(id),
+      onOutcome: commitOutcome,
     });
   }
 
@@ -1167,32 +994,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // Best-effort sweep of the staging dir in case a prefetch left an orphan.
   await rm(`${config.stateRoot}/analyze-tmp`, { recursive: true, force: true }).catch(() => {});
-
-  // Keep the stem cache inside the operator's byte budget after a pass that
-  // may have written hundreds of new stem dirs (lowest stem-priority first —
-  // NOT oldest first, or this pass's best writes would be the first evicted;
-  // the hourly cleanup cron sweeps too, this just settles the bill promptly).
-  if (passStems) {
-    // New dirs can be added to the baseline. Rewrites and failed settlement
-    // require a fresh walk, even if an old under-budget snapshot remains.
-    const settled = await stemCacheStore.settlePassWrites(newStemIds, undefined, {
-      rewroteExisting: rewroteExistingStems,
-    }).catch(() => null);
-    const swept = settled?.withinBudget
-      ? null
-      : await stemCacheStore.sweep(undefined, { force: true }).catch(() => null);
-    if (swept && swept.removed > 0) {
-      console.log(`[analyze] stem cache sweep: evicted ${swept.removed} track dirs (${Math.round(swept.freedBytes / 1024 ** 2)} MB)`);
-    }
-    // The only place a stuck-over-budget cache reaches the event log (#1257).
-    if (swept && swept.overBudgetBytes > 0) {
-      logEvent(
-        'warning',
-        `Stem cache is ${(swept.overBudgetBytes / 1024 ** 3).toFixed(1)} GB over its ${settings.get()?.audio?.stemCacheGb ?? 15} GB budget and the sweep could not evict down to it` +
-          (swept.failedDirs ? ` (${swept.failedDirs} dir delete(s) failed — check ownership/permissions on state/stems)` : ''),
-      );
-    }
-  }
 
   // Zero-shot audio moods and sound descriptors over the vectors this and past
   // passes wrote; no-op when there is nothing new or the backend has no text

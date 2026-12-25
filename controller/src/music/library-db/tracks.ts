@@ -482,7 +482,7 @@ export function earliestMeasuredAt(): string | null {
 
 // Everything the analyzer measured from a track's audio, for one track: the
 // head analysis and its loudness, the whole-file loudness (its curve too) and
-// edges, the tail, vocal ranges, the stems stamp, CLAP and the audio moods and
+// edges, the tail, vocal ranges, the saved-stems stamp, CLAP and the audio moods and
 // descriptors derived from it, the map position derived from CLAP, and the
 // failure history that described the old file. Unlike clearAnalysis() nothing
 // is kept: every figure was measured on a file that is gone, and a whole-file
@@ -508,7 +508,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
          audio_descriptors = NULL, audio_descriptor_scores_json = NULL,
          tail_bpm = NULL, outro_json = NULL, tail_silence_ms = NULL, tail_start_ms = NULL, tail_version = NULL, lead_silence_ms = NULL,
          edge_lead_ms = NULL, edge_tail_ms = NULL, decoded_duration_ms = NULL,
-         stems_at = NULL, stems_tail_misses = NULL, map_x = NULL, map_y = NULL,
+         stems_at = NULL, map_x = NULL, map_y = NULL,
          analyze_error = NULL, analyze_failed_at = NULL, analyze_fail_count = NULL
        WHERE id = ?`,
     ).run(id);
@@ -532,40 +532,24 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
 // the walk's candidates: id -> the walked size, or null from the change-time
 // signal. `changedAt` is what Navidrome dated each, where it said (acceptedAt).
 // One transaction, so a walk that dies here asks again in full.
-// The stems are the exception (#2238): each window is stamped with the size of
-// the file it was cut from, and stem-cache.hasWindow rejects a window whose
-// size is not the row's. Storing a new walked size makes every stamped window
-// a miss, so for those ids stems_at (and its miss count) is cleared too and the
-// stem backfill separates the track again; left stamped, nothing would ever
-// redo it and the track would never blend. The stem files stay until that
-// rewrite replaces them (the worker drops a window stamped with another file).
-// A change-time candidate (no size) keeps its row size, so its stamps still
-// match and its stems stand: re-separating it would be wasted Demucs work, and
-// a restore that resets file dates would make that library-wide.
-// Returns how many tracks' stems were sent back to the backfill.
 export function acceptReplacedFiles(
   files: ReadonlyMap<string, number | null>,
   changedAt: ReadonlyMap<string, string> = new Map(),
-): number {
+): void {
   const d = requireDb();
   const setSize = d.prepare('UPDATE tracks SET file_size = ? WHERE id = ?');
   const markTransitionRefresh = d.prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?');
-  const clearStems = d.prepare('UPDATE tracks SET stems_at = NULL, stems_tail_misses = NULL WHERE id = ?');
-  let resent = 0;
   d.transaction(() => {
     for (const [id, fileSize] of files) {
       const size = positiveInt(fileSize);
       if (size != null) {
         setSize.run(size, id);
         markTransitionRefresh.run(id);
-        clearStems.run(id);
-        resent++;
       }
       restampFacetRows(id, acceptedAt(changedAt.get(id)));
       if (size != null) syncTrackFacets(id);
     }
   })();
-  return resent;
 }
 
 /** Accepted retag/container rewrites awaiting New Style transition refresh. */
@@ -585,21 +569,6 @@ export function transitionRefreshDueCount(): number {
 
 export function clearTransitionRefreshDue(id: string): void {
   requireDb().prepare('UPDATE tracks SET transition_refresh_due = 0 WHERE id = ?').run(id);
-}
-
-// The file size the library records for a track: the size its analysis was
-// measured against, which the walk keeps until a replacement is cleared
-// (clearTrackAudio stores the new one). null = unknown. Stem provenance reads
-// it (stem-cache.hasWindow, #2238).
-export function trackFileSize(id: string): number | null {
-  const row = requireDb().prepare('SELECT file_size AS s FROM tracks WHERE id = ?').get(id) as { s: number | null } | undefined;
-  return positiveInt(row?.s ?? null);
-}
-
-// Stem passes in a row whose proven tail did not land (music/stem-stamp-policy.ts).
-export function trackStemTailMisses(id: string): number | null {
-  const row = requireDb().prepare('SELECT stems_tail_misses AS n FROM tracks WHERE id = ?').get(id) as { n: number | null } | undefined;
-  return positiveInt(row?.n ?? null);
 }
 
 // Returns true when the walk found the file replaced (replaced-file-policy
@@ -1261,12 +1230,6 @@ interface TrackAnalysisWrite {
   // whatever tail is stored and is stamped as given. Absent = the end-of-file
   // window, which never replaces a placed tail.
   tailVersion?: number | null;
-  // true stamps stems_at so the backfill scope drops the track. Pass true for a
-  // MISS too: the stamp records the attempt, not disk presence (migration 17).
-  // Whether to is music/stem-stamp-policy.ts's decision.
-  stemsAttempted?: boolean;
-  // The policy's new tracks.stems_tail_misses (#2238); undefined = unchanged.
-  stemsTailMisses?: number | null;
   // Where the audio came from — recorded on the facet rows this write
   // measures, and how an unmeasured tail is explained. Omitted = 'unknown'.
   source?: FacetSource;
@@ -1407,11 +1370,6 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
         tail_version        = CASE WHEN ? = 1 THEN ?
                                    WHEN NOT ${SQL_PLACED_TAIL_STAMP} AND ? IS NOT NULL THEN NULL
                                    ELSE tail_version END,
-        -- A pass with the stem cache off passes null and must not clear an
-        -- earlier stem pass's stamp.
-        stems_at            = COALESCE(?, stems_at),
-        -- Set only when the stem-stamp policy decided (#2238).
-        stems_tail_misses   = CASE WHEN ? THEN ? ELSE stems_tail_misses END,
         -- Success wipes the failure history: analyze_fail_count counts
         -- CONSECUTIVE failures.
         analyze_error       = NULL,
@@ -1440,8 +1398,6 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       placed, Number.isFinite(a.tailSilenceMs as number) ? Math.max(0, Math.round(a.tailSilenceMs as number)) : null,
       placed, Number.isFinite(a.tailStartMs as number) ? Math.max(0, Math.round(a.tailStartMs as number)) : null,
       placed, placed ? Math.round(a.tailVersion as number) : null, outro != null ? 1 : null,
-      a.stemsAttempted ? new Date().toISOString() : null,
-      a.stemsTailMisses !== undefined ? 1 : 0, a.stemsTailMisses ?? null,
       ANALYSIS_VERSION,
       id,
     );
@@ -1457,7 +1413,6 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
   if (!wholeFileLoudness) fresh.push('loudness');
   if (a.outro != null || Number.isFinite(a.tailSilenceMs as number)) fresh.push('tail');
   if (a.vocalRanges != null && !carriedTailVocal) fresh.push('vocal');
-  if (a.stemsAttempted) fresh.push('stems');
   syncTrackFacets(id, {
     fresh,
     tried: ['tail'],
@@ -1532,10 +1487,6 @@ export interface FacetWrite {
   // older analyzer, which says nothing) or 'stored' (read off the stored or
   // new outro itself: the lyric path).
   vocal?: { vocalRanges: TrackSection[]; tailVocalRanges: TrackSection[] | null; tailWindow?: 'placed' | 'end' | 'stored' };
-  stems?: { attempted: true };
-  // music/stem-stamp-policy.ts's new tracks.stems_tail_misses (#2238), written
-  // with or without the stamp; undefined = unchanged.
-  stemsTailMisses?: number | null;
   // Silence at both ends (absolute floor) and the decoded length, ms.
   edges?: { leadMs: number; tailMs: number; durationMs: number };
   unmeasurable?: Partial<Record<Facet, string>>;
@@ -1669,13 +1620,6 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
       }
       if (!carriedTailVocal) fresh.push('vocal');
     }
-    if (w.stems) {
-      d.prepare('UPDATE tracks SET stems_at = ? WHERE id = ?').run(new Date().toISOString(), id);
-      fresh.push('stems');
-    }
-    if (w.stemsTailMisses !== undefined) {
-      d.prepare('UPDATE tracks SET stems_tail_misses = ? WHERE id = ?').run(w.stemsTailMisses, id);
-    }
     if (w.edges) {
       const ms = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.round(v)) : null);
       const before = d.prepare('SELECT edge_tail_ms, decoded_duration_ms, tail_version FROM tracks WHERE id = ?').get(id) as
@@ -1709,23 +1653,11 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
     }
     syncTrackFacets(id, { fresh, tried, source: w.source, unmeasurable, tailUnplaced: w.tailUnplaced });
     if (w.clap) upsertTrackAudioVector(id, w.clap);
-    // Only the facets that write a measured word's columns: a stems-only or
+    // Only the facets that write a measured word's columns: a
     // loudness-only answer moved none, so it never marks.
     if (w.head || w.vocal || (w.tail && !('unmeasurable' in w.tail))) {
       markTextVectorDirtyIfSoundChanged(id, ['measured']);
     }
-  })();
-}
-
-// A complete stem set that is on disk without this row having asked for it: the
-// purge handing a track its dir back. Says only that the stems exist, so it
-// leaves the track's analysis failure history alone, which writeFacetResults
-// would clear as a success.
-export function stampStemsCached(id: string): void {
-  const d = requireDb();
-  d.transaction(() => {
-    d.prepare('UPDATE tracks SET stems_at = ? WHERE id = ?').run(new Date().toISOString(), id);
-    syncTrackFacets(id, { fresh: ['stems'], source: 'unknown' });
   })();
 }
 
@@ -1849,9 +1781,7 @@ export function analysisFailures(limit = 200): AnalysisFailureRow[] {
 // through upsertTrackAnalysis's COALESCE, carrying these ranges forward
 // (preserveTailVocal); a row it hasn't reached keeps its old outro. The two tail
 // columns ride the outro decode and share its rule.
-// `clearStems` is the mirror: only a pass that will rewrite stems may reset the
-// stamps, or the whole library re-separates when the cache is next enabled.
-export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean; preserveBpm?: boolean } = {}): void {
+export function clearAnalysis(opts: { keepVocal?: boolean; preserveBpm?: boolean } = {}): void {
   const d = requireDb();
   const vocalCol = opts.keepVocal ? '' : ' vocal_ranges_json = NULL,';
   // keepVocal keeps the tail with the vocal evidence it carries (#2255). A tail
@@ -1860,7 +1790,6 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean;
   // window.
   const keepPlacedTail = (col: string) => ` ${col} = CASE WHEN ${SQL_PLACED_TAIL_STAMP} THEN ${col} END,`;
   const tailCols = opts.keepVocal || opts.preserveBpm ? '' : ['tail_bpm', 'outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
-  const stemsCol = opts.clearStems ? ' stems_at = NULL, stems_tail_misses = NULL,' : '';
   d.transaction(() => {
   const bpmCols = opts.preserveBpm ? '' : ' bpm = NULL, head_bpm = NULL, track_bpm = NULL, track_bpm_estimate = NULL,';
   d.prepare(
@@ -1873,7 +1802,7 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean;
       ${KEEP_WHOLE_FILE_EXTRAS},
       structure_json = NULL, pace_json = NULL, beats_json = NULL, bars_json = NULL, grid_provenance_json = NULL,
       key_ranges_json = NULL,
-      lead_silence_ms = NULL,${tailCols}${vocalCol}${stemsCol} analysis_version = NULL,
+      lead_silence_ms = NULL,${tailCols}${vocalCol} analysis_version = NULL,
       audio_moods = NULL, audio_mood_scores_json = NULL,
       audio_descriptors = NULL, audio_descriptor_scores_json = NULL,
       -- The failure history goes with the analysis it describes, or the tracks

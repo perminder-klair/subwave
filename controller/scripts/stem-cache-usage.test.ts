@@ -7,8 +7,8 @@
 // a network share takes minutes, and this is read whenever the Settings page
 // opens. Pinned here:
 // - storedUsage() reports the snapshot and never walks (cacheWalks unchanged);
-// - a snapshot older than a day, or with a pass writing, still reports, but
-//   says so (`fresh: false` / `passRunning: true`) — the operator sees an old
+// - a snapshot older than a day still reports, but says so (`fresh: false`):
+//   the operator sees an old
 //   figure with its age rather than nothing;
 // - stems dropped for a replaced file come off the stored size by what they
 //   measured, so the next read needs no walk; a drop that cannot be counted
@@ -66,8 +66,6 @@ test('a fresh snapshot is reported as is, with no walk', async () => {
   assert.equal(u.dirs, 76_020);
   assert.equal(u.measuredAt, measuredAt);
   assert.equal(u.fresh, true);
-  assert.equal(u.passRunning, false);
-  assert.equal(u.estTrackBytes, stemCache.estimateTrackBytes(778 * GB, 76_020));
 });
 
 test('an old snapshot still reports, marked not fresh', async () => {
@@ -76,13 +74,6 @@ test('an old snapshot still reports, marked not fresh', async () => {
   const u = await stemCache.storedUsage();
   assert.equal(stemCache._cacheWalksForTests(), walks);
   assert.equal(u?.bytes, 5 * GB);
-  assert.equal(u?.fresh, false);
-});
-
-test('a pass writing right now is said, not hidden', async () => {
-  writeSnap({ bytes: 5 * GB, dirs: 400, pending: { pid: process.pid, since: new Date().toISOString() } });
-  const u = await stemCache.storedUsage();
-  assert.equal(u?.passRunning, true);
   assert.equal(u?.fresh, false);
 });
 
@@ -131,7 +122,7 @@ test('stems dropped for a replaced file come off the stored size, and the next r
   assert.equal(JSON.parse(readFileSync(snapFile, 'utf8')).bytes, 80 * GB - 1000);
   const walks = stemCache._cacheWalksForTests();
   await stemCache.usage();
-  await stemCache.headroomTracks(100 * GB);
+  await stemCache.usage();
   assert.equal(stemCache._cacheWalksForTests(), walks, 'no walk');
 });
 
@@ -198,14 +189,6 @@ test('a writer moves only a snapshot the next read would use as is', async () =>
   assert.equal((await stemCache.storedUsage())?.fresh, false);
 });
 
-test('a writer with a pass writing leaves the figure, flagged stale, so the pass settles by a walk', async () => {
-  writeSnap({ bytes: 80 * GB, dirs: 4000, pending: { pid: process.pid, since: new Date().toISOString() } });
-  seedDir('w-4', 1000);
-  assert.equal(await dropOne('w-4'), 'untrusted');
-  assert.equal((await stemCache.storedUsage())?.stale, true);
-  assert.equal((await stemCache.storedUsage())?.bytes, 80 * GB);
-});
-
 test('a walk between a writer\'s open and its settle: the settle counts against what the walk held (#2317)', async () => {
   // Before the journal this was a compare-and-set on measuredAt, and a walk in
   // between left the snapshot stale. The walk now re-measures the open dir and
@@ -241,39 +224,6 @@ async function freshTotals(): Promise<{ bytes: number; dirs: number }> {
   }
   return { bytes, dirs };
 }
-
-// An analysis pass refused its pending mark (the snapshot was untrusted
-// already) writes with no mark to hold off a walk in the other process, so
-// that walk stored what it found mid-pass as trusted, short of what the pass
-// went on to write. The pass's journal opening now holds it off either way.
-test('a pass refused its mark still keeps a walk from trusting what it finds mid-pass (#2317)', async () => {
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, stemCache.STEMS_MARKER), '{}');
-  seedDir('pass-0', 1000);
-  writeSnap({ bytes: 80 * GB, dirs: 4000, stale: true });
-  assert.equal(await stemCache.markPassPending(), false, 'refused: the snapshot was not trusted');
-  let wrote = false;
-  stemCache._duringWalkForTests(async () => {
-    if (wrote) return;
-    wrote = true;
-    seedDir('pass-1', 1000); // the pass goes on writing while the walk runs
-  });
-  try {
-    await stemCache.usage();
-  } finally {
-    stemCache._duringWalkForTests(null);
-  }
-  assert.equal(wrote, true);
-  assert.notEqual((await stemCache.storedUsage())?.fresh, true, 'no trusted figure while the pass writes');
-  // Settled, the next read walks and trusts what it finds.
-  assert.equal(await stemCache.settlePassWrites([]), null);
-  const u = await stemCache.usage();
-  assert.deepEqual([u.bytes, u.dirs], [2000, 2]);
-  assert.equal((await stemCache.storedUsage())?.fresh, true);
-  rmSync(root, { recursive: true, force: true });
-  rmSync(snapFile, { force: true });
-});
 
 // An upgrade finds the build-before-#2317 files: the snapshot (no journal
 // position) and its change token, and no journal. The first sweep must be no
@@ -315,11 +265,11 @@ test('a journal that is not a journal: nothing is trusted until the next walk, w
     assert.equal((await stemCache.storedUsage())?.fresh, false);
     assert.equal((await stemCache.storedUsage())?.stale, true);
     const walks = stemCache._cacheWalksForTests();
-    await stemCache.headroomTracks(100 * GB);
+    await stemCache.usage();
     assert.equal(stemCache._cacheWalksForTests(), walks + 1, 'the read walks');
     // Left in place, it would vouch for nothing ever again: every read a walk.
     assert.equal((await stemCache.storedUsage())?.fresh, true, 'the walk stored a trusted figure in a new journal');
-    await stemCache.headroomTracks(100 * GB);
+    await stemCache.usage();
     assert.equal(stemCache._cacheWalksForTests(), walks + 1, 'and the next read needs no walk');
     assert.match(readFileSync(journalFile, 'utf8'), /^subwave-stem-journal 1 \S+ 0\n/, 'dated 0: no snapshot stamps into trust');
   }
@@ -441,11 +391,11 @@ test('a filesystem without hard links still gets a journal, and reads trust it a
     rmSync(snapFile, { force: true });
     rmSync(journalFile, { force: true });
     const walks = stemCache._cacheWalksForTests();
-    await stemCache.headroomTracks(100 * GB);
+    await stemCache.usage();
     assert.equal(stemCache._cacheWalksForTests(), walks + 1, 'one walk');
     assert.ok(existsSync(journalFile), 'the journal is created');
     assert.equal((await stemCache.storedUsage())?.fresh, true);
-    await stemCache.headroomTracks(100 * GB);
+    await stemCache.usage();
     assert.equal(stemCache._cacheWalksForTests(), walks + 1, 'and the next read needs none');
     assert.equal(await dropOne('nl-0'), 'adjusted');
     assert.equal((await stemCache.storedUsage())?.bytes, 1000);
@@ -494,12 +444,10 @@ test('nothing stored stays nothing: marking stale invents no figure', async () =
   assert.equal(await stemCache.storedUsage(), null);
 });
 
-test('stale is a walk for the sweep and the headroom read, and a live pass still owns its mark', () => {
+test('stale is a walk', () => {
   const base = { version: 1 as const, root, bytes: GB, dirs: 10, measuredAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  assert.equal(stemCache.snapshotVerdict({ snap: base, root, nowMs: Date.now(), pendingAlive: false }), 'use');
-  assert.equal(stemCache.snapshotVerdict({ snap: { ...base, stale: true }, root, nowMs: Date.now(), pendingAlive: false }), 'walk');
-  const pending = { pid: process.pid, since: new Date().toISOString() };
-  assert.equal(stemCache.snapshotVerdict({ snap: { ...base, stale: true, pending }, root, nowMs: Date.now(), pendingAlive: true }), 'pass-running');
+  assert.equal(stemCache.snapshotVerdict({ snap: base, root, nowMs: Date.now() }), 'use');
+  assert.equal(stemCache.snapshotVerdict({ snap: { ...base, stale: true }, root, nowMs: Date.now() }), 'walk');
 });
 
 test('the sweep re-measures a stale snapshot, and the flag goes with it', async () => {
@@ -515,16 +463,6 @@ test('the sweep re-measures a stale snapshot, and the flag goes with it', async 
   assert.equal(got?.bytes, 0, 're-measured');
   assert.equal(got?.fresh, true);
   assert.equal(got?.stale, false);
-});
-
-test('a pass settling onto a stale snapshot takes the walk, and cannot launder the flag', async () => {
-  writeSnap({ bytes: 80 * GB, dirs: 4000 });
-  assert.equal(await stemCache.markPassPending(), true);
-  await stemCache.markUsageStale();
-  assert.equal(await stemCache.settlePassWrites([]), null);
-  assert.equal((await stemCache.storedUsage())?.stale, true);
-  // Clear what the refused settlement left for the rest of the file.
-  await stemCache.sweep(100 * GB, { force: true });
 });
 
 test('GET /stem-cache/usage carries the stale flag to the budget field', async () => {
@@ -580,7 +518,7 @@ test('a walk that a drop of stems lands in never stores a trusted figure that co
         assert.equal(landed, true, `${label}: the drop landed mid-walk`);
         let snap: Parameters<typeof stemCache.snapshotVerdict>[0]['snap'] = null;
         try { snap = JSON.parse(readFileSync(snapFile, 'utf8')); } catch { /* none stored */ }
-        const verdict = stemCache.snapshotVerdict({ snap, root, nowMs: Date.now(), pendingAlive: false });
+        const verdict = stemCache.snapshotVerdict({ snap, root, nowMs: Date.now() });
         if (verdict === 'use') {
           assert.deepEqual([snap?.bytes, snap?.dirs], [2000, 2], `${label}: a trusted figure must be the disk's`);
         }
@@ -624,7 +562,7 @@ test('a settle never adds growth a walk mid-separation already counted', async (
     await writes.settle();
 
     const snap = JSON.parse(readFileSync(snapFile, 'utf8'));
-    if (stemCache.snapshotVerdict({ snap, root, nowMs: Date.now(), pendingAlive: false }) === 'use') {
+    if (stemCache.snapshotVerdict({ snap, root, nowMs: Date.now() }) === 'use') {
       assert.deepEqual([snap.bytes, snap.dirs], [4000, 3], 'a trusted figure must be the disk\'s');
     }
     const u = await stemCache.usage();

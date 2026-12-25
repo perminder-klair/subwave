@@ -188,8 +188,6 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
     };
     putGrid.run(id, 'current', JSON.stringify(grid));
   }
-  assert.equal(await stemCache.hasWindow(out.id, 'tail'), false);
-  assert.equal(await stemCache.hasWindow(inn.id, 'head'), false);
   const start = seen.analyze.length;
   const clip = await stemBlend.maybeRenderBlend(out, inn, 300);
   assert.ok(clip);

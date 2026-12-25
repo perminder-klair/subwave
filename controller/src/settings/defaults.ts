@@ -778,13 +778,9 @@ export const DEFAULTS = {
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
-    // Keep the Demucs stems the analysis pass already computes (head + tail
-    // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
-    // mix instead of a fresh separation. Needs the demucs stack like
-    // vocalActivity; ~13-25 MB per track (#1257), swept to stemCacheGb by the
-    // music/stem-priority.ts ranking (lowest value out first, mtime to break
-    // ties) — the same order the backfill scans in.
-    stemCache: false,
+    // Space for stems on disk: the windows Stem mixes keep for reuse, and the
+    // per-track folders an older version saved, swept to this by the
+    // music/stem-priority.ts ranking (lowest value out first, mtime to break ties).
     stemCacheGb: 15,
     // Daily orphan stem-dir purge (quarantine, then delete after a week).
     // Off by default — deleting operator files is opt-in (#1570 discipline).

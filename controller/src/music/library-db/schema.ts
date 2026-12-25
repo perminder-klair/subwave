@@ -1034,9 +1034,8 @@ function vecCount(d: Database.Database): number {
 //   - `grid_provenance_json`: where a Beat This grid came from (model,
 //     window, source fingerprint, timing evidence), written beside beats_json
 //     and bars_json. NULL until a learned grid is measured.
-//   - `stems_tail_misses`: stem passes in a row whose proven tail did not land
-//     (#2238, music/stem-stamp-policy.ts). Such a pass leaves stems_at unset so
-//     the backfill tries again, up to a bound. NULL = none; reset with stems_at.
+//   - `stems_tail_misses`: unused since #2661 (it counted failed saves of a
+//     track's stems); the column stays, so an older version still opens the file.
 //
 // Several processes open this DB, and two can both find a column missing on the
 // first open after an upgrade, so the ALTERs re-read under the write lock. The

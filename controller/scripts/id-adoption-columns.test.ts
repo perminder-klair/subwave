@@ -19,7 +19,7 @@
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR so the classification
 // is checked against the schema `migrate()` actually builds, not a copy of it.
 // STATE_DIR is set before library-db is imported (dynamic import below),
-// matching scripts/stem-backfill.test.ts.
+// matching scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- id-adoption-columns`.
 
 import assert from 'node:assert/strict';
