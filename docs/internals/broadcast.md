@@ -108,6 +108,22 @@ TTS engine routing, personas, guests, programmes and the policy switches
   re-checks `from` on every use so an in-place edit takes effect, and lets old
   rows be collected when settings are replaced. Applying the list is still one
   replacement pass per row per line.
+  A row may carry a `language` (stored as its base code, `el`): it then applies
+  only to lines voiced in that language (`audio/correction-language.ts`), so a
+  Greek respelling of a host's name never reaches an English voice. The
+  language is the line's, taken from the speaker's persona as each line is
+  voiced (the station's own voices speak English), so a DJ whose language
+  changes gets the new language's rules from the next line. A row without one
+  applies to every line, as every row did before the field, and a stored
+  language no persona speaks, or that the matcher cannot place, is kept and
+  matches no line: it is never widened to every language. The persona editor
+  says what a language change does to the rules before the save (counts from
+  `GET /settings/tts/correction-languages?from=&to=`), and only informs. A
+  persona's mix (`alsoSpeaks`) is not a line language, so it gets no rules of
+  its own. The Test corrections card reads its line as a language the operator
+  picks, starting on the picked voice's own: that language picks the rules
+  (`correctionLanguage` on the preview, `correctionsForLine()`), while the voice
+  keeps its own language.
 
 - **PocketTTS model language** (`audio/pocket-tts-language.ts`): PocketTTS 4.0.1
   has one model per language (English, French, German, Italian, Spanish,

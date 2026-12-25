@@ -63,6 +63,7 @@ import { EMBEDDING_PROVIDER_IDS, LLM_PROVIDER_IDS } from '../schemas/providers.j
 import { REASONING_EFFORTS, isReasoningEffort } from '../schemas/reasoning.js';
 import { MODEL_ID_MAX, validateCallModels } from '../schemas/llm-call-models.js';
 import { validateLlmBodyParams } from './compat-params.js';
+import { normalizeCorrectionLanguage, validateCorrectionLanguageStrict } from '../audio/correction-language.js';
 
 export { normalizeGeminiSafety } from '../schemas/settings.js';
 
@@ -194,10 +195,16 @@ export const TTS_CORRECTIONS_LIMIT = 500;
 const TTS_CORRECTION_FROM_MAX = 80;
 const TTS_CORRECTION_TO_MAX = 160;
 
-// Lenient: never throws, drops malformed entries.
-export function normalizeTtsCorrections(raw: any): Array<{ from: string; to: string }> {
+// A rule's optional `language` (audio/correction-language.ts): absent applies
+// to every line, so a list saved before the field loads and saves unchanged.
+export type TtsCorrection = { from: string; to: string; language?: string };
+
+// Lenient: never throws, drops malformed entries. A language the matcher cannot
+// place is kept as written (it matches no line), never dropped: dropping it
+// would widen the rule to every language.
+export function normalizeTtsCorrections(raw: any): TtsCorrection[] {
   if (!Array.isArray(raw)) return [];
-  const out: Array<{ from: string; to: string }> = [];
+  const out: TtsCorrection[] = [];
   for (const item of raw) {
     if (out.length >= TTS_CORRECTIONS_LIMIT) break;
     if (!item || typeof item !== 'object') continue;
@@ -208,13 +215,16 @@ export function normalizeTtsCorrections(raw: any): Array<{ from: string; to: str
     const to = typeof item.to === 'string'
       ? item.to.trim().slice(0, TTS_CORRECTION_TO_MAX)
       : '';
-    out.push({ from, to });
+    const language = normalizeCorrectionLanguage(item.language);
+    out.push(language ? { from, to, language } : { from, to });
   }
   return out;
 }
 
-// Strict: whole-array replace, indexed throws, unknown keys stripped.
-export function validateTtsCorrectionsStrict(raw: any): Array<{ from: string; to: string }> {
+// Strict: whole-array replace, indexed throws, unknown keys stripped. A
+// language is stored as its code ("Greek" → "el"); one the station cannot
+// recognise is refused.
+export function validateTtsCorrectionsStrict(raw: any): TtsCorrection[] {
   if (!Array.isArray(raw)) throw new Error('tts.corrections must be an array');
   if (raw.length > TTS_CORRECTIONS_LIMIT) {
     throw new Error(`tts.corrections must be at most ${TTS_CORRECTIONS_LIMIT} entries`);
@@ -231,7 +241,8 @@ export function validateTtsCorrectionsStrict(raw: any): Array<{ from: string; to
     if (to.length > TTS_CORRECTION_TO_MAX) {
       throw new Error(`tts.corrections[${i}].to must be at most ${TTS_CORRECTION_TO_MAX} chars`);
     }
-    return { from, to };
+    const language = validateCorrectionLanguageStrict(item.language, `tts.corrections[${i}]`);
+    return language ? { from, to, language } : { from, to };
   });
 }
 

@@ -35,7 +35,11 @@ interface VoicePreviewButtonProps {
   // Explicit sample text (overrides the default/localized sentence).
   text?: string;
   // Unsaved corrections override — tests rules that haven't been saved yet.
-  corrections?: { from: string; to: string }[];
+  corrections?: { from: string; to: string; language?: string }[];
+  // The line language the corrections are picked by (a code, 'el'), when it is
+  // not the voice's own `language`: only rules for every language and for this
+  // one apply. The voice still reads in `language`.
+  correctionLanguage?: string;
   // Unsaved ElevenLabs sliders (issue #696), so the sample auditions the CURRENT
   // positions. Only meaningful for cloud + elevenlabs; ignored server-side otherwise.
   voiceSettings?: {
@@ -57,7 +61,7 @@ interface VoicePreviewButtonProps {
 type PreviewState = 'idle' | 'loading' | 'error';
 
 export function VoicePreviewButton({
-  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings, adminFetch, disabled, className,
+  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings, adminFetch, disabled, className,
 }: VoicePreviewButtonProps) {
   const [state, setState] = useState<PreviewState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +90,7 @@ export function VoicePreviewButton({
     setError(null);
   }, [
     engine, voice, cloudProvider, cloudModel, geminiModel, voiceStyle,
-    speed, lang, language, text, correctionsKey,
+    speed, lang, language, text, correctionsKey, correctionLanguage,
     voiceSettings?.voiceStability, voiceSettings?.voiceStyle,
     voiceSettings?.voiceSimilarityBoost, voiceSettings?.voiceUseSpeakerBoost,
     fishSettings?.temperature, fishSettings?.topP, fishSettings?.latency,
@@ -104,7 +108,7 @@ export function VoicePreviewButton({
     try {
       const res = await fetchPreviewSample(
         adminFetch,
-        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings },
+        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings },
         ac.signal,
       );
       if (ac.signal.aborted) return;
