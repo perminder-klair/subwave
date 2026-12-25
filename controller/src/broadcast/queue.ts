@@ -127,7 +127,6 @@ import {
   shouldDeadlinePick,
   DEADLINE_PICK_COOLDOWN_SEC,
   STEM_BEATS_PICK_LEAD_SEC,
-  STEM_BLEND_PICK_LEAD_SEC,
 } from './drain-policy.js';
 import {
   abandonedRenderWaitable,
@@ -158,7 +157,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { newStyleStandDown, regularStemBlendsEnabled, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, stemBeatsEnabled } from './regular-stem-mode.js';
 import type {
   DjGestures,
   DjLogEntry,
@@ -6487,10 +6486,7 @@ class Queue {
     if (this.pickerBusy || this.pickGateClosed()) return;
     if (!this.pairDrainActive()) return;
     const rem = this.remainingSecOnAir();
-    const leadSec = this.upcoming.length > 0
-      ? stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC
-        : regularStemBlendsEnabled() ? STEM_BLEND_PICK_LEAD_SEC : undefined
-      : undefined;
+    const leadSec = this.upcoming.length > 0 && stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC : undefined;
     if (!shouldDeadlinePick(rem, leadSec)) return;
     // Attempt cooldown: the watcher tick re-enters every 1.5s for the whole
     // window, so a FAST-failing pick (LLM host down) would otherwise re-fire

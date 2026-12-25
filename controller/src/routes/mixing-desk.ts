@@ -20,10 +20,9 @@ import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
 import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { newStyleTempoMatchEnabled, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
+import { regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
-import * as mix from '../music/mix.js';
 import { planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
 
 const RATE = 8_000;
@@ -97,19 +96,19 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
 }
 
 // A track's own edges, as the desk header and the queue rows both judge them:
-// whether its head and its tail hold a grid a stem window can use. New Style
-// reads the whole-track grid, Legacy the analysis bars. Also hands back what
-// it read, for a caller that goes on to judge a pair.
+// whether its head and its tail hold a grid a stem window can use. Stem mixes
+// read the whole-track grid; with them off it is the analysis bars. Also hands
+// back what it read, for a caller that goes on to judge a pair.
 function trackEdgeReadiness(id: string) {
   const grid = cachedWholeBeatGrid(id);
   const track = libraryDb.getTrack(id);
   const outro = track ? library.get(id)?.outro ?? track.outro : null;
-  const newStyle = regularStemWorkingMode();
-  const headGrid = newStyle ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
-  const tailGrid = newStyle
+  const stemMixes = stemMixesOn();
+  const headGrid = stemMixes ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
+  const tailGrid = stemMixes
     ? !!grid && !!outro && medianGridBpm(grid.beatsMs, outro.startMs, 'tail') != null
     : !!outro?.bars?.length;
-  return { grid, track, outro, newStyle, headGrid, tailGrid };
+  return { grid, track, outro, headGrid, tailGrid };
 }
 
 // Whether a track's prepared Stem Beats cues on one side hold a usable cue:
@@ -136,7 +135,7 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
   const incomingCue = cueReadiness(nextId, 'incoming');
   const outgoingCue = cueReadiness(currentId, 'outgoing');
   const {
-    grid: currentGrid, track: currentTrack, outro, newStyle,
+    grid: currentGrid, track: currentTrack, outro,
     headGrid: currentHeadGrid, tailGrid: currentTailGrid,
   } = trackEdgeReadiness(currentId);
   if (!nextId || !currentTrack) return {
@@ -149,11 +148,8 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
   let regularSuitable = false;
   if (regularStemBlendsEnabled() && incomingTrack
       && settings.getEffectivePersona()?.djMode) {
-    regularSuitable = newStyle
-      ? !!(currentGrid && incomingGrid && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid,
-        null, newStyleTempoMatchEnabled()))
-      : !!(outro?.bars?.length && incomingTrack.bars?.length
-        && mix.bpmCompat(library.playbackBpm(currentTrack, 'tail'), library.playbackBpm(incomingTrack, 'head')) >= 0.7);
+    regularSuitable = !!(currentGrid && incomingGrid
+      && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid));
   }
   let beatsSuitable = false;
   if (stemBeatsEnabled()

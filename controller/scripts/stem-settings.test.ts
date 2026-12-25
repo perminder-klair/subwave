@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import * as settings from '../src/settings.js';
 import { setCache } from '../src/settings/store.js';
-import { newStyleStandDown, newStyleTempoMatchEnabled, regularStemBlendsEnabled, stemBeatsEnabled, stemsEnabled } from '../src/broadcast/regular-stem-mode.js';
+import { newStyleStandDown, regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../src/broadcast/regular-stem-mode.js';
 import { beatGridStatus } from '../src/music/beat-grid-backfill.js';
 import { wholeBeatGridEnabled } from '../src/music/whole-beat-grid.js';
 
@@ -15,10 +15,10 @@ async function restart(stored?: object) {
   await settings.load();
   return settings.get();
 }
-const onAir = () => ({ blend: regularStemBlendsEnabled(), beats: stemBeatsEnabled(), tempo: newStyleTempoMatchEnabled() });
+const onAir = () => ({ blend: regularStemBlendsEnabled(), beats: stemBeatsEnabled() });
 // One switch, both mixes: Stem Beats is the backup for a pair Stem Blend can't mix.
-const ALL = { blend: true, beats: true, tempo: true };
-const NONE = { blend: false, beats: false, tempo: false };
+const ALL = { blend: true, beats: true };
+const NONE = { blend: false, beats: false };
 
 test('a new station has stem mixes off, and so does one that never chose a mix', async () => {
   const never = [
@@ -35,7 +35,7 @@ test('a new station has stem mixes off, and so does one that never chose a mix',
     assert.equal(s.transitions.stemMixes, false, JSON.stringify(stored));
     assert.equal(s.transitions.stemMixesNotice, false);
     assert.equal(s.audio.wholeTrackBeatGrids, stored?.audio !== undefined && 'wholeTrackBeatGrids' in stored.audio, 'grids are left as they were');
-    assert.equal(stemsEnabled(), false);
+    assert.equal(stemMixesOn(), false);
     assert.deepEqual(onAir(), NONE);
   }
 });
@@ -58,9 +58,6 @@ test('a station on Legacy blends moves over with its grids and one note, and an 
     const s = await restart({ transitions: { stemsStyle, stemBlends: true, pickTimeStems: true }, audio: { stemCache: true, stemCacheGb: 8 } });
     assert.equal(s.transitions.stemMixes, true);
     assert.equal(s.transitions.stemMixesNotice, true);
-    assert.equal(s.transitions.stemsStyle, 'new-style');
-    assert.equal(s.transitions.stemBlends, false);
-    assert.equal(s.transitions.pickTimeStems, false);
     assert.equal(s.audio.stemCacheGb, 8);
     assert.deepEqual(onAir(), ALL);
   }
@@ -108,13 +105,21 @@ test('turning stem mixes on turns on beat grids and pair-aware transitions, unle
   assert.equal(wholeBeatGridEnabled(), true, 'turning mixes off leaves the grids alone');
 });
 
-test('the switches it replaced are checked, ignored in a patch, and saved to match', async () => {
-  await restart({ transitions: { stemMixes: true }, audio: { wholeTrackBeatGrids: true } });
-  await settings.update({ transitions: { stemsEnabled: false, stemsStyle: 'legacy', newStyleStemBeats: false, newStyleTempoMatch: false, stemBlends: true } });
+const REPLACED = ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'newStyleStemBeats', 'newStyleTempoMatch', 'stemBlends', 'pickTimeStems'];
+
+test('the switches it replaced are ignored in a patch, and the next save drops them', async () => {
+  // As the version before this one saved it: the one switch, and the seven beside it.
+  await restart({
+    transitions: { stemMixes: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true, newStyleStemBeats: true, newStyleTempoMatch: true, stemBlends: false, pickTimeStems: false },
+    audio: { wholeTrackBeatGrids: true },
+  });
+  assert.deepEqual(onAir(), ALL);
+  await settings.update({ transitions: { stemsEnabled: false, stemsStyle: 'legacy', newStyleStemBeats: false, newStyleTempoMatch: 'on', stemBlends: true } });
   assert.deepEqual(onAir(), ALL);
   const saved = JSON.parse(await readFile(file, 'utf8')).transitions;
-  assert.deepEqual([saved.stemMixes, saved.stemsEnabled, saved.stemsStyle, saved.newStyleStemBlends, saved.stemBlends], [true, true, 'new-style', true, false]);
-  await assert.rejects(settings.update({ transitions: { newStyleTempoMatch: 'on' } }), /newStyleTempoMatch must be true or false/);
+  assert.equal(saved.stemMixes, true);
+  assert.deepEqual(REPLACED.filter(key => key in saved), []);
+  assert.deepEqual(REPLACED.filter(key => key in settings.get().transitions), []);
   await assert.rejects(settings.update({ transitions: { stemMixes: 'on' } }), /stemMixes must be true or false/);
   // The one switch wins over a stale file.
   assert.equal((await restart({ transitions: { stemMixes: false, stemsStyle: 'new-style', newStyleStemBlends: true } })).transitions.stemMixes, false);

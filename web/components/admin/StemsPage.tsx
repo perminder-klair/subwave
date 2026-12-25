@@ -27,8 +27,6 @@ type SettingsResponse = {
   values?: {
     transitions?: {
       stemMixes?: boolean;
-      newStyleStemBlends?: boolean;
-      newStyleStemBeats?: boolean;
     };
   };
 };
@@ -58,11 +56,7 @@ export default function StemsPage() {
     request: (fetcher, signal) => adminJson(fetcher, '/settings', undefined, signal), toastOnError: false,
   });
   const transitions = settings.data?.values?.transitions;
-  // Which mixes the one switch allows is the controller's to say
-  // (settings/stem-mixes.ts), so each is read, never assumed.
   const mixesOn = transitions?.stemMixes === true;
-  const beatsOn = mixesOn && transitions?.newStyleStemBeats === true;
-  const blendsOn = mixesOn && transitions?.newStyleStemBlends === true;
   const status = useAdminQuery<StemStatus>({
     key: stemsKeys.status(), adminFetch, enabled: ready, refetchInterval: 15_000,
     request: (fetcher, signal) => adminJson(fetcher, '/stems/status', undefined, signal), toastOnError: false,
@@ -75,7 +69,7 @@ export default function StemsPage() {
   // Never polled: the list is read when the page opens and again once each
   // time a preparation job finishes, which is what changes it.
   const candidates = useAdminQuery<{ tracks: StemBeatsCandidate[] }>({
-    key: ['library', 'stem-beats', 'candidates'], adminFetch, enabled: ready && beatsOn,
+    key: ['library', 'stem-beats', 'candidates'], adminFetch, enabled: ready && mixesOn,
     request: (fetcher, signal) => adminJson(fetcher, '/library/stem-beats/candidates', undefined, signal), toastOnError: false,
   });
   const usage = useStemUsageQuery({ adminFetch, enabled: ready });
@@ -85,10 +79,10 @@ export default function StemsPage() {
   const finishedJob = grids.data?.job && !jobActive(grids.data.job) ? grids.data.job.startedAt : undefined;
   const refetchCandidates = candidates.refetch;
   useEffect(() => {
-    if (finishedJob === undefined || !ready || !beatsOn || lastFinishedJob.current === finishedJob) return;
+    if (finishedJob === undefined || !ready || !mixesOn || lastFinishedJob.current === finishedJob) return;
     lastFinishedJob.current = finishedJob;
     void refetchCandidates();
-  }, [finishedJob, ready, beatsOn, refetchCandidates]);
+  }, [finishedJob, ready, mixesOn, refetchCandidates]);
 
   if (!ready || settings.isPending) return null;
 
@@ -112,7 +106,7 @@ export default function StemsPage() {
 
     {settings.isError && <p role="alert" className="text-sm text-destructive">Stems settings could not be loaded, so what’s on or off below may be out of date.</p>}
 
-    <StemsExplainer status={settings.data ? { 'stem-blend': blendsOn ? 'on' : 'off', 'stem-beats': beatsOn ? 'on' : 'off' } : {}} />
+    <StemsExplainer status={settings.data ? { 'stem-blend': mixesOn ? 'on' : 'off', 'stem-beats': mixesOn ? 'on' : 'off' } : {}} />
 
     {status.data ? <StemsStatusView status={status.data} />
       : <Card title="On your station"><p role={status.isError ? 'alert' : 'status'} className="text-sm text-muted">
@@ -121,7 +115,7 @@ export default function StemsPage() {
 
     {running && jobCard}
 
-    {beatsOn && <>
+    {mixesOn && <>
       {grids.data && !grids.data.enabled ? null : <div ref={tryPair}>
         <TryPair ask={ask} onAsk={setAsk} adminFetch={adminFetch} disabled={auditionBlock(status.data)} />
       </div>}

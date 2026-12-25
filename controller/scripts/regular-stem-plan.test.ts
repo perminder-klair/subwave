@@ -19,7 +19,7 @@ const evidence = {
   edgeLeadMs: 0, leadSilenceMs: null, decodedDurationMs: 180_000, edgeTailMs: 0, tailStartMs: null,
 };
 
-test('regular blends use eight bars and cover all three styles without stretching', () => {
+test('regular blends use eight bars and cover all three styles', () => {
   const styles = new Set<string>();
   for (let i = 0; i < 64; i++) {
     const plan = planRegularStemBlend(evidence, { ...evidence, id: `in-${i}` }, grid(), grid());
@@ -59,7 +59,7 @@ function framed(bpm: number, { firstMs = 400, metre = 4, durationMs = 180_000, w
   return { ...grid(), durationMs, beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % metre === 0) };
 }
 const matched = (out: WholeTrackBeatGrid, inn: WholeTrackBeatGrid) =>
-  planRegularStemBlend(evidence, { ...evidence, id: 'in' }, out, inn, null, true);
+  planRegularStemBlend(evidence, { ...evidence, id: 'in' }, out, inn);
 
 /** Clip sample an outgoing source sample plays at, by the plan's own map. */
 function playsAt(stretch: readonly (readonly [number, number])[], source: number): number {
@@ -146,8 +146,6 @@ test('the tempo match gives up rather than step over more than 30 seconds of a s
     .reduce((grid, at) => stumble(grid, side, at), steady);
   assert.equal(matched(rough('tail'), steady), null);
   assert.equal(matched(steady, rough('head')), null);
-  // Without the match, the same songs blend as they always did.
-  assert.ok(planRegularStemBlend(evidence, { ...evidence, id: 'in' }, rough('tail'), steady));
 });
 
 test('the tempo match keeps the first bar of a track that opens on its beat', () => {
@@ -201,17 +199,11 @@ test('the tempo match does not guess where the bar starts when every other beat 
   assert.equal(matched(framed(120), marked(122, i => (i < 120 ? i % 2 === 0 : i % 4 === 0))), null);
 });
 
-test('with the tempo match off a plan says nothing about one', () => {
-  const plan = planRegularStemBlend(evidence, { ...evidence, id: 'in' }, grid(), grid());
-  assert.deepEqual(Object.keys(plan!).sort(), ['incoming', 'outgoing', 'sampleRate', 'style']);
-  assert.deepEqual(planRegularStemBlend(evidence, { ...evidence, id: 'in' }, grid(), grid(), null, false), plan);
-});
-
 test('a refused pair is told the one thing that stopped it, and an accepted one nothing', () => {
-  const why = (out: WholeTrackBeatGrid, inn: WholeTrackBeatGrid, { matched: tempoMatched = true, trim = null as number | null, side = evidence } = {}) => {
+  const why = (out: WholeTrackBeatGrid, inn: WholeTrackBeatGrid, { trim = null as number | null, side = evidence } = {}) => {
     const said: string[] = [];
-    const plan = planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim, tempoMatched, reason => said.push(reason));
-    assert.deepEqual(plan, planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim, tempoMatched));
+    const plan = planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim, reason => said.push(reason));
+    assert.deepEqual(plan, planRegularStemBlend(side, { ...evidence, id: 'in' }, out, inn, trim));
     assert.equal(said.length, plan ? 0 : 1, said.join(' / '));
     return said[0];
   };
@@ -219,9 +211,7 @@ test('a refused pair is told the one thing that stopped it, and an accepted one 
   assert.equal(why(steady, steady), undefined);
   assert.equal(why(steady, framed(126.5)), undefined, 'stretched, 5.4% apart still blends');
   assert.match(why(steady, framed(128))!, /too far apart \(120\.0 into 128\.0 BPM, 6\.6% apart, at most 6% allowed\)/);
-  // Nothing is stretched with the match off, so its limit stays 3%.
-  assert.match(why(grid(500), grid(480), { matched: false })!, /4\.2% apart, at most 3% allowed/);
-  assert.match(why(grid(500), grid(600), { matched: false })!, /too far apart \(120\.0 into 100\.0 BPM/);
+  assert.match(why(grid(500), grid(600))!, /too far apart \(120\.0 into 100\.0 BPM/);
   assert.match(why(framed(120, { wander: 60 }), steady)!, /no steady beat near the end of the outgoing track/);
   assert.match(why(steady, framed(120, { wander: 60 }))!, /no steady beat near the start of the incoming track/);
   assert.match(why(steady, framed(120, { metre: 3 }))!, /different metres \(4 beats a bar into 3\)/);

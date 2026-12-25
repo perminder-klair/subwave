@@ -1,15 +1,12 @@
 // The one switch for stem transitions, `transitions.stemMixes` (#2661). The
 // station decides for each pair, so there is nothing else to choose.
 //
-// The switches it replaced (stemsEnabled, stemsStyle, newStyleStemBlends,
-// newStyleStemBeats, newStyleTempoMatch, stemBlends, pickTimeStems) are still
-// in settings.json and still what the broadcast code reads, but they are only
-// ever written from this one (`stemMixFields`), at load and at every save. So
-// an older client that posts one changes nothing, and an older controller
-// reading the file finds a consistent set.
+// It replaced seven (stemsEnabled, stemsStyle, newStyleStemBlends,
+// newStyleStemBeats, newStyleTempoMatch, stemBlends, pickTimeStems). They are
+// read here once, from a settings.json that has never held `stemMixes`, and
+// nowhere else: the next save drops them, and a patch that names one is ignored.
 //
-// A settings.json from before the switch has no `stemMixes`, and
-// `storedStemMixes` reads what it had:
+// What `storedStemMixes` makes of such a file:
 //   - stems off, or no mix chosen          → off
 //   - New Style with either mix on         → on (both mixes, Stem Blend first)
 //   - Legacy with its blends on            → on, moved to this system
@@ -29,17 +26,4 @@ export function storedStemMixes(stored: Stored): { on: boolean; movedFromLegacy:
   }
   const legacy = stored.stemBlends === true;
   return { on: legacy, movedFromLegacy: legacy };
-}
-
-/** The replaced switches, as `stemMixes` sets them. */
-export function stemMixFields(on: boolean) {
-  return {
-    stemsEnabled: on,
-    stemsStyle: 'new-style' as 'legacy' | 'new-style',
-    newStyleStemBlends: on,
-    newStyleStemBeats: on,
-    newStyleTempoMatch: on,
-    stemBlends: false,
-    pickTimeStems: false,
-  };
 }

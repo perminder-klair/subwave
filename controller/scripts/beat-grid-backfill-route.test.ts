@@ -94,14 +94,11 @@ after(async () => {
   await removeTempDir(root);
 });
 
-// Stem mixes hold Stem Beats out for now (settings/stem-mixes.ts); its cue
-// preparation is still here, so the tests set its own switches.
 async function stemMixes(on: boolean) {
-  const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
-  await updateReplacedStems({ transitions: { stemsStyle: 'new-style', newStyleStemBlends: on, newStyleStemBeats: on } });
+    await settings.update({ transitions: { stemMixes: on } });
 }
 
-test('with Stem Beats on, a bulk scan walks the library instead of an empty selection', async () => {
+test('with stem mixes on, a bulk scan walks the library instead of an empty selection', async () => {
   await stemMixes(true);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));
@@ -111,7 +108,7 @@ test('with Stem Beats on, a bulk scan walks the library instead of an empty sele
   assert.equal(job.total, 2, 'both library tracks are in the scan');
 });
 
-test('with Stem Beats off, a bulk scan starts instead of a misleading 409', async () => {
+test('with stem mixes off, a bulk scan starts instead of a misleading 409', async () => {
   await stemMixes(false);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));

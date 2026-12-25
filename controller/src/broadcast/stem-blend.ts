@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
-import { newStyleTempoMatchEnabled, regularStemBlendsEnabled } from './regular-stem-mode.js';
+import { regularStemBlendsEnabled } from './regular-stem-mode.js';
 import * as analyzer from '../music/analyzer.js';
 import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
@@ -19,7 +19,7 @@ import { bulkPassRunning } from '../music/tagger-lock.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { CLIP_SEAM_CROSS_SEC, clipSeamCues, type ClipSeamCues } from './stem-seam.js';
 import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
-import { gridBpm, verifierGrid } from '../music/bar-metre.js';
+import { gridBpm } from '../music/bar-metre.js';
 import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // Cross length at the two clip seams (X→clip, clip→Y); the overlap arithmetic
@@ -96,7 +96,7 @@ function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndS
   // The pair's overall tempos follow every reason, whatever it was: most
   // pairs are simply too far apart, and the log should show that at a glance.
   const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, outTrimEndSec,
-    newStyleTempoMatchEnabled(), refused && (why => refused(
+    refused && (why => refused(
       `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
   return plan && {
     ...plan,
@@ -148,22 +148,17 @@ async function renderRegularBlend(
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const renderStarted = performance.now();
-      const incomingGrid = plan.incomingGrid ?? verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
-        plan.incoming.startSample / plan.sampleRate * 1000,
-        plan.incoming.endSample / plan.sampleRate * 1000);
       const answer = await analyzer.requestStemBeatsAudition({
         ...windows, regular_style: plan.style, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,
-        ...(incomingGrid ? { incoming_grid: incomingGrid } : {}),
-        ...(stretch ? { stretch } : {}),
+        incoming_grid: plan.incomingGrid, stretch,
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
       const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown; bass_swap_sec?: unknown } | undefined;
-      // A stretched clip lasts as long as its incoming bars. An analyzer older
+      // The clip lasts as long as its incoming bars. An analyzer older
       // than the stretch renders the outgoing length instead, and the length
       // check below turns that into the normal transition.
-      const span = stretch ? plan.incoming : plan.outgoing;
-      const frames = span.endSample - span.startSample;
+      const frames = plan.incoming.endSample - plan.incoming.startSample;
       const clipSec = frames / plan.sampleRate;
       if (answer?.status !== 'ok' || clip?.path !== output || clip.clip_sec !== clipSec) {
         throw new Error(answer?.reason ?? 'the analyzer returned an invalid regular blend');
@@ -187,14 +182,14 @@ async function renderRegularBlend(
       const bassSwapSec = swapAt(clip.bass_swap_sec);
       const swapped = (vocalSwapSec === undefined ? '' : `, singers swap at ${vocalSwapSec.toFixed(1)}s`)
         + (bassSwapSec === undefined ? '' : `, bass swaps at ${bassSwapSec.toFixed(1)}s`);
-      opts.log?.(`Regular Stem Blend ready (${plan.style}${stretch ? ', tempo matched' : ''}${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      opts.log?.(`Regular Stem Blend ready (${plan.style}, tempo matched${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
         ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
         regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
           outgoingStartSec: plan.outgoing.startSample / plan.sampleRate,
           incomingStartSec: plan.incoming.startSample / plan.sampleRate,
-          ...(stretch ? { stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]) } : {}),
+          stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]),
           ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }),
           ...(bassSwapSec === undefined ? {} : { bassSwapSec }) },
         preview: { ...windows, directory: path.dirname(windows.outgoing.directory),

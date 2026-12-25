@@ -133,7 +133,6 @@ process.env.NAVIDROME_PASS = 'test';
 delete process.env.ANALYZE_QUIET_ONLY;
 
 const settings = await import('../src/settings.js');
-const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const db = await import('../src/music/library-db.js');
 const stemCache = await import('../src/music/stem-cache.js');
 const analyzer = await import('../src/music/analyzer.js');
@@ -141,7 +140,7 @@ const stemBlend = await import('../src/broadcast/stem-blend.js');
 const stemBeats = await import('../src/broadcast/stem-beats.js');
 
 await settings.load();
-await updateReplacedStems({
+await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   transitions: { pairDrain: true },
 });
@@ -167,9 +166,9 @@ function addTrack(id: string, grids: { head?: boolean; tail?: boolean } = { head
 }
 
 test('a cold-cache Regular Stem Blend renders its exact source windows and discards a swapped pair', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true },
+    transitions: { stemMixes: true },
   });
   const putGrid = db.requireDb().prepare(
     'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
@@ -216,13 +215,13 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
   assert.ok(clip.preview);
   assert.equal(existsSync(path.join(clip.preview.directory, '.stem-beats-preview.json')), true);
 
-  await updateReplacedStems({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
+  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
   try {
     const before = seen.analyze.length;
     assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300), null);
     assert.equal(seen.analyze.length, before, 'quiet-only skips automatic GPU extraction');
   } finally {
-    await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
+    await settings.update({ audio: { analyzeQuietOnly: false } });
   }
 
   let adjacent = true;
@@ -240,9 +239,9 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
 });
 
 test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming bars; an older analyzer falls back', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true, newStyleTempoMatch: true },
+    transitions: { stemMixes: true },
   });
   const putGrid = db.requireDb().prepare(
     'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
@@ -281,7 +280,6 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     assert.match(lines.join('\n'), /fallback: the analyzer returned an invalid regular blend/);
   } finally {
     ignoresStretch = false;
-    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
   }
 });
 
@@ -304,13 +302,8 @@ test('a Stem Blend that falls back names the pair, the cause and both tempos in 
   const song = (id: string, title: string) => ({ id, title, gainDb: 0, replayGain: null });
   const said: string[] = [];
   const log = (line: string) => said.push(line);
-  await updateReplacedStems({ transitions: { newStyleTempoMatch: true } });
-  try {
-    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
-    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
-  } finally {
-    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
-  }
+  assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
+  assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
   assert.equal(said.length, 2);
   assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
   assert.match(said[1], /fallback: "Slow" → "New": the incoming track has no usable beat grid$/);
@@ -337,9 +330,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
     outgoing: { trackId: ids[0], revision: 'current', source, startSample: 100, endSample: 44100 },
     incoming: { trackId: ids[1], revision: 'current', source, startSample: 0, endSample: 44100 },
   };
-  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true }, transitions: {
-    stemsEnabled: true, stemsStyle: 'new-style', cacheNewStyleStems: false,
-  } });
+  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: { stemMixes: true, cacheNewStyleStems: false } });
   const run = async (feature: 'stem-beats' | 'stem-blend') => {
     const start = seen.analyze.length;
     await withVerifiedStemWindows(plan, Date.now() + 10_000, () => true, async () => {}, {
@@ -349,7 +340,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
   };
   assert.deepEqual(await run('stem-beats'), [undefined, undefined]);
   assert.deepEqual(await run('stem-blend'), [undefined, undefined]);
-  await updateReplacedStems({ transitions: { cacheNewStyleStems: true } });
+  await settings.update({ transitions: { cacheNewStyleStems: true } });
   const entries = () => readdirSync(stemCache.stemsRoot()).filter(name => stemCache.PICK_WINDOW_DIR.test(name));
   const waitForEntries = async (count: number) => {
     for (let i = 0; i < 250 && entries().length < count; i++) await new Promise(resolve => setTimeout(resolve, 20));
@@ -380,9 +371,9 @@ test('both New Style paths use temporary windows when off and publish reusable k
 });
 
 test('a pair too far apart for a Stem Blend renders as Stem Beats, with its singer swap', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true, newStyleStemBeats: true, newStyleTempoMatch: true },
+    transitions: { stemMixes: true },
   });
   const sql = db.requireDb();
   const source = { complete: true as const, sha256: 'c'.repeat(64), bytes: 2048 };
