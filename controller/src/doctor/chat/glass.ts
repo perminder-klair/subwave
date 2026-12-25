@@ -5,7 +5,7 @@ import { budgetStatus } from '../../broadcast/dj-budget.js';
 import { currentStarve } from '../../broadcast/music-starve.js';
 import * as doctor from '../../doctor.js';
 import { holdsSnapshot } from '../../llm/log.js';
-import { libraryFileStatus } from '../../music/library-file-watch.js';
+import { libraryFileWatch } from '../../music/library-file-watch.js';
 import type { DoctorGlassNote } from '../../schemas/doctor-chat.js';
 import { glassNote } from './glass-policy.js';
 
@@ -14,7 +14,7 @@ export async function currentGlassNote(now = Date.now()): Promise<DoctorGlassNot
   return glassNote({
     now,
     starve: currentStarve(now),
-    libraryLostAt: libraryFileStatus().alarm?.since ?? null,
+    libraryLostAt: libraryFileWatch.status().alarm?.since ?? null,
     holds: holdsSnapshot(now),
     budget: { mode: budgetStatus().mode, day: new Date(now).toISOString().slice(0, 10) },
     report: report ? { t: report.t, fail: report.counts.fail } : null,

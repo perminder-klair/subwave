@@ -1,7 +1,9 @@
 // Whether a process may create library.db, or only open the one that is there.
-// The one decision; open() in library-db/lifecycle.ts is its one caller, and the
-// claim it reads is library-db/creator.ts (docs/internals/infrastructure.md, The
-// library file).
+// The one decision, and the same one for state/playlists.db: its callers are
+// open() in library-db/lifecycle.ts and load() in station-playlists.ts, and the
+// claim they read is library-db/creator.ts (docs/internals/infrastructure.md, The
+// library file). What 'refuse' means is the caller's: the library stops with
+// LibraryMissingError, and the playlist store reads as no station playlists.
 //
 // better-sqlite3 creates a missing file by default, so every process that opened
 // the library could make one. When the controller's library.db was deleted while

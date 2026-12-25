@@ -31,8 +31,9 @@ import { createLibraryFile } from './test-utils/library-file.js';
 import Database from 'better-sqlite3';
 
 const { libraryOpenMode, missingLibraryMessage } = await import('../src/music/library-create-policy.js');
-const { fileVerdict, nextAlarm, libraryFileFinding, alarmLine, BACKUP_BEFORE_RESTART, ALARM_CLEARED_LINE } =
+const { fileVerdict, nextAlarm, fileFinding, alarmLine, alarmClearedLine, BACKUP_BEFORE_RESTART, LIBRARY_FILE } =
   await import('../src/music/library-file-policy.js');
+const libraryFileFinding = (s: Parameters<typeof fileFinding>[1], now: number) => fileFinding(LIBRARY_FILE, s, now);
 const { heldOpenFileIds } = await import('../src/util/file-id.js');
 const db = await import('../src/music/library-db.js');
 const watch = await import('../src/music/library-file-watch.js');
@@ -138,12 +139,21 @@ test('the alarm is said once, and again only after it clears and recurs', () => 
 });
 
 test('the booth line, the doctor and a refusal give the advice in one wording', () => {
-  assert.match(BACKUP_BEFORE_RESTART, /Download a backup \(Settings → Backup → Export\) BEFORE restarting the controller/);
-  for (const kind of ['missing', 'replaced'] as const) assert.ok(alarmLine(kind).endsWith(BACKUP_BEFORE_RESTART), kind);
+  // library.db's words are what they were before playlists.db was watched too (#2794).
+  assert.equal(BACKUP_BEFORE_RESTART, 'Download a backup (Settings → Backup → Export) BEFORE restarting the controller: it holds ' +
+    'the only copy of the library, and a restart opens whatever is at the path.');
+  assert.equal(alarmLine(LIBRARY_FILE, 'missing'),
+    `library.db on disk is no longer the file the controller has open (it was deleted or moved). ${BACKUP_BEFORE_RESTART}`);
+  assert.equal(alarmLine(LIBRARY_FILE, 'replaced'),
+    `library.db on disk is no longer the file the controller has open (another file is at its path). ${BACKUP_BEFORE_RESTART}`);
   const fail = libraryFileFinding({ alarm: { kind: 'replaced', since: 0 }, last: null, heldBy: null }, 0);
+  assert.equal(fail.label, 'database file');
   assert.equal(fail.hint, BACKUP_BEFORE_RESTART);
   assert.ok(missingLibraryMessage('/s/library.db').includes(BACKUP_BEFORE_RESTART));
-  assert.match(ALARM_CLEARED_LINE, /is the file the controller has open again/);
+  assert.equal(alarmClearedLine(LIBRARY_FILE),
+    'library.db on disk is the file the controller has open again: the earlier warning about it no longer applies.');
+  assert.equal(libraryFileFinding({ alarm: null, last: { check: 'not-open', at: 0 }, heldBy: null }, 0).detail,
+    'the library was not open at the last check');
 });
 
 test('the doctor fails on an alarm and asks for a backup before a restart', () => {
@@ -169,61 +179,61 @@ test('the watch reports a deleted or replaced file once, and never touches a fil
   await db.open({ embeddingDim: 8, adoptStoredDim: true });
   const path = db.DB_PATH;
   const aside = `${path}.aside`;
-  let r = watch.checkLibraryFile(1_000);
+  let r = watch.libraryFileWatch.check(1_000);
   assert.equal(r.check, 'same');
   assert.equal(r.announce, null);
 
   renameSync(path, aside);
   const before = listing(join(path, '..'));
-  r = watch.checkLibraryFile(2_000);
+  r = watch.libraryFileWatch.check(2_000);
   assert.equal(r.check, 'missing');
   assert.match(r.announce ?? '', /no longer the file the controller has open.*BEFORE restarting/s);
-  assert.equal(watch.checkLibraryFile(3_000).announce, null, 'said once');
+  assert.equal(watch.libraryFileWatch.check(3_000).announce, null, 'said once');
   assert.equal(listing(join(path, '..')), before, 'a check moves, deletes and writes nothing');
 
   createLibraryFile(join(path, '..'));            // an impostor at the path
-  r = watch.checkLibraryFile(4_000);
+  r = watch.libraryFileWatch.check(4_000);
   assert.equal(r.check, 'replaced');
   assert.equal(r.announce, null, 'the same alarm, not a second one');
-  assert.equal(libraryFileFinding(watch.libraryFileStatus(), 4_000).status, 'fail');
+  assert.equal(libraryFileFinding(watch.libraryFileWatch.status(), 4_000).status, 'fail');
 
   renameSync(path, `${path}.impostor`);
   renameSync(aside, path);
-  r = watch.checkLibraryFile(5_000);
+  r = watch.libraryFileWatch.check(5_000);
   assert.equal(r.check, 'same');
-  assert.equal(r.cleared, true);
+  assert.equal(r.cleared, alarmClearedLine(LIBRARY_FILE));
   assert.equal(r.announce, null);
 
   renameSync(path, aside);
-  assert.notEqual(watch.checkLibraryFile(6_000).announce, null, 'said again once it recurs');
+  assert.notEqual(watch.libraryFileWatch.check(6_000).announce, null, 'said again once it recurs');
   renameSync(aside, path);
-  assert.equal(watch.checkLibraryFile(7_000).check, 'same');
+  assert.equal(watch.libraryFileWatch.check(7_000).check, 'same');
 });
 
 test('a held conversion, a closed handle, a reset and a restore raise nothing', async () => {
   if (!db.isOpen()) await db.open({ embeddingDim: 8, adoptStoredDim: true });
   const path = db.DB_PATH;
-  assert.equal(watch.checkLibraryFile(10_000).check, 'same');
+  assert.equal(watch.libraryFileWatch.check(10_000).check, 'same');
 
-  const release = watch.holdLibraryFileCheck('station conversion');
+  const release = watch.holdStateFileCheck('station conversion');
   renameSync(path, `${path}.converted`);
-  let r = watch.checkLibraryFile(11_000);
+  let r = watch.libraryFileWatch.check(11_000);
   assert.equal(r.check, 'held');
   assert.equal(r.announce, null);
-  assert.match(libraryFileFinding(watch.libraryFileStatus(), 11_000).detail, /station conversion/);
+  assert.match(libraryFileFinding(watch.libraryFileWatch.status(), 11_000).detail, /station conversion/);
   renameSync(`${path}.converted`, path);
   release();
-  assert.equal(watch.checkLibraryFile(12_000).check, 'same');
+  assert.equal(watch.libraryFileWatch.check(12_000).check, 'same');
 
   db.close();
-  r = watch.checkLibraryFile(13_000);
+  r = watch.libraryFileWatch.check(13_000);
   assert.equal(r.check, 'not-open');
   assert.equal(r.announce, null);
 
   await db.open({ embeddingDim: 8, adoptStoredDim: true });
   await db.reset();                                  // deletes the file, as Admin → Reset does
   await db.open({ embeddingDim: 8, adoptStoredDim: true });
-  r = watch.checkLibraryFile(14_000);
+  r = watch.libraryFileWatch.check(14_000);
   assert.equal(r.check, 'same', 'a reset reopens a new file and that is the one watched');
   assert.equal(r.announce, null);
 
@@ -233,10 +243,10 @@ test('a held conversion, a closed handle, a reset and a restore raise nothing', 
   await db.backup(copy);
   await db.restoreFromFile(copy);                    // what a backup restore does
   await db.open({ embeddingDim: 8, adoptStoredDim: true });
-  r = watch.checkLibraryFile(15_000);
+  r = watch.libraryFileWatch.check(15_000);
   assert.equal(r.check, 'same', 'a restore reopens and that file is the one watched');
   assert.equal(r.announce, null);
-  assert.equal(watch.libraryFileStatus().alarm, null);
+  assert.equal(watch.libraryFileWatch.status().alarm, null);
 });
 
 test('on Linux the open library is among the files this process holds', { skip: process.platform !== 'linux' }, async () => {
@@ -260,7 +270,7 @@ test('the backup holds the open library, with its rows, when its file is gone', 
   const path = db.DB_PATH;
   renameSync(path, `${path}.gone`);
   try {
-    assert.equal(watch.checkLibraryFile(20_000).check, 'missing');
+    assert.equal(watch.libraryFileWatch.check(20_000).check, 'missing');
     const zip = new AdmZip(await backupZipBuffer());
     const entry = zip.getEntry('library.db');
     assert.ok(entry, `library.db must be in the backup, got ${manifestContents(zip).join(', ')}`);
@@ -279,7 +289,7 @@ test('the backup holds the open library, with its rows, when its file is gone', 
   } finally {
     renameSync(`${path}.gone`, path);
   }
-  assert.equal(watch.checkLibraryFile(21_000).check, 'same');
+  assert.equal(watch.libraryFileWatch.check(21_000).check, 'same');
 });
 
 test('with the handle closed and no file, the backup leaves the library out and creates none', async () => {
@@ -319,16 +329,17 @@ test('station playlists are backed up from their open store too, and never creat
 
 // ── wiring ─────────────────────────────────────────────────────────────────
 
-test('the hourly cleanup, the doctor and a station conversion use the watch', () => {
+test('the hourly cleanup, the doctor and a station conversion use the watch, for both files', () => {
+  assert.deepEqual(watch.STATE_FILE_WATCHES.map((w) => w.file.name), ['library.db', 'playlists.db']);
   const scheduler = src('broadcast/scheduler.ts');
   const cleanup = scheduler.slice(scheduler.indexOf('async function cleanup()'));
   const body = cleanup.slice(0, cleanup.indexOf('\n}\n'));
-  assert.match(body, /const file = checkLibraryFile\(\);\s*if \(file\.announce\) queue\.log\('error', file\.announce\);/);
-  assert.match(body, /if \(file\.cleared\) queue\.log\('scheduler', ALARM_CLEARED_LINE\);/, 'the clear is said in the booth log');
-  assert.match(src('doctor/checks-services.ts'), /out\.push\(libraryFileFinding\(libraryFileStatus\(\), Date\.now\(\)\)\);/);
+  assert.match(body, /for \(const watch of STATE_FILE_WATCHES\) \{\s*try \{\s*const file = watch\.check\(\);\s*if \(file\.announce\) queue\.log\('error', file\.announce\);/);
+  assert.match(body, /if \(file\.cleared\) queue\.log\('scheduler', file\.cleared\);/, 'the clear is said in the booth log');
+  assert.match(src('doctor/checks-services.ts'), /for \(const watch of STATE_FILE_WATCHES\) out\.push\(watch\.finding\(Date\.now\(\)\)\);/);
   const stations = src('routes/stations.ts');
   const create = stations.slice(stations.indexOf("router.post('/stations'"));
-  const hold = create.indexOf("holdLibraryFileCheck('station conversion')");
+  const hold = create.indexOf("holdStateFileCheck('station conversion')");
   assert.ok(hold > 0 && hold < create.indexOf('manager.createStation('), 'held before anything moves');
   assert.match(create, /finally \{\s*if \(!switching\) releaseFileCheck\(\);\s*\}/);
 });

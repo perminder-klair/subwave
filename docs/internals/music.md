@@ -1309,6 +1309,12 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
     file, and a playlist is the operator's work. The backup carries it as a
     document (`playlists.json`) and a restore goes through its owner: a playlist in
     the backup goes back to how it was, one made since stays.
+  - **Only the controller creates, writes or sets aside `playlists.db`**, by
+    the library's one claim (#2794). The tagger child, which reads mood
+    playlists as seeds, opens the file that is there read-only, and reads a
+    missing or unreadable one as no station playlists, so the run keeps the
+    server's. The hourly file check watches it beside `library.db`
+    (`infrastructure.md`, The library file).
   - **Where a new one goes** is `playlistStores()`: the server, unless it cannot
     hold playlists or the router serves more than one source, where a set is
     routinely a mix. It asks the router's `GET /internal/serving`, which probes

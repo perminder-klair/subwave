@@ -251,6 +251,15 @@ def _env_int(name, default, minimum=1):
 # anything malformed, never raise and never NaN).
 ANALYZE_MAX_BYTES = _env_int("ANALYZE_MAX_BYTES", 12 * 1024 * 1024)
 
+# The most an MP4 whose index (`moov`) lies past the cap is staged to: its
+# prefix cannot be opened at all, so it is read on to its end (#2782). Mirrors
+# MP4_STAGE_MAX_BYTES in controller/src/music/mp4-index.ts, which has the why.
+MP4_STAGE_MAX_BYTES = 128 * 1024 * 1024
+# A real file has a handful of top-level atoms (mp4-index.ts MAX_ATOMS).
+MP4_MAX_ATOMS = 1024
+# The answer for a truncated copy that stops short of its index.
+INDEX_PAST_CAP = "index-past-cap"
+
 
 # --- Downbeat tracker (optional, opt-in) -----------------------------------
 # Off unless ANALYZE_DOWNBEATS=beat-this. librosa's beat_track finds beats but
@@ -1335,7 +1344,7 @@ def iter_clap_windows(path, librosa, duration_s):
                 librosa, path, sr=CLAP_SR, mono=True, offset=offset, duration=ANALYZE_SECONDS
             )
         except Exception as e:  # noqa: BLE001 — a bad window never kills the embed
-            log(f"CLAP window decode at {offset:.0f}s failed: {e}")
+            log(f"CLAP window decode at {offset:.0f}s failed: {error_text(e)}")
             continue
         if y48 is None or len(y48) == 0:
             continue
@@ -2432,11 +2441,82 @@ def write_head_meta(dest_dir, stamp):
         }, f)
 
 
+def mp4_index_needs(path):
+    """The offset an MP4/M4A must be read to before a decoder can open it, or
+    None when the bytes in `path` are enough, or no further byte would help
+    (not an MP4, an unreadable layout, no index to wait for). The same walk as
+    Mp4IndexProbe in controller/src/music/mp4-index.ts."""
+    size = os.path.getsize(path)
+    at = 0
+    with open(path, "rb") as f:
+        for _ in range(MP4_MAX_ATOMS):
+            if at > size:  # also keeps a damaged 64-bit size out of seek()
+                return at + 1
+            f.seek(at)
+            head = f.read(16)
+            if len(head) < 8:
+                # Too short to say it is an MP4 at all, or cut at an atom.
+                return size + 1 if at else None
+            kind = head[4:8]
+            if at == 0 and kind != b"ftyp":
+                return None
+            length = int.from_bytes(head[:4], "big")
+            if length == 1:
+                if len(head) < 16:
+                    return size + 1
+                length = int.from_bytes(head[8:16], "big")
+                if length < 16:
+                    return None
+            elif length == 0:
+                # Runs to the end of the file: an index to wait for, or audio
+                # with nothing behind it.
+                return math.inf if kind == b"moov" else None
+            elif length < 8:
+                return None
+            end = at + length
+            if kind == b"moov":
+                return end if end > size else None
+            at = end
+    return None
+
+
+def staging_limit(cap, needs, declared):
+    """How far to read a download that has reached `cap` (mp4-index.ts
+    stagingLimit): further only for an MP4 whose index is still ahead and that
+    fits under the ceiling. `declared` is the response's length, or None."""
+    if needs is None or cap >= MP4_STAGE_MAX_BYTES:
+        return cap
+    if needs != math.inf and needs > MP4_STAGE_MAX_BYTES:
+        return cap
+    if declared is not None and declared >= MP4_STAGE_MAX_BYTES:
+        return cap
+    return MP4_STAGE_MAX_BYTES
+
+
+def unopenable_prefix(path, complete):
+    """INDEX_PAST_CAP when `path` is a truncated MP4 that stops short of its
+    index, so nothing can be decoded from it; else None. Only for a copy known
+    to be truncated: a whole file without an index is damaged, not capped."""
+    if complete is not False:
+        return None
+    try:
+        return INDEX_PAST_CAP if mp4_index_needs(path) is not None else None
+    except OSError:
+        return None
+
+
+def declared_length(resp):
+    """The response's Content-Length, or None when it gives none."""
+    value = resp.headers.get("Content-Length")
+    return int(value) if value is not None and value.strip().isdigit() else None
+
+
 def fetch_audio(url, *, whole=False):
     """Download (capped) to a temp file. Returns (path, complete) — `complete`
     is False when the byte cap truncated the download, which vetoes outro
-    analysis (the file's "tail" would be mid-song audio). A whole-track grid
-    reads the complete raw response and checks its declared length."""
+    analysis (the file's "tail" would be mid-song audio). An MP4 whose index
+    lies past the cap is read on to its end (mp4_index_needs). A whole-track
+    grid reads the complete raw response and checks its declared length."""
     suffix = ".audio"
     fd, path = tempfile.mkstemp(suffix=suffix, prefix="swanalyze_")
     try:
@@ -2444,19 +2524,26 @@ def fetch_audio(url, *, whole=False):
             req = urllib.request.Request(url, headers={"User-Agent": "subwave-analyzer/1"})
             with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as resp:
                 read = 0
+                limit = ANALYZE_MAX_BYTES
                 while True:
                     chunk = resp.read(65536)
                     if not chunk:
                         break
                     out.write(chunk)
                     read += len(chunk)
-                    if not whole and read >= ANALYZE_MAX_BYTES:
-                        break
-                if whole:
-                    expected = resp.headers.get("Content-Length")
-                    if resp.status != 200 or read == 0 or (expected is not None and read != int(expected)):
+                    if not whole and read >= limit:
+                        out.flush()
+                        further = staging_limit(limit, mp4_index_needs(path), declared_length(resp))
+                        if read >= further:
+                            break
+                        limit = further
+                # A read past the cap is there for the end of the file, and
+                # urllib ends a dropped connection like a finished one.
+                if whole or (read < limit and limit != ANALYZE_MAX_BYTES):
+                    expected = declared_length(resp)
+                    if resp.status != 200 or read == 0 or (expected is not None and read != expected):
                         raise ValueError("music source did not return a complete recording")
-        return path, whole or read < ANALYZE_MAX_BYTES
+        return path, whole or read < limit
     except BaseException:
         try:
             os.remove(path)
@@ -3812,7 +3899,7 @@ def analyze(
         try:
             duration_s = float(librosa.get_duration(path=path))
         except Exception as e:  # noqa: BLE001 — degrade to leading-window/no-outro
-            log(f"duration probe failed ({e})")
+            log(f"duration probe failed ({error_text(e)})")
             duration_s = 0.0
 
         # CLAP wants 48 kHz mono — decode fresh copies at that rate from the
@@ -3836,6 +3923,9 @@ def analyze(
         if embedding_only:
             _remove_owned_download(owned, src_path)
             return {"audio_embedding": audio_embedding} if audio_embedding is not None else {}
+        unopenable = unopenable_prefix(src_path, complete)
+        if unopenable:
+            raise RuntimeError(f"{unopenable}: this MP4's index is behind more audio than the analyzer stages")
         # Decode once WITH channels (a mono file still comes back 1-D): the
         # loudness meter needs real stereo for a correct BS.1770 channel sum
         # (issue #998); every other baseline feature works off the mono downmix.
@@ -4020,6 +4110,8 @@ class FileSource:
         self.kind = kind
         self.decoded_tmp = None
         self.duration_s = 0.0
+        # Why nothing can be decoded from this copy (unopenable_prefix), or None.
+        self.unopenable = None
         # The music server's stream URL, for a placed tail window this copy
         # cannot prove it reaches (tail()); and the window decoded from it.
         self.stream_url = stream_url
@@ -4038,11 +4130,14 @@ class FileSource:
     def open(self, librosa):
         # Same preparation as analyze(): one fast-decode copy when libsndfile
         # can't open the container, then one header-duration probe.
+        self.unopenable = unopenable_prefix(self.src_path, self.complete)
+        if self.unopenable:
+            return self
         self.path, self.decoded_tmp = ensure_fast_decode(self.src_path, complete=self.complete)
         try:
             self.duration_s = float(librosa.get_duration(path=self.path))
         except Exception as e:  # noqa: BLE001 — degrade to leading-window/no-tail
-            log(f"duration probe failed ({e})")
+            log(f"duration probe failed ({error_text(e)})")
             self.duration_s = 0.0
         return self
 
@@ -4176,8 +4271,15 @@ def _unavailable(reason):
     return {"status": "unavailable", "reason": reason}
 
 
+def error_text(e):
+    """str(e), or the exception's name when it says nothing: audioread's
+    NoBackendError has no message, and reached the operator as a bare
+    "analyze failed" (#2782)."""
+    return str(e).strip() or type(e).__name__
+
+
 def _failed(e):
-    return {"status": "failed", "reason": str(e)[:500]}
+    return {"status": "failed", "reason": error_text(e)[:500]}
 
 
 STEM_WINDOWS = ("head", "tail")
@@ -4235,6 +4337,17 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     key is the head's)."""
     out = {}
     wanted = set(facets)
+    # A copy that stops short of its container's index gives no window at all.
+    # The stream still answers the whole-file facets, a placed tail and the
+    # tail's own stems.
+    unopenable = getattr(source, "unopenable", None)
+    if unopenable:
+        dead = {"head", "clap", "vocal"} | (set() if whole_input else {"loudness"})
+        if stems_windows is None or "head" in stems_windows:
+            dead.add("stems")
+        for name in wanted & dead:
+            out[name] = _unmeasurable(unopenable)
+        wanted -= dead
     whole_wanted = [f for f in WHOLE_FILE_FACETS if f in wanted and (f != "loudness" or whole_input)]
     if whole_wanted:
         out.update(whole_file_facets(whole_input, whole_wanted))
@@ -4936,7 +5049,7 @@ def main():
                         _touch_heavy()
                 emit({"id": rid, "ok": True, **result})
         except Exception as e:
-            emit({"id": rid, "ok": False, "error": str(e)})
+            emit({"id": rid, "ok": False, "error": error_text(e)})
 
 
 if __name__ == "__main__":
