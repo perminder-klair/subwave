@@ -96,8 +96,8 @@ export function TheDJ() {
         <div className={styles.split}>
           <h2 className={styles.h2x}>The DJ never sleeps.</h2>
           <p className={cn(styles.lede, styles.ledeNarrow, styles.soft)}>
-            A persona with a name, a soul and a voice, driven by a language model. Nothing is
-            pre-recorded.
+            You write the host&rsquo;s character and pick a voice. A language model does the
+            talking. Nothing is pre-recorded.
           </p>
         </div>
         <DjDials />
@@ -315,8 +315,7 @@ export function TheBox() {
           </ol>
         </div>
         <p className={styles.claim}>
-          We don&rsquo;t bring the music. You do. Nobody else&rsquo;s algorithm, nobody
-          else&rsquo;s catalogue.
+          SUB/WAVE doesn&rsquo;t come with music. It plays what&rsquo;s already in your library.
         </p>
       </div>
     </Ink>

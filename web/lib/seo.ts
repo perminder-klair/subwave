@@ -25,6 +25,11 @@ export function canonicalUrl(path: string, scope: PageScope = 'shared'): string 
   return absoluteUrl(path);
 }
 
+// The landing page's search and share description: the project site only, never
+// a station's own pages.
+export const LANDING_DESCRIPTION =
+  'Run your own internet radio station from your music library. An AI DJ picks the songs and talks between them, and everyone hears the same stream. Free and self-hosted.';
+
 // Next does not deep-merge openGraph, so repeat its fields here. Use absolute titles to bypass the
 // layout template and set Twitter fields explicitly.
 export function pageMeta({
