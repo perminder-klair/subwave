@@ -2,7 +2,7 @@
 // can air at all, what is in the way when it can't, and which of the latest
 // handoffs used one.
 //
-// It decides nothing on air. The New Style stand-down comes from
+// It decides nothing on air. The stand-down comes from
 // regular-stem-mode.ts and quiet-only from analyze-quiet-pure.ts, handed in by
 // the route, so the page can never disagree with the drain about those. The
 // rest are the plain conditions stem-blend.ts and stem-beats.ts refuse on
@@ -12,7 +12,7 @@
 // Pure: no settings, queue or analyzer imports.
 
 export type StemCheckId =
-  | 'stems-on' | 'mix-chosen' | 'pair-aware' | 'beat-grids' | 'stem-cache'
+  | 'stems-on' | 'pair-aware' | 'beat-grids'
   | 'separator' | 'quiet-only' | 'dj-mode';
 
 /** `unknown`: not probed yet, never shown as a fault. */
@@ -20,14 +20,9 @@ export type StemCheckState = 'ok' | 'blocked' | 'unknown';
 export interface StemCheck { id: StemCheckId; state: StemCheckState }
 
 export interface StemStatusFacts {
-  stemsEnabled: boolean;
-  style: 'legacy' | 'new-style';
-  blends: boolean;
-  beats: boolean;
-  legacyBlends: boolean;
+  stemMixes: boolean;
   pairDrain: boolean;
   wholeTrackGrids: boolean;
-  stemCache: boolean;
   /** Demucs on the analyzer that is running; null before the first probe. */
   separator: boolean | null;
   quietOnly: boolean;
@@ -38,16 +33,13 @@ const check = (id: StemCheckId, ok: boolean | null): StemCheck =>
   ({ id, state: ok === null ? 'unknown' : ok ? 'ok' : 'blocked' });
 
 export function stemChecks(f: StemStatusFacts): StemCheck[] {
-  const newStyle = f.style === 'new-style';
   return [
-    check('stems-on', f.stemsEnabled),
-    check('mix-chosen', newStyle ? f.blends || f.beats : f.legacyBlends),
+    check('stems-on', f.stemMixes),
     check('pair-aware', f.pairDrain),
-    // New Style plans from whole-track grids and separates at pick time, which
-    // quiet-only analysis pauses. Legacy mixes only what the cache holds.
-    ...(newStyle
-      ? [check('beat-grids', f.wholeTrackGrids), check('quiet-only', !f.quietOnly)]
-      : [check('stem-cache', f.stemCache)]),
+    // The mixes are planned from whole-track grids and separated at pick time,
+    // which quiet-only analysis pauses.
+    check('beat-grids', f.wholeTrackGrids),
+    check('quiet-only', !f.quietOnly),
     check('separator', f.separator),
     check('dj-mode', f.djMode),
   ];

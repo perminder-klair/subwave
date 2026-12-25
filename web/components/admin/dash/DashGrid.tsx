@@ -30,7 +30,7 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
   defaultStacks?: DashDefaultStacks;
   renderCustom?: (card: CustomDashCard) => ReactNode;
 }) {
-  const { editing, layouts, update, toggleHidden, setPlayhead, narrow: mobile, setNarrow } = useDashLayout();
+  const { editing, layouts, update, toggleHidden, narrow: mobile, setNarrow } = useDashLayout();
   const boxes = [...baseBoxes, ...(renderCustom ? (layouts.customCards ?? []).map(card => ({
     id: card.id, label: card.name, content: renderCustom(card),
   })) : [])];
@@ -209,11 +209,6 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
         <BoxContent id={id} height={(previewRows ?? rows)[row]?.heights?.[id]} editing={editing} dragging={dragging === id}>
           {box.content}
         </BoxContent>
-        {editing && id === 'mixing' && <button type="button" className={styles.playheadToggle}
-          aria-label="Magnifier playhead" aria-pressed={layouts.playhead !== 'plain'}
-          onClick={() => setPlayhead(layouts.playhead === 'plain' ? 'magnifier' : 'plain')}>
-          Playhead: {layouts.playhead === 'plain' ? 'Plain' : 'Magnifier'} · Switch
-        </button>}
         {editing && !mobile && <div className={styles.heightTools}>
           {rows[row]?.heights?.[id] !== undefined && <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost' })} onClick={() => autoHeight(row, id)}
             aria-label={`Restore automatic height for ${box.label}`}>Auto</button>}

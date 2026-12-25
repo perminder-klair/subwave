@@ -334,19 +334,13 @@ export interface LoudnessForm {
 }
 
 export interface TransitionsForm {
-  stemsEnabled: boolean;
-  pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem transition needs it
-  stemsStyle: 'legacy' | 'new-style';
+  stemMixes: boolean;   // the one stem switch (controller settings/stem-mixes.ts)
+  pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem mix needs it
   cacheNewStyleStems: boolean;
-  newStyleStemBlends: boolean;
-  newStyleStemBeats: boolean;
-  stemBlends: boolean;  // pre-rendered Legacy stem-blend seams (uses the stem cache)
-  pickTimeStems: boolean;  // separate a held pick's missing stems while it waits (#2197)
   equalPowerCrossfade: boolean;  // plain crossfade curve: false = linear, true = equal-power (mixer restart)
   fadeAudibleEnd: boolean;  // cut a fade ending at its audible end (controller cue point, no restart)
   fadeAudibleEndDb: string; // dB under the track's loudness where a fade stops being audible (15..35)
   tailFromCurve: boolean;   // read the ending's levels off the whole-file loudness curve (no restart)
-  stemCache: boolean;   // settings.audio.stemCache — persist Demucs stems during analysis
   beatGridPickTimeDevice: 'cpu' | 'gpu';
   stemCacheGb: string;  // settings.audio.stemCacheGb — byte budget the LRU sweep enforces
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
@@ -500,14 +494,10 @@ export interface SettingsData {
      *  posted as `{ tagger: { auto } }`. Absent on an older controller. */
     tagger?: { auto?: TaggerAutoSettings };
     transitions?: {
-      stemsEnabled?: boolean;
+      stemMixes?: boolean;
+      stemMixesNotice?: boolean;
       pairDrain?: boolean;
-      stemsStyle?: 'legacy' | 'new-style';
       cacheNewStyleStems?: boolean;
-      newStyleStemBlends?: boolean;
-      newStyleStemBeats?: boolean;
-      stemBlends?: boolean;
-      pickTimeStems?: boolean;
       equalPowerCrossfade?: boolean;
       fadeAudibleEnd?: boolean;
       fadeAudibleEndDb?: number;
@@ -518,7 +508,6 @@ export interface SettingsData {
       wholeTrackBeatGrids?: boolean;
       embeddings?: boolean;
       vocalActivity?: boolean;
-      stemCache?: boolean;
       stemCacheGb?: number;
       beatGridPickTimeDevice?: 'cpu' | 'gpu';
       analyzeQuietOnly?: boolean;

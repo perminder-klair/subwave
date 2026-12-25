@@ -12,6 +12,7 @@ const CHAPTERS = [
   { id: 'player', label: 'The player' },
   { id: 'faces', label: 'Faces' },
   { id: 'dj', label: 'The DJ' },
+  { id: 'changes', label: 'Song changes' },
   { id: 'observatory', label: 'Sound map' },
   { id: 'stack', label: 'Your stack' },
   { id: 'requests', label: 'Requests' },

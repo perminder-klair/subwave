@@ -26,11 +26,9 @@ import { TryPair, type PairAsk } from './stems/TryPair';
 type SettingsResponse = {
   values?: {
     transitions?: {
-      stemsEnabled?: boolean;
-      stemsStyle?: 'legacy' | 'new-style';
-      newStyleStemBeats?: boolean;
+      stemMixes?: boolean;
       newStyleStemBlends?: boolean;
-      stemBlends?: boolean;
+      newStyleStemBeats?: boolean;
     };
   };
 };
@@ -60,10 +58,11 @@ export default function StemsPage() {
     request: (fetcher, signal) => adminJson(fetcher, '/settings', undefined, signal), toastOnError: false,
   });
   const transitions = settings.data?.values?.transitions;
-  const stemsOn = transitions?.stemsEnabled !== false;
-  const newStyle = transitions?.stemsStyle === 'new-style';
-  const beatsOn = stemsOn && newStyle && transitions?.newStyleStemBeats === true;
-  const blendsOn = stemsOn && (newStyle ? transitions?.newStyleStemBlends === true : transitions?.stemBlends === true);
+  // Which mixes the one switch allows is the controller's to say
+  // (settings/stem-mixes.ts), so each is read, never assumed.
+  const mixesOn = transitions?.stemMixes === true;
+  const beatsOn = mixesOn && transitions?.newStyleStemBeats === true;
+  const blendsOn = mixesOn && transitions?.newStyleStemBlends === true;
   const status = useAdminQuery<StemStatus>({
     key: stemsKeys.status(), adminFetch, enabled: ready, refetchInterval: 15_000,
     request: (fetcher, signal) => adminJson(fetcher, '/stems/status', undefined, signal), toastOnError: false,
@@ -108,7 +107,7 @@ export default function StemsPage() {
         <h1 className="font-display text-3xl font-bold text-ink">Stems</h1>
         <p className="mt-1 text-sm leading-relaxed text-muted">Smoother song changes, made one instrument at a time.</p>
       </div>
-      <Button asChild variant="outline" className="min-h-9"><Link href={settingsHref('stems', 'stems')}><Settings2 size={14} />Stems settings</Link></Button>
+      <Button asChild variant="outline" className="min-h-9"><Link href={settingsHref('stems', 'stem-mixes')}><Settings2 size={14} />Stems settings</Link></Button>
     </header>
 
     {settings.isError && <p role="alert" className="text-sm text-destructive">Stems settings could not be loaded, so what’s on or off below may be out of date.</p>}
@@ -121,14 +120,6 @@ export default function StemsPage() {
       </p></Card>}
 
     {running && jobCard}
-
-    {stemsOn && !newStyle && <Card title="Try New Style stems"
-      right={<Button asChild size="sm" variant="outline"><Link href={settingsHref('stems', 'stems')}>Switch in settings</Link></Button>}>
-      <p className="max-w-[72ch] text-sm leading-relaxed text-muted">
-        This station uses Legacy stems: one kind of blend, made only from stems already saved to disk. New Style splits songs as they’re picked,
-        so it doesn’t need a big saved library, and it adds Stem Beats.
-      </p>
-    </Card>}
 
     {beatsOn && <>
       {grids.data && !grids.data.enabled ? null : <div ref={tryPair}>
@@ -148,7 +139,7 @@ export default function StemsPage() {
       <div className="mt-5 grid grid-cols-1 gap-5">
         {grids.isError && <p role="alert" className="text-sm text-destructive">The preparation job’s status is unavailable.</p>}
         {!running && jobCard}
-        {(beatsOn || (newStyle && blendsOn)) && <Card title="Prepare songs ahead of time">
+        {mixesOn && <Card title="Prepare songs ahead of time">
           <BeatGridAdvanced adminFetch={adminFetch} ready={ready} analysisOff={false} busy={running} showProgress={false} />
           {grids.data?.prepareCues && <p className="mt-3 text-xs text-muted">A beat grid run in the Library also looks for missing mix points.</p>}
         </Card>}

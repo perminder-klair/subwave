@@ -10,7 +10,7 @@
 //           track goes there.
 //   wheel   by distance, so a mouse notch and a touchpad glide agree. The page
 //           doesn't scroll under it, and a page scroll that carries the dial
-//           under the pointer never turns it.
+//           under the pointer never turns it. `wheelPx: null` turns this off.
 //   keys    arrows, Page Up/Down, Home and End, repeating while held. They
 //           preventDefault, so a skin's window shortcuts don't step it again.
 //
@@ -91,8 +91,9 @@ export interface DialOptions extends DialRange {
   valueText?: string;
   /** Pixels of drag to a step, or measured from the element as a drag starts. */
   dragPx: number | ((el: Element) => number);
-  /** Pixels of wheel to a step. A mouse notch is about a hundred. */
-  wheelPx: number;
+  /** Pixels of wheel to a step. A mouse notch is about a hundred. Null, fixed
+   *  for the control's life, leaves the wheel to the page. */
+  wheelPx: number | null;
   /** The one axis a fader runs along; a knob takes either. */
   axis?: DialAxis;
   /** For a fader: the value under a press, or null on its thumb. */
@@ -164,10 +165,10 @@ export function useDial<E extends Drawn>(options: DialOptions): Dial<E> {
     const o = latest.current;
     if (o.locked) o.locked();
     else set(at.current + steps * o.step);
-  }, options.wheelPx);
+  }, options.wheelPx ?? Infinity);
   const ref = useCallback((el: E | null) => {
     node.current = el;
-    const unbind = wheelRef(el);
+    const unbind = latest.current.wheelPx == null ? undefined : wheelRef(el);
     // touch-action: none is not enough on an SVG shape: Chromium still pans
     // the page from it and cancels the drag. Claiming the touch does it.
     const claim = (e: Event) => { if (e.cancelable) e.preventDefault(); };

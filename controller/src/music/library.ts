@@ -223,6 +223,13 @@ export function servableByIds(ids: readonly string[]): db.TrackRecord[] {
   return loaded ? servable(db.getTracksByIds(ids)) : [];
 }
 
+// The slim rows of these ids, in the order asked and once each, as they stand:
+// the never-play list and a walk's hold are the caller's to apply
+// (music/playlists.ts needs to say which rows they took).
+export function rowsByIds(ids: readonly string[]): any[] {
+  return loaded ? db.getTracksByIds([...new Set(ids)]).map(slimTrack) : [];
+}
+
 // Back-compat shim collapsing the DB's split write surfaces (metadata + tags).
 export function set(songId: string, data: any) {
   db.upsertTrackMeta(songId, {

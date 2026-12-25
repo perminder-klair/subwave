@@ -46,7 +46,7 @@ test('the words: label, drops and a lapse', () => {
 });
 
 // ─── The splice tape ────────────────────────────────────────────────────────
-import { countdownText, jointAskedBy, jointAsks, jointCrossSec, jointShape, onAirProgress, tempoText } from './seam';
+import { jointAskedBy, jointAsks, jointCrossSec, jointShape, onAirProgress, tempoText } from './seam';
 
 const armedNone = { sweep: false, blend: false, dissolve: false, chop: false, washout: false, loop: false };
 
@@ -102,9 +102,6 @@ test('tempo, progress and countdown say nothing they do not know', () => {
   assert.equal(onAirProgress({ startedAt: 1000, durationSec: 10 }, 999_000), 1);
   assert.equal(onAirProgress({ durationSec: 200 }, 5), null);
   assert.equal(onAirProgress(null, 5), null);
-  assert.equal(countdownText(162_000, 60_000), '1:42');
-  assert.equal(countdownText(60_000, 60_000), null);
-  assert.equal(countdownText(undefined, 60_000), null);
 });
 
 test('a rendered arrival names its clip from the track before it, never from stemSeam alone', async () => {

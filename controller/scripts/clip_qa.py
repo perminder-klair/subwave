@@ -2,15 +2,14 @@
 stem-blend clip, taken on the arrays the render already holds in memory.
 
 numpy is the ONLY dependency: no torch, no librosa, no scipy, no audio files.
-Every metric function is pure. The three stem renders call it through
-`measure_clip_guarded` (#2640 step 5: the legacy `render_transition`, New
-Style Stem Blend and Stem Beats), AFTER the clip is written, and only log what
+Every metric function is pure. The two stem renders call it through
+`measure_clip_guarded` (#2640 step 5: Stem Blend and Stem Beats), AFTER the clip is written, and only log what
 it returns (#2636 rollout step 1). The thresholds and the veto are later
 steps, in their own policy module. So this file states no pass/fail line: it
 measures, and nothing acts on the numbers yet.
 
 One definition of each metric (#2640, "One definition of each metric"): a kick
-offset from the legacy blend, New Style Stems or Hot Mix is the same number
+offset from a stem blend or Hot Mix is the same number
 when it comes from here.
 
 Contract:
@@ -55,7 +54,7 @@ The metrics (#2636's table plus the one its comment adds):
       `kick_drift_ms` is the worst confident beat's lag and `_median_ms` the
       median; the worst grows with the number of beats, so compare medians
       across paths with different carry lengths.
-      SIGN, the one convention for every path (legacy blend, New Style Stems
+      SIGN, the one convention for every path (stem blends
       and Hot Mix, #2640): incoming minus outgoing, B - A, in ms. Positive
       means the INCOMING kick lands LATE against the outgoing one (equally,
       the outgoing kick is early). It is the sign #2633's `fx-render-test.sh
@@ -95,8 +94,7 @@ The metrics (#2636's table plus the one its comment adds):
       exemption forgave.
   limit_db
       The deepest gain the render applied to fit its ceiling, in dB, never
-      positive. For the legacy blend (its incoming-alone scale and its 0.995
-      backstop) and New Style (its -1 dBFS normalisation) that gain is one
+      positive. For Stem Blend (its -1 dBFS normalisation) that gain is one
       scale over the whole clip. Stem Beats' overlap fit rides a gain over
       the overlap alone, two beats at a time, so its `limit_db` is that
       gain's deepest point and the rest of the clip took less or none. 0.0
@@ -162,6 +160,15 @@ GATE_HOP_S = 512 / 44100.0
 # there to time.
 KICK_BAND_LO_HZ = 120.0
 KICK_BAND_HI_HZ = 200.0
+# A drum stem whose kick band never gets this loud has no kicks. What separation
+# leaves in a passage without drums is not silence, and every onset test below
+# is relative to the stem's own peak, so that residue used to be timed as kicks:
+# three real intros with no drums read as up to 22 beats apart. On 20 real drum
+# windows the kicks peaked at -21.5 dBFS or louder, and the residue at -44 or
+# under. The floor sits nearer the residue, so a quiet recording keeps its kicks.
+# Kick readings logged before this floor overstate unmatched beats and drift for
+# such pairs, so no threshold may be set from them (#2655).
+KICK_ABS_FLOOR = 10 ** (-36.0 / 20.0)
 # Onset envelope: the kick band's analytic-signal amplitude, averaged into
 # 1 ms frames, half-wave rectified difference. Its steepest rise is the attack
 # itself, so a grid pulse and a real kick land on the same frame.
@@ -382,12 +389,10 @@ def _low_band_envelope(x, sr):
 def _onset_envelope(x, sr):
     """Half-wave rectified rise of the kick-band envelope, averaged into 1 ms
     frames: one value per ms, the frame's rise over the previous frame. All
-    zeros when the band never reaches GATE_ABS_FLOOR (-80 dBFS): every onset
-    test downstream is relative to the envelope's own peak, and the FFT's
-    1e-16 residue in an empty band follows the signal closely enough to be
-    "timed" otherwise."""
+    zeros when the band never reaches KICK_ABS_FLOOR: a stem with no kicks has
+    no onsets, so it is never timed and never carries an energy dip."""
     env = _low_band_envelope(x, sr)
-    if env.size == 0 or float(env.max()) < GATE_ABS_FLOOR:
+    if env.size == 0 or float(env.max()) < KICK_ABS_FLOOR:
         env = np.zeros_like(env)
     hop = max(1, int(round(ONSET_HOP_MS / 1000.0 * sr)))
     frames = env.shape[0] // hop
@@ -561,7 +566,7 @@ def limit_metrics(limit_scale):
 def kick_drift_metrics(sr, n, loop, in_drums_ref, in_bars_sec, beats_per_bar):
     """`loop`: the borrowed loop as placed (out_placed['drums']). `in_drums_ref`:
     the incoming HEAD window's drum stem on the clip timeline, whether or not
-    the clip plays it there (the legacy blend mutes it until the drop)."""
+    the clip plays it there (a render may mute it until a drop)."""
     if loop is None or not _finite(loop) or in_bars_sec is None or len(in_bars_sec) == 0:
         return {}
     if not _valid_beats_per_bar(beats_per_bar):

@@ -64,6 +64,7 @@ export function ListenersCard({
   return (
     <Card
       title="Listeners"
+      foldKey="dash-listeners"
       sub={conns ? `${conns.count} connected` : 'live connections'}
       className={className}
       bodyClass="@container grid content-start gap-3"

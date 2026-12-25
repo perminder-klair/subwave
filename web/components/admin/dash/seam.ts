@@ -177,14 +177,6 @@ export function onAirProgress(
   return Math.min(1, Math.max(0, (now - from) / (current.durationSec * 1000)));
 }
 
-/** "1:42" until `at`, or null once it has passed or is not known. */
-export function countdownText(at: number | undefined, now: number): string | null {
-  if (!at) return null;
-  const left = Math.round((at - now) / 1000);
-  if (left <= 0) return null;
-  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-}
-
 /** Who decided the two sides of one join ("out: DJ · in: you"): the exit of
  *  the track before it and the entry of the track after. Empty when neither. */
 export function jointAskedBy(

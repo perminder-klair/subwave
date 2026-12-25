@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, m } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { useGlassOn } from '../../hooks/useGlassOn';
 import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
 import { GlassLayer, type GlassOptics } from '../liquid-glass/glass-layer';
@@ -50,14 +50,15 @@ import {
 } from 'lucide-react';
 import AlexaIcon from './connect/AlexaIcon';
 import { useAdminAuth } from '../../lib/adminAuth';
-import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
 import { DashLayoutControls, DashLayoutProvider } from './dash/DashLayoutControls';
+import PageTransition from './PageTransition';
+import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
 import { useStationFeed } from '../../hooks/useStationFeed';
 import { useTalking } from '../../hooks/useTalking';
-import SignInForm from './SignInForm';
+import AdminSignIn from './AdminSignIn';
 import NavidromeBanner from './NavidromeBanner';
 import MusicStarvedBanner from './MusicStarvedBanner';
 import StationSwitcher from './StationSwitcher';
@@ -246,6 +247,11 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+// Every rail link, top to bottom: the order a page turn takes its direction from.
+const RAIL_ORDER = NAV_SECTIONS.flatMap(s =>
+  s.items.flatMap(n => [n.href, ...(n.children ?? []).map(c => c.href)]),
+);
+
 const FOOTER_LINKS: { href: string; label: string; icon: NavIcon; pill: string }[] = [
   { href: '/manual', label: 'Manual', icon: BookOpen, pill: '↗' },
   { href: 'https://discord.gg/vjVbVKnMBa', label: 'Discord', icon: MessageCircle, pill: '↗' },
@@ -270,12 +276,14 @@ export interface AdminShellProps {
   // Resolved server-side from the `sidebar_state` cookie so the rail renders
   // collapsed/expanded on first paint without a hydration flash.
   defaultOpen?: boolean;
+  /** A station run by SUB/WAVE Cloud: its operator has no `.env` to look in. */
+  hosted?: boolean;
 }
 
 // Routes that take the whole inset — no max-width, no padding.
 const FULL_BLEED_ROUTES = ['/admin/shows/schedule'];
 
-export default function AdminShell({ children, defaultOpen = true }: AdminShellProps) {
+export default function AdminShell({ children, defaultOpen = true, hosted = false }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { auth, needsAuth, hydrated, lockedUntil, signIn, signOut, adminFetch } = useAdminAuth();
@@ -283,15 +291,6 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
   // Navidrome down raises the starve banner too; show only the specific one.
   const [navidromeOk, setNavidromeOk] = useState(true);
   const [musicStarved, setMusicStarved] = useState(false);
-
-  const handleSignIn = useCallback(
-    async (user: string, pass: string): Promise<SignInResult> => {
-      const res = await signIn(user, pass);
-      if (res?.ok && pathname !== '/admin/dash') router.push('/admin/dash');
-      return res;
-    },
-    [signIn, pathname, router],
-  );
 
   // First-run redirect into the wizard. Public endpoint, no auth needed.
   useEffect(() => {
@@ -315,8 +314,11 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
     return (
       <div className="admin-root paper min-h-screen">
         <SignedOutHeader />
-        <div className="mx-auto max-w-[1440px] px-7 py-12">
-          <SignInForm onSubmit={handleSignIn} lockedUntil={lockedUntil} />
+        {/* No redirect on success: the gate stands in for the page that was opened,
+            so signing in shows that page. `/admin` itself goes to the Dash. */}
+        {/* Hung from the top, not centred: a message under the fields must not move them. */}
+        <div className="px-5 pt-6 pb-10 sm:pt-[12vh]">
+          <AdminSignIn onSubmit={signIn} lockedUntil={lockedUntil} hosted={hosted} />
         </div>
       </div>
     );
@@ -326,7 +328,7 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
     <AdminQueryProvider key={auth}>
       <DashLayoutProvider pathname={pathname}>
       <div className="admin-root paper admin-booth">
-        <SidebarProvider defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
+        <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
           <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
           <SidebarInset className="min-w-0 bg-transparent">
             <TopBar
@@ -348,18 +350,12 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
                   : 'mx-auto w-full max-w-[1440px] min-w-0 px-6 py-6'
               }
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <m.div
-                  key={pathname}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.12 }}
-                  className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
-                >
-                  {children}
-                </m.div>
-              </AnimatePresence>
+              <PageTransition
+                pathname={pathname}
+                className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
+              >
+                {children}
+              </PageTransition>
             </div>
           </SidebarInset>
         </SidebarProvider>
@@ -575,6 +571,12 @@ function NavActiveBg() {
   );
 }
 
+// The transition types for a rail link (page-turn.ts).
+function useRailTurn(pathname: string | null) {
+  const { isMobile } = useSidebar();
+  return (href: string) => (isMobile ? STILL_TURN : pageTurn(pathname, href, RAIL_ORDER));
+}
+
 function NavItemRow({
   item,
   pathname,
@@ -585,11 +587,12 @@ function NavItemRow({
   onNavigate: () => void;
 }) {
   const active = !!pathname && pathname.startsWith(item.href);
+  const turn = useRailTurn(pathname);
   const Icon = item.icon;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={active} tooltip={item.label}>
-        <Link href={item.href} onClick={onNavigate}>
+        <Link href={item.href} transitionTypes={turn(item.href)} onClick={onNavigate}>
           {active && <NavActiveBg />}
           <Icon className="relative z-[1] shrink-0 opacity-80" strokeWidth={2} aria-hidden="true" />
           <span className="relative z-[1] flex-1 truncate">{item.label}</span>
@@ -612,6 +615,7 @@ function CollapsibleNavItem({
   onNavigate: () => void;
 }) {
   const children = item.children ?? [];
+  const turn = useRailTurn(pathname);
   const searchParams = useSearchParams();
 
   // Tab-based groups share the parent page, so a child is active when the page
@@ -644,7 +648,7 @@ function CollapsibleNavItem({
     <Collapsible open={open} onOpenChange={setOpen} asChild>
       <SidebarMenuItem>
         <SidebarMenuButton asChild isActive={parentActive} tooltip={item.label}>
-          <Link href={item.href} onClick={onNavigate}>
+          <Link href={item.href} transitionTypes={turn(item.href)} onClick={onNavigate}>
             {parentActive && <NavActiveBg />}
             <Icon
               className="relative z-[1] shrink-0 opacity-80"
@@ -669,7 +673,7 @@ function CollapsibleNavItem({
               return (
                 <SidebarMenuSubItem key={sub.id}>
                   <SidebarMenuSubButton asChild isActive={childActive(sub)}>
-                    <Link href={sub.href} onClick={onNavigate}>
+                    <Link href={sub.href} transitionTypes={turn(sub.href)} onClick={onNavigate}>
                       <SubIcon aria-hidden="true" />
                       <span className="truncate">{sub.label}</span>
                     </Link>
@@ -721,7 +725,7 @@ function TopBar({
     (typeof listeners === 'number' ? listeners : null);
 
   return (
-    <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
+    <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-[calc(env(safe-area-inset-top)_+_0.625rem)] pb-2.5 sm:px-6">
       <SidebarTrigger className="-ml-1 size-9 shrink-0 sm:size-7" />
       <Separator orientation="vertical" className="hidden h-5 sm:block" />
       <Breadcrumb className="hidden sm:block">

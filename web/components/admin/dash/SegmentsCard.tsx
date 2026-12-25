@@ -55,7 +55,7 @@ export function SegmentsCard({ segments, skills, busy, className }: { segments: 
     '--strip-columns': stripColumns((open ? pads.length : shownWide) + (hiddenWide > 0 ? 1 : 0)),
   });
   return (
-    <Card title="DJ segments" sub="fire on demand" bodyClass="@container" className={className}>
+    <Card title="DJ segments" className={className} foldKey="dash-segments" sub="fire on demand" bodyClass="@container">
       <div
         ref={stripRef}
         className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] sm:@min-[720px]:grid-cols-[repeat(var(--strip-columns),minmax(0,1fr))]"

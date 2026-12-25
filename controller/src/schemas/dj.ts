@@ -210,3 +210,12 @@ export type FadeBody = SkipBody;
  */
 export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
+
+/**
+ * Why `POST /dj/speech/stop` stopped nothing (the `reason` of its 409/503):
+ *   * `no-speech`: nothing is being said;
+ *   * `programme-paused`: nobody is listening, or the station is off air;
+ *   * `mixer-too-old`: the mixer has no `speech_stop` (an older broadcast image).
+ */
+export const STOP_SPEECH_REFUSAL_REASONS = ['no-speech', 'programme-paused', 'mixer-too-old'] as const;
+export type StopSpeechRefusalReason = (typeof STOP_SPEECH_REFUSAL_REASONS)[number];

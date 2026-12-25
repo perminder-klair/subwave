@@ -814,9 +814,15 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
+  stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Dismissing the note is the only thing a client may do to it.
+  stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
+  // Replaced by stemMixes. Still checked, so an older client gets the answer it
+  // expects, and then ignored (settings/stem-mixes.ts).
   stemsEnabled: settingsBoolLike(),
   stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
   newStyleStemBlends: settingsBoolLike(),
+  newStyleTempoMatch: settingsStrictOneOf([true, false], 'transitions.newStyleTempoMatch must be true or false'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
   // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),

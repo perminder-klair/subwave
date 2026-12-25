@@ -209,7 +209,7 @@ export default function DebugPanel() {
               ) : (
                 <ScrollArea className="max-h-80">
                   {data.queue?.upcoming?.map((t, i) => (
-                    <div key={i} className="track-row grid grid-cols-[24px_1fr_auto]">
+                    <div key={i} className="track-row !grid-cols-[24px_minmax(0,1fr)_auto]">
                       <span className="idx">{i + 1}</span>
                       <span className="title">
                         {t.title} <span className="artist">— {t.artist}</span>

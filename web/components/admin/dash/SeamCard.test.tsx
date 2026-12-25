@@ -20,19 +20,18 @@ const entry = (id: string, extra: Partial<QueueEntry> = {}): QueueEntry => ({
 } as QueueEntry);
 const movable: RowControls = { editable: true, movable: true, next: true, up: true, down: true };
 
-function render({ read, queue, controls, nextTransition, history = [] }: {
+function render({ read, queue, controls, history = [] }: {
   read: SeamRead | null;
   queue: QueueEntry[];
   controls?: RowControls[];
-  nextTransition?: string;
   history?: QueueEntry[];
 }) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity } } });
   client.setQueryData(dashKeys.seam(), read);
   client.setQueryData(dashKeys.queueStatus(), []);
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(SeamCard, {
-    onAir: null, renderStemPreview: () => null, queueUpcoming: queue, history,
-    controls: controls ?? queue.map(() => movable), queueBusy: false, busy: null, nextTransition,
+    onAir: null, queueUpcoming: queue, history,
+    controls: controls ?? queue.map(() => movable), queueBusy: false, busy: null,
     canClear: true, onClear: () => {}, onMove: () => {}, onRemove: () => {}, onCancelBlock: () => {},
     steerQueued: new Set<string>(),
   })));
@@ -82,18 +81,18 @@ test('the join out of the last seam row sits under that row, not under the whole
   assert.ok(out < body.indexOf('Title u5 — Artist u5'), 'before the fifth row');
 });
 
-test('a row says why it cannot move, and Next transition says what it reads', () => {
+test('a row says why it cannot move', () => {
   const pinned: RowControls = {
     editable: true, movable: false, next: false, up: false, down: false,
     why: 'In Auto the DJ\'s own picks keep their places: switch to Manual to move them',
   };
   const html = render({ read: read([seamItem('u1')]), queue: [entry('u1')], controls: [pinned] });
   assert.match(html, /title="In Auto the DJ&#x27;s own picks keep their places: switch to Manual to move them"/);
-  // Under pair-aware drain no seam is armed for most of a track: the dash is
-  // the normal reading, and the hint says so.
-  assert.match(html, /title="Not armed yet — the seam is decided when the next track is handed to the mixer"/);
-  const armed = render({ read: read([seamItem('u1')]), queue: [entry('u1')], nextTransition: 'Stem Blend' });
-  assert.match(armed, /title="How the on-air track hands over to the first queued track"/);
+});
+
+test('the change coming up is told once, on the deck above, not again by the queue', () => {
+  const html = text(render({ read: read([Object.assign(seamItem('u1'), { airsAt: Date.now() + 40_000 })]), queue: [entry('u1')] }));
+  assert.doesNotMatch(html, /next transition|\bin 0:\d\d/i);
 });
 
 test('without the seam read the queue keeps its own rows, controls and one block cancel', () => {
@@ -101,7 +100,6 @@ test('without the seam read the queue keeps its own rows, controls and one block
   const html = render({
     read: null,
     queue: [entry('u1', { block }), entry('u2', { block: { ...block, index: 2 } }), entry('u3')],
-    nextTransition: undefined,
   });
   const body = text(html);
   assert.match(body, /Transition details are loading or unavailable/);
@@ -114,4 +112,20 @@ test('without the seam read the queue keeps its own rows, controls and one block
   assert.equal(body.match(/cancel rest/g)?.length, 1);
   assert.doesNotMatch(body, /Cancel block/);
   assert.match(body, /3 upcoming/i);
+});
+
+test('a long queue folds after two rows on a phone, with every row still in the markup', () => {
+  const ids = ['u1', 'u2', 'u3', 'u4', 'u5'];
+  for (const seams of [read(ids.map(id => seamItem(id))), null]) {
+    const html = render({ read: seams, queue: ids.map(id => entry(id)) });
+    assert.equal(html.match(/<li class="[^"]*max-sm:hidden/g)?.length, 3);
+    for (const id of ids) assert.match(text(html), new RegExp(`Title ${id} — Artist ${id}`));
+    assert.match(html, /aria-label="Show 3 more queued tracks"/);
+    assert.match(html, /\+3 more/);
+  }
+});
+
+test('a queue of two has nothing to fold', () => {
+  const html = render({ read: read([seamItem('u1'), seamItem('u2')]), queue: [entry('u1'), entry('u2')] });
+  assert.doesNotMatch(html, /more queued|<li class="[^"]*max-sm:hidden/);
 });

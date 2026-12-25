@@ -355,6 +355,7 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/queue/clear'", "action: 'clear'"],
     ['dj.ts', "router.delete('/dj/queue/:trackId'", "action: 'remove'"],
     ['dj.ts', "router.post('/dj/fade'", "action: 'fade'"],
+    ['dj.ts', "router.post('/dj/speech/stop'", "action: 'stop-speech'"],
     ['dj.ts', "router.post('/dj/seam/ask'", "action: 'transition'"],
     ['dj.ts', "router.post('/dj/queue-track'", "action: 'queue'"],
     ['dj.ts', "'/dj/queue-block'", "action: 'queue'"],

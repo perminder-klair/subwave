@@ -12,7 +12,6 @@ import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Card } from './ui';
 import { DashGrid } from './dash/DashGrid';
-import { useDashLayout } from './dash/DashLayoutControls';
 import { CustomDashCard } from './dash/CustomDashCard';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { RequestsCard } from './dash/RequestsCard';
@@ -84,11 +83,11 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
-import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
+import NowPlayingWaveform from './mixing-desk/NowPlayingWaveform';
+import { MixingDeskStatus } from './mixing-desk/MixingDeskStatus';
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
-  const { layouts } = useDashLayout();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   // Stats' health lamps link to cards here by hash (#llm-recent-calls).
@@ -264,6 +263,23 @@ export default function DashPanel() {
       else notify.ok('skip track done');
     } catch (e) {
       notify.err(`skip track: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // No confirm: it exists to be quick, and the song plays on. The controller
+  // refuses with its reason when nothing is being said.
+  const stopSpeech = async () => {
+    setBusy('stop-speech');
+    try {
+      await actionMutation.mutateAsync({ path: '/dj/speech/stop', body: {} });
+      const lag = Math.round(status?.stream?.bufferSeconds ?? 0);
+      notify.ok(lag > 0
+        ? `Speech stopped. Listeners hear it end in about ${lag} seconds.`
+        : 'Speech stopped.');
+    } catch (e) {
+      notify.err(`stop speech: ${errorMessage(e)}`);
     } finally {
       setBusy(null);
     }
@@ -589,29 +605,29 @@ export default function DashPanel() {
           pickerBusy={!!q.pickerBusy}
           busy={busy}
           onSkip={openSkip}
+          onStopSpeech={() => void stopSpeech()}
           fileFormat={fileFormat}
         /> },
         { id: 'mixing', label: 'Mixing Desk', content: <Card title="Mixing Desk" right={<MixingDeskStatus />}>
-          <NowPlayingWaveform playheadStyle={layouts.playhead}>
-            {desk => <SeamCard
-              {...desk}
-              tz={tz}
-              locale={locale}
-              queueUpcoming={upcoming}
-              history={history}
-              controls={controls}
-              queueBusy={queueBusy}
-              busy={busy}
-              nextTransition={q.nextTransition ?? undefined}
-              canClear={!!q.queueRev && upcoming.length > 0}
-              onClear={() => setConfirmClear(true)}
-              onMove={moveQueued}
-              onRemove={track => { void cancelQueued(track); }}
-              onCancelBlock={cancelBlock}
-              steerQueued={steerQueued}
-            />}
-          </NowPlayingWaveform>
-        </Card> },
+        <NowPlayingWaveform>
+          {onAir => <SeamCard
+            onAir={onAir}
+            tz={tz}
+            locale={locale}
+            queueUpcoming={upcoming}
+            history={history}
+            controls={controls}
+            queueBusy={queueBusy}
+            busy={busy}
+            canClear={!!q.queueRev && upcoming.length > 0}
+            onClear={() => setConfirmClear(true)}
+            onMove={moveQueued}
+            onRemove={track => { void cancelQueued(track); }}
+            onCancelBlock={cancelBlock}
+            steerQueued={steerQueued}
+          />}
+        </NowPlayingWaveform>
+      </Card> },
         { id: 'voice', label: 'Manual voice DJ', content: <TalkDesk
           suggestions={saySuggestions}
           refreshing={refreshSuggestionsMutation.isPending}

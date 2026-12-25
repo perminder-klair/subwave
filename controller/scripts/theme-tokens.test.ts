@@ -21,6 +21,7 @@ import {
   tokenType,
   isValidTokenValue,
 } from '../src/theme-tokens.js';
+import { THEME_COLOR_KEYS } from '../src/llm/internal/prompts/generate.js';
 
 test('every descriptor has a valid type + non-empty label/key', () => {
   for (const t of THEME_TOKENS) {
@@ -98,6 +99,16 @@ test('texture + finish tokens accept only their own closed sets', () => {
     assert.ok(!isValidTokenValue('--texture', v), `texture ${JSON.stringify(v)} rejected`);
     assert.ok(!isValidTokenValue('--finish', v), `finish ${JSON.stringify(v)} rejected`);
   }
+});
+
+test('the admin input tokens are optional colours the AI generator is not asked for', () => {
+  assert.deepEqual(THEME_TOKENS.filter((t) => t.optional).map((t) => t.key), ['--field-admin', '--input-admin']);
+  for (const key of ['--field-admin', '--input-admin']) {
+    assert.ok(isValidTokenValue(key, 'rgba(31, 29, 33, 0.6)'));
+    assert.ok(!isValidTokenValue(key, 'red; background:url(x)'));
+    assert.ok(!THEME_COLOR_KEYS.includes(key), `${key} must stay out of the generator prompt`);
+  }
+  assert.ok(THEME_COLOR_KEYS.includes('--field'));
 });
 
 test('unknown keys never validate', () => {

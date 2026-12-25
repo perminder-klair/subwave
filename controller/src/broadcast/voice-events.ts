@@ -45,6 +45,9 @@ export interface QueuedSegment {
 // Bounds the voice.end timer so a mangled WAV header can't park one hours out.
 const MAX_SEGMENT_MS = 90_000;
 
+// The voice.end still owed for each clip on air, so a stopped one can end early.
+const pendingEnds = new Map<string, { timer: ReturnType<typeof setTimeout>; end: (cutAtMs?: number) => void }>();
+
 // voice.queued → voice.start → voice.end, all three paired by `voiceId`.
 //
 // This fires when the station COMMITS to a clip, before the queue wait, the
@@ -118,12 +121,27 @@ export function notifySpoken(seg: SpokenSegment): void {
   }
 
   const delay = endsAtMs != null ? Math.max(0, endsAtMs - Date.now()) : durationMs;
-  const timer = setTimeout(() => {
+  const end = (cutAtMs?: number) => {
+    pendingEnds.delete(seg.voiceId);
+    const endedAtMs = cutAtMs ?? endsAtMs;
     webhooks.notify('voice.end', {
       ...identity,
-      ...(endsAtMs != null ? { endedAt: new Date(endsAtMs).toISOString() } : {}),
+      ...(cutAtMs != null && seg.airedAt != null ? { durationMs: Math.max(0, Math.min(durationMs, cutAtMs - seg.airedAt)) } : {}),
+      ...(endedAtMs != null ? { endedAt: new Date(endedAtMs).toISOString() } : {}),
+      ...(cutAtMs != null ? { cut: true } : {}),
     });
-  }, Math.min(MAX_SEGMENT_MS, delay));
+  };
+  const timer = setTimeout(end, Math.min(MAX_SEGMENT_MS, delay));
   // A pending end-of-speech ping must never hold the process open.
   timer.unref?.();
+  pendingEnds.set(seg.voiceId, { timer, end });
+}
+
+// The operator stopped this clip (#2759): its voice.end goes out now, with the
+// length that aired and `cut: true`.
+export function notifyCut(voiceId: string, atMs: number): void {
+  const pending = pendingEnds.get(voiceId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pending.end(atMs);
 }

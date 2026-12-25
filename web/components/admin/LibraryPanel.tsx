@@ -75,41 +75,43 @@ function LibraryBody() {
     // grid-cols-1: the implicit `auto` track is sized by min-content, so a
     // doorway card's un-shrinkable copy blew the column past a phone viewport.
     <div className="grid grid-cols-1 gap-5">
-      <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-3">
-        <a href="/admin/library/stems" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft">
+      {/* On a phone the three doors are one row of icon + name, so the page starts
+          with the library and not with the way out of it. */}
+      <div className="grid min-w-0 grid-cols-3 gap-2 sm:grid-cols-1 sm:gap-3 lg:grid-cols-3">
+        <a href="/admin/library/stems" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft max-sm:flex-col max-sm:gap-2 max-sm:px-1.5 max-sm:py-3 max-sm:text-center">
           <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white"><AudioLines size={18} /></span>
-          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Stems</span><span className="block font-mono text-[10px] text-muted">Stem Blend · Stem Beats · transition data</span></span>
-          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
+          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink max-sm:text-xs">Stems</span><span className="hidden font-mono text-[10px] text-muted sm:block">Stem Blend · Stem Beats · transition data</span></span>
+          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink max-sm:hidden" />
         </a>
         <a
           href="/admin/playlists"
-          className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft"
+          className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft max-sm:flex-col max-sm:gap-2 max-sm:px-1.5 max-sm:py-3 max-sm:text-center"
         >
           <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white">
             <ListMusic size={18} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-bold text-ink">Playlist Builder</span>
-            <span className="block font-mono text-[10px] text-muted">
-              describe a vibe → an ordered set · edit by hand · save to Navidrome
+            <span className="block text-sm font-bold text-ink max-sm:text-xs">Playlist Builder</span>
+            <span className="hidden font-mono text-[10px] text-muted sm:block">
+              describe a vibe → an ordered set · edit by hand · save to your music server
             </span>
           </span>
-          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
+          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink max-sm:hidden" />
         </a>
         <a
           href="/observatory"
-          className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft"
+          className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft max-sm:flex-col max-sm:gap-2 max-sm:px-1.5 max-sm:py-3 max-sm:text-center"
         >
           <span className="grid size-9 flex-none place-items-center border border-ink bg-ink text-bg">
             <Telescope size={18} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-bold text-ink">Observatory</span>
-            <span className="block font-mono text-[10px] text-muted">
+            <span className="block text-sm font-bold text-ink max-sm:text-xs">Observatory</span>
+            <span className="hidden font-mono text-[10px] text-muted sm:block">
               fly the library as a starfield — moods, clusters, outliers
             </span>
           </span>
-          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
+          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink max-sm:hidden" />
         </a>
       </div>
 

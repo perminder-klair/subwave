@@ -38,11 +38,21 @@ export function newStyleStandDown(): 'pair-drain-off' | 'grids-off' | null {
 }
 
 export function regularStemBlendsEnabled(): boolean {
-  const transitions = settings.get()?.transitions;
-  if (transitions?.stemsEnabled === false) return false;
-  return transitions?.stemsStyle === 'new-style'
-    ? newStyleWanted().blends && newStyleStandDown() === null
-    : transitions?.stemBlends === true;
+  return newStyleWanted().blends && newStyleStandDown() === null;
+}
+
+/** Whether a New Style Stem Blend stretches the outgoing track onto the
+ *  incoming tempo (broadcast/stem-tempo-match.ts). Read by the render and by
+ *  the Mixing Desk's "can this pair blend", so the two never disagree. */
+export function newStyleTempoMatchEnabled(): boolean {
+  return settings.get()?.transitions?.newStyleTempoMatch === true;
+}
+
+/** Whether the DJ's searches lean towards the tempo of the track a pick follows
+ *  (music/tempo-lean.ts): only while New Style Stem Blend can run, because that
+ *  is the mix that needs two tempos close together. */
+export function pickTempoLeanEnabled(): boolean {
+  return regularStemBlendsEnabled();
 }
 
 export function stemBeatsEnabled(): boolean {

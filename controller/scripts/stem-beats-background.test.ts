@@ -7,8 +7,11 @@
 // its files removed: the recheck rejects it, or the pair it was made for
 // breaks up while it runs.
 //
-// The render and the pair's plan are stubbed on the queue's own seams
-// (`_renderStemBeats`, `_planStemBeats`); what a render does is
+// Nothing renders in the background for a pair Stem Blend can mix: that one is
+// the drain's, with Stem Beats as the backup if it fails.
+//
+// The render, the pair's plan and Stem Blend's verdict are stubbed on the
+// queue's own seams (`_renderStemBeats`, `_planStemBeats`, `_stemBlendSuits`); what a render does is
 // broadcast/stem-beats.ts, and every decision here is
 // broadcast/stem-beats-prep-policy.ts (scripts/stem-beats-prep-policy.test.ts).
 //
@@ -31,12 +34,13 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 
 const settings = await import('../src/settings.js');
+const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { claimAnalyzerJob, releaseAnalyzerJob } = await import('../src/music/analyzer-job-slot.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
 await settings.load();
-await settings.update({
+await updateReplacedStems({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   audio: { wholeTrackBeatGrids: true },
   transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: false },
@@ -88,7 +92,7 @@ beforeEach(() => {
   });
   q._planStemBeats = () => plan ?? { outcome: 'missing-cues' };
   q._renderBlend = async () => null;
-  q._pickStems = () => new Promise(() => {});
+  q._stemBlendSuits = () => false;
   q.log = (kind: string, text: string, meta?: unknown) => { booth.push(`[${kind}] ${text}`); return log(kind, text, meta); };
 });
 
@@ -126,6 +130,30 @@ test('the pair renders once, as its successor is queued, and the drain arms that
   assert.equal(x.stemBlend?.clipPath, render.clipPath);
   assert.ok(booth.some(line => line.includes('Stem Beats armed: X')), booth.join('\n'));
   assert.ok(filesOf(render).every(existsSync), 'an armed render keeps its files');
+});
+
+test('a pair Stem Blend can mix renders no Stem Beats in the background', async () => {
+  q._stemBlendSuits = () => true;
+  const clip = { clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 };
+  q._renderBlend = async () => clip;
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(renders.length, 0);
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+});
+
+test('Stem Beats is still tried when a pair left to Stem Blend fails to render', async () => {
+  q._stemBlendSuits = () => true;
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => renders.length === 1, 'the drain\'s Stem Beats render');
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
 });
 
 test('a render the recheck rejects is discarded with its files, and nothing renders again', async () => {
@@ -225,7 +253,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
   const boundaryMs = Date.now() + 600_000;
   const week: Record<number, (string | null)[]> = {};
   for (let d = 0; d < 7; d++) week[d] = Array(24).fill('long');
-  await settings.update({
+  await updateReplacedStems({
     timezone: 'UTC', fadeAtShowEnd: true, maxTrackSeconds: 0,
     shows: [{ id: 'long', name: 'Long Player', topic: 'ambient', personaId: previous.personas[0].id, fadeAtShowEnd: null }],
     schedule: week,
@@ -240,7 +268,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
     const lines = booth.filter(line => line.includes('show boundary fade: "X"'));
     assert.equal(lines.length, 1, booth.join('\n'));
   } finally {
-    await settings.update({
+    await updateReplacedStems({
       fadeAtShowEnd: previous.fadeAtShowEnd, maxTrackSeconds: previous.maxTrackSeconds,
       shows: previous.shows, schedule: previous.schedule, scheduleOverride: previous.scheduleOverride ?? null,
     });

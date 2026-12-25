@@ -35,6 +35,7 @@ import {
 import { SHOW_MAX_TRACK_SECONDS, SHOW_MIN_TRACK_LENGTH_MAX } from '../schemas/show.js';
 import type { ReasoningEffort } from '../schemas/reasoning.js';
 import { DEFAULT_THEME_ID } from '../themes.js';
+import { stemMixFields } from './stem-mixes.js';
 import {
   AAC_BITRATES,
   FESTIVAL_DEFAULTS,
@@ -798,26 +799,19 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
-    // Umbrella switch and path selector. Existing installs stay on the
-    // upstream path; the defaults preserve existing stem settings behavior.
-    stemsEnabled: true,
-    stemsStyle: 'legacy' as 'legacy' | 'new-style',
-    newStyleStemBlends: false,
+    // The one stem switch. The station picks the mix for each pair, and the
+    // switches this replaced are written from it (settings/stem-mixes.ts).
+    stemMixes: false,
+    // The admin's note to a station the upgrade moved off Legacy blends, until
+    // it is dismissed.
+    stemMixesNotice: false,
+    ...stemMixFields(false),
     cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
     // stem-blend clips — can be sized for the actual pair (#749). Kill-switch: off
     // reverts to the eager drain.
     pairDrain: true, // retained for older settings clients
-    // Needs the heavy analyzer with a warmed legacy stem cache.
-    stemBlends: false,
-    newStyleStemBeats: false,
-    // Separate a picked track's missing stem windows while it is held behind
-    // the on-air one (broadcast/pick-stems.ts, #2197), so the cache fills with
-    // what the station plays instead of waiting for the bulk backfill. Off
-    // until its load on the mixer has been measured: it runs Demucs during
-    // the broadcast, on the same worker as the blend render.
-    pickTimeStems: false,
     // Fade curve for PLAIN song-to-song crossfades: false = linear (two
     // different songs dip ~3 dB mid-fade), true = equal-power (cos out, sin^1.5
     // in, level held within 0.7 dB). Effects, stem-blend clip seams, jingles

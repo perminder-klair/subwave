@@ -58,7 +58,7 @@ test('hidden boxes survive storage without losing their row positions', () => {
   assert.deepEqual(saved.hidden, ['booth']);
 });
 
-test('custom cards and playhead preferences are restored from storage', () => {
+test('custom cards are restored from storage', () => {
   const customCards = [
     { id: 'custom-one', kind: 'artwork', name: 'Album cover' },
     { id: 'custom-two', kind: 'cartwall', name: 'Live carts' },
@@ -68,7 +68,7 @@ test('custom cards and playhead preferences are restored from storage', () => {
     playhead: 'plain',
   }));
   assert.deepEqual(saved.customCards, customCards);
-  assert.equal(saved.playhead, 'plain');
+  assert.equal('playhead' in saved, false);
   const rows = mergeRows([{ full: ['booth'], left: [], right: [] }],
     defaultRows('desktop', ['booth', 'custom-one']));
   assert.deepEqual(rows[1]?.full, ['custom-one']);

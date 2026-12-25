@@ -17,8 +17,8 @@ function CopyUrl({ url }: { url: string }) {
     else notify.err('Could not copy');
   };
   return (
-    <div className="flex items-center gap-2">
-      <code className="flex-1 truncate text-[12px]">{url}</code>
+    <div className="flex min-w-0 items-center gap-2">
+      <code className="min-w-0 flex-1 truncate text-[12px]">{url}</code>
       <Btn sm onClick={copy}>Copy</Btn>
     </div>
   );
@@ -49,12 +49,12 @@ export default function IntegrationsTab({ catalog }: Props) {
   ].join('\n');
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Card
         title="Stream URLs"
         sub="Point any player, speaker, or hub at these. MP3 is always live; the others turn on in Settings → Broadcast & mixer."
       >
-        <div className="grid gap-2.5">
+        <div className="grid grid-cols-1 gap-2.5">
           {catalog.streamMounts.map(m => (
             <div key={m.mount} className="border border-separator-strong bg-bg px-3 py-2.5">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -77,7 +77,7 @@ export default function IntegrationsTab({ catalog }: Props) {
         title="Now-playing feeds"
         sub="Poll these for live metadata — the current track, queue, and station context."
       >
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div>
             <div className="caption mb-1">Current track + context</div>
             <CopyUrl url={nowPlaying} />

@@ -13,6 +13,10 @@ import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming,
 import { beatThisModelSha256, wholeTrackBeatGridSchema } from '../src/schemas/beat-grid.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
 
+// Imported late: settings binds its paths to STATE_DIR when it loads.
+const updateReplacedStems: typeof import('./test-utils/legacy-stems.js').updateReplacedStems =
+  async patch => (await import('./test-utils/legacy-stems.js')).updateReplacedStems(patch);
+
 const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
 process.env.STATE_DIR = state;
 // It answers every call with an error at once (test-utils/http.ts).
@@ -25,8 +29,7 @@ delete process.env.ANALYZE_DOWNBEATS;
 
 // Whole-track grids are the audio.wholeTrackBeatGrids setting alone.
 async function wholeTrack(on: boolean) {
-  const settings = await import('../src/settings.js');
-  await settings.update({ audio: { wholeTrackBeatGrids: on } });
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: on } });
 }
 
 const fingerprint = (hex: string) => ({ sha256: hex.repeat(64), bytes: 123, complete: true });
@@ -310,7 +313,7 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
   const { queue } = await import('../src/broadcast/queue.js');
   const { tagger } = await import('../src/broadcast/tagger.js');
   await settings.load();
-  await settings.update({
+  await updateReplacedStems({
     personas: settings.get().personas.map((person, i) => i ? person : { ...person, djMode: true }),
     crossfadeDuration: 9,
     transitions: { pairDrain: true, effects: { loop: true, chop: true, washout: true } },
@@ -351,21 +354,14 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     } finally {
       tagger.running = false;
     }
-    // Quiet-only analysis and a station that can separate at pick time keep
-    // the analyzer from speculative grid work (beat-grid-background-policy.ts).
-    await settings.update({ audio: { analyzeQuietOnly: true } });
+    // Quiet-only analysis keeps the analyzer from speculative grid work
+    // (beat-grid-background-policy.ts).
+    await updateReplacedStems({ audio: { analyzeQuietOnly: true } });
     try {
       await queue.maybePrepareQueuedBeatGrid();
       assert.equal(measured, before);
     } finally {
-      await settings.update({ audio: { analyzeQuietOnly: false } });
-    }
-    await settings.update({ transitions: { pickTimeStems: true, stemBlends: true }, audio: { stemCache: true } });
-    try {
-      await queue.maybePrepareQueuedBeatGrid();
-      assert.equal(measured, before);
-    } finally {
-      await settings.update({ transitions: { pickTimeStems: false, stemBlends: false }, audio: { stemCache: false } });
+      await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
     }
     current = playbackGrid.source;
     let markStarted!: () => void;
@@ -418,14 +414,14 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0
       WHERE track_id = ?`).run(
       JSON.stringify({ ...playbackGrid, beatsMs: shiftedBeats, downbeatsMs: shiftedBeats.filter((_, i) => i % 4 === 0) }), id);
-    await settings.update({ maxTrackSeconds: 113, maxTrackLengthMode: 'cut' });
+    await updateReplacedStems({ maxTrackSeconds: 113, maxTrackLengthMode: 'cut' });
     const capped = await handoff();
     assert.match(capped, /liq_washout="true"/);
     assert.match(capped, /liq_cue_out="113"/);
     assert.match(capped, /:112\.750:exit:113$/);
     assert.equal(queue.upcoming[0].cueOutSec, 112.75);
     assert.equal(queue.upcoming[0].gridExitBaselineSec, 113);
-    await settings.update({ maxTrackSeconds: 0 });
+    await updateReplacedStems({ maxTrackSeconds: 0 });
     const resolveBoundaryCut = queue.resolveBoundaryCut;
     queue.resolveBoundaryCut = () => ({ cueOutSec: 113, overshootSec: 8 });
     try {
@@ -475,8 +471,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   // events is the same, and the polls below already step at 20 ms.
   _setBackfillPacingForTests({ waitMs: 20, yieldMs: 20 });
   t.after(() => _setBackfillPacingForTests(null));
-  const settings = await import('../src/settings.js');
-  await settings.update({ audio: { beatGridBackgroundPaused: true } });
+  await updateReplacedStems({ audio: { beatGridBackgroundPaused: true } });
   const sql = db.requireDb();
   sql.prepare('DELETE FROM tracks').run();
   for (const id of ['backfill-first', 'backfill-second']) db.upsertTrackMeta(id, file);
@@ -552,8 +547,7 @@ test('coverage and a normal Backfill count a grid from an unregistered model fil
   const { beatGridStatus, startBeatGridBackfill, _setBackfillPacingForTests } = await import('../src/music/beat-grid-backfill.js');
   _setBackfillPacingForTests({ waitMs: 20, yieldMs: 20 });
   t.after(() => _setBackfillPacingForTests(null));
-  const settings = await import('../src/settings.js');
-  await settings.update({ audio: { beatGridBackgroundPaused: true } });
+  await updateReplacedStems({ audio: { beatGridBackgroundPaused: true } });
   const sql = db.requireDb();
   sql.prepare('DELETE FROM tracks').run();
   sql.prepare('DELETE FROM whole_track_beat_grids').run();
@@ -612,7 +606,7 @@ test('retagged transition refresh re-measures the grid and clears its due marker
   current = fingerprint('f');
   measureFixture = async () => ({ ...playbackGrid, source: current });
   db.upsertTrackMeta(id, { ...file, filePath: 'Fixture.flac' });
-  await settings.update({
+  await updateReplacedStems({
     audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false },
     transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: false, newStyleStemBlends: true },
   });
@@ -635,7 +629,7 @@ test('retagged transition refresh re-measures the grid and clears its due marker
     current = previousSource;
     if (previousMount === undefined) delete process.env.MUSIC_LIBRARY_PATH;
     else process.env.MUSIC_LIBRARY_PATH = previousMount;
-    await settings.update({
+    await updateReplacedStems({
       audio: { beatGridBackgroundPaused: beforeSettings.audio.beatGridBackgroundPaused },
       transitions: {
         stemsEnabled: beforeSettings.transitions.stemsEnabled,
@@ -652,7 +646,7 @@ test('Stem Beats reuses verified cues and rejects results from a replaced record
   const previousSource = current;
   const settings = await import('../src/settings.js');
   const old = settings.get().transitions;
-  await settings.update({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true } });
+  await updateReplacedStems({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true } });
   current = fingerprint('d');
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
   db.upsertTrackMeta(id, file);
@@ -682,7 +676,7 @@ test('Stem Beats reuses verified cues and rejects results from a replaced record
     measureFixture = undefined;
     replaceWhileFittingCues = false;
     current = previousSource;
-    await settings.update({ transitions: { stemsEnabled: old.stemsEnabled, stemsStyle: old.stemsStyle, newStyleStemBeats: old.newStyleStemBeats } });
+    await updateReplacedStems({ transitions: { stemsEnabled: old.stemsEnabled, stemsStyle: old.stemsStyle, newStyleStemBeats: old.newStyleStemBeats } });
   }
 });
 
@@ -696,13 +690,15 @@ test('the selected pair fills missing grids and cues in one encounter and reuses
   const downbeats = process.env.ANALYZE_DOWNBEATS;
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
   current = fingerprint('e');
-  for (const { id } of tracks) {
-    db.upsertTrackMeta(id, { ...file, genres: ['House'] });
-    db.requireDb().prepare('UPDATE tracks SET bpm = 120 WHERE id = ?').run(id);
+  // The second is no dance track and reads outside 90 to 180 BPM: only the
+  // library pass asks about either, never a song on its way to air.
+  for (const [{ id }, genre, bpm] of [[tracks[0], 'House', 120], [tracks[1], 'Hip-Hop', 89.1]] as const) {
+    db.upsertTrackMeta(id, { ...file, genres: [genre] });
+    db.requireDb().prepare('UPDATE tracks SET bpm = ? WHERE id = ?').run(bpm, id);
   }
   measureFixture = async () => ({ ...playbackGrid, source: current });
   try {
-    await settings.update({
+    await updateReplacedStems({
       audio: { beatGridBackgroundPaused: false },
       transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true },
     });
@@ -711,14 +707,19 @@ test('the selected pair fills missing grids and cues in one encounter and reuses
     await prepareStemPairEvidence(tracks, Date.now() - 1, () => true);
     await prepareStemPairEvidence(tracks, Date.now() + 5000, () => false);
     assert.equal(measured, beforeGrids);
-    await settings.update({ audio: { analyzeQuietOnly: true, beatGridPickTimeDevice: 'gpu' } });
+    await updateReplacedStems({ audio: { analyzeQuietOnly: true, beatGridPickTimeDevice: 'gpu' } });
     try {
       await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
       assert.equal(cueRequests, beforeCues);
       assert.equal(measured, beforeGrids);
     } finally {
-      await settings.update({ audio: { analyzeQuietOnly: false } });
+      await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
     }
+    const measuredWhenAsked: number[] = [];
+    await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true, undefined,
+      () => { measuredWhenAsked.push(measured - beforeGrids); return false; });
+    assert.deepEqual(measuredWhenAsked, [2], 'asked once, with both grids in');
+    assert.equal(cueRequests, beforeCues, 'a pair Stem Blend can mix needs no cues');
     await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
     assert.equal(measured, beforeGrids + 2);
     assert.equal(cueRequests, beforeCues + 2);
@@ -768,7 +769,7 @@ test('the selected pair fills missing grids and cues in one encounter and reuses
     current = previousSource;
     if (downbeats === undefined) delete process.env.ANALYZE_DOWNBEATS;
     else process.env.ANALYZE_DOWNBEATS = downbeats;
-    await settings.update({ audio: { beatGridBackgroundPaused: paused }, transitions: { stemsEnabled: originalTransitions.stemsEnabled,
+    await updateReplacedStems({ audio: { beatGridBackgroundPaused: paused }, transitions: { stemsEnabled: originalTransitions.stemsEnabled,
       stemsStyle: originalTransitions.stemsStyle, newStyleStemBeats: originalTransitions.newStyleStemBeats } });
   }
 });
@@ -831,19 +832,19 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   const { wholeBeatGridEnabled } = await import('../src/music/whole-beat-grid.js');
   const { DEFAULTS } = await import('../src/settings/defaults.js');
   assert.equal(DEFAULTS.audio.wholeTrackBeatGrids, false);
-  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true } });
   await settings.load();
   assert.equal(wholeBeatGridEnabled(), true);
   db.upsertTrackMeta('opt-in-test', file);
   assert.equal((await prepareWholeBeatGrid('opt-in-test')).outcome, 'measured');
   assert.equal(lastGridOptIn, true);
-  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu' } });
+  await updateReplacedStems({ audio: { beatGridPickTimeDevice: 'gpu' } });
   await settings.load();
   db.upsertTrackMeta('opt-in-pick', file);
   await prepareQueuedWholeBeatGrid([{ id: 'opt-in-pick', duration: 120 }]);
   assert.equal(lastGridDevice, 'gpu');
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
-  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: false } });
   assert.equal(wholeBeatGridEnabled(), false);
   assert.equal(cachedWholeBeatGrid('opt-in-test'), null);
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);

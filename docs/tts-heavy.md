@@ -328,17 +328,7 @@ are sensible starting points for a remote GPU, with a supported maximum of `8`.
 Each sidecar worker is an independent Python process and may load its own CLAP
 and Demucs models, so raising the value increases CPU, RAM and VRAM use as well
 as network and Navidrome/source-server demand. For the analysis pass a mismatch
-is safe, and effective parallelism is limited by the smaller usable side. With
-pick-time stems on (Settings → Stems), the pool size also decides whether a
-stem-blend render may run while a separation holds a worker: at 2 or more it
-goes ahead, expecting a free member. The controller takes the smaller of its
-own value and the one the sidecar reports on `/health` (`analyze_concurrency`),
-so a controller set higher than its sidecar no longer sends a render to wait
-behind the separation. An analyzer image from before that field reports
-nothing, and there the controller's value stands alone: a controller set
-higher costs one render per separation that waits out its budget (up to 60 s,
-holding the track sender) and falls back to the plain crossfade, so keep the
-two equal, or update the analyzer. This is an operator tuning trade-off, not a
+is safe, and effective parallelism is limited by the smaller usable side. This is an operator tuning trade-off, not a
 guaranteed speedup.
 
 A same-path state mount is therefore **recommended for throughput, but required

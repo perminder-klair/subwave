@@ -140,6 +140,24 @@ test('stars and playlists go to the owner; ids a backend cannot hold are dropped
   await c.deletePlaylist(pl.id);
 });
 
+// Dropping every id used to leave an empty playlist, or empty the one overwritten.
+test('a playlist write whose every track is elsewhere is refused, and changes nothing', async () => {
+  const m = await mock();
+  const c = createComposite([m, await good()]);
+  const song = (await m.randomSongs(1, {}))[0]!;
+  const pl = await c.createPlaylist('kept', [song.id]);
+  const before = (await c.playlists()).length;
+  // The controller matches this sentence (music/subsonic.ts playlistRefusal).
+  const refusal = /^Error: none of these tracks are in .+, so its playlist cannot hold them$/;
+  await assert.rejects(c.overwritePlaylist(pl.id, 'kept', ['good-s1']), refusal);
+  assert.deepEqual((await c.playlist(pl.id))!.songs.map((s) => s.id), [song.id]);
+  await assert.rejects(c.createPlaylist('empty', ['good-s1']), refusal);
+  assert.equal((await c.playlists()).length, before);
+  // Asked for no songs is not the same as none landing: clearing one still works.
+  assert.deepEqual((await c.overwritePlaylist(pl.id, 'kept', []))!.songs, []);
+  await c.deletePlaylist(pl.id);
+});
+
 test('scan status: wrap passes a plugin’s missing song total through as absent', async () => {
   const plugin = await load(resolve(here, 'fixtures/plugins/good'), false, { greeting: 'g' });
   const wrapped = (scan: () => Promise<{ scanning: boolean; count?: number }>) =>

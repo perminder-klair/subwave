@@ -573,9 +573,10 @@ test('a handoff prompt carries no clock reading in either locale, and keeps the 
       assert.match(prompt, /^Vibe: after dark$/m);
       assert.match(prompt, /say only "in the afternoon": never an hour, never minutes/);
     }
-    // The option is the handoff's alone: an ident's line is unchanged.
-    assert.match(promptScripts.stationIdPrompt({ context: live, persona: WREN }),
-      locale === 'en-US' ? /^Local time: 4:00 pm · after dark$/m : /^Local time: 16:00 · after dark$/m);
+    // An ident is withheld the reading the same way (#2763, ident-clock.test.ts).
+    const ident = promptScripts.stationIdPrompt({ context: live, persona: WREN });
+    assertNoClockReading(ident);
+    assert.match(ident, /^Vibe: after dark$/m);
   }
 });
 

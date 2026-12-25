@@ -17,11 +17,9 @@ export const CUSTOM_CARD_TYPES = {
 export type CustomCardKind = keyof typeof CUSTOM_CARD_TYPES;
 export type CartRef = { kind: 'jingles' | 'sfx'; file: string };
 export type CustomDashCard = { id: string; kind: CustomCardKind; name: string; carts?: CartRef[] };
-export type PlayheadStyle = 'magnifier' | 'plain';
 export type SavedDashLayouts = Partial<Record<GridSize, DashRow[]>> & {
   hidden?: string[];
   customCards?: CustomDashCard[];
-  playhead?: PlayheadStyle;
 };
 export type DashDefaultRows = readonly (readonly string[])[];
 export type DashDefaultStacks = Readonly<Record<string, readonly string[]>>;
@@ -114,7 +112,6 @@ export function parseLayouts(raw: string | null): SavedDashLayouts {
     if (!data || typeof data !== 'object') return {};
     const result: SavedDashLayouts = {};
     const settings = data as Record<string, unknown>;
-    if (settings.playhead === 'magnifier' || settings.playhead === 'plain') result.playhead = settings.playhead;
     if (Array.isArray(settings.customCards)) {
       const seenCards = new Set<string>();
       result.customCards = settings.customCards.filter((card): card is CustomDashCard => {

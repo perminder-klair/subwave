@@ -253,11 +253,11 @@ test('a mixer restart clears off air once it has landed, not while it can still 
   assert.equal(listeners.isStreamOffAir(), false);
 });
 
-test('an idle pause refuses a skip and a fade the same way, before asking the mixer', async () => {
+test('an idle pause refuses a skip, a fade and a speech stop the same way, before asking the mixer', async () => {
   listeners.setStreamIdle(true);
   // Close to its end, a fade would otherwise be refused as `ending`.
   queue.current!.startedAt = new Date(Date.now() - 598_000).toISOString();
-  for (const path of ['/dj/skip', '/dj/fade']) {
+  for (const path of ['/dj/skip', '/dj/fade', '/dj/speech/stop']) {
     const res = await post(path);
     assert.equal(res.status, 409);
     assert.equal(res.body.reason, 'programme-paused', path);

@@ -13,6 +13,7 @@ import { fmtClock } from '../../../lib/format';
 import {
   eventTurnSummary,
   isCarriedTurn,
+  isCutTurn,
   isOperatorTurn,
   isShowBoundary,
   showBoundaryLabel,
@@ -40,6 +41,7 @@ export function BoothLogCard({
   return (
     <Card
       title="Booth log"
+      foldKey="dash-booth-log"
       sub={`${turns.length} session turns${tz ? ` · times in ${tz}` : ''}`}
       className="flex min-h-0 flex-col"
       bodyClass="flex flex-1 flex-col min-h-0 gap-2.5"
@@ -67,7 +69,7 @@ export function BoothLogCard({
               </button>
             ))}
           </div>
-          <div data-dash-fill className="relative min-h-[420px] flex-1">
+          <div data-dash-fill className="relative min-h-[420px] flex-1 max-sm:min-h-[300px]">
             <div className="absolute inset-0">
               <div className="h-full overflow-y-auto" role="log" aria-live="polite">
                 {rows.length === 0 ? (
@@ -153,7 +155,10 @@ function BoothTurn({ row, tz, locale, last }: { row: BoothRow; tz?: string; loca
           </div>
         ) : lane === 'said' ? (
           <div className="border-l-2 border-vermilion bg-[var(--accent-soft)] px-2.5 py-1.5">
-            <KindTag kind={turn.kind} accent />
+            <div className="flex items-baseline gap-2">
+              <KindTag kind={turn.kind} accent />
+              {isCutTurn(turn) ? <KindTag kind="cut short" /> : null}
+            </div>
             <p className="mt-0.5 text-[12.5px] leading-relaxed break-words text-ink">{text}</p>
           </div>
         ) : (

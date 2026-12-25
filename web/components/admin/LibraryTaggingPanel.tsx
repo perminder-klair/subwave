@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Activity, AudioWaveform, Play, Square, Terminal, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
+import { Activity, AudioWaveform, ChevronDown, Play, Square, Terminal, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { relTime } from '../../lib/format';
 import { Btn, Eyebrow } from './ui';
@@ -349,6 +349,9 @@ function beautifyLog(raw: string): { text: string; cls: string } {
 
 export default function TaggingPanel(p: TaggingPanelProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  // Phones only: the figures and the jobs fold under the headline, because at
+  // full length they put the library's own tabs two screens down.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [modalIntent, setModalIntent] = useState<ModalIntent>(null);
   // Keyed on the run's finishedAt so a NEW failure re-shows the banner.
   const [dismissedFailAt, setDismissedFailAt] = useState<string | null>(null);
@@ -614,6 +617,10 @@ export default function TaggingPanel(p: TaggingPanelProps) {
     runLog.download(id).catch((e: unknown) => notify.err(e instanceof Error ? e.message : String(e)));
   };
 
+  // Never fold away a run, or a state that is blocking one.
+  const mustShow = running || embeddingStale || !!countError;
+  const fold = !mustShow && !detailsOpen ? 'max-sm:hidden' : undefined;
+
   const openModal = (intent: ModalIntent = null) => {
     setModalIntent(intent);
     setModalOpen(true);
@@ -651,13 +658,29 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             <>Manage the music your station plays.</>
           )}
         </h1>
-        <p className="lib-hero-sub">
+        <p className={cn('lib-hero-sub', fold)}>
           The DJ reads each track&rsquo;s <b>mood</b> and <b>energy</b> to pick the right song for
           the moment. An untagged track can still air, but the DJ picks it without knowing either.
         </p>
+        {!mustShow && (
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen(o => !o)}
+            className="mt-3 flex min-h-9 w-full cursor-pointer items-center justify-between gap-3 border border-ink px-3 text-[12px] font-bold text-ink sm:hidden"
+          >
+            <span className="min-w-0 truncate">
+              {detailsOpen ? 'Hide counts and jobs' : 'Counts and jobs'}
+              {!detailsOpen && remaining != null && remaining > 0 && (
+                <span className="ml-2 font-normal text-vermilion">{num(remaining)} need tags</span>
+              )}
+            </span>
+            <ChevronDown size={15} aria-hidden className={cn('shrink-0 transition-transform', detailsOpen && 'rotate-180')} />
+          </button>
+        )}
       </div>
 
-      <div className="border-b border-ink">
+      <div className={cn('border-b border-ink', fold)}>
         <div className="p-4 sm:p-6">
           <LibraryCounts
             overview={overview}
@@ -749,7 +772,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       </div>
 
-      <div className="border-b border-ink px-4 py-3.5 sm:px-6">
+      <div className={cn('border-b border-ink px-4 py-3.5 sm:px-6', fold)}>
         <button
           type="button"
           className={cn(
@@ -769,7 +792,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </button>
       </div>
       {showAnalysis && (
-      <div className="flex flex-col gap-3 border-b border-ink px-4 py-4 sm:px-6">
+      <div className={cn('flex flex-col gap-3 border-b border-ink px-4 py-4 sm:px-6', fold)}>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Acoustic analysis · bpm / key
@@ -1176,7 +1199,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       )}
 
-      <div id="library-jobs" className="grid gap-2 border-t border-ink px-4 pt-4 sm:px-6">
+      <div id="library-jobs" className={cn('grid gap-2 border-t border-ink px-4 pt-4 sm:px-6', fold)}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 className="text-[13px] font-bold text-ink">Library jobs</h2>
           {!running && lastRun && (
@@ -1197,6 +1220,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         <BeatGridLibraryJob />
       </div>
       {!running ? (
+        <div className={fold}>
         <JobBoard
           remaining={remaining}
           counting={awaitingFirstCount}
@@ -1204,6 +1228,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
           analysisOff={analysisOff}
           onOpen={door => openModal(door === 'run' ? null : door === 'schedule' ? 'maintenance' : door)}
         />
+        </div>
       ) : (
         <div className="flex flex-col gap-3 p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3.5">
@@ -1303,7 +1328,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-dashed border-separator-strong px-4 py-3 sm:px-6">
+      <div className={cn('flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-dashed border-separator-strong px-4 py-3 sm:px-6', !p.logOpen && fold)}>
         <button
           type="button"
           className={cn(

@@ -94,18 +94,23 @@ import {
   PLAYLIST_COMMENT_MAX,
   PLAYLIST_NAME_MAX,
   PLAYLIST_SYNC_CAP_MAX,
+  isStationPlaylistId,
   playlistGenerateSchema,
   playlistHasIntent,
   playlistSaveSchema,
+  type PlaylistStore,
 } from '@/lib/schemas.generated';
 import { useSettingsQuery } from './settings/queries';
 import { refreshPlaylistCatalogues } from './playlist-cache';
+import { Seg } from './ui';
+import { leftOut, type PlaylistReceipt } from './playlist-receipt';
 import {
   fetchDeckFlow,
   fetchPlaylistDetail,
   playlistKeys,
   useDeckFlowQuery,
   usePlaylistSearchQuery,
+  usePlaylistStoresQuery,
 } from './playlist-builder/queries';
 
 interface SaveFormValues {
@@ -115,10 +120,12 @@ interface SaveFormValues {
   keepInSync: boolean;
   perSyncCap: number;
   saveMode: 'overwrite' | 'create';
+  // Undefined until the operator picks one: the station's own default stands.
+  store: PlaylistStore | undefined;
 }
 
 const SAVE_DEFAULTS: SaveFormValues = {
-  name: '', comment: '', public: true, keepInSync: false, perSyncCap: 25, saveMode: 'create',
+  name: '', comment: '', public: true, keepInSync: false, perSyncCap: 25, saveMode: 'create', store: undefined,
 };
 
 const SORTS: Array<{ id: DeckSort; label: string }> = [
@@ -166,6 +173,8 @@ export default function PlaylistBuilderPanel() {
   const saveControl = saveForm.control;
   const saveNameValue = useWatch({ control: saveControl, name: 'name' });
   const saveSyncValue = useWatch({ control: saveControl, name: 'keepInSync' });
+  const saveModeValue = useWatch({ control: saveControl, name: 'saveMode' });
+  const saveStoreValue = useWatch({ control: saveControl, name: 'store' });
 
   const [screen, setScreen] = useState<Screen>('crate');
   const [seedArtist, setSeedArtist] = useState('');
@@ -187,7 +196,7 @@ export default function PlaylistBuilderPanel() {
   const [poolVerb, setPoolVerb] = useState<'chose' | 'added'>('chose');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // What ties the deck to a playlist on the music server.
+  // What ties the deck to a saved playlist.
   const [existingId, setExistingId] = useState<string | undefined>();
   const [isPublic, setIsPublic] = useState(true);
   const [keepInSync, setKeepInSync] = useState(false);
@@ -612,6 +621,14 @@ export default function PlaylistBuilderPanel() {
 
   // ---- save and sync ---------------------------------------------------------
 
+  const stores = usePlaylistStoresQuery(adminFetch, saveOpen).data;
+  // A new playlist goes where the operator says, else where the station would
+  // put it; an existing one stays where it is.
+  const creating = !existingId || saveModeValue === 'create';
+  const saveTo: PlaylistStore = creating
+    ? saveStoreValue ?? stores?.default ?? 'server'
+    : isStationPlaylistId(existingId) ? 'station' : 'server';
+
   const openSave = useCallback(() => {
     if (!tracks.length) { notify.info('nothing to save'); return; }
     saveForm.reset({
@@ -621,6 +638,7 @@ export default function PlaylistBuilderPanel() {
       keepInSync,
       perSyncCap,
       saveMode: existingId ? 'overwrite' : 'create',
+      store: undefined,
     });
     // reset() doesn't validate, so an empty default would leave `isValid`
     // stale-true and the Save button wrongly enabled on first paint.
@@ -644,15 +662,15 @@ export default function PlaylistBuilderPanel() {
     return () => restoreTo?.focus?.();
   }, [saveOpen]);
 
-  const savePlaylistMutation = useAdminMutation<{
+  const savePlaylistMutation = useAdminMutation<PlaylistReceipt & {
     playlist?: { id?: string } | null;
-    added?: number;
     // Absent from an older controller, which stored whatever recipe it was sent.
     synced?: boolean;
   }, {
     name: string;
     songIds: string[];
     playlistId?: string;
+    store?: PlaylistStore;
     keepInSync: boolean;
     recipe?: ReturnType<typeof buildBody>;
     comment?: string;
@@ -684,6 +702,8 @@ export default function PlaylistBuilderPanel() {
         name: values.name,
         songIds: saved.map(t => t.id),
         playlistId: overwrite ? existingId : undefined,
+        // Sent only when picked: left out, the station can still keep a set the server refuses.
+        store: overwrite ? undefined : saveForm.getValues('store'),
         keepInSync: values.keepInSync,
         recipe: values.keepInSync ? buildBody() : undefined,
         comment: values.comment ?? '',
@@ -703,10 +723,14 @@ export default function PlaylistBuilderPanel() {
       if (!overwrite) setUsedBy([]);
       setSavedSig(deckSignature(values.name, saved));
       setSaveOpen(false);
+      const missed = leftOut(j);
+      if (missed) {
+        notify.info(`Saved “${values.name}”. ${missed}`);
+      }
       if (values.keepInSync && !synced) {
         notify.info(`Saved “${values.name}”, without sync: the recipe has nothing to match on. Add a vibe, a seed or a filter and save again.`);
-      } else {
-        notify.ok(`Saved “${values.name}” to Navidrome${synced ? ' · sync on' : ''}`);
+      } else if (!missed) {
+        notify.ok(`Saved “${values.name}” to ${isStationPlaylistId(id) ? 'the station' : 'the music server'}${synced ? ' · sync on' : ''}`);
       }
     } catch (err) {
       if (err instanceof AdminResponseError && applyServerFieldErrors(saveForm, err.body.fieldErrors)) {
@@ -850,7 +874,7 @@ export default function PlaylistBuilderPanel() {
               )}
               <IconBtn onClick={doUndo} disabled={!deck.past.length} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></IconBtn>
               <IconBtn onClick={doRedo} disabled={!deck.future.length} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></IconBtn>
-              <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save to Navidrome">
+              <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save this set">
                 <Save data-icon="inline-start" />{existingId ? 'Update' : 'Save'}
               </Button>
             </div>
@@ -1133,7 +1157,7 @@ export default function PlaylistBuilderPanel() {
                     Nothing in the set yet.
                   </h2>
                   <p className="mb-[26px] text-sm leading-[1.55] text-muted">
-                    The station reads its music library and returns an ordered set you can hear, reshape by hand and save to Navidrome.
+                    The station reads its music library and returns an ordered set you can hear, reshape by hand and save.
                   </p>
                   <div className="grid gap-3">
                     <div className="flex gap-3.5 border border-ink p-4">
@@ -1238,12 +1262,13 @@ export default function PlaylistBuilderPanel() {
 
       {replaceDialog}
 
+      {saveOpen && <div aria-hidden className="screen-edges fixed inset-0 z-[79] bg-[rgba(20,18,14,0.42)]" />}
       {saveOpen && (
         <div
           // No role/tabIndex on the backdrop: `role="button"` would put a
           // full-viewport control ahead of the dialog's real controls. Escape is
           // handled at the document level.
-          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[rgba(20,18,14,0.42)] p-5 pt-16"
+          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto p-5 pt-16"
           // Only a click on the backdrop itself closes.
           onClick={e => { if (e.target === e.currentTarget) setSaveOpen(false); }}
         >
@@ -1279,7 +1304,7 @@ export default function PlaylistBuilderPanel() {
                 rows={2}
                 maxLength={PLAYLIST_COMMENT_MAX}
                 placeholder="What this set is for"
-                description="Saved as the playlist's comment on the music server."
+                description="Saved with the playlist."
               />
               {existingId && (
                 <Controller
@@ -1288,7 +1313,7 @@ export default function PlaylistBuilderPanel() {
                   render={({ field }) => (
                     <div className="grid gap-2">
                       {([
-                        { id: 'overwrite' as const, label: 'Overwrite existing', hint: `updates “${name || saveNameValue || 'this playlist'}” on the server` },
+                        { id: 'overwrite' as const, label: 'Overwrite existing', hint: `updates “${name || saveNameValue || 'this playlist'}” in place` },
                         { id: 'create' as const, label: 'Create a new playlist', hint: 'leaves the original untouched' },
                       ]).map(opt => {
                         const on = field.value === opt.id;
@@ -1313,12 +1338,37 @@ export default function PlaylistBuilderPanel() {
                   )}
                 />
               )}
-              <SwitchField
+              {creating && stores && (
+                <Controller
+                  control={saveControl}
+                  name="store"
+                  render={({ field }) => (
+                    <div className="grid gap-2">
+                      <Seg
+                        aria-label="Where to keep it"
+                        value={saveTo}
+                        options={[
+                          { id: 'station', label: 'On the station' },
+                          ...(stores.server ? [{ id: 'server', label: 'On the music server' }] : []),
+                        ]}
+                        onChange={v => field.onChange(v)}
+                      />
+                      <p className="text-[12px] leading-[1.45] text-muted">
+                        {saveTo === 'station'
+                          ? 'Holds tracks from every library you play, and survives a change of music source. Your other music apps don’t see it.'
+                          : 'Your other music apps see it too. It only holds tracks from its own library.'}
+                        {!stores.server && ' This music source can’t save playlists.'}
+                      </p>
+                    </div>
+                  )}
+                />
+              )}
+              {saveTo === 'server' && <SwitchField
                 control={saveControl}
                 name="public"
-                label="Visible to every Navidrome user"
-                description="Off keeps it to the station's own Navidrome account."
-              />
+                label="Visible to every user of the music server"
+                description="Off keeps it to the station's own account, on a server with private playlists."
+              />}
               <SwitchField
                 control={saveControl}
                 name="keepInSync"

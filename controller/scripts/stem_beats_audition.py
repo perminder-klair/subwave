@@ -25,9 +25,7 @@ def _measure(label, inputs, req, started):
     """The clip verifier over a clip ALREADY written, log only (#2636 step 1,
     #2640 step 5): its `qa` dict or None, never an exception. `inputs` builds
     measure_clip's keywords on the verifier's thread; the budget is what is
-    left of the caller's `answer_within_ms` since `started`. See
-    analyze_worker.measure_rendered_clip; this is the same call for the two
-    renders in this file, which do not import the worker."""
+    left of the caller's `answer_within_ms` since `started`."""
     try:
         import clip_qa
         answer_within_ms = req.get("answer_within_ms")
@@ -69,9 +67,13 @@ def _read(folder, side, frames):
     return parts
 
 
-def _stretch(parts, total, anchors, scratch, deadline):
-    """Apply one Rubber Band time map to all stems and channels together."""
-    source = np.concatenate([parts[name] for name in STEMS], axis=0).T
+def _stretch(parts, total, anchors, scratch, deadline, short_window=False):
+    """Apply one Rubber Band time map to every stem in `parts` and all their
+    channels together. `short_window` is for drums on their own: the normal
+    window smears a real kick's attack, which lands it 10-12 ms late (measured
+    on real drums at 2%; synthetic kicks barely show it)."""
+    names = [name for name in STEMS if name in parts]
+    source = np.concatenate([parts[name] for name in names], axis=0).T
     if total <= 0 or source.shape[0] <= 0 or not np.isfinite(source).all():
         raise ValueError("Invalid Stem Beats audition time map")
     binary = shutil.which("rubberband")
@@ -84,7 +86,7 @@ def _stretch(parts, total, anchors, scratch, deadline):
     sf.write(input_path, source * scale, SR, subtype="FLOAT")
     map_path.write_text("".join(f"{x} {y}\n" for x, y in anchors))
     try:
-        process = subprocess.run([binary, "-q", "-3", "--no-threads", "--ignore-clipping",
+        process = subprocess.run([binary, "-q", "-3", *(["--window-short"] if short_window else []), "--no-threads", "--ignore-clipping",
                         "--time", format(total / len(source), ".17g"), "--timemap", str(map_path),
                         str(input_path), str(output_path)], check=True, capture_output=True,
                         timeout=max(.1, deadline - time.monotonic()))
@@ -104,7 +106,7 @@ def _stretch(parts, total, anchors, scratch, deadline):
     if len(audio) < total:
         audio = np.pad(audio, ((0, total - len(audio)), (0, 0)), mode="edge")
     audio = audio[:total] / scale
-    return {name: audio[:, index * 2:index * 2 + 2].T for index, name in enumerate(STEMS)}
+    return {name: audio[:, index * 2:index * 2 + 2].T for index, name in enumerate(names)}
 
 
 def _check_workspace(output, out_spec, in_spec):
@@ -124,6 +126,237 @@ def _levels(req):
             or not isinstance(in_gain, (int, float)) or not np.isfinite(in_gain) or not -120 <= in_gain <= 40):
         raise ValueError("Invalid stem render gain")
     return 10 ** (out_gain / 20), 10 ** (in_gain / 20)
+
+
+# The most a stretch may bend the outgoing tempo. The controller blends pairs up
+# to 6% apart (stem-tempo-match.ts), and the first bar bends a little more: it
+# makes up the native opening, and the kick alignment too.
+MAX_TEMPO_BEND = .10
+
+
+def _stretch_points(req, frames, clip_frames):
+    """The tempo match's time map (`stretch`, broadcast/stem-tempo-match.ts):
+    (outgoing frame, clip frame) pairs from the window's start, the first the
+    end of the native-speed opening, the last the end of both windows. None
+    when the request asks for no stretch."""
+    points = req.get("stretch")
+    if points is None:
+        return None
+    if (not isinstance(points, list) or len(points) < 2
+            or any(not isinstance(p, list) or len(p) != 2 or any(type(v) is not int for v in p) for p in points)):
+        raise ValueError("Invalid Regular Stem Blend tempo map")
+    if points[0][0] != points[0][1] or points[0][0] < round(.3 * SR) or points[-1] != [frames, clip_frames]:
+        raise ValueError("Regular Stem Blend tempo map does not match its windows")
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        if x2 <= x1 or y2 <= y1 or abs((x2 - x1) / (y2 - y1) - 1) > MAX_TEMPO_BEND:
+            raise ValueError("Regular Stem Blend tempo map is outside supported bounds")
+    return points
+
+
+# Kick alignment, on top of the tempo match: a beat grid can sit tens of
+# milliseconds off the kicks it describes, by its own steady amount per track.
+KICK_ALIGN_MIN_BEATS = 4      # fewer kicks met on both sides say nothing
+KICK_ALIGN_MAX_SPREAD_MS = 6  # median distance from the median: they must agree
+KICK_ALIGN_MAX_MS = 40        # past this it is another beat, not a grid's error
+
+
+def _kick_shift(out_drums, in_drums, points, clip_frames, bars_sec, beats_per_bar):
+    """Frames the outgoing side must move later (negative: earlier) for its
+    kicks to land on the incoming ones, or 0 when the kicks do not say so
+    clearly. Read off the audio, before anything is stretched: the outgoing
+    onset envelope is carried through the time map, then timed beat by beat
+    with the clip verifier's own kick measurement (clip_qa.py), so what is
+    corrected here is what is measured there."""
+    import clip_qa
+
+    if not bars_sec or not clip_qa._valid_beats_per_bar(beats_per_bar):
+        return 0
+    hop = clip_qa._onset_hop_sec(SR) * SR
+    source = clip_qa._onset_envelope(_mono(out_drums), SR)
+    incoming = clip_qa._onset_envelope(_mono(in_drums[:, :clip_frames]), SR)
+    clip_at = (np.arange(len(incoming)) + .5) * hop
+    source_at = np.interp(clip_at, [0, *(y for _, y in points)], [0, *(x for x, _ in points)])
+    outgoing = np.interp(source_at / hop - .5, np.arange(len(source)), source)
+    windows = clip_qa._beat_windows(bars_sec, beats_per_bar, clip_frames / SR)
+    lags, unmatched = clip_qa._segment_drift(outgoing, incoming, windows, SR)
+    if len(lags) < KICK_ALIGN_MIN_BEATS or len(lags) <= unmatched:
+        return 0
+    late = float(np.median(lags))  # incoming minus outgoing, ms
+    spread = float(np.median(np.abs(np.array(lags) - late)))
+    if spread > KICK_ALIGN_MAX_SPREAD_MS or abs(late) > KICK_ALIGN_MAX_MS:
+        return 0
+    shift = round(late / 1000 * SR)
+    # The first bar makes the shift up. Never bend it further than a map may.
+    (x1, y1), (x2, y2) = points[0], points[1]
+    if y2 + shift <= y1 or abs((x2 - x1) / (y2 + shift - y1) - 1) > MAX_TEMPO_BEND:
+        return 0
+    return shift
+
+
+def _tempo_matched(outgoing, points, clip_frames, req, started, shift=0):
+    """The outgoing stems on the incoming tempo, clip_frames long, moved
+    `shift` frames later from the end of the first bar on. The opening is the
+    source itself, because the mixer overlaps it with the same audio off the
+    outgoing track and a resynthesised copy would comb against it."""
+    limit = req.get("answer_within_ms")
+    budget = min(90, limit / 1000 - 1) if isinstance(limit, (int, float)) and np.isfinite(limit) else 90
+    with tempfile.TemporaryDirectory(prefix="stemblend-stretch-") as temp:
+        total = clip_frames + shift
+        anchors = [tuple(points[0]), *((x, y + shift) for x, y in points[1:-1]), (points[-1][0] - 1, total - 1)]
+        warped = {}
+        for names in (("drums",), ("vocals", "bass", "other")):
+            warped.update(_stretch({name: outgoing[name] for name in names}, total, anchors,
+                                   Path(temp), started + budget, short_window=names == ("drums",)))
+    # The outgoing fade reaches silence at the clip's end, so the few ms a
+    # shift leaves over or short there are never heard.
+    warped = {name: np.pad(data[:, :clip_frames], ((0, 0), (0, max(0, -shift)))) for name, data in warped.items()}
+    native = points[0][0]
+    splice = round(.05 * SR)
+    ramp = np.linspace(0, 1, splice, dtype=np.float32)
+    for name in STEMS:
+        source, target = outgoing[name], warped[name]
+        target[:, :native - splice] = source[:, :native - splice]
+        target[:, native - splice:native] = (source[:, native - splice:native] * (1 - ramp)
+                                             + target[:, native - splice:native] * ramp)
+    return warped
+
+
+# Two singers at once is the clash a listener notices first. Past this much of
+# it the blend hands the vocal over at one moment instead of crossfading it.
+VOCAL_CLASH_MAX_SEC = 1.0
+VOCAL_OUT_FADE_SEC = .3    # the outgoing singer is gone by the swap
+VOCAL_IN_FADE_SEC = .1     # and the incoming one is in just after it
+# Stopping or starting a singer inside a phrase costs as much as losing this
+# much singing, so the swap goes a little out of its way to a breath.
+VOCAL_PHRASE_CUT_SEC = 1.5
+VOCAL_BREATH_SEC = .15
+
+
+def _vocal_swap(out_vocals, in_vocals, mix_rms, frames, fading=True):
+    """The frame where the outgoing singer hands over to the incoming one: the
+    moment that silences the least singing, each side counted at the level the
+    crossfade would have given it (`fading`; Stem Beats plays both in full), and
+    that falls between phrases where one is near. Mono stems; the gate is the clip verifier's own."""
+    import clip_qa
+
+    out_on, in_on = (clip_qa._gate(clip_qa._frame_rms(v, SR), mix_rms) for v in (out_vocals, in_vocals))
+    count = min(out_on.size, in_on.size)
+    hop = clip_qa._gate_hop_sec(SR)
+    at = (np.arange(count) + .5) / count * (np.pi / 2)
+    out_heard, in_heard = (np.cos(at), np.sin(at)) if fading else (1, 1)
+    heard_out = np.concatenate([[0.0], np.cumsum(out_on[:count] * out_heard)]) * hop
+    heard_in = np.concatenate([[0.0], np.cumsum(in_on[:count] * in_heard)]) * hop
+    fade, breath = round(VOCAL_OUT_FADE_SEC / hop), max(1, round(VOCAL_BREATH_SEC / hop))
+
+    def mid_phrase(on, k):
+        return bool(on[max(0, k - breath):k].any() and on[k:k + breath].any())
+
+    # Both seams stay whole: the clip opens on the outgoing track and closes
+    # on the incoming one, each with its own singer.
+    first = round(.35 / hop) + fade
+    best = min(range(first, count - first), key=lambda k: (
+        heard_out[count] - heard_out[k - fade] + heard_in[k]
+        + VOCAL_PHRASE_CUT_SEC * (mid_phrase(out_on, k - fade) + mid_phrase(in_on, k))))
+    return min(frames, round(best * hop * SR))
+
+
+def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames, fading=True):
+    """The swap frame when the vocals as mixed (`out_part`, `in_part`, over
+    `bed`) would clash, else None."""
+    import clip_qa
+
+    mix_rms = clip_qa._frame_rms(_mono(bed + out_part + in_part), SR)
+    if clip_qa.overlap_sec(SR, frames, mix_rms, _mono(out_part), _mono(in_part)) <= VOCAL_CLASH_MAX_SEC:
+        return None
+    return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames, fading)
+
+
+def _one_singer(swap, at):
+    """Each singer's gain at the frames `at`, with the vocal handed over at
+    `swap`. Both sing at full level: there is only ever one of them."""
+    return (np.clip((swap - at) / (VOCAL_OUT_FADE_SEC * SR), 0, 1),
+            np.clip((at - swap) / (VOCAL_IN_FADE_SEC * SR), 0, 1))
+
+
+# Two basslines fading across each other blur into one low rumble, so past this
+# much of it the bass changes hands on one bar line. Both move together over the
+# fade and are done just before the beat, as Hot Mix's bass swap is (radio.liq):
+# a fade running across the kick blunts it.
+BASS_CLASH_MAX_SEC = 1.0
+BASS_FADE_SEC = .14
+BASS_LEAD_SEC = .01
+# A bass this far under the other neither muddies it nor fills in for it.
+BASS_FAINT = 10 ** (-10 / 20)
+# What a bar further from the middle costs, in seconds without a bassline.
+BASS_BAR_COST_SEC = .25
+
+
+def _bass_swap(out_bass, in_bass, out_part, in_part, bed, bars_sec, frames):
+    """The frame of the bar line where the outgoing bassline hands over to the
+    incoming one, or None when the crossfaded pair (`out_part`, `in_part`, over
+    `bed`) would hardly clash or no bar line is near the middle. It is the line
+    that leaves the least time on a silent or faint bass while the other one
+    plays, so a light incoming bass takes over late."""
+    import clip_qa
+
+    hop = clip_qa._gate_hop_sec(SR)
+    mix_rms = clip_qa._frame_rms(_mono(bed + out_part + in_part), SR)
+
+    def heard(part):
+        rms = clip_qa._frame_rms(_mono(part), SR)
+        return rms, clip_qa._gate(rms, mix_rms)
+
+    (a, a_on), (b, b_on) = heard(out_part), heard(in_part)
+    clash = a_on & b_on & (a > b * BASS_FAINT) & (b > a * BASS_FAINT)
+    if np.count_nonzero(clash) * hop <= BASS_CLASH_MAX_SEC:
+        return None
+    # The middle half, with room for a bar line that sits a hair past its edge.
+    lines = [b for b in bars_sec or [] if .23 <= b * SR / frames <= .77]
+    if not lines:
+        return None
+    (a, a_on), (b, b_on) = heard(out_bass), heard(in_bass)
+    out_missing, in_missing = b_on & (a < b * BASS_FAINT), a_on & (b < a * BASS_FAINT)
+    middle, bar = frames / SR / 2, float(np.median(np.diff(bars_sec)))
+
+    def cost(line):
+        k = round(line / hop)
+        empty = np.count_nonzero(out_missing[:k]) + np.count_nonzero(in_missing[k:])
+        return empty * hop + BASS_BAR_COST_SEC * abs(line - middle) / bar
+
+    return round(min(lines, key=cost) * SR)
+
+
+# The blend holds parts of both tracks back, so its middle sags against the
+# songs either side. It is lifted to within this much of a straight line from how
+# loud the clip opens to how loud it closes, and never by more than the second.
+LEVEL_SAG_DB = 1.0
+LEVEL_LIFT_MAX_DB = 6.0
+
+
+def _held_level(mix):
+    """The gain, one per frame, that keeps the clip's loudness from sagging: a
+    slow ride, nothing at either end, and never past the peak ceiling. Where the
+    sum itself is over the ceiling it turns that part down, not the whole clip,
+    which would step at both seams."""
+    import clip_qa
+
+    frames = mix.shape[1]
+    step = round(.1 * SR)
+    at = np.arange(0, frames, step)
+    total = np.concatenate([[0.0], np.cumsum(clip_qa.k_weighted_power(mix.T, SR))])
+    half = round(1.5 * SR)
+    lo, hi = np.maximum(at - half, 0), np.minimum(at + half, frames)
+    loud = 10 * np.log10(np.maximum((total[hi] - total[lo]) / (hi - lo), 1e-9))
+    line = np.linspace(loud[0], loud[-1], len(at))
+    lift = np.clip(line - LEVEL_SAG_DB - loud, 0, LEVEL_LIFT_MAX_DB)
+    lift *= np.clip(np.minimum(at, frames - at) / SR, 0, 1)
+    peaks = np.maximum.reduceat(np.max(np.abs(mix), axis=0), at)
+    room = 20 * np.log10(10 ** (-1.01 / 20) / np.maximum(peaks, 1e-9))
+    # The lowest room within a second, then a one-second average: every value
+    # averaged has seen the peak under it, so the ride cannot pass the ceiling.
+    room = np.lib.stride_tricks.sliding_window_view(np.pad(room, 10, mode="edge"), 21).min(axis=1)
+    smooth = np.convolve(np.pad(np.minimum(lift, room), 5, mode="edge"), np.full(11, 1 / 11), mode="valid")
+    return (10 ** (np.interp(np.arange(frames), at, smooth) / 20)).astype(np.float32)
 
 
 def _render_regular(req):
@@ -149,17 +382,29 @@ def _render_regular(req):
 
     started = time.monotonic()
     frames, in_frames = frame_count(out_spec), frame_count(in_spec)
-    if not 2 * SR < frames <= in_frames <= 120 * SR:
+    stretch = _stretch_points(req, frames, in_frames)
+    if not 2 * SR < (in_frames if stretch else frames) <= in_frames <= 120 * SR:
         raise ValueError("Regular Stem Blend windows have insufficient coverage")
     outgoing = _read(out_spec["directory"], "tail", frames)
     incoming = _read(in_spec["directory"], "head", in_frames)
     out_level, in_level = _levels(req)
+    shift = 0
+    if stretch:
+        try:
+            shift = _kick_shift(outgoing["drums"], incoming["drums"], stretch, in_frames,
+                                *_grid(req, in_spec["startSample"]))
+        except Exception as e:  # noqa: BLE001 - the tempo match stands without it
+            _log(f"New Style Stem Blend: kicks not aligned ({e})")
+        outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started, shift)
+        frames = in_frames
 
     position = np.linspace(0.0, 1.0, frames, endpoint=True, dtype=np.float32)
     out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)
     mix = np.zeros((2, frames), dtype=np.float32)
     placed = {"out": {}, "in": {}}  # mono copies for the verifier, never mixed
-    for name in ("drums", "bass", "other", "vocals"):
+    swap = bass_swap = None
+    # The bass is judged against the rest of the bed, so it follows it there.
+    for name in ("drums", "other", "bass", "vocals") if stretch else ("drums", "bass", "other", "vocals"):
         ramp_start = delays[style].get(name, 0.0)
         ramp = np.clip((position - ramp_start) / (1.0 - ramp_start), 0.0, 1.0)
         in_gain = np.sin(ramp * (np.pi / 2)).astype(np.float32)
@@ -167,14 +412,46 @@ def _render_regular(req):
         # sum is bit-identical, the parts are kept for the verifier.
         out_part = (outgoing[name] * out_level) * out_gain
         in_part = (incoming[name][:, :frames] * in_level) * in_gain
+        if name == "bass" and stretch:
+            try:
+                bass_swap = _bass_swap(outgoing[name] * out_level, incoming[name][:, :frames] * in_level,
+                                       out_part, in_part, mix, _grid(req, in_spec["startSample"])[0], frames)
+            except Exception as e:  # noqa: BLE001 - the crossfade stands without it
+                _log(f"New Style Stem Blend: bass not swapped ({e})")
+            if bass_swap is not None:
+                # Each plays at full level: there is only ever one of them.
+                done = bass_swap - BASS_LEAD_SEC * SR
+                turn = np.clip((np.arange(frames, dtype=np.float32) - done) / (BASS_FADE_SEC * SR) + 1, 0, 1) * (np.pi / 2)
+                out_part = (outgoing[name] * out_level) * np.cos(turn).astype(np.float32)
+                in_part = (incoming[name][:, :frames] * in_level) * np.sin(turn).astype(np.float32)
+        # Vocals come last, so `mix` is everything else. Tempo match only:
+        # without it a render stays what it always was.
+        if name == "vocals" and stretch:
+            try:
+                swap = _swap_for_clash(outgoing[name] * out_level, incoming[name][:, :frames] * in_level,
+                                       out_part, in_part, mix, frames)
+            except Exception as e:  # noqa: BLE001 - the crossfade stands without it
+                _log(f"New Style Stem Blend: singers not swapped ({e})")
+            if swap is not None:
+                fade_out, fade_in = _one_singer(swap, np.arange(frames, dtype=np.float32))
+                out_part = (outgoing[name] * out_level) * fade_out
+                in_part = (incoming[name][:, :frames] * in_level) * fade_in
         mix += out_part + in_part
         if name in QA_STEMS:
             placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
+    level = 1.0
+    if stretch:
+        try:
+            level = _held_level(mix)
+            mix *= level
+        except Exception as e:  # noqa: BLE001 - the mix stands without it
+            _log(f"New Style Stem Blend: level not held ({e})")
     peak = float(np.max(np.abs(mix)))
     limit = 1.0  # the whole-clip scale, for the verifier's limit_db only
     if peak > 10 ** (-1 / 20):
         mix *= 10 ** (-1 / 20) / peak
         limit = 10 ** (-1 / 20) / peak
+    applied = level * limit
     edge = max(1, int(.01 * SR))
     ramp = np.linspace(0.0, 1.0, edge, dtype=np.float32)
     mix[:, :edge] *= ramp
@@ -188,22 +465,27 @@ def _render_regular(req):
         bars, beats_per_bar = _grid(req, in_spec["startSample"])
         return dict(
             clip=mix.T,
-            out_placed={k: v * limit for k, v in placed["out"].items()},
-            in_placed={k: v * limit for k, v in placed["in"].items()},
-            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * limit),
+            out_placed={k: v * applied for k, v in placed["out"].items()},
+            in_placed={k: v * applied for k, v in placed["in"].items()},
+            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * applied),
             in_bars_sec=bars, beats_per_bar=beats_per_bar,
-            limit_scale=limit,
+            limit_scale=min(1.0, float(np.min(applied))),
             out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
             blend_start_sec=0.0,
         )
     qa = _measure("New Style Stem Blend", qa_inputs, req, started)
-    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+    return {"ok": True, "path": output, "clip_sec": frames / SR,
+            **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
+            **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
+            **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {}),
+            **({"qa": qa} if qa is not None else {})}
 
 
 def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=None):
     """The live Stem Beats envelopes, on the planned render clock. `placed`,
     a dict, collects each side's QA_STEMS as mono full-clip arrays for the
-    verifier; it never changes the mix."""
+    verifier; it never changes the mix. Returns the mix and the clip frame the
+    singers swap at, or None when they barely meet."""
     if style not in ("long-blend", "short-exchange", "bass-swap", "drums-first"):
         raise ValueError("Unknown Stem Beats mix style")
     frames = timing["clipFrames"]
@@ -219,6 +501,8 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
     exchange_beats = 1 if style == "bass-swap" else 4
     exchange = np.clip((time_sec - arrival) / (exchange_beats * period) + .5, 0, 1)
     mix = np.zeros((2, frames), dtype=np.float32)
+    swap = None
+    # Vocals come last, so `mix` is everything else.
     for name in ("drums", "bass", "other", "vocals"):
         out_env = np.ones(out_end)
         if name in ("other", "vocals"):
@@ -230,6 +514,17 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
             in_env = exchange[entry:]
         out_part = (outgoing[name][:, :out_end] * out_level) * out_env
         in_part = (incoming[name] * in_level) * in_env
+        if name == "vocals":
+            both = out_end - entry  # both songs play in full from entry to out_end
+            try:
+                swap = _swap_for_clash(out_part[:, entry:], in_part[:, :both], out_part[:, entry:],
+                                       in_part[:, :both], mix[:, entry:out_end], both, fading=False)
+            except Exception as e:  # noqa: BLE001 - the mix stands without it
+                _log(f"Stem Beats: singers not swapped ({e})")
+            if swap is not None:
+                swap += entry
+                out_part = out_part * _one_singer(swap, np.arange(out_end))[0]
+                in_part = in_part * _one_singer(swap, np.arange(entry, frames))[1]
         mix[:, :out_end] += out_part
         mix[:, entry:] += in_part
         if placed is not None and name in QA_STEMS:
@@ -241,7 +536,7 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
                 placed["failed"] = True
     if not np.isfinite(mix).all() or float(np.max(np.abs(mix))) < 1e-8:
         raise ValueError("Stem Beats render contains no usable audio")
-    return mix
+    return mix, swap
 
 
 def _apply_brightness(outgoing, out_end, period):
@@ -400,7 +695,7 @@ def render(req):
         if req.get("brightness") is True:
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
         placed = {}
-        mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
+        mix, swap = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
         unfitted = mix
         mix = _fit_beats_peak(mix, timing)
@@ -432,7 +727,9 @@ def render(req):
                 blend_start_sec=0.0,
             )
         qa = _measure("Stem Beats", qa_inputs, req, started)
-    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+    return {"ok": True, "path": output, "clip_sec": frames / SR,
+            **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
+            **({"qa": qa} if qa is not None else {})}
 
 
 def _deepest_gain(unfitted, fitted):

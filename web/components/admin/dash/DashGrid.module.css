@@ -166,16 +166,6 @@
 }
 .visibilityTools button[aria-pressed="false"] { outline: 1px dashed var(--accent); }
 
-.playheadToggle {
-  position: relative;
-  display: block;
-  z-index: 3;
-  padding: .3rem .5rem;
-  border: 1px solid var(--separator-strong);
-  background: var(--bar-bg);
-  color: var(--ink);
-  font-size: .7rem;
-}
 .customTools {
   display: grid;
   gap: .5rem;
@@ -200,7 +190,7 @@
 }
 .placeSelect { max-width: 11rem; }
 .field:focus-visible, .placeSelect:focus-visible,
-.resize:focus-visible, .playheadToggle:focus-visible, .grip:focus-visible {
+.resize:focus-visible, .grip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

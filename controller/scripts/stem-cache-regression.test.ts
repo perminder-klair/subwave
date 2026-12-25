@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { z } from 'zod';
 import { createTempDir } from './test-utils/temp-dir.js';
+
+// Imported late: settings binds its paths to STATE_DIR when it loads.
+const updateReplacedStems: typeof import('./test-utils/legacy-stems.js').updateReplacedStems =
+  async patch => (await import('./test-utils/legacy-stems.js')).updateReplacedStems(patch);
 
 const stateDir = createTempDir(join(tmpdir(), 'subwave-stem-regression-'));
 const snapFile = join(stateDir, 'stem-cache-usage.json');
@@ -54,7 +58,6 @@ const fixture = createServer(async (req, res) => {
 
 let cache: typeof import('../src/music/stem-cache.js');
 let db: typeof import('../src/music/library-db.js');
-let settings: typeof import('../src/settings.js');
 let analyzer: typeof import('../src/music/analyzer.js');
 let runAnalysisPass: typeof import('../src/music/analyze.js').runAnalysisPass;
 
@@ -69,13 +72,12 @@ before(async () => {
   process.env.ANALYZE_CONCURRENCY = '1';
   cache = await import('../src/music/stem-cache.js');
   db = await import('../src/music/library-db.js');
-  settings = await import('../src/settings.js');
   analyzer = await import('../src/music/analyzer.js');
   ({ runAnalysisPass } = await import('../src/music/analyze.js'));
 });
 
 beforeEach(async () => {
-  await settings.update({ audio: { stemCache: true, stemCacheGb: 1, analyzeQuietOnly: false } });
+  await updateReplacedStems({ audio: { stemCache: true, stemCacheGb: 1, analyzeQuietOnly: false } });
   await db.open({ embeddingDim: 768, adoptStoredDim: true });
 });
 
@@ -166,47 +168,6 @@ test('a live pending pass keeps its dirs when its idle measurement expires', asy
   assert.equal(statSync(join(cache.dirFor('writing'), 'head-drums.flac')).size, 300);
 });
 
-// The end-of-pass sweep runs in the tagger's child process, which has no live
-// queue, so with pick-time stems on it reads the queue's snapshot (queue.json)
-// for the tracks still waiting to air and evicts their dirs last, as the
-// hourly sweep does (pick-stems-policy.ts sweepKeepLast). Off, it never reads
-// the file and the order is plain stem-priority, then mtime.
-async function passOverAQueuedDir(pickTimeStems: boolean): Promise<{ held: boolean; other: boolean }> {
-  await settings.update({ transitions: { pickTimeStems } });
-  const queueFile = join(stateDir, 'queue.json');
-  try {
-    // Two analysed, stamped tracks the pass leaves alone. Neither has a bar
-    // grid, so both score 0 and mtime decides: 'held' is the older.
-    for (const id of ['held', 'other']) {
-      addTrack(id);
-      db.upsertTrackAnalysis(id, { bpm: 120 });
-      db.stampStemsCached(id);
-    }
-    payload(cache.dirFor('held'), 'head', 300 * MB);
-    const t = (Date.now() - 2 * HOUR) / 1000;
-    utimesSync(join(cache.dirFor('held'), 'head-drums.flac'), t, t);
-    payload(cache.dirFor('other'), 'head', 300 * MB);
-    writeFileSync(queueFile, JSON.stringify({ upcoming: [{ track: { id: 'held', title: 'held' } }] }));
-    await cache.usage();
-    // The pass's one write takes the 1 GB cache to 1.2 GB: one 300 MB dir must go.
-    addTrack('new');
-    writeWindow = 'head';
-    writeBytes = 600 * MB;
-    assert.equal((await runPass()).analyzed, 1);
-    return { held: existsSync(cache.dirFor('held')), other: existsSync(cache.dirFor('other')) };
-  } finally {
-    rmSync(queueFile, { force: true });
-    await settings.update({ transitions: { pickTimeStems: false } });
-  }
-}
-
-test('with pick-time stems on, the end-of-pass sweep evicts a queued track\'s dir last', async () => {
-  assert.deepEqual(await passOverAQueuedDir(true), { held: true, other: false });
-});
-
-test('with pick-time stems off, the end-of-pass sweep ignores the queue', async () => {
-  assert.deepEqual(await passOverAQueuedDir(false), { held: false, other: true });
-});
 
 test('a successful no-work analysis pass leaves no pending snapshot marker', async () => {
   const result = await runPass();

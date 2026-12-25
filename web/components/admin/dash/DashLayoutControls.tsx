@@ -3,7 +3,7 @@
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../../ui/button';
 import { Check, LayoutGrid, RotateCcw, X } from 'lucide-react';
-import { parseLayouts, STORAGE_KEY, type GridSize, type SavedDashLayouts, type DashRow, CUSTOM_CARD_TYPES, type CustomCardKind, type PlayheadStyle, type CartRef } from './grid-layout';
+import { parseLayouts, STORAGE_KEY, type GridSize, type SavedDashLayouts, type DashRow, CUSTOM_CARD_TYPES, type CustomCardKind, type CartRef } from './grid-layout';
 
 const CHANGE_EVENT = 'subwave-dash-layout-change';
 let unavailableStorage: string | null = null;
@@ -40,7 +40,6 @@ type LayoutContextValue = {
   renameCustom: (id: string, name: string) => void;
   removeCustom: (id: string) => void;
   setCarts: (id: string, carts: CartRef[] | undefined) => void;
-  setPlayhead: (style: PlayheadStyle) => void;
   start: () => void;
   cancel: () => void;
   save: () => void;
@@ -96,7 +95,6 @@ export function DashLayoutProvider({ pathname, children }: { pathname: string | 
       }
       return next;
     }),
-    setPlayhead: playhead => setDraft(current => current && ({ ...current, playhead })),
     toggleHidden: id => setDraft(current => {
       if (!current) return current;
       const hidden = new Set(current.hidden ?? []);

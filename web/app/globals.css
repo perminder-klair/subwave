@@ -2340,6 +2340,14 @@ html.lite .sw-ripple-circle {
     --danger: #c5302a;
     --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
     --ink-softer: color-mix(in oklab, var(--ink) 3%, transparent);
+    /* The Mixing Desk's two songs: blue goes out, sand comes in, in every theme,
+       so the accent is left to mean "now". Set per mode, not mixed with --ink:
+       a blue ink turned the sand grey. The -name pair is for text, which needs
+       more contrast than a bar does. */
+    --desk-out: oklch(0.52 0.11 245);
+    --desk-in: oklch(0.54 0.1 70);
+    --desk-out-name: color-mix(in oklab, var(--ink) 45%, var(--desk-out));
+    --desk-in-name: color-mix(in oklab, var(--ink) 45%, var(--desk-in));
     /* Higher-contrast muted than the listener surfaces — the theme's editorial
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
@@ -2348,19 +2356,25 @@ html.lite .sw-ripple-circle {
        pointer. The theme's own --field is a grey step off --bg, which on a card
        reads as a disabled control; the listener skins keep it, and so do the
        meter troughs that read var(--field) directly. The outline stays at 3:1 or
-       better against the fill and the card. */
-    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
-    --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
+       better against the fill and the card. A theme picks its own with the
+       optional --field-admin and --input-admin, which have no :root value: the
+       default is the var() fallback here and in the dark rules below. */
+    --color-field: var(--field-admin, color-mix(in oklab, var(--surface) 35%, #fff));
+    --color-input: var(--input-admin, color-mix(in oklab, var(--ink) 64%, var(--bg)));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
        the note there) and are inherited. */
 }
 /* Dark: a well cut into the card rather than a pale box on it. */
 :root[data-theme="dark"] .admin-root {
-    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+    --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+    --desk-out: oklch(0.76 0.1 245);
+    --desk-in: oklch(0.86 0.09 80);
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .admin-root {
-        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+        --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+        --desk-out: oklch(0.76 0.1 245);
+        --desk-in: oklch(0.86 0.09 80);
     }
 }
 
@@ -2434,6 +2448,145 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     box-shadow: var(--glass-rim);
     -webkit-backdrop-filter: var(--booth-blur);
     backdrop-filter: var(--booth-blur);
+}
+
+/* ADMIN PAGE TURNS (components/admin/PageTransition.tsx). Only the page's content
+   moves. The browser paints it above the rest of the window, so whatever must
+   stay on top of it is lifted out by name. The root's old picture is dropped:
+   nothing out there changes but live parts, which carry on by themselves.
+   The phone's nav drawer has no name, and takes the bar's while it is open:
+   a named element that unmounts mid-turn makes the browser drop the turn. */
+html:not(:has([data-sidebar="sidebar"][data-mobile="true"])) .admin-root .admin-booth-bar {
+    view-transition-name: admin-bar;
+}
+html:has(.admin-booth) [data-sonner-toaster] {
+    view-transition-name: admin-toasts;
+    min-height: 1px; /* its toasts are out of flow, and a 0px box draws nothing */
+}
+html:has(.admin-booth)::view-transition {
+    pointer-events: none;
+}
+html:has(.admin-booth)::view-transition-group(admin-bar),
+html:has(.admin-booth)::view-transition-group(admin-toasts) {
+    z-index: 100;
+    animation: none;
+}
+/* A photograph loses its backdrop blur, and the group can't draw one, so the
+   bar is backed with the page's colour for the length of a turn. */
+html:has(.admin-booth)::view-transition-group(admin-bar) {
+    background: var(--page-bg);
+}
+html:has(.admin-booth)::view-transition-old(root),
+html:has(.admin-booth)::view-transition-old(admin-bar),
+html:has(.admin-booth)::view-transition-old(admin-toasts) {
+    display: none;
+}
+html:has(.admin-booth)::view-transition-new(root),
+html:has(.admin-booth)::view-transition-new(admin-bar),
+html:has(.admin-booth)::view-transition-new(admin-toasts) {
+    animation: none;
+}
+::view-transition-old(.admin-out),
+::view-transition-old(.admin-out-up),
+::view-transition-old(.admin-out-down) {
+    animation: 90ms ease-in both admin-page-out;
+}
+::view-transition-new(.admin-in),
+::view-transition-new(.admin-in-up),
+::view-transition-new(.admin-in-down) {
+    animation: 200ms cubic-bezier(0.2, 0.7, 0.2, 1) 50ms both admin-page-in;
+}
+::view-transition-old(.admin-out-up) {
+    --turn-to: 0 -20px;
+}
+::view-transition-old(.admin-out-down) {
+    --turn-to: 0 20px;
+}
+::view-transition-new(.admin-in-up) {
+    --turn-from: 0 56px;
+}
+::view-transition-new(.admin-in-down) {
+    --turn-from: 0 -56px;
+}
+@keyframes admin-page-out {
+    to {
+        opacity: 0;
+        translate: var(--turn-to, 0 0);
+    }
+}
+@keyframes admin-page-in {
+    from {
+        opacity: 0;
+        translate: var(--turn-from, 0 0);
+    }
+}
+
+/* PHONE EDGES. iOS Safari draws the page past both ends of the viewport, behind
+   the clock and behind its floating address bar, and `top: 0` / `inset: 0` stop
+   short of that. So anything meant to cover the screen has to run on past it:
+   the plates below do, out of flow, and are never seen where the browser has no
+   such strip. The landing header does the same (landing.module.css, .plate).
+   Not visible in desktop Chromium's phone emulation. */
+@media (max-width: 700px), (hover: none) {
+    /* The bar is opaque here: a plate above it can't match glass, and a blur
+       re-done on every frame of a scroll is the dearest thing on a phone. */
+    .admin-root .admin-booth-bar {
+        --screen-edge: color-mix(in oklab, var(--page-bg) 94%, var(--ink));
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before,
+    .screen-edges::after {
+        content: "";
+        position: absolute;
+        right: 0;
+        left: 0;
+        height: 160px;
+        /* A scrim has no edge colour of its own and continues its own tint. */
+        background: var(--screen-edge, inherit);
+        pointer-events: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before {
+        bottom: 100%;
+    }
+    .screen-edges::after {
+        top: 100%;
+    }
+    /* A full-screen editor: its header and footer colour run on, and the page
+       under it is not painted at all while it is open. `visibility` keeps the
+       layout, so the scroll position is there on close, and the delay lets the
+       editor finish fading in first. */
+    .screen-sheet {
+        --screen-edge: var(--bar-bg);
+    }
+    .admin-root:has(> .screen-sheet[data-state="open"]) > .admin-shell {
+        visibility: hidden;
+        transition: visibility 0s 0.22s;
+    }
+    html:has(.admin-root > .screen-sheet[data-state="open"]),
+    .admin-root.paper:has(> .screen-sheet[data-state="open"]) {
+        background: var(--bar-bg);
+    }
+    /* The nav drawer: opaque for the same reason, and clear of the clock. */
+    html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"] {
+        --screen-edge: var(--sidebar);
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+/* iOS zooms the page in when a focused field's text is under 16px, and leaves it
+   zoomed. Touch screens only; the desktop console keeps its dense fields. */
+@media (hover: none) and (pointer: coarse) {
+    .admin-root :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+        font-size: 16px;
+    }
 }
 
 /* Type */
@@ -2558,6 +2711,41 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 }
 .admin-root .card-body.tight {
     padding: 10px 14px;
+}
+/* FOLDING CARDS. A card given a `foldKey` (admin/ui.tsx) folds to its header on
+   a phone; wider screens never fold. The body is hidden, not unmounted, so a
+   half-written line or steer is still there when it opens. */
+@media (max-width: 639.98px) {
+    .admin-root .card-head:has(> [aria-expanded]) {
+        padding-right: 42px;
+    }
+    .admin-root .card-head > [data-over-fold] {
+        position: relative;
+        z-index: 1;
+        /* Its touch-sized links don't make this bar taller than the others. */
+        margin-block: -9px;
+        pointer-events: none;
+    }
+    .admin-root .card-head > [data-over-fold] :is(a, button) {
+        pointer-events: auto;
+    }
+    .admin-root .card[data-folded] > .card-head {
+        flex-wrap: nowrap;
+        border-bottom: 0;
+    }
+    .admin-root .card[data-folded] > .card-head > .title {
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-head > .sub {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-body {
+        display: none;
+    }
 }
 .admin-root .card-body.loose {
     padding: 18px;
@@ -2783,7 +2971,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 /* Key/value table */
 .admin-root .kv {
     display: grid;
-    grid-template-columns: 110px 1fr;
+    grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
     gap: 6px 14px;
     font-size: 12px;
     align-items: baseline;

@@ -306,7 +306,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
       </Card>
 
       <Card title="Privacy" sub="Keep the station off the open web — one password, two locks">
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div className="field">
             <Label>Private player</Label>
             <Seg
@@ -370,7 +370,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
 
       <Advanced note="request rate limits and the public-API switch">
       <Card title="Listener requests" sub="Rate limits and the pause switch for POST /request">
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div className="field">
             <Label>Accept requests</Label>
             <Seg

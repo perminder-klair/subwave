@@ -9,6 +9,7 @@ import { withoutExplicit } from '../../../../music/explicit-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
+import { leanBpmOf, leanTowardsTempo } from '../../../../music/tempo-lean.js';
 import { SEED_NOT_A_PICK_CLAUSE } from '../../../../util/pick-seed.js';
 import { slim } from './slim.js';
 import { intersectEpisodeSource, type ArtistEpisodeSource } from '../../../../music/episode-source.js';
@@ -82,6 +83,10 @@ export interface PickerScope {
   // tracksTowardJourney tool is registered closing over it, so the agent sees
   // only the tracks near it.
   audioWaypoint: number[] | null;
+  // The tempo of the track this pick follows, set only while New Style Stem
+  // Blend runs: every shuffled source then leans towards it (music/tempo-lean.ts).
+  // A preference, never a lock. null = no lean; not set on the request path.
+  tempoAnchorBpm: number | null;
   // Request path only: registers identifyRequestedTrack. No-op unless a
   // web-search provider is ready. Never set on the per-track picker.
   resolveReferences: boolean;
@@ -121,6 +126,7 @@ const NO_SCOPE: PickerScope = {
   excludedIds: null,
   listenerFavourites: null,
   audioWaypoint: null,
+  tempoAnchorBpm: null,
   resolveReferences: false,
   evidenceSearch: undefined,
   requestText: null,
@@ -242,6 +248,13 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // the anchor. No never-starve: a show that excludes its whole pool leaves
     // `seen` empty and the LLM pick is skipped, with the auto.m3u coast behind it.
     if (excludedIds) pool = pool.filter((s: any) => s?.id && !excludedIds.has(s.id));
+    // After every filter above, so the lean only reorders what the show allows,
+    // and before the energy preference, which still leads. A source-ordered list
+    // is an answer, not a draw.
+    if (opts.order !== 'source') {
+      pool = leanTowardsTempo(pool, scope.tempoAnchorBpm, leanBpmOf,
+        library.lastAiredInfo(), Date.now());
+    }
     // A mood's energy request is a preference: matches first, then the same
     // mood fills remaining slots. Explicit locks above still exclude bands.
     // One collector preserves the per-artist cap across both groups.
