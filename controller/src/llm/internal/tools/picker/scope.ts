@@ -25,6 +25,10 @@ export interface PickerScope {
   recentIds: Set<string>;
   // lowercased "title|artist" — backfilled entries lack ids
   recentKeys: Set<string>;
+  // The request path only: another copy of a recent or queued song, under an id
+  // `recentIds` can't hold (queue.requestRepeats). collect() adds the ids it
+  // names to `recentIds`, so every reader of that set treats the copy as recent.
+  repeatOf: ((song: any) => unknown) | null;
   // Count-based HARD no-repeat set (last N distinct plays), non-relaxable: a
   // track here survives the starvation cascade, so the agent cannot re-pick a
   // just-played song. From show-recency.hardRecentFor: the last N distinct
@@ -124,6 +128,7 @@ const NO_SCOPE: PickerScope = {
   episodeSource: null,
   recentIds: new Set(),
   recentKeys: new Set(),
+  repeatOf: null,
   hardRecentIds: new Set(),
   hardRecentKeys: new Set(),
   genreLock: null,
@@ -273,6 +278,9 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // the anchor. No never-starve: a show that excludes its whole pool leaves
     // `seen` empty and the LLM pick is skipped, with the auto.m3u coast behind it.
     if (excludedIds) pool = pool.filter((s: any) => s?.id && !excludedIds.has(s.id));
+    if (scope.repeatOf) {
+      for (const s of pool) if (s?.id && !recentIds.has(s.id) && scope.repeatOf(s)) recentIds.add(s.id);
+    }
     const choose = (facts: HotMixFacts | null) => {
       let list = pool;
       // Hot Mix: hard, after every other lock so the window judges only what could

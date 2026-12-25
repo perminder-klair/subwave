@@ -22,6 +22,14 @@ export function successorPickLeadSec(on: { stemMixes: boolean; hotMix: boolean }
   return on.hotMix ? HOT_MIX_PICK_LEAD_SEC : undefined;
 }
 
+// The least time before a held track airs at which its successor should already
+// be chosen, so a Stem Beats render has its whole budget: a pick, up to 20 s of
+// missing evidence, up to 115 s of render and the 50 s reserve
+// (stem-beats-prep-policy.ts). Waiting for the track before it to start gave the
+// render only that track's own length, and over two days of a live station 39%
+// of songs were too short to leave the 97 s a long render takes.
+export const STEM_BEATS_PICK_AHEAD_SEC = 210;
+
 // Past this the held item is sent with track-intrinsic stamps only: Liquidsoap
 // needs the next track resolved well before the crossfade. Never risk dead air
 // for a prettier seam.
@@ -215,4 +223,29 @@ export function drainAction(opts: {
 // deadline window and not past the hard deadline, which owns the endgame.
 export function shouldDeadlinePick(remaining: number | null, leadSec = DRAIN_DEADLINE_SEC): boolean {
   return remaining != null && remaining < leadSec && remaining >= HARD_DEADLINE_SEC;
+}
+
+// Whether to choose the held tail's successor while the track ahead of the tail
+// is with the mixer but not on air yet. It happens as late as the render allows,
+// never as soon as the mixer has that track, because a listener request waits
+// behind every song already picked.
+//
+// Never across a show change: a pick made two songs out knows nothing of the
+// handoff the change needs, and the final outgoing track has to be the one its
+// own cycle confirms (docs/internals/show-boundary-handoffs.md). So a boundary
+// before the tail ends, plus the pick's own look-ahead, leaves the pick to the
+// ordinary deadline. So does any length that is not known.
+export function shouldPickAhead(opts: {
+  untilTailSec: number | null;
+  tailSec: number | null;
+  nowMs: number;
+  // The next show change, asked only once everything cheaper has passed: it
+  // walks the schedule, and the watcher asks every 1.5 s.
+  boundaryMs: () => number | null;
+  lookaheadSec: number;
+}): boolean {
+  const { untilTailSec, tailSec } = opts;
+  if (!shouldDeadlinePick(untilTailSec, STEM_BEATS_PICK_AHEAD_SEC) || tailSec == null || tailSec <= 0) return false;
+  const boundaryMs = opts.boundaryMs();
+  return boundaryMs == null || boundaryMs > opts.nowMs + (untilTailSec! + tailSec + opts.lookaheadSec) * 1000;
 }

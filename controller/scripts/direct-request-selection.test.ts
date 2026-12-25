@@ -490,6 +490,15 @@ test('a playing recording is refused even with the repeat cooldown disabled', as
   assert.equal((await resolveDirectRequest(songRequest, f.deps)).outcome, 'already-queued');
 });
 
+for (const refused of ['cooldown', 'already-queued'] as const) {
+  test(`another source's copy of a named recording is refused by name as ${refused}, never queued`, async () => {
+    const f = fixture({ searchPage: async () => ({ songs: [exact], rawCount: 1 }) });
+    const r = await resolveDirectRequest(songRequest, { ...f.deps, repeatOf: song => (song.id === exact.id ? refused : null) });
+    assert.equal(r.track?.id, exact.id);
+    assert.equal(r.outcome, refused);
+  });
+}
+
 test('cooldown off does not invent a two-hour exclusion', async () => {
   const f = fixture();
   assert.equal((await resolveDirectRequest(songRequest, f.deps)).outcome, 'matched');

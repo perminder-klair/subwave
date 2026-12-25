@@ -1,6 +1,6 @@
 // Direct requests: interpret once, then resolve identity and eligibility in code.
 // No model tools or station/session state belong in this module.
-import { artistNameKey, artistParticipantKeys, nameKey } from './recency.js';
+import { artistNameKey, artistParticipantKeys, isVariousArtistsName, nameKey } from './recency.js';
 import {
   languageTerms,
   requestName,
@@ -1260,6 +1260,52 @@ function jointActs(song: RequestSong): string[] {
   });
 }
 
+// Is a song a copy of one already heard or queued, whatever its id? The same
+// song carries another id on another source or album, and its tags differ with
+// it ("Mehfil" by one, "Mehfil (feat. A & B)" by the other), so an id alone let
+// a request replay a song that had just finished. Two rows are one song when
+// their titles match, featured credits and edition labels aside, and they share
+// an act. Live, remix and acoustic cuts stay their own songs, and a row with no
+// usable artist is never a copy of anything.
+//
+// The acts are compared first: they are set lookups, and a title comparison is
+// not cheap enough to run against two hours of plays for every candidate.
+const NO_ACT = new Set(['unknown', 'unknown artist']);
+
+function repeatActs(song: RepeatSong): string[] {
+  const credited = { ...song, id: '' } as RequestSong;
+  return [...creditKeys(credited), ...jointActs(credited)]
+    .map(artistIdentityKey)
+    .filter(act => act && !NO_ACT.has(act) && !isVariousArtistsName(act));
+}
+
+export interface RepeatSong {
+  title?: string | null;
+  artist?: string | null;
+  artists?: unknown;
+}
+
+export function repeatFinder<T extends RepeatSong>(songs: Iterable<T>): (song: RepeatSong | null | undefined) => T | null {
+  const byAct = new Map<string, Set<T>>();
+  for (const song of songs) {
+    if (!song.title) continue;
+    for (const act of repeatActs(song)) {
+      const rows = byAct.get(act);
+      if (rows) rows.add(song); else byAct.set(act, new Set([song]));
+    }
+  }
+  return song => {
+    if (!song?.title || !byAct.size) return null;
+    for (const act of repeatActs(song)) {
+      for (const row of byAct.get(act) ?? []) {
+        // An edition label counts only on the asking side, so ask both ways.
+        if (requestTitleMatches(song.title, row.title) || requestTitleMatches(row.title, song.title)) return row;
+      }
+    }
+    return null;
+  };
+}
+
 // The framing that asks for music outright: "play X", "could you put on X".
 const PLAY_LEAD = /^\s*(?:(?:please\s+)?(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:play|put on|queue|request)\b/i;
 
@@ -1510,7 +1556,7 @@ export function normalizeRequestMatch(match: RequestMatch, options: { moods?: re
 // The listener's words as an exact title, then an exact artist: no fuzzy
 // reading, so "rock" can't land on "Rocks", and no pools. This is what the
 // words get when no interpreter can answer. One that can reads first.
-export function resolveExactName(name: string, deps: Pick<Parameters<typeof resolveDirectRequest>[1], 'catalog' | 'recentIds' | 'queuedIds' | 'currentId' | 'signal' | 'heldBack'>): Promise<RequestSelection> {
+export function resolveExactName(name: string, deps: Pick<Parameters<typeof resolveDirectRequest>[1], 'catalog' | 'recentIds' | 'queuedIds' | 'currentId' | 'repeatOf' | 'signal' | 'heldBack'>): Promise<RequestSelection> {
   return resolveDirectRequest({
     kind: 'track', title: name, artist: null, album: null, scope: 'song', literal: true, titleOnly: true,
   }, { ...deps, exactOnly: true, exactIdentity: true, moodSongs: async () => [], fallbackSongs: async () => [] });
@@ -1531,6 +1577,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   recentIds: Set<string>;
   queuedIds: Set<string>;
   currentId?: string | null;
+  // Is this another copy of a song that is queued, on air or on cooldown, under
+  // an id the sets above don't hold (queue.requestRepeats)?
+  repeatOf?(song: RequestSong): 'cooldown' | 'already-queued' | null;
   moodSongs(mood: string): Promise<RequestSong[]>;
   languageSongs?(language: string): Promise<RequestSong[]>;
   fallbackSongs(): Promise<RequestSong[]>;
@@ -1639,7 +1688,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const constraints = (song: RequestSong, source: string) =>
     (!requiredGenre || (genre && source === `genre:${genre}`) || genreMatches(song))
     && (!requiredLanguage || (source === 'language-library' && languagePool.length > 0) || languageMatches(song));
-  const eligible = (song: RequestSong) => !recentIds.has(song.id) && !queuedIds.has(song.id) && song.id !== currentId;
+  const eligible = (song: RequestSong) => !recentIds.has(song.id) && !queuedIds.has(song.id) && song.id !== currentId && !deps.repeatOf?.(song);
+  const refusedAs = (song: RequestSong): 'cooldown' | 'already-queued' => queuedIds.has(song.id) || song.id === currentId ? 'already-queued'
+    : recentIds.has(song.id) ? 'cooldown' : deps.repeatOf?.(song) ?? 'cooldown';
   const unique = (songs: RequestSong[]) => [...new Map(songs.filter(s => s?.id).map(s => [s.id, s])).values()];
   let similaritySeed: RequestSong | null = null;
   const overlap = (left: string[], right: string[]) => {
@@ -1781,7 +1832,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       return {
         track,
         source,
-        outcome: queuedIds.has(track.id) || track.id === currentId ? 'already-queued' : 'cooldown',
+        outcome: refusedAs(track),
         errors,
       };
     }
@@ -1795,7 +1846,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     };
   };
   const refusal = (): RequestSelection | null => held ? {
-    ...held, outcome: queuedIds.has(held.track.id) || held.track.id === currentId ? 'already-queued' : 'cooldown', errors,
+    ...held, outcome: refusedAs(held.track), errors,
   } : heldByShow ? { ...heldByShow, outcome: 'matched', errors, unmetPreferences: [] } : null;
 
   // A recording under a joint credit, asked for by one of its acts. It comes

@@ -179,6 +179,20 @@ test('the look-ahead behind a held track counts its planned Hot Mix entry', () =
     b.safeIn = { id: 's1', inCueSec: 12 };
     near(queue.pickLeadSecBehind(b), 300 - 2.1 + 420 - 12);
 
+    // A pick made ahead: the track waiting before the anchor counts too, less
+    // the overlap planned out of it.
+    const c = {
+      track: { id: 'c', title: 'C', artist: 'Z', duration: 200 }, sent: false,
+      mixIn: { id: 'p2', tempo: 1, holdSec: 0, glideSec: 0, inCueSec: 20 },
+    } as any;
+    b.sent = true;
+    b.mixOut = { id: 'p2', leadSec: 30, end: null, outCueSec: 420 };
+    queue.upcoming = [b, c];
+    near(queue.pickLeadSecBehind(c), (300 - 2.1) + (queue.playableSecOf(b)! - 30) + (200 - 20));
+    queue.upcoming = [b];
+    delete b.mixOut;
+    b.sent = false;
+
     // An unknown length still means no look-ahead.
     b.track.duration = 0;
     assert.equal(queue.pickLeadSecBehind(b), null);
