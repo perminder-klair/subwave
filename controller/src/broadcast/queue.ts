@@ -674,7 +674,7 @@ class Queue {
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   // The live mic's hold, while one is armed or on air (armMicHold).
-  _micHold: { holdId: string; path: string; before: QueueItem | null; pushed: boolean } | null = null;
+  _micHold: { holdId: string; path: string; before: QueueItem | null; after: QueueItem | null; pushed: boolean } | null = null;
   // When an open talk-over reaches its limit, epoch ms (micOverOpens).
   _micOverUntil: number | null = null;
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
@@ -1665,8 +1665,8 @@ class Queue {
   // readable here, before the track URI is written.
   //
   // Silent no-op on every path that isn't a bedded link or a bedded request —
-  // beds off, request bedding off, no script, a link that fits the intro, or no
-  // bed long enough.
+  // beds off, request bedding off, no script, a link that fits the intro, a
+  // song that arrives through a rendered blend, or no bed long enough.
   async maybePushBed(item: QueueItem) {
     const cfg = settings.get()?.beds;
     if (!cfg?.enabled) return;
@@ -1674,6 +1674,12 @@ class Queue {
     // this item unsent, and the recovery re-drain would otherwise queue a
     // SECOND bed ahead of it (~bedSec of voiceless filler between them).
     if (item.bedded) return;
+    // The clip of a rendered blend is already with the mixer and plays this
+    // song's opening, so the song follows it directly: a bed here would cut the
+    // song in two (#2799). Whatever would have bedded (a link, a request intro,
+    // placed drops) airs over the blend. Read now, not at the pick: a blend
+    // dropped since leaves the song its bed.
+    if (item.stemSeam) return;
     // Two reasons to bed, and they are gated separately (bed-policy.BedReason).
     // A LINK beds when the DJ would outlast the incoming intro. A listener
     // REQUEST beds because somebody asked for this track, so its opening bars
@@ -3034,7 +3040,9 @@ class Queue {
               }
               const pairStillAdjacent = () => {
                 const index = this.upcoming.indexOf(item);
-                return index >= 0 && this.upcoming[index + 1] === successor;
+                return index >= 0 && this.upcoming[index + 1] === successor
+                  // A live mic's hold goes between them, so no clip may join them.
+                  && this._micHold?.before !== successor;
               };
               // This is the ahead-of-air pair drain. Bound evidence prep
               // separately so the render keeps its own runway.
@@ -3371,6 +3379,10 @@ class Queue {
         }
         item.sent = true;
         this.persist();  // record the sent flag — these are now live in dj_queue
+        // A live mic's hold that waited for this row to follow its clip.
+        if (this._micHold?.after === item) {
+          await this.pushMicHold().catch(err => this.log('error', `Live mic hold could not reach the mixer: ${(err as Error).message}`));
+        }
 
         // `sent` means "handed over", NOT "playable": Liquidsoap drops a
         // request it cannot resolve, and nothing else tells the controller
@@ -5035,10 +5047,16 @@ class Queue {
   // it on the harbor input, and closing the mic ends it (`mic_hold_end`) so the
   // next track starts. Nobody ending it, it runs out by itself.
   //
-  // The next change, not one later: a track the mixer already holds is taken
-  // back (takeBackForResend, as Play next does) so the hold goes ahead of it.
+  // The next change, not one later: the tracks the mixer already holds are taken
+  // back (takeBackForResend, as Play next does) so the hold goes ahead of them.
   // The one the mixer has committed to stays, and the hold follows it. With
   // nothing queued the hold goes to the mixer at once, ahead of the coast.
+  //
+  // A rendered blend's clip plays the next song's opening, so the hold never
+  // goes between the two (#2799). A clip still in dj_queue is taken out and the
+  // song starts from its top after the break; the outgoing song was sent with
+  // its early cue-out and keeps it. Once the clip is on its way to air the song
+  // follows it, and the hold goes after the song.
 
   /** Arms the hold `holdId` for the next change. Returns the track it goes
    *  before (null: whatever plays next from the coast). */
@@ -5053,20 +5071,31 @@ class Queue {
       // Longer than the limit by the crossfades at either end, which overlap
       // the hold, so the DJ gets the whole limit on air.
       await writeSilentWav(path, (limitSec + micHoldCrossAllowanceSec(Number(settings.get()?.crossfadeDuration ?? 0))) * 1000, 8_000);
+      // Every sent row, last first, as applyOrder does: one left behind would
+      // play ahead of the hold. A row the mixer keeps ends it there.
+      for (const row of this.upcoming.filter(i => i.sent).reverse()) {
+        if (await this.clipLeftForAir(row) || await this.takeBackForResend(row) !== 'ok') break;
+      }
       let target = this.upcoming.find(i => !i.sent) ?? null;
-      const head = this.upcoming[0];
-      if (head?.sent) {
-        const back = await this.takeBackForResend(head);
-        target = back === 'ok' ? head : (this.upcoming.find(i => !i.sent) ?? null);
+      let after: QueueItem | null = null;
+      if (target?.stemSeam && !(await this.takeBackClipInto(target))) {
+        after = target;
+        target = this.upcoming[this.upcoming.indexOf(after) + 1] ?? null;
       }
       // Scheduled talk held for this change would air over or after the DJ.
       if (this._pendingVoice) this.dropPendingVoice('the operator\'s live mic takes this change');
-      this._micHold = { holdId, path, before: target, pushed: false };
+      this._micHold = { holdId, path, before: target, after: target ? null : after, pushed: false };
       if (target) {
         target.micHoldAhead = holdId;
         // The host does not link into the track after the DJ's break.
         this.yieldLinkTo(target, 'mic');
         return { ok: true as const, before: target };
+      }
+      if (after) {
+        // The song goes to the mixer now, not at the pair deadline: its clip is
+        // about to air, and the hold is sent behind it (drainToLiquidsoap).
+        this.pendingForceDrain = true;
+        return { ok: true as const, before: null };
       }
       await this.pushMicHold();
       return { ok: true as const, before: null };
@@ -5078,6 +5107,27 @@ class Queue {
     if (outcome.ok && outcome.before) void this.drainToLiquidsoap();
     this.persist();
     return outcome;
+  }
+
+  // Whether the rendered clip that opens this row has left dj_queue on its way
+  // to air. A mixer that can't be asked reads as yes, so the row stays with it.
+  private async clipLeftForAir(item: QueueItem): Promise<boolean> {
+    if (!item.stemSeam) return false;
+    await this.sentRowsLanded();
+    return !(await liquidsoapControl.hasPendingStemClip(item.track?.id || '').catch(() => false));
+  }
+
+  // Take the rendered clip that opens this unsent row out of dj_queue, so the
+  // row plays from its own start. False, and nothing changed, when the mixer
+  // no longer has it to give back.
+  private async takeBackClipInto(item: QueueItem): Promise<boolean> {
+    await this.sentRowsLanded();
+    if (!(await liquidsoapControl.removePendingStemClip(item.track?.id || '').catch(() => false))) return false;
+    delete item.stemSeam;
+    delete item.stemCueInSec;
+    delete item.cueInSec;
+    this.log('mix', `the rendered blend into "${item.track?.title}" was taken back: a live mic takes that change`);
+    return true;
   }
 
   /** Why a talk-over may not open now (mic-policy.ts micOverRefusal), or null. */
