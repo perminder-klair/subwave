@@ -137,9 +137,10 @@ export function featureKindsClause(skillKinds: { kind: string; desc: string }[] 
 
 export function programmePlanSystem(language?: string): string {
   const langClause = language
-    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut" (for Russian, use natural words like «рубрика», «тема выпуска», «разбор»; stay grounded in the show's standing brief and rotating themes — never invent fake albums, vinyl shelves, cookies, or poetic metaphors about sound).`
+    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut". Stay grounded in the show's standing brief and rotating themes — never invent fake albums, themed holiday playlists that do not exist in the library, or poetic clichés about sound.`
     : "";
-  return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan: the mood/theme of this airing, what the opening sets up, one editorial story or music rubric per hour, and how the sign-off wraps.${langClause} Notes are for a live human-sounding host — concrete, natural, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
+  const audienceClause = " Audience & holidays: listeners are an international Russian-speaking community across different countries and traditions (e.g. some celebrate Christmas on Dec 25, others on Jan 7). Treat calendar holidays with light, respectful awareness — a brief nod is fine, NEVER hijack the whole episode theme into a holiday-songs special when the station's playlist is regular music.";
+  return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan: the mood/theme of this airing, what the opening sets up, one editorial story or music segment per hour, and how the sign-off wraps.${langClause}${audienceClause} Notes are internal editorial cues for a live human-sounding host — concrete, natural, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
 }
 
 // `skillKinds` is the capability menu the plan may build features from
@@ -220,7 +221,7 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
   // A chosen but ungrounded subject, while the plan is still pending (#2321).
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}\n` +
-    `Welcome listeners in, set up what this hour is about, and tease what's coming without over-promising. ${lengthPhrase('link', speaker)}. Warm and in character — a host starting their show, not a announcer reading a rundown. You may nod to the time of day loosely, never exact minutes. ${PROGRAMME_GROUNDING_RULE}`;
+    `Welcome listeners in, introduce the show clearly (e.g. «шоу „${show.name}“» or «программа „${show.name}“»), and set up what this hour is about naturally. Producer's notes, skill/rubric labels (like «досье», «рубрика», «маршрут по сценам»), and brief bullet points are INTERNAL cues — never read them aloud verbatim as buzzwords. Do not claim the playlist is made of holiday/Christmas singles unless such tracks are actually supplied. ${lengthPhrase('link', speaker)}. Warm and in character — a real FM host starting their show, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {

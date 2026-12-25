@@ -6,6 +6,86 @@ import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface ClubTrackMeta {
+  album?: string;
+  country?: string;
+  language?: string;
+  instruments?: string[];
+  acousticElectric?: string;
+  vocalGender?: string;
+  tags?: string[];
+  year?: number;
+  lyricsExcerpt?: string;
+}
+
+interface ClubTrackMetaCache {
+  mtimeMs: number;
+  byKey: Record<string, ClubTrackMeta>;
+  byFile: Record<string, ClubTrackMeta>;
+}
+
+let clubMetaCache: ClubTrackMetaCache | null = null;
+let clubMetaLastCheck = 0;
+
+function normClubKey(artist: unknown, title: unknown): string {
+  const clean = (v: unknown) =>
+    String(v ?? '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  return `${clean(artist)}||${clean(title)}`;
+}
+
+function loadClubTrackMeta(): ClubTrackMetaCache | null {
+  const now = Date.now();
+  if (clubMetaCache && now - clubMetaLastCheck < 15_000) return clubMetaCache;
+  clubMetaLastCheck = now;
+  const metaPath = path.join(process.env.STATE_DIR || '/var/sub-wave', 'club-track-meta.json');
+  try {
+    const st = fs.statSync(metaPath);
+    if (clubMetaCache && clubMetaCache.mtimeMs === st.mtimeMs) return clubMetaCache;
+    const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    if (raw && typeof raw === 'object' && raw.byKey) {
+      clubMetaCache = {
+        mtimeMs: st.mtimeMs,
+        byKey: raw.byKey || {},
+        byFile: raw.byFile || {},
+      };
+      return clubMetaCache;
+    }
+  } catch {
+    // Missing or unreadable sidecar is non-fatal (e.g. unit tests)
+  }
+  return clubMetaCache;
+}
+
+export function lookupClubTrackMeta(track: any): ClubTrackMeta | null {
+  if (!track) return null;
+  const cache = loadClubTrackMeta();
+  if (!cache) return null;
+  const key = normClubKey(track.artist, track.title);
+  if (key !== '||' && cache.byKey[key]) return cache.byKey[key];
+  const fp = String(track.file_path || track.filePath || track.path || '');
+  if (fp) {
+    const base = fp.split('/').pop() || '';
+    if (base && cache.byFile[base]) return cache.byFile[base];
+  }
+  return null;
+}
+
+export function briefClubMetaSummary(track: any): string {
+  const meta = lookupClubTrackMeta(track);
+  if (!meta) return '';
+  const parts: string[] = [];
+  if (meta.country) parts.push(meta.country);
+  if (meta.album) parts.push(`album "${meta.album}"`);
+  if (meta.instruments && meta.instruments.length) parts.push(meta.instruments.slice(0, 3).join(', '));
+  return parts.join('; ');
+}
+
 
 export const RELEASE_YEAR_MENTION_FREQUENCIES = ['regular', 'occasional', 'rare'] as const;
 export type ReleaseYearMentionFrequency = (typeof RELEASE_YEAR_MENTION_FREQUENCIES)[number];
@@ -23,14 +103,73 @@ function text(value: unknown, max = 180): string {
  * is dropped. With no station year the note is the bare year, and nothing is
  * judged against the controller host's clock.
  */
+const PLACEHOLDER_ALBUMS = new Set([
+  '[unknown album]', 'unknown album', 'unknown', 'jamendo', 'ccmixter', 'dogmazic', 'openverse',
+]);
+
+function parseTagList(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map((x) => text(x, 40)).filter(Boolean);
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.map((x) => text(x, 40)).filter(Boolean);
+    } catch {}
+  }
+  return [];
+}
+
 export function sleeveNotesFor(track: any, stationYear: number | null = null): string[] {
   const notes: string[] = [];
-  const album = text(track?.album);
+  const club = lookupClubTrackMeta(track);
+  const rawAlbum = text(track?.album);
   const title = text(track?.title);
-  if (album && album.toLocaleLowerCase() !== title.toLocaleLowerCase() && !albumIsCompilation(track)) {
+  const album =
+    rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase())
+      ? rawAlbum
+      : text(club?.album);
+  const albumLower = album.toLocaleLowerCase();
+  if (
+    album &&
+    albumLower !== title.toLocaleLowerCase() &&
+    !PLACEHOLDER_ALBUMS.has(albumLower) &&
+    !albumIsCompilation(track)
+  ) {
     notes.push(`Album: ${album}.`);
   }
-  const year = trackEraYear(track);
+  if (club?.country) {
+    notes.push(`Artist origin: ${club.country}.`);
+  }
+  if (club?.language) {
+    notes.push(`Vocal language: ${club.language}.`);
+  }
+  const genres = parseTagList(track?.genres);
+  if (genres.length) {
+    notes.push(`Genre: ${genres.map((g) => g.replace(/_/g, ' / ')).join(', ')}.`);
+  }
+  if (club?.tags && club.tags.length) {
+    notes.push(`Tags: ${club.tags.join(', ')}.`);
+  }
+  const textureParts: string[] = [];
+  if (club?.instruments && club.instruments.length) {
+    textureParts.push(`instruments: ${club.instruments.join(', ')}`);
+  }
+  if (club?.acousticElectric) textureParts.push(club.acousticElectric);
+  if (club?.vocalGender) textureParts.push(`${club.vocalGender} vocal`);
+  if (textureParts.length) {
+    notes.push(`Instrumentation & vocal: ${textureParts.join('; ')}.`);
+  }
+  const moods = parseTagList(track?.moods);
+  const energy = text(track?.energy, 30);
+  if (moods.length || energy) {
+    const parts: string[] = [];
+    if (moods.length) parts.push(moods.join(', '));
+    if (energy) parts.push(`${energy} energy`);
+    notes.push(`Sound & mood: ${parts.join(' — ')}.`);
+  }
+  if (club?.lyricsExcerpt) {
+    notes.push(`Lyrics excerpt (what the song is about): "${text(club.lyricsExcerpt, 160)}".`);
+  }
+  const year = trackEraYear(track) ?? (typeof club?.year === 'number' ? club.year : null);
   if (year != null && Number.isInteger(year) && year >= 1880 && (stationYear == null || year <= stationYear)) {
     const ago = releaseYearAgo(year, stationYear);
     notes.push(ago ? `Release year: ${year} (${ago}).` : `Release year: ${year}.`);
@@ -87,7 +226,7 @@ export function selectSleeveNotes(
   notes: readonly string[],
   includeReleaseYear = true,
 ): string[] {
-  return (includeReleaseYear ? notes : notes.filter((note) => !note.startsWith('Release year:'))).slice(0, 2);
+  return (includeReleaseYear ? notes : notes.filter((note) => !note.startsWith('Release year:'))).slice(0, 7);
 }
 
 // A release year remains a verified library fact even when it is not useful

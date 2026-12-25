@@ -19,7 +19,7 @@ import { albumIsCompilation } from '../../../music/album-facts.js';
 import { trackFeelSuffix } from './track-feel.js';
 import { announceLine, nextAnnounceForm } from '../../../broadcast/announce-line.js';
 import * as library from '../../../music/library.js';
-import { contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
+import { briefClubMetaSummary, contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 
@@ -141,7 +141,9 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
     else if (typeof prevGenresRaw === 'string' && prevGenresRaw.startsWith('[')) {
       try { const a = JSON.parse(prevGenresRaw); if (Array.isArray(a) && a.length) prevGenreStr = a.join(', ').replace(/_/g, ' / '); } catch {}
     }
-    sections.push("Previous track (just finished):\n- " + String(previous.title) + " by " + String(previous.artist) + (prevGenreStr ? " [" + prevGenreStr + "]" : "") + ".");
+    const prevClub = briefClubMetaSummary(prevLib ? { ...prevLib, ...previous } : previous);
+    const prevMeta = [prevGenreStr, prevClub].filter(Boolean).join('; ');
+    sections.push("Previous track (just finished):\n- " + String(previous.title) + " by " + String(previous.artist) + (prevMeta ? " [" + prevMeta + "]" : "") + ".");
   }
   if (current?.title || current?.artist) {
     sections.push("Track on air:\n- " + String(current?.title || "Unknown") + " by " + String(current?.artist || "unknown") + ".");
@@ -405,17 +407,17 @@ export function linkPrompt({
   const speaker = persona || settings.getEffectivePersona();
   const rules = [
     'Output only the words to be spoken on air.',
-    'The named track is already playing. Focus on it directly — do not force a comparison or transition from the previous track. Never invent a time of day (e.g. evening) or claim a track is being repeated.',
+    'The named track is already playing. Focus on it; when Previous track is supplied and there is a natural musical, geographic, or mood connection, you may briefly bridge from what just ended into what is playing now (do not force a transition if none fits). Never invent a time of day (e.g. evening) or claim a track is being repeated.',
     'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
     'Never strengthen an approved station-history fact: “First station play” is not a premiere or a world premiere, and an album fact never means the album belongs to the station or presenter.',
-    'Do not describe instrumentation, production, lyrics or other audio properties unless they are explicitly supplied. Do not invent artist biographies, chart history, or unverified lyrics.',
+    'Use supplied Sleeve Notes facts (artist origin, album, instrumentation, vocal language, tags, lyric excerpt) naturally when relevant. Do not describe instrumentation, production, or lyrics unless they are explicitly supplied, and never invent artist biographies or chart history.',
     'Prefer a plain, accurate introduction to invented atmosphere. Do not add weather, season, local scenery, programme progress or station activity unless it appears in Current Context.',
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
     PERSONA_GROUNDING_RULE,
-    lengthPhrase('link', speaker) + '. Keep it human, concrete, and brief — no adjective padding, no press-release clichés, no forced track-to-track contrast, and do not repeat the show name in every link.',
+    lengthPhrase('link', speaker) + '. Keep it human, concrete, and grounded in real metadata — never pad with empty hype or shouting commands (e.g. "turn it up", "crank it", "no extra words", "let loose"), and do not repeat the show name in every link.',
     'This is a SOLO track link — you are alone at the mic. Never address a co-host or colleague by name and never ask them a question (nobody can answer in a solo link).',
   ];
   // Automatic links are attached to the track start, where measured intro and
