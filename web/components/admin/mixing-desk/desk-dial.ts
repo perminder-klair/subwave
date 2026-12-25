@@ -21,6 +21,7 @@ export function deskSwaps(transition: StemTransition): StemSwaps {
     beat: stemBeatPeriod(transition),
     planned: [
       ...((regular?.vocalSwapSec ?? transition.vocalSwapSec) != null ? ['vocals' as const] : []),
+      ...(regular?.handover ? ['vocals' as const, 'bass' as const] : []),
       ...(regular?.bassSwapSec != null ? ['bass' as const] : []),
     ],
   });
