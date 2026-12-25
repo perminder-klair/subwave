@@ -199,6 +199,21 @@ test('SpecStream names a refused key the same way, and an ss_ key clears it', as
   assert.equal(row('web-search').keyUrl, 'https://specstream.ai/signup');
 });
 
+test("SearchApi names another provider's key the same way, and an unprefixed key clears it", async (t) => {
+  await setSearch(t, { provider: 'searchapi', apiKey: 'ock_left.over' });
+  for (const name of SEARCH_GATED) {
+    const skill = row(name);
+    assert.equal(skill.ready, false, name);
+    assert.match(skill.keyProblem, /an Outcrawl key, not a SearchApi key/, name);
+  }
+  await assert.rejects(runCapability('web-search', {}), /an Outcrawl key, not a SearchApi key.*Settings → Web search/);
+
+  await settings.update({ search: { provider: 'searchapi', apiKey: 'searchapi-real-key' } });
+  assert.equal(searchKeyProblem(), null);
+  assert.equal(row('web-search').ready, true);
+  assert.equal(row('web-search').keyUrl, 'https://www.searchapi.io/users/sign_up');
+});
+
 // Run now's hint and the catalog's key link come from the search catalogue
 // (keyName, keyUrl, one article rule). These are the strings the per-provider
 // chains wrote before, so moving onto the catalogue changed none of them.
@@ -209,6 +224,7 @@ test('a missing key names each keyed provider and links its key page, from the c
     ['firecrawl', 'set SEARCH_API_KEY or paste a Firecrawl key into the admin UI', 'https://www.firecrawl.dev/app/api-keys'],
     ['outcrawl', 'set SEARCH_API_KEY or paste an Outcrawl key into the admin UI', 'https://outcrawl.ai/console'],
     ['specstream', 'set SEARCH_API_KEY or paste a SpecStream key into the admin UI', 'https://specstream.ai/signup'],
+    ['searchapi', 'set SEARCH_API_KEY or paste a SearchApi key into the admin UI', 'https://www.searchapi.io/users/sign_up'],
   ];
   await setSearch(t, { provider: 'duckduckgo', apiKey: '' });
   for (const [provider, hint, keyUrl] of cases) {

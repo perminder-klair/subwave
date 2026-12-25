@@ -102,6 +102,7 @@ const OTHER_PROVIDERS: Array<{ provider: string; search: Record<string, string> 
   { provider: 'firecrawl', search: { apiKey: 'fc-fixture' } },
   { provider: 'outcrawl', search: { apiKey: 'ock_fixture' } },
   { provider: 'specstream', search: { apiKey: 'ss_fixture' } },
+  { provider: 'searchapi', search: { apiKey: 'searchapi-fixture' } },
 ];
 
 test('searchWeb: every other provider sends the same request with or without an objective', async (t) => {

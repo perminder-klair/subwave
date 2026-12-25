@@ -344,8 +344,8 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Ask again for missing original years', section: 'library', card: 'Enrichment', keywords: 'musicbrainz discogs year era not found retry days expire' },
 
   // ── web search ─────────────────────────────────────────────────────────────
-  { label: 'Provider', section: 'search', card: 'Provider', keywords: 'duckduckgo tavily brave searxng keenable parallel firecrawl outcrawl specstream live facts' },
-  { label: 'API key', section: 'search', card: 'Provider', keywords: 'tavily brave keenable firecrawl outcrawl specstream token search_api_key' },
+  { label: 'Provider', section: 'search', card: 'Provider', keywords: 'duckduckgo tavily brave searxng keenable parallel firecrawl outcrawl specstream searchapi google live facts' },
+  { label: 'API key', section: 'search', card: 'Provider', keywords: 'tavily brave keenable firecrawl outcrawl specstream searchapi token search_api_key' },
   { label: 'SearXNG URL', section: 'search', card: 'Provider', keywords: 'self hosted meta search json' },
   { label: 'Engines', section: 'search', card: 'Provider', keywords: 'searxng engines pin restrict google duckduckgo wikipedia' },
 
