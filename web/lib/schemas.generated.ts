@@ -6116,6 +6116,14 @@ export const SETTINGS_FESTIVAL_WINDOW_DAYS_MAX = 14;
 // a festival from standing in for moodSchedule all year: while one is active
 // its mood outranks weather and time of day in dominantMood.
 export const SETTINGS_FESTIVAL_RANGE_DAYS_MAX = 60;
+// A holiday that moves every year (#2443) carries a rule in place of its day:
+// `week` + `weekday` for a weekday of its month, or `easterOffset` for a number
+// of days from Easter Sunday. -1 is the month's last such weekday, as in an
+// iCalendar BYDAY; there is no fifth, which most months don't have. The offset
+// reaches Septuagesima (-63) and the Sacred Heart (+68), and never leaves the
+// year Easter is in.
+export const SETTINGS_FESTIVAL_WEEKS = [1, 2, 3, 4, -1] as const;
+export const SETTINGS_FESTIVAL_EASTER_OFFSET_MAX = 70;
 
 // Feb has 29 so a range is measured on the longest calendar it can span.
 const FESTIVAL_DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -6134,6 +6142,45 @@ function festivalMonthDayOk(month: unknown, day: unknown): boolean {
     && (day as number) <= (FESTIVAL_DAYS_IN_MONTH[(month as number) - 1] ?? 31);
 }
 
+/** What decides a festival's date; the rule fields are `unknown` because a hand-edited file can hold anything. */
+export type SettingsFestivalDates = {
+  month: number;
+  day: number;
+  windowDays?: number;
+  endMonth?: unknown;
+  endDay?: unknown;
+  week?: unknown;
+  weekday?: unknown;
+  easterOffset?: unknown;
+};
+
+export type SettingsFestivalRule =
+  | { kind: 'weekday'; month: number; week: number; weekday: number }
+  | { kind: 'easter'; offset: number };
+
+/**
+ * The rule of a festival that moves every year, or null for a fixed date. Like
+ * festivalEnd, the one read of its fields: a half-set or malformed rule reads
+ * as absent, so that festival falls on its month and day.
+ */
+export function festivalRule(f: {
+  month?: unknown; week?: unknown; weekday?: unknown; easterOffset?: unknown;
+}): SettingsFestivalRule | null {
+  if (f.easterOffset != null) {
+    const offset = Number(f.easterOffset);
+    if (!Number.isInteger(offset) || Math.abs(offset) > SETTINGS_FESTIVAL_EASTER_OFFSET_MAX) return null;
+    return { kind: 'easter', offset };
+  }
+  if (f.week == null || f.weekday == null) return null;
+  const month = Number(f.month);
+  const week = Number(f.week);
+  const weekday = Number(f.weekday);
+  if (!festivalMonthDayOk(month, 1)) return null;
+  if (!(SETTINGS_FESTIVAL_WEEKS as readonly number[]).includes(week)) return null;
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return null;
+  return { kind: 'weekday', month, week, weekday };
+}
+
 /** Days a start/end pair covers, both ends counted. An end before the start wraps the year. */
 export function festivalRangeDays(
   month: number, day: number, endMonth: number, endDay: number,
@@ -6146,12 +6193,15 @@ export function festivalRangeDays(
  * A festival's end date, or null when it is a single day (± window). The one
  * read of endMonth/endDay for every caller: a half-set, malformed or
  * over-long end, which only a hand-edited settings.json can hold, reads as
- * absent, so that festival keeps today's single-day behaviour.
+ * absent, so that festival keeps today's single-day behaviour. So does an end
+ * on a festival with a rule, whose start moves and an end date would not.
  */
 export function festivalEnd(f: {
   month?: unknown; day?: unknown; endMonth?: unknown; endDay?: unknown;
+  week?: unknown; weekday?: unknown; easterOffset?: unknown;
 }): { month: number; day: number } | null {
   if (f.endMonth == null || f.endDay == null) return null;
+  if (festivalRule(f)) return null;
   const month = Number(f.month);
   const day = Number(f.day);
   const endMonth = Number(f.endMonth);
@@ -6163,6 +6213,49 @@ export function festivalEnd(f: {
 
 const FESTIVAL_DAY_MS = 24 * 60 * 60 * 1000;
 
+// Easter Sunday in the Gregorian calendar (the Western churches' date), by the
+// Meeus/Jones/Butcher algorithm.
+function easterSundayUtc(year: number): number {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const g = Math.floor((8 * b + 13) / 25);
+  const h = (19 * a + b - Math.floor(b / 4) - g + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return Date.UTC(year, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+
+/** The festival's date in `year`, at midnight UTC: its rule's, else its month and day. */
+export function festivalDateUtc(f: SettingsFestivalDates, year: number): number {
+  const rule = festivalRule(f);
+  if (!rule) return Date.UTC(year, f.month - 1, f.day);
+  if (rule.kind === 'easter') return easterSundayUtc(year) + rule.offset * FESTIVAL_DAY_MS;
+  if (rule.week === -1) {
+    const last = Date.UTC(year, rule.month, 0);
+    return last - ((new Date(last).getUTCDay() - rule.weekday + 7) % 7) * FESTIVAL_DAY_MS;
+  }
+  const first = Date.UTC(year, rule.month - 1, 1);
+  const toWeekday = (rule.weekday - new Date(first).getUTCDay() + 7) % 7;
+  return first + (toWeekday + (rule.week - 1) * 7) * FESTIVAL_DAY_MS;
+}
+
+// The month and day a festival with a rule is saved with. No clock here, so not
+// this year's date: the earliest a weekday can fall, and the middle of Easter's
+// five weeks. Nothing on this version reads them; they keep the entry valid for
+// one without rules, which reads a fixed date.
+function festivalNominalDate(rule: SettingsFestivalRule): { month: number; day: number } {
+  if (rule.kind === 'easter') {
+    const d = new Date(Date.UTC(2026, 3, 8 + rule.offset));
+    return { month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+  }
+  const day = rule.week === -1
+    ? (FESTIVAL_DAYS_IN_MONTH[rule.month - 1] ?? 31) - 6
+    : (rule.week - 1) * 7 + 1;
+  return { month: rule.month, day };
+}
+
 /**
  * Is the festival on, on this calendar date (the station's local date)? The
  * one rule for the controller (getFestivalContext) and the admin panel's
@@ -6173,9 +6266,11 @@ const FESTIVAL_DAY_MS = 24 * 60 * 60 * 1000;
  * (Date.UTC). A ranged one compares month/day keys like the blocklist's
  * seasonal window: a Feb 29 start begins Mar 1 in a common year, and a Feb 29
  * end ends on Feb 28. A range of one day is that single day, window ignored.
+ *
+ * A festival with a rule is a single day whose date is worked out per year.
  */
 export function festivalActiveOn(
-  f: { month: number; day: number; windowDays?: number; endMonth?: unknown; endDay?: unknown },
+  f: SettingsFestivalDates,
   today: { year: number; month: number; day: number },
 ): boolean {
   const end = festivalEnd(f);
@@ -6192,7 +6287,7 @@ export function festivalActiveOn(
   const t = Date.UTC(today.year, today.month - 1, today.day);
   // Adjacent years cover a window reaching across Dec 31 / Jan 1.
   for (const yy of [today.year - 1, today.year, today.year + 1]) {
-    if (Math.abs(Date.UTC(yy, f.month - 1, f.day) - t) <= window * FESTIVAL_DAY_MS) return true;
+    if (Math.abs(festivalDateUtc(f, yy) - t) <= window * FESTIVAL_DAY_MS) return true;
   }
   return false;
 }
@@ -6206,6 +6301,9 @@ export type SettingsFestival = {
   windowDays: number;
   endMonth?: number;
   endDay?: number;
+  week?: number;
+  weekday?: number;
+  easterOffset?: number;
 };
 
 export function festivalsSchema(ctx: SettingsMoodContext) {
@@ -6242,8 +6340,46 @@ export function festivalsSchema(ctx: SettingsMoodContext) {
           add(`festivals[${i}].name must be 1-${SETTINGS_FESTIVAL_NAME_MAX} chars`, 'name');
           return;
         }
+        // Optional rule (#2443), in place of the day: week and weekday, or
+        // easterOffset, which needs no month either.
+        const hasWeek = f.week != null;
+        const hasWeekday = f.weekday != null;
+        const hasEaster = f.easterOffset != null;
+        const moves = hasWeek || hasWeekday || hasEaster;
+        if (hasEaster && (hasWeek || hasWeekday)) {
+          add(`festivals[${i}] takes week and weekday, or easterOffset, not both`, 'easterOffset');
+          return;
+        }
+        if (hasEaster) {
+          const offset = Number(f.easterOffset);
+          if (!Number.isInteger(offset) || Math.abs(offset) > SETTINGS_FESTIVAL_EASTER_OFFSET_MAX) {
+            add(
+              `festivals[${i}].easterOffset must be an integer from -${SETTINGS_FESTIVAL_EASTER_OFFSET_MAX} to ${SETTINGS_FESTIVAL_EASTER_OFFSET_MAX}`,
+              'easterOffset',
+            );
+            return;
+          }
+        } else if (moves) {
+          if (!hasWeek || !hasWeekday) {
+            add(`festivals[${i}] needs both week and weekday, or neither`, hasWeek ? 'weekday' : 'week');
+            return;
+          }
+          if (!(SETTINGS_FESTIVAL_WEEKS as readonly number[]).includes(Number(f.week))) {
+            add(`festivals[${i}].week must be 1-4, or -1 for the last`, 'week');
+            return;
+          }
+          const weekday = Number(f.weekday);
+          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+            add(`festivals[${i}].weekday must be an integer 0-6, Sunday to Saturday`, 'weekday');
+            return;
+          }
+        }
+        if (moves && (f.endMonth != null || f.endDay != null)) {
+          add(`festivals[${i}] moves every year, so it can't have an end date`, 'endMonth');
+          return;
+        }
         const month = Number(f.month);
-        if (!Number.isInteger(month) || month < 1 || month > 12) {
+        if (!hasEaster && (!Number.isInteger(month) || month < 1 || month > 12)) {
           add(`festivals[${i}].month must be an integer 1-12`, 'month');
           return;
         }
@@ -6255,7 +6391,7 @@ export function festivalsSchema(ctx: SettingsMoodContext) {
         // index is `number | undefined`.
         const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 31;
         const day = Number(f.day);
-        if (!Number.isInteger(day) || day < 1 || day > daysInMonth) {
+        if (!moves && (!Number.isInteger(day) || day < 1 || day > daysInMonth)) {
           add(
             `festivals[${i}].day must be an integer 1-${daysInMonth} for month ${month}`,
             'day',
@@ -6316,22 +6452,26 @@ export function festivalsSchema(ctx: SettingsMoodContext) {
       });
     })
     .transform((raw) =>
-      (raw as Array<Record<string, unknown>>).map((f): SettingsFestival => ({
-        month: Number(f.month),
-        day: Number(f.day),
-        name: String(f.name ?? '').trim(),
-        mood: String(f.mood ?? '').trim(),
-        description:
-          typeof f.description === 'string'
-            ? f.description.trim().slice(0, SETTINGS_FESTIVAL_DESCRIPTION_MAX)
-            : '',
-        windowDays: Number(f.windowDays ?? 0),
-        // Present only on a ranged festival, so a single-day one saves
-        // exactly the shape it always has.
-        ...(f.endMonth != null && f.endDay != null
-          ? { endMonth: Number(f.endMonth), endDay: Number(f.endDay) }
-          : {}),
-      })),
+      (raw as Array<Record<string, unknown>>).map((f): SettingsFestival => {
+        const rule = festivalRule(f);
+        return {
+          ...(rule ? festivalNominalDate(rule) : { month: Number(f.month), day: Number(f.day) }),
+          name: String(f.name ?? '').trim(),
+          mood: String(f.mood ?? '').trim(),
+          description:
+            typeof f.description === 'string'
+              ? f.description.trim().slice(0, SETTINGS_FESTIVAL_DESCRIPTION_MAX)
+              : '',
+          windowDays: Number(f.windowDays ?? 0),
+          // Present only on a ranged festival or one with a rule, so a
+          // single-day one saves exactly the shape it always has.
+          ...(f.endMonth != null && f.endDay != null
+            ? { endMonth: Number(f.endMonth), endDay: Number(f.endDay) }
+            : {}),
+          ...(rule?.kind === 'weekday' ? { week: rule.week, weekday: rule.weekday } : {}),
+          ...(rule?.kind === 'easter' ? { easterOffset: rule.offset } : {}),
+        };
+      }),
     );
 }
 
