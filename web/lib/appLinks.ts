@@ -8,5 +8,5 @@ export const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=co
 export const ANDROID_APK_URL = 'https://github.com/getsubwave/app/releases/latest';
 /** The desktop app's own page: one button for the visitor's system. */
 export const DESKTOP_DOWNLOAD_PATH = '/download';
-/** What the desktop Studio and the phone console do, start to finish. */
+/** What the desktop Studio does, start to finish. */
 export const STUDIO_PATH = '/studio';

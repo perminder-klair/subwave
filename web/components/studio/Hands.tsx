@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import d from './studio.module.css';
 
-// Chapter 4, "Your hands on it": what an operator can send to air from the
+// "Your hands on it": what an operator can send to air from the
 // Studio, each as a pad. Pressing one says what it really does. The behaviour
 // is the app's and the station's (getsubwave/apps, apps/desktop: app/DESIGN.md and
 // app/src/live/mic.ts; controller routes/mic.ts and settings defaults); keep

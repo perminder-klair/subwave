@@ -109,7 +109,7 @@ export default function ListenMenu() {
             className="cursor-pointer gap-1.5 rounded-none px-0 py-1.5 text-[12px] font-bold underline underline-offset-2 focus:bg-transparent focus:text-[var(--accent)]"
           >
             <Link href={STUDIO_PATH} target="_blank" rel="noopener noreferrer">
-              What the Studio and the phone console do
+              What the Studio does
               <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
             </Link>
           </DropdownMenuItem>

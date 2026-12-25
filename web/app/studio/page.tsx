@@ -4,7 +4,7 @@ import { pageMeta } from '@/lib/seo';
 export const metadata = pageMeta({
   title: 'SUB/WAVE — The Studio',
   description:
-    'The Studio in the SUB/WAVE desktop app: pair a computer with your station, switch to Manual and take over live, share the desk with other DJs, and put the station on the internet.',
+    'The Studio in the SUB/WAVE desktop app: watch every join, take over live, share the desk with other DJs, and put the station on the internet.',
   path: '/studio',
 });
 
