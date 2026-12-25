@@ -14,6 +14,8 @@ import {
   ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
+  SETTINGS_PERIOD_START_DEFAULTS,
+  type SettingsPeriodStarts,
   BEDS_THRESHOLD_SEC_BOUNDS,
   ALEXA_INTENT_POLICY_DEFAULT_ALLOWED,
   SHORTLIST_PASSES_DEFAULT,
@@ -192,8 +194,10 @@ export const DEFAULTS = {
   // Operator-editable mood system (/admin/moods): the vocabulary + per-mood CLAP
   // prompt, the day-period → mood map, and the weather-condition → mood map
   // ('' = no steer). Read live via moodVocab()/moodScheduleFor()/weatherMoodFor().
+  // `periodStarts` is when each of those periods begins (#2410).
   moods: MOOD_DEFAULTS,
   moodSchedule: PERIOD_MOOD_DEFAULTS,
+  periodStarts: { ...SETTINGS_PERIOD_START_DEFAULTS } as SettingsPeriodStarts,
   weatherMoods: WEATHER_MOOD_DEFAULTS,
   // Presentational player toggles, read via GET /state and applied live.
   // `boothBuddy` gates the DJ-line mascot. `skin` is a slug only — the web app
