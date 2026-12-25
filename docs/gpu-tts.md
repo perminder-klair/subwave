@@ -3,7 +3,8 @@
 Chatterbox is SUB/WAVE's most expressive local voice and its most demanding. On
 CPU it pegs every core and still renders slower than real time, so a chatty
 station can fall behind. If you have an NVIDIA GPU, there are two ways to put it
-to work.
+to work. On an Apple Silicon Mac, go to
+[Chatterbox on a Mac's GPU](#apple-silicon-chatterbox-on-a-macs-gpu).
 
 > **Not Chatterbox?** If you just want the DJ to speak through a TTS server you
 > already run — any engine, any language, on any host — that's the **Remote**
@@ -133,6 +134,118 @@ What you give up versus the native route:
 
 If you want SUB/WAVE to own the reference clips per persona, use the native
 route.
+
+---
+
+## Apple Silicon: Chatterbox on a Mac's GPU
+
+Docker on a Mac can't pass the GPU into a container, so the `tts-heavy` sidecar
+always runs on the CPU there. Run Chatterbox as a small native server instead,
+and point the **Cloud** engine at it, the same way as the easy route above.
+
+[mlx-audio](https://github.com/Blaizzy/mlx-audio) runs Chatterbox Turbo on MLX,
+Apple's own framework, and includes an OpenAI-style server. Measured on an M5 Max
+with nothing else using the GPU, after a warm-up line:
+
+| How Chatterbox runs | Speed (× real time) | CPU time per second of speech |
+|---|---|---|
+| CPU (PyTorch 2.6.0) | 1.6 to 2.3 | about 3 s |
+| GPU through PyTorch MPS (2.9.1) | 1.2 to 1.9 | about 0.4 s |
+| **GPU through MLX** (this section) | **4.3 to 7.2** | **about 0.1 s** |
+
+PyTorch's MPS backend works, but it was no faster than the CPU, which is why this
+section uses MLX. Expect lower speeds on a smaller chip.
+
+### 1. Install the server
+
+You need an Apple Silicon Mac and [uv](https://docs.astral.sh/uv/). The model is
+a 2.8 GB download, fetched for the first line it speaks, and the server uses
+about 3 GB of memory.
+
+```bash
+mkdir -p ~/subwave-chatterbox && cd ~/subwave-chatterbox
+uv venv --python 3.12
+uv pip install "mlx-audio[server]==0.6.13"
+```
+
+### 2. Start it at login
+
+```bash
+cat > ~/Library/LaunchAgents/subwave.chatterbox.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>subwave.chatterbox</string>
+  <key>ProgramArguments</key><array>
+    <string>$HOME/subwave-chatterbox/.venv/bin/python</string>
+    <string>-m</string><string>mlx_audio.server</string>
+    <string>--host</string><string>127.0.0.1</string>
+    <string>--port</string><string>8391</string>
+  </array>
+  <key>WorkingDirectory</key><string>$HOME/subwave-chatterbox</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/subwave-chatterbox/server.log</string>
+  <key>StandardErrorPath</key><string>$HOME/subwave-chatterbox/server.log</string>
+</dict></plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/subwave.chatterbox.plist
+```
+
+Give it a few seconds to start, then ask it for one line. The first request also
+downloads and loads the model, so do this before the station needs it:
+
+```bash
+curl -o test.wav -H 'content-type: application/json' \
+  -d '{"model":"mlx-community/chatterbox-turbo-fp16","input":"This is the station you are listening to.","response_format":"wav"}' \
+  http://127.0.0.1:8391/v1/audio/speech && afplay test.wav
+```
+
+To stop it and remove it from login, run
+`launchctl bootout gui/$(id -u)/subwave.chatterbox` and delete the plist.
+
+> **Station on another machine?** Change `127.0.0.1` in the plist to `0.0.0.0`
+> and use the Mac's LAN or Tailscale address in the next step. The server has no
+> password, and a request can name any audio file on the Mac as its reference
+> clip, so never expose it to the internet. The Mac also has to stay awake.
+
+### 3. Point SUB/WAVE at it
+
+In the admin console under **Admin → TTS voice**, choose the **Cloud** engine:
+
+- **Provider** → `OpenAI-compatible (llama.cpp, vLLM, LM Studio)`
+- **Server base URL** → `http://host.docker.internal:8391/v1` when the station
+  runs in Docker Desktop on the same Mac
+- **Model** → `mlx-community/chatterbox-turbo-fp16`
+- **Extra generation parameters** → `response_format` = `wav`
+
+Don't leave out the last one, even with `ffmpeg` installed. The server answers in
+MP3 by default, which needs `ffmpeg`, and a login service doesn't look in the
+folders Homebrew and other installers use. Every line then fails with
+`Failed to read response as array buffer`.
+
+### 4. Confirm it uses the GPU
+
+```bash
+~/subwave-chatterbox/.venv/bin/python -c "import mlx.core as mx; print(mx.default_device())"
+```
+
+This prints `Device(gpu, 0)`. While a line renders, **Activity Monitor → Window →
+GPU History** should also show a spike.
+
+### Voice cloning and other limits
+
+- **One cloned voice for the whole station.** Add a second extra generation
+  parameter, `ref_audio`, set to the full path **on the Mac** of a clean WAV
+  longer than 5 seconds. This server ignores the persona's voice name for
+  Chatterbox, so every persona on the Cloud engine gets that clip. For a
+  different clone per persona, use a server with named voices (above), or the
+  sidecar on the CPU. The first cloned line after a start takes several seconds
+  longer than the rest.
+- **A wrong `ref_audio` path fails every line** with `Bad Request`, so play a
+  sample after changing it.
+- **The DJ isn't told about `[laugh]` or `[sigh]`.** SUB/WAVE offers those cues
+  only when the engine is Chatterbox itself, and here it is Cloud.
 
 ---
 
