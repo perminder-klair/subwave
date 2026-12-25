@@ -9,6 +9,7 @@ import { useWizard, STEP_LABELS } from './useWizard';
 import { DjStep, LlmStep, NavidromeStep, ReviewStep, TtsStep } from './steps';
 import { SignalChain } from './SignalChain';
 import OnAir from './OnAir';
+import { hasMusic } from './wizardMusic';
 
 // Outer chrome for the first-run wizard: sign-in gate (admin creds from .env),
 // the signal chain, the step's body, Back. The last step calls `onDone`, and
@@ -70,7 +71,7 @@ export default function WizardShell({
         <OnAir
           stationName={w.data.dj.stationName}
           hosted={hosted}
-          noMusic={w.data.music.mode !== 'router' && !w.data.navidrome.url}
+          noMusic={!hasMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome)}
         />
       </AdminQueryProvider>
     );

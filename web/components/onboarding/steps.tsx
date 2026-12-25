@@ -25,7 +25,7 @@ import {
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
 } from '@/lib/schemas.generated';
-import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, type StepId, type WizardController, type WizardData } from './useWizard';
+import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, sameLlm, sameTts, type StepId, type WizardController, type WizardData } from './useWizard';
 import { fetchPreviewSample } from '../admin/tts/previewApi';
 import { cn } from '@/lib/cn';
 import { ChoiceCards } from './ChoiceCards';
@@ -40,9 +40,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
-import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { ADVANCED, DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, storedSource, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
 import { SourcePicker } from '../admin/music/SourcePicker';
 import { llmNext, nextStillApplies } from './llmGate';
+import { hasMusic, hasOwnCard } from './wizardMusic';
 import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
@@ -124,9 +125,16 @@ export function NavidromeStep({ w }: { w: WizardController }) {
   const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
   const [routerError, setRouterError] = useState<string | null>(null);
   // Follows the wizard's music mode, which opens on what the station plays
-  // from once that loads, until the operator picks a card.
+  // from, until the operator picks a card.
   const [chosen, setChosen] = useState<SourceChoice | null>(null);
-  const choice: SourceChoice = chosen ?? (w.data.music.mode === 'router' ? w.data.music.sources[0]?.plugin || DIRECT_NAVIDROME : DIRECT_NAVIDROME);
+  const music = w.data.music;
+  // With the router down no source has a form to show, so what plays now is
+  // offered to keep then too: the step is never a dead end.
+  const onAirNow = hasOwnCard(music.saved) || (routerError && music.saved?.mode === 'router') ? music.saved : null;
+  const choice: SourceChoice = chosen
+    ?? (music.mode !== 'router' ? DIRECT_NAVIDROME
+      : onAirNow && music.sources === onAirNow.sources ? ADVANCED
+        : music.sources[0]?.plugin || DIRECT_NAVIDROME);
 
   useEffect(() => {
     let live = true;
@@ -147,6 +155,17 @@ export function NavidromeStep({ w }: { w: WizardController }) {
   const loading = !plugins && !routerError;
   const options = sourceOptions(plugins, routerError).map((o) => (loading && o.id !== DIRECT_NAVIDROME ? { ...o, disabled: 'checking the music router…' } : o));
   const plugin = plugins?.find((p) => p.name === choice);
+  if (onAirNow) options.unshift({ id: ADVANCED, label: 'As it plays now', blurb: `${onAirNow.label}. Set up in Admin → Music source.` });
+
+  // A form opened before this is known would be filled in over it.
+  if (!w.musicRead) return <p role="status" className="text-sm text-muted">Loading sources…</p>;
+
+  const keepOnAir = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!onAirNow) return;
+    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label } });
+    w.next();
+  };
 
   return (
     <div>
@@ -157,7 +176,12 @@ export function NavidromeStep({ w }: { w: WizardController }) {
       <div className="mb-6">
         <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
       </div>
-      {choice === DIRECT_NAVIDROME ? (
+      {choice === ADVANCED ? (
+        <form onSubmit={keepOnAir} noValidate>
+          <p className="text-sm text-muted">Nothing changes. Pick another source above to play from that one alone.</p>
+          <NextButton disabled={false} />
+        </form>
+      ) : choice === DIRECT_NAVIDROME ? (
         <NavidromeForm w={w} />
       ) : plugin ? (
         <RouterSourceForm key={plugin.name} w={w} plugin={plugin} />
@@ -188,8 +212,11 @@ function LicensingNote() {
 }
 
 function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
-  const saved = w.data.music.sources[0];
-  const [source, setSource] = useState<DraftSource>(() => (saved?.plugin === plugin.name ? saved : blankSource(plugin)));
+  const { music } = w.data;
+  const [source, setSource] = useState<DraftSource>(() =>
+    music.sources.find((s) => s.plugin === plugin.name)
+    ?? (music.saved ? storedSource(music.saved, plugin.name) : undefined)
+    ?? blankSource(plugin));
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
   const missing = missingFields(source, plugin);
@@ -219,7 +246,7 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
   const onNext = (ev: React.FormEvent) => {
     ev.preventDefault();
     if (missing.length) return;
-    w.patch({ music: { ...w.data.music, mode: 'router', sources: [source], label: demo ? 'Demo library' : plugin.label } });
+    w.patch({ music: { ...music, mode: 'router', merge: false, sources: [source], label: demo ? 'Demo library' : plugin.label } });
     w.next();
   };
 
@@ -314,6 +341,7 @@ function NavidromeForm({ w }: { w: WizardController }) {
           label="Password"
           type="password"
           autoComplete="current-password"
+          description={w.data.saved.navidrome ? 'blank keeps the password on file; type it to test the connection' : undefined}
         />
         <div>
           <Button
@@ -453,8 +481,16 @@ export function LlmStep({ w }: { w: WizardController }) {
 
   const onNext = form.handleSubmit(async vals => {
     const v = vals as unknown as WizardData['llm'];
+    // The brain the station runs on already, its key on file: nothing to
+    // check, and a test here would run without that key.
+    if (sameLlm(v, w.data.saved.llm)) {
+      w.patch(d => ({ llm: v, djBrainVoice: d.saved.brainVoice && sameTts(d.tts, d.saved.tts), djBrainPlanVoice: null }));
+      w.next();
+      return;
+    }
     const startedOn = JSON.stringify(form.getValues());
     let djBrainVoice = false;
+    let djBrainPlanVoice: boolean | null = null;
     if (v.provider === 'openai-compatible' && isDjBrainUrl(v.baseUrl)) {
       // The brain can't work without a key it accepts, so a refusal stays here.
       setBusy(true);
@@ -464,6 +500,7 @@ export function LlmStep({ w }: { w: WizardController }) {
       setBrainCheck({ ok: c.ok, msg: c.message });
       if (!c.ok) return;
       djBrainVoice = c.voice;
+      djBrainPlanVoice = c.voice;
     } else {
       // Untested values are tested here; a failure holds the step once
       // (llmGate.ts).
@@ -489,6 +526,7 @@ export function LlmStep({ w }: { w: WizardController }) {
     w.patch({
       llm: v,
       djBrainVoice,
+      djBrainPlanVoice,
       ...(testedRef.current !== liveKey ? { llmTest: { ok: null } } : {}),
     });
     w.next();
@@ -759,6 +797,14 @@ export function TtsStep({ w }: { w: WizardController }) {
   const engine = form.watch('defaultEngine');
   const heavyEnabled = form.watch('heavyEnabled');
   const cloudEnabled = form.watch('cloud.enabled');
+  const cloudProvider = form.watch('cloud.provider');
+  // A speech server of the operator's own has no form here, so it is offered
+  // only to a station that has one, to keep.
+  const savedCloud = w.data.saved.tts?.cloud;
+  const ownSpeechServer = cloudProvider === 'openai-compatible';
+  const cloudProviders = savedCloud?.provider === 'openai-compatible'
+    ? [...TTS_CLOUD_PROVIDER_OPTIONS, { value: 'openai-compatible', label: 'Your speech server (set in Admin)' }]
+    : TTS_CLOUD_PROVIDER_OPTIONS;
   const heavyPicked = engine === 'chatterbox' || engine === 'pocket-tts';
   const builtIn = engine === 'piper' || engine === 'kokoro';
   // The engines past the two built in, and the cloud fallback: shown once
@@ -841,7 +887,7 @@ export function TtsStep({ w }: { w: WizardController }) {
         blurb="Two voices come with the station. Press one to hear it say the line below, then keep the one you like. You can change it, and give each persona a voice of its own, later in Admin."
       />
       <div className="grid gap-3">
-        {brainLlm && (
+        {brainLlm && w.data.djBrainPlanVoice === false && (
           <V3Alert title="Your DJ Brain plan is brain only">
             The DJ speaks with this station&apos;s own voice. Pick one below; Piper works out of
             the box. Brain Studio adds the studio voice from the same key.
@@ -872,6 +918,9 @@ export function TtsStep({ w }: { w: WizardController }) {
         {more && (
           <>
             <ChoiceCards label="More voices" value={engine as WizardEngine} onChange={pickEngine} options={OTHER_ENGINES} />
+            {engine === 'gemini' && (
+              <p className="text-xs text-muted">The station speaks with Gemini, set in Admin → Settings → TTS voice. Next keeps it.</p>
+            )}
             {!builtIn && (
               <p className="text-xs text-muted">
                 This voice can be auditioned once setup is saved, in Admin → Settings → TTS voice.
@@ -940,7 +989,7 @@ export function TtsStep({ w }: { w: WizardController }) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {TTS_CLOUD_PROVIDER_OPTIONS.map(o => (
+                    {cloudProviders.map(o => (
                       <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
                     ))}
                   </SelectGroup>
@@ -948,14 +997,17 @@ export function TtsStep({ w }: { w: WizardController }) {
               </Select>
               <FieldError {...cloudProviderAria.errorProps} errors={cloudProviderField.fieldState.error ? [cloudProviderField.fieldState.error] : undefined} />
             </Field>
-            <TextField
-              control={form.control}
-              name="cloud.apiKey"
-              label="API key"
-              type="password"
-              autoComplete="off"
-            />
-            {form.watch('cloud.provider') === 'fish-audio' && (
+            {!ownSpeechServer && (
+              <TextField
+                control={form.control}
+                name="cloud.apiKey"
+                label="API key"
+                type="password"
+                autoComplete="off"
+                description={savedCloud?.enabled && savedCloud.provider === cloudProvider ? 'blank keeps the key on file' : undefined}
+              />
+            )}
+            {cloudProvider === 'fish-audio' && (
               <>
                 <TextField
                   control={form.control}
@@ -1180,7 +1232,7 @@ export function ReviewStep({
       setBusy(false);
     }
   };
-  const skipped = w.data.music.mode !== 'router' && !w.data.navidrome.url;
+  const skipped = !hasMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome);
   const rows: Array<[StepId, string]> = [
     ['dj', [
       w.data.dj.stationName,
