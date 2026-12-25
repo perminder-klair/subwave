@@ -139,6 +139,11 @@
 }
 .bloomFlood { flood-color: var(--accent); flood-opacity: 0.35; }
 .seg { fill: color-mix(in oklab, var(--ink) 13%, transparent); }
+/* The song's words on the glass: a word still to be sung waits in a faded
+   pen, and there is no outline, or the drawing's hairline would run round
+   every letter. */
+.words { stroke: none; }
+.txUnsung { fill: color-mix(in oklab, var(--ink) 38%, var(--bg)); }
 .sweep0 { stop-color: var(--accent); stop-opacity: 0; }
 .sweep1 { stop-color: var(--accent); stop-opacity: 0.22; }
 /* The band that runs down the glass as it lights. At rest it isn't there. */
