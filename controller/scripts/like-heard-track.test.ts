@@ -88,9 +88,32 @@ test('the same song aired again later is likeable again', async () => {
   assert.deepEqual(await status(ip, a), { enabled: true, songId: a, liked: false, count: 1 });
 });
 
-test('the song just left, before the queue has looked again, is still likeable', async () => {
+test('the song just left is still likeable while the one on air has no row sent yet', async () => {
   air(b, play(a));
   assert.equal((await like(freshIp(), a)).body.songId, a);
+});
+
+test('the song just left is still likeable once the stream has stopped', async () => {
+  air(b, play(a));
+  Object.assign(queue, { getNowPlaying: async () => null });
+  assert.equal((await like(freshIp(), a)).body.songId, a);
+});
+
+test('a like taken before the queue row lands still counts for that airing after it', async () => {
+  const ip = freshIp();
+  air(a, null);
+  assert.equal((await like(ip, a)).status, 200);
+  const row = { ...play(a), startedAt: new Date(T0 + 40_000).toISOString() };
+  air(a, row);
+  assert.deepEqual(await status(ip, a), { enabled: true, songId: a, liked: true, count: 1 });
+  assert.equal((await likes.recordLike({ track: row.track, startedAt: row.startedAt, ip })).duplicate, true);
+});
+
+test('a malformed songId on the read is refused, not answered for another song', async () => {
+  air(a, play(a));
+  for (const q of ['songId=', `songId=${a}&songId=x`, `songId=${'x'.repeat(201)}`]) {
+    assert.equal((await fetch(`${base}/like?${q}`)).status, 400, q.slice(0, 30));
+  }
 });
 
 test('a song on air with no queue row is likeable', async () => {

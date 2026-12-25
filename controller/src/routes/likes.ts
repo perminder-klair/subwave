@@ -9,6 +9,7 @@ import { heardPlay } from '../broadcast/heard-play-policy.js';
 import * as subsonic from '../music/subsonic.js';
 import * as db from '../music/library-db.js';
 import * as settings from '../settings.js';
+import { likeStatusQuerySchema } from '../schemas/likes.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { clientIp, LIMITER_MAX_KEYS } from '../middleware/ratelimit.js';
 import { BoundedKeyMap } from '../util/bounded-key-map.js';
@@ -80,7 +81,8 @@ function notifyLike(track: Record<string, unknown> | null | undefined, via: 'lis
 // The airing is the queue row's own start, the same before and after the row
 // becomes history, so one listener's like counts once across the change.
 // now-playing.json has no start time, only `timestamp`, which stands in for a
-// play the queue has no row for yet.
+// play the queue has no row for yet. The row's own start lands a little later,
+// and the store reads the two as one airing (likes.ts SAME_AIRING_MS).
 async function likeablePlay(asked: unknown) {
   const np = await queue.getNowPlaying();
   const onAirId = np?.subsonic_id ? String(np.subsonic_id) : null;
@@ -143,8 +145,10 @@ router.post('/like', async (req, res) => {
 router.get('/like', async (req, res) => {
   const cfg = settings.get()?.likes;
   if (!cfg?.enabled) return res.json({ enabled: false });
+  const query = likeStatusQuerySchema.safeParse(req.query ?? {});
+  if (!query.success) return res.status(400).json({ error: 'songId must be a track id' });
   try {
-    const on = await likeablePlay(req.query.songId);
+    const on = await likeablePlay(query.data.songId);
     if (!on) return res.json({ enabled: true, songId: null, liked: false, count: 0 });
     const st = await likes.status({ songId: on.songId, startedAt: on.startedAt, ip: clientIp(req) });
     res.json({ enabled: true, songId: on.songId, liked: st.liked, count: st.count });

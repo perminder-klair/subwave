@@ -38,8 +38,10 @@ export function heardPlay<T extends PlayRecord>(
   history: readonly T[],
 ): T | null | undefined {
   if (songId === onAirId) return current?.track?.id === songId ? current : null;
-  // For the second or two before the queue looks again, the play the live edge
-  // has just left is still its `current`.
+  // `current` counts too. The watcher moves it with now-playing at an ordinary
+  // change, but it stays on the play just left while now-playing names no song
+  // (Stop stream removes the file) or one whose queue row is not sent yet (a
+  // blend's clip that airs first, queue.onTrackStarted).
   return [current, ...history.slice(0, RECENT_PLAYS)].find((p) => p?.track?.id === songId) ?? undefined;
 }
 
