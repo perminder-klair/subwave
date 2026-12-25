@@ -82,6 +82,39 @@ type BlendOptions = {
   log?: (message: string) => void;
 };
 
+// The Stem Blend this pair would get from what is measured now, or null.
+function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndSec: number | null | undefined, refused?: Refused) {
+  const sides = blendSides(outTrack.id!, inTrack.id!);
+  const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
+  const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
+  if (!sides || !outGrid || !inGrid) {
+    const missing = !sides ? 'library analysis is missing' : !outGrid && !inGrid ? 'neither track has a usable beat grid'
+      : `the ${outGrid ? 'incoming' : 'outgoing'} track has no usable beat grid`;
+    refused?.(missing);
+    return null;
+  }
+  // The pair's overall tempos follow every reason, whatever it was: most
+  // pairs are simply too far apart, and the log should show that at a glance.
+  const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, outTrimEndSec,
+    newStyleTempoMatchEnabled(), refused && (why => refused(
+      `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
+  return plan && {
+    ...plan,
+    outgoing: { ...plan.outgoing, revision: outGrid?.revision },
+    incoming: { ...plan.incoming, revision: inGrid?.revision },
+  };
+}
+
+/** Whether Stem Blend can mix this pair, asked without rendering it. Stem Beats
+ *  is prepared only for a pair this turns down, so it is the backup, never the
+ *  rival. False says nothing about whether a render would finish in time. */
+export function stemBlendSuits(
+  outTrack: BlendTrack, inTrack: BlendTrack, opts: Pick<BlendOptions, 'outTrimEndSec'> = {},
+): boolean {
+  return regularStemBlendsEnabled() && !!outTrack.id && !!inTrack.id
+    && regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec) != null;
+}
+
 async function renderRegularBlend(
   outTrack: BlendTrack,
   inTrack: BlendTrack,
@@ -90,27 +123,7 @@ async function renderRegularBlend(
 ): Promise<BlendPlan | null> {
   const outId = outTrack.id!;
   const inId = inTrack.id!;
-  const readPlan = (refused?: Refused) => {
-    const sides = blendSides(outId, inId);
-    const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
-    const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
-    if (!sides || !outGrid || !inGrid) {
-      const missing = !sides ? 'library analysis is missing' : !outGrid && !inGrid ? 'neither track has a usable beat grid'
-        : `the ${outGrid ? 'incoming' : 'outgoing'} track has no usable beat grid`;
-      refused?.(missing);
-      return null;
-    }
-    // The pair's overall tempos follow every reason, whatever it was: most
-    // pairs are simply too far apart, and the log should show that at a glance.
-    const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, opts.outTrimEndSec,
-      newStyleTempoMatchEnabled(), refused && (why => refused(
-        `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
-    return plan && {
-      ...plan,
-      outgoing: { ...plan.outgoing, revision: outGrid?.revision },
-      incoming: { ...plan.incoming, revision: inGrid?.revision },
-    };
-  };
+  const readPlan = (refused?: Refused) => regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec, refused);
   const plan = readPlan(why => opts.log?.(
     `Regular Stem Blend fallback: "${outTrack.title ?? outId}" → "${inTrack.title ?? inId}": ${why}`));
   if (!plan) return null;

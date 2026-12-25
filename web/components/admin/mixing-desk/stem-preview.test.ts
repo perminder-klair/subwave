@@ -46,3 +46,22 @@ test('a bass swap draws one bassline either side of the bar line, and leaves the
   assert.ok(stemHandoverMarkers(swapped).some(m => m.at === 8 && m.label === 'Bass swaps'));
   assert.ok(stemStages(swapped).some(s => s.at === 8 && s.label === 'Bass swaps'));
 });
+
+test('a Stem Beats singer swap draws one vocal at a time and leaves the other stems alone', () => {
+  const plain: StemTransition = {
+    kind: 'stem-beats', durationSec: 16, incomingAtSec: 4, outgoingUntilSec: 13, mixStyle: 'long-blend',
+    timing: { sampleRate: 1000, outgoingStartSample: 0, incomingEntryFrame: 4000, handoverFrame: 12_000, outgoingEndFrame: 13_000,
+      clipFrames: 16_000, incomingRate: 1, releaseStartFrame: 13_000, releaseEndFrame: 13_000, tempoPeriodSeconds: 0.5 },
+  };
+  assert.deepEqual(stemVolumes(plain, 'vocals', 8), { outgoing: 1, incoming: 1 });
+  const swapped: StemTransition = { ...plain, vocalSwapSec: 9 };
+  for (let at = 0.1; at < 16; at += 0.05) {
+    const { outgoing, incoming } = stemVolumes(swapped, 'vocals', at);
+    assert.ok(outgoing === 0 || incoming === 0, `at ${at}`);
+    assert.deepEqual(stemVolumes(swapped, 'other', at), stemVolumes(plain, 'other', at));
+  }
+  assert.deepEqual([stemVolumes(swapped, 'vocals', 8), stemVolumes(swapped, 'vocals', 10)],
+    [{ outgoing: 1, incoming: 0 }, { outgoing: 0, incoming: 1 }]);
+  assert.ok(stemHandoverMarkers(swapped).some(m => m.at === 9 && m.label === 'Singers swap'));
+  assert.ok(stemStages(swapped).some(m => m.at === 9 && m.label === 'Singers swap'));
+});

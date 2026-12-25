@@ -16,8 +16,8 @@ async function restart(stored?: object) {
   return settings.get();
 }
 const onAir = () => ({ blend: regularStemBlendsEnabled(), beats: stemBeatsEnabled(), tempo: newStyleTempoMatchEnabled() });
-// Stem Beats is held out of the switch (STEM_BEATS_IN_MIXES), however it was set.
-const ALL = { blend: true, beats: false, tempo: true };
+// One switch, both mixes: Stem Beats is the backup for a pair Stem Blend can't mix.
+const ALL = { blend: true, beats: true, tempo: true };
 const NONE = { blend: false, beats: false, tempo: false };
 
 test('a new station has stem mixes off, and so does one that never chose a mix', async () => {
@@ -88,7 +88,7 @@ test('turning stem mixes on turns on beat grids and pair-aware transitions, unle
   assert.equal(settings.get().audio.wholeTrackBeatGrids, true);
   assert.equal(settings.get().transitions.pairDrain, true);
   assert.equal(beatGridStatus().prepareBlend, true);
-  assert.equal(beatGridStatus().prepareCues, false, 'no Stem Beats cues are prepared');
+  assert.equal(beatGridStatus().prepareCues, true, 'Stem Beats cues are prepared too');
   assert.deepEqual(onAir(), ALL);
 
   // Saving it again while on does not undo a later choice.
@@ -110,7 +110,7 @@ test('turning stem mixes on turns on beat grids and pair-aware transitions, unle
 
 test('the switches it replaced are checked, ignored in a patch, and saved to match', async () => {
   await restart({ transitions: { stemMixes: true }, audio: { wholeTrackBeatGrids: true } });
-  await settings.update({ transitions: { stemsEnabled: false, stemsStyle: 'legacy', newStyleStemBeats: true, newStyleTempoMatch: false, stemBlends: true } });
+  await settings.update({ transitions: { stemsEnabled: false, stemsStyle: 'legacy', newStyleStemBeats: false, newStyleTempoMatch: false, stemBlends: true } });
   assert.deepEqual(onAir(), ALL);
   const saved = JSON.parse(await readFile(file, 'utf8')).transitions;
   assert.deepEqual([saved.stemMixes, saved.stemsEnabled, saved.stemsStyle, saved.newStyleStemBlends, saved.stemBlends], [true, true, 'new-style', true, false]);

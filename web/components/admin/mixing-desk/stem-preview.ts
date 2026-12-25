@@ -11,6 +11,8 @@ export type StemTransition = {
   clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number; outgoingUntilSec: number; outgoingId?: string; incomingId?: string;
   mixStyle?: 'long-blend' | 'short-exchange' | 'bass-swap' | 'drums-first';
   brightness?: boolean;
+  /** Stem Beats: the clip second one singer hands over to the other (a Stem Blend keeps its own under `regular`). */
+  vocalSwapSec?: number;
   vocalSpacing?: { startSec: number; endSec: number };
   gainsDb?: [number, number]; outgoingGainDb?: number; incomingGainDb?: number;
   timing?: {
@@ -73,6 +75,7 @@ export function stemStages(transition: StemTransition) {
       label:'Incoming drum loop'});
     stages.push({at:timing.handoverFrame / sr, label:transition.mixStyle === 'bass-swap' ? 'Bass handover'
       : ['drums-first','short-exchange'].includes(transition.mixStyle ?? '') ? 'Bass and melody handover' : 'Rhythm handover'});
+    if (transition.vocalSwapSec != null) stages.push({at:transition.vocalSwapSec,label:'Singers swap'});
     stages.push({at:timing.outgoingEndFrame / sr,label:'Incoming track alone'});
     if (timing.incomingRate !== 1) stages.push({at:timing.releaseStartFrame / sr,label:'Returning to original tempo'},
       {at:timing.releaseEndFrame / sr,label:'Original tempo restored'});
@@ -91,6 +94,7 @@ export function stemHandoverMarkers(transition: StemTransition) {
     else if (transition.mixStyle === 'short-exchange' || transition.mixStyle === 'drums-first')
       markers.push({ at: arrival, label: 'Bass and melody exchange' });
     else markers.push({ at: arrival, label: 'Rhythm handover' });
+    if (transition.vocalSwapSec != null) markers.push({ at: transition.vocalSwapSec, label: 'Singers swap' });
   } else if (transition.regular) {
     const style = transition.regular.style;
     const swap = transition.regular.vocalSwapSec;
@@ -172,6 +176,9 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
         || (transition.mixStyle === 'bass-swap' && stem === 'bass')) {
         outgoing *= 1-exchange;
         incoming = seconds < transition.incomingAtSec ? 0 : exchange;
+      }
+      if (stem === 'vocals' && transition.vocalSwapSec != null) {
+        outgoing *= clamp((transition.vocalSwapSec-seconds)/.3); incoming *= clamp((seconds-transition.vocalSwapSec)/.1);
       }
     } else {
       // Regular Stem Blend carries outgoing DRUMS under incoming bass/melody/

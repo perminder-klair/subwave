@@ -232,19 +232,20 @@ VOCAL_PHRASE_CUT_SEC = 1.5
 VOCAL_BREATH_SEC = .15
 
 
-def _vocal_swap(out_vocals, in_vocals, mix_rms, frames):
+def _vocal_swap(out_vocals, in_vocals, mix_rms, frames, fading=True):
     """The frame where the outgoing singer hands over to the incoming one: the
     moment that silences the least singing, each side counted at the level the
-    crossfade would have given it, and that falls between phrases where one is
-    near. Mono stems; the gate is the clip verifier's own."""
+    crossfade would have given it (`fading`; Stem Beats plays both in full), and
+    that falls between phrases where one is near. Mono stems; the gate is the clip verifier's own."""
     import clip_qa
 
     out_on, in_on = (clip_qa._gate(clip_qa._frame_rms(v, SR), mix_rms) for v in (out_vocals, in_vocals))
     count = min(out_on.size, in_on.size)
     hop = clip_qa._gate_hop_sec(SR)
     at = (np.arange(count) + .5) / count * (np.pi / 2)
-    heard_out = np.concatenate([[0.0], np.cumsum(out_on[:count] * np.cos(at))]) * hop
-    heard_in = np.concatenate([[0.0], np.cumsum(in_on[:count] * np.sin(at))]) * hop
+    out_heard, in_heard = (np.cos(at), np.sin(at)) if fading else (1, 1)
+    heard_out = np.concatenate([[0.0], np.cumsum(out_on[:count] * out_heard)]) * hop
+    heard_in = np.concatenate([[0.0], np.cumsum(in_on[:count] * in_heard)]) * hop
     fade, breath = round(VOCAL_OUT_FADE_SEC / hop), max(1, round(VOCAL_BREATH_SEC / hop))
 
     def mid_phrase(on, k):
@@ -259,15 +260,22 @@ def _vocal_swap(out_vocals, in_vocals, mix_rms, frames):
     return min(frames, round(best * hop * SR))
 
 
-def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames):
-    """The swap frame when the crossfaded vocals (`out_part`, `in_part`, over
+def _swap_for_clash(out_vocals, in_vocals, out_part, in_part, bed, frames, fading=True):
+    """The swap frame when the vocals as mixed (`out_part`, `in_part`, over
     `bed`) would clash, else None."""
     import clip_qa
 
     mix_rms = clip_qa._frame_rms(_mono(bed + out_part + in_part), SR)
     if clip_qa.overlap_sec(SR, frames, mix_rms, _mono(out_part), _mono(in_part)) <= VOCAL_CLASH_MAX_SEC:
         return None
-    return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames)
+    return _vocal_swap(_mono(out_vocals), _mono(in_vocals), mix_rms, frames, fading)
+
+
+def _one_singer(swap, at):
+    """Each singer's gain at the frames `at`, with the vocal handed over at
+    `swap`. Both sing at full level: there is only ever one of them."""
+    return (np.clip((swap - at) / (VOCAL_OUT_FADE_SEC * SR), 0, 1),
+            np.clip((at - swap) / (VOCAL_IN_FADE_SEC * SR), 0, 1))
 
 
 # Two basslines fading across each other blur into one low rumble, so past this
@@ -425,11 +433,7 @@ def _render_regular(req):
             except Exception as e:  # noqa: BLE001 - the crossfade stands without it
                 _log(f"New Style Stem Blend: singers not swapped ({e})")
             if swap is not None:
-                at = np.arange(frames, dtype=np.float32)
-                fade_out = np.clip((swap - at) / (VOCAL_OUT_FADE_SEC * SR), 0, 1)
-                fade_in = np.clip((at - swap) / (VOCAL_IN_FADE_SEC * SR), 0, 1)
-                # Each sings at full level: the two beds together are as loud
-                # as one track, and there is only one voice over them.
+                fade_out, fade_in = _one_singer(swap, np.arange(frames, dtype=np.float32))
                 out_part = (outgoing[name] * out_level) * fade_out
                 in_part = (incoming[name][:, :frames] * in_level) * fade_in
         mix += out_part + in_part
@@ -480,7 +484,8 @@ def _render_regular(req):
 def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=None):
     """The live Stem Beats envelopes, on the planned render clock. `placed`,
     a dict, collects each side's QA_STEMS as mono full-clip arrays for the
-    verifier; it never changes the mix."""
+    verifier; it never changes the mix. Returns the mix and the clip frame the
+    singers swap at, or None when they barely meet."""
     if style not in ("long-blend", "short-exchange", "bass-swap", "drums-first"):
         raise ValueError("Unknown Stem Beats mix style")
     frames = timing["clipFrames"]
@@ -496,6 +501,8 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
     exchange_beats = 1 if style == "bass-swap" else 4
     exchange = np.clip((time_sec - arrival) / (exchange_beats * period) + .5, 0, 1)
     mix = np.zeros((2, frames), dtype=np.float32)
+    swap = None
+    # Vocals come last, so `mix` is everything else.
     for name in ("drums", "bass", "other", "vocals"):
         out_env = np.ones(out_end)
         if name in ("other", "vocals"):
@@ -507,6 +514,17 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
             in_env = exchange[entry:]
         out_part = (outgoing[name][:, :out_end] * out_level) * out_env
         in_part = (incoming[name] * in_level) * in_env
+        if name == "vocals":
+            both = out_end - entry  # both songs play in full from entry to out_end
+            try:
+                swap = _swap_for_clash(out_part[:, entry:], in_part[:, :both], out_part[:, entry:],
+                                       in_part[:, :both], mix[:, entry:out_end], both, fading=False)
+            except Exception as e:  # noqa: BLE001 - the mix stands without it
+                _log(f"Stem Beats: singers not swapped ({e})")
+            if swap is not None:
+                swap += entry
+                out_part = out_part * _one_singer(swap, np.arange(out_end))[0]
+                in_part = in_part * _one_singer(swap, np.arange(entry, frames))[1]
         mix[:, :out_end] += out_part
         mix[:, entry:] += in_part
         if placed is not None and name in QA_STEMS:
@@ -518,7 +536,7 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
                 placed["failed"] = True
     if not np.isfinite(mix).all() or float(np.max(np.abs(mix))) < 1e-8:
         raise ValueError("Stem Beats render contains no usable audio")
-    return mix
+    return mix, swap
 
 
 def _apply_brightness(outgoing, out_end, period):
@@ -677,7 +695,7 @@ def render(req):
         if req.get("brightness") is True:
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
         placed = {}
-        mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
+        mix, swap = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
         unfitted = mix
         mix = _fit_beats_peak(mix, timing)
@@ -709,7 +727,9 @@ def render(req):
                 blend_start_sec=0.0,
             )
         qa = _measure("Stem Beats", qa_inputs, req, started)
-    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+    return {"ok": True, "path": output, "clip_sec": frames / SR,
+            **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
+            **({"qa": qa} if qa is not None else {})}
 
 
 def _deepest_gain(unfitted, fitted):
