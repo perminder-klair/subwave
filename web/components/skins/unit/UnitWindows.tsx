@@ -20,7 +20,7 @@ import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { normalizeStationLocale, zonedDayHour } from '@/lib/format';
 import type { SchedulePayload, ScheduleShow, StationLocale } from '@/lib/types';
 import { boothLines, contextLine, lastVoiceLine, stationIdentity, turnClock } from '../shared';
-import type { RequestSlip } from '../sharedHooks';
+import { useDjOnAir, type RequestSlip } from '../sharedHooks';
 
 export type UnitModal = null | 'timeline' | 'booth' | 'req';
 
@@ -350,6 +350,7 @@ export function BoothWindow({ onClose }: { onClose: () => void }) {
   const stationLocale = normalizeStationLocale(locale);
   const { djName, showName } = stationIdentity(dj, activeShow, context);
   const offline = streamOnline === false;
+  const onMic = useDjOnAir() && !offline;
   const tagline = typeof dj?.tagline === 'string' ? dj.tagline : '';
   const voice = lastVoiceLine(session.messages);
   // The kind column prefers the turn's own segment kind over the coarse
@@ -385,18 +386,18 @@ export function BoothWindow({ onClose }: { onClose: () => void }) {
             <span
               className={cn(
                 'flex flex-none items-center gap-2 font-mono text-[9px] font-bold tracking-[0.18em] uppercase',
-                offline ? 'text-[#7c7669]' : 'text-[var(--accent)]',
+                onMic ? 'text-[var(--accent)]' : 'text-[#7c7669]',
               )}
             >
               <span
                 className={cn(
                   styles.lamp,
-                  offline ? styles.lampIdle : styles.lampLive,
+                  onMic ? styles.lampLive : styles.lampIdle,
                   'size-2',
                 )}
                 aria-hidden="true"
               />
-              {offline ? 'mic cold' : 'mic live'}
+              {offline ? 'mic cold' : onMic ? 'mic live' : 'mic standby'}
             </span>
           </div>
           {tagline && (
