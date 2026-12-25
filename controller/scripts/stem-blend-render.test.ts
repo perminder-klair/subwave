@@ -73,6 +73,8 @@ type Audition = NonNullable<AnalyzeBody['stem_beats_audition']>;
 let chooseHandover: ((sent: Audition) => { clipSec: number; handover: Record<string, unknown> }) | null = null;
 // What the renderer answers as `handover_sec`.
 let handoverSec: unknown;
+// Why the renderer made the plain blend, when it was asked for a handover.
+let noHandover: unknown;
 const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   req.on('error', () => {});
   res.on('error', () => {});
@@ -118,6 +120,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
           stem_beats_audition: {
             path: output, clip_sec: chosen?.clipSec ?? (timing?.clipFrames ?? span.endSample - span.startSample) / 44100, ...(chosen ? { handover: chosen.handover } : stretch || timing ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
             ...(timing ? { handover_sec: handoverSec } : {}),
+            ...(handover && !chosen ? { no_handover: noHandover } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -282,7 +285,7 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     const said: string[] = [];
     const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log: line => said.push(line) });
     assert.ok(clip);
-    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s, bass swaps at 8\.0s\)/);
+    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s, bass swaps at 8\.0s, plain blend: the renderer gave no reason\)/);
     assert.equal(clip.regular?.vocalSwapSec, 7.48);
     assert.equal(clip.regular?.bassSwapSec, 8);
     assert.equal(clip.clipSec, 15.68);
@@ -334,7 +337,10 @@ test('a Stem Blend hears more of both songs and airs the handover the renderer c
 
     // Singing that is not clear: the plain blend, whole, off the same windows.
     chooseHandover = null;
-    const plain = (await render()).clip;
+    noHandover = 'no clear singer near the end of the outgoing song';
+    const unclear = await render();
+    const plain = unclear.clip;
+    assert.match(unclear.said, /ready \(.*plain blend: no clear singer near the end of the outgoing song/);
     assert.equal(plain?.clipSec, 15.68);
     assert.equal(plain?.leadPath, undefined);
     assert.equal(stemOutgoingLeadSec({ stemBlend: { ...plain!, kind: 'stem-blend' } }), 0);
@@ -351,9 +357,15 @@ test('a Stem Blend hears more of both songs and airs the handover the renderer c
     const hurried = await render(72);
     assert.equal(hurried.clip?.clipSec, 15.68);
     assert.equal(hurried.sent.handover, undefined);
-    assert.match(hurried.said, /too little time to listen for the singers/);
+    assert.match(hurried.said, /plain blend: too little time to listen for the singers/);
+
+    // An older analyzer says nothing, and the log says that.
+    chooseHandover = null;
+    noHandover = undefined;
+    assert.match((await render()).said, /plain blend: the renderer gave no reason/);
   } finally {
     chooseHandover = null;
+    noHandover = undefined;
   }
 });
 

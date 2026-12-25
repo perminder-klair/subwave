@@ -16,6 +16,10 @@ STEMS = ("vocals", "bass", "drums", "other")
 QA_STEMS = ("drums", "bass", "vocals")
 
 
+class NoHandover(Exception):
+    """This pair keeps the plain blend; the message says why, for the booth log."""
+
+
 def _mono(part):
     """A (channels, frames) stem part as mono float32 (frames,): every stem
     metric clip_qa reads is a mono one, and half the memory is half."""
@@ -406,16 +410,20 @@ def _render_regular(req):
     outgoing = _read(out_spec["directory"], "tail", out_wide)
     incoming = _read(in_spec["directory"], "head", in_wide)
     out_level, in_level = _levels(req)
+    no_handover = None  # why this is the plain blend, when one was asked for
     if stretch and req.get("handover") is not None:
+        made = None
         try:
             import stem_handover
 
             made = stem_handover.render(req, outgoing, incoming, (out_level, in_level), started)
         except TimeoutError:
             raise
+        except NoHandover as e:
+            no_handover = str(e)
         except Exception as e:  # noqa: BLE001 - the plain blend is still there
             _log(f"New Style Stem Blend: no handover ({e})")
-            made = None
+            no_handover = "the handover could not be made"
         if made is not None:
             return _finish_regular(req, made["mix"], made["placed"], made["tail"], made["head"]["drums"], in_level,
                                    made["bars_sec"], 4, started, {
@@ -478,7 +486,8 @@ def _render_regular(req):
     return _finish_regular(req, mix, placed, outgoing, incoming["drums"][:, :frames], in_level, bars, beats_per_bar, started, {
         **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
         **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
-        **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {})}, held=bool(stretch))
+        **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {}),
+        **({"no_handover": no_handover} if no_handover else {})}, held=bool(stretch))
 
 
 def _write_parts(output, mix, entry):

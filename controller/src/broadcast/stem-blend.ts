@@ -174,7 +174,6 @@ async function renderRegularBlend(
   };
   const heard = wide && Math.max(lengthSec(wide.outgoing), lengthSec(wide.incoming)) <= 120
     && handoverAffordable(deadlineMs - Date.now(), lengthSec(wide.outgoing) + lengthSec(wide.incoming), separationCost) ? wide : null;
-  if (wide && !heard) opts.log?.('Regular Stem Blend: too little time to listen for the singers, so this is the plain blend');
   const evidence = JSON.stringify(plan);
   const stillCurrent = () => opts.pairStillAdjacent?.() !== false
     && regularStemBlendsEnabled()
@@ -216,7 +215,7 @@ async function renderRegularBlend(
         } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown; bass_swap_sec?: unknown; handover?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown; bass_swap_sec?: unknown; handover?: unknown; no_handover?: unknown } | undefined;
       // The plain clip lasts as long as its incoming bars. An analyzer older
       // than the stretch renders the outgoing length instead, one older than
       // the handover the whole of what it was given, and the length check
@@ -252,9 +251,14 @@ async function renderRegularBlend(
       const swapAt = (at: unknown) => typeof at === 'number' && at > 0 && at < clipSec ? at : undefined;
       const vocalSwapSec = swapAt(clip.vocal_swap_sec);
       const bassSwapSec = swapAt(clip.bass_swap_sec);
+      // The renderer's own words where it listened; an older one gives none.
+      const why = !wide ? 'its bars cannot be counted for a handover'
+        : !heard ? 'too little time to listen for the singers'
+          : typeof clip.no_handover === 'string' ? clip.no_handover.slice(0, 160) : 'the renderer gave no reason';
       const swapped = (handover ? `, next singer ${handover.beats} beats after the last line at ${handover.arrives_sec.toFixed(1)}s` : '')
         + (vocalSwapSec === undefined ? '' : `, singers swap at ${vocalSwapSec.toFixed(1)}s`)
-        + (bassSwapSec === undefined ? '' : `, bass swaps at ${bassSwapSec.toFixed(1)}s`);
+        + (bassSwapSec === undefined ? '' : `, bass swaps at ${bassSwapSec.toFixed(1)}s`)
+        + (handover ? '' : `, plain blend: ${why}`);
       opts.log?.(`Regular Stem Blend ready (${plan.style}, tempo matched${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
       const qa = clipQaFromWire(clip.qa);
       return {
