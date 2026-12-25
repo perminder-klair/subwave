@@ -6,7 +6,7 @@ import * as embeddings from '../../../../music/embeddings.js';
 import { filterPickerCandidates, trackKey } from '../../../../music/recency.js';
 import { applyStrictLocks, type VocalMode } from '../../../../music/show-filter.js';
 import { withoutExplicit } from '../../../../music/explicit-policy.js';
-import { fitsTempoWindow, withinTempoWindow, type TempoWindow } from '../../../../music/hot-mix-policy.js';
+import { chooseSyncedFirst, fitsTempoWindow, withinTempoWindow, type TempoWindow } from '../../../../music/hot-mix-policy.js';
 import { chooseOnHotMix, type HotMixFacts } from '../../../../music/hot-mix-facts.js';
 import { PHRASE_READY_FLAG, preferPhraseReady } from '../../../../music/phrase-ready-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
@@ -205,6 +205,8 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
   } = scope;
 
   const seen = new Map<string, any>();
+  // The ids in `seen` a Hot Mix seam can match the bars of.
+  const syncedSeen = new Set<string>();
   const failures: unknown[] = [];
   const evidenceSearch = scope.evidenceSearch || { limit: 3, used: 0, seen: new Set<string>() };
   // Read from `seen` itself, not counted in collect(): a caller may merge
@@ -297,7 +299,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // and keeps each within its tier; before the cap, so the tracks a phrase
       // mix can place survive it.
       if (scope.phraseReadyBars != null) list = preferPhraseReady(list, facts!.tierOf);
-      return filterPickerCandidates(list, {
+      const rules = {
         recentIds,
         recentKeys,
         hardRecentIds,
@@ -311,7 +313,11 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
         maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
         cap,
-      });
+      };
+      const pick = (from: any[]) => filterPickerCandidates(from, rules);
+      if (!tempoWindow) return pick(list);
+      return chooseSyncedFirst(list, facts!.syncedOf,
+        from => filterPickerCandidates(from, { ...rules, allowTrackRelaxation: false }), pick, syncedSeen.size > 0);
     };
     const record = (accepted: any[], facts: HotMixFacts | null) => {
       const out: any[] = [];
@@ -323,6 +329,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         const slimmed: Record<string, unknown> = slim({ ...s, ...(similarity ? { similarity } : {}) }, { hotMix: !!tempoWindow });
         if (scope.phraseReadyBars != null && facts!.tierOf(s) === 0) slimmed[PHRASE_READY_FLAG] = true;
         seen.set(s.id, slimmed);
+        if (tempoWindow && facts!.syncedOf(s)) syncedSeen.add(s.id);
         out.push(slimmed);
       }
       return out;

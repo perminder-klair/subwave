@@ -20,7 +20,7 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
-import { hotMixHeadBpm, hotMixTempoFor } from './hot-mix-grid.js';
+import { hotMixHeadBpm, hotMixPickFactsFor, type HotMixPickFacts } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -240,8 +240,14 @@ export function storedBpm(id: string): number | null {
 // quick head estimate, a held grid or a file tag. Null for a track with no
 // library row, no id, or no trusted grid.
 export function mixTempoFor(track: any): number | null {
-  if (!loaded || !track?.id) return null;
-  return hotMixTempoFor(track.id, hotMixHeadBpm(storedBpm(track.id), track.bpm));
+  return mixPickFactsFor(track).bpm;
+}
+
+// The same with whether the seam planner can match the track's bars, from one
+// read (hot-mix-grid.ts HotMixPickFacts).
+export function mixPickFactsFor(track: any): HotMixPickFacts {
+  if (!loaded || !track?.id) return { bpm: null, synced: false };
+  return hotMixPickFactsFor(track.id, hotMixHeadBpm(storedBpm(track.id), track.bpm));
 }
 
 // bpmKeyFor for a pick: in a Hot Mix pick (`hotMix` true) the tempo is

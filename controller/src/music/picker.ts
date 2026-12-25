@@ -23,7 +23,7 @@ import { applyTrackFloor } from './track-floor.js';
 import { AIRING_RANK_WEIGHT, freshness, freshnessBiasedOrder, lastAiredMsOf, unairedFlag, type AiredIndex } from './airing.js';
 import { normGenre, genreMatches, genreResolutionWarningOnce, preferGenre, preferEra, inYearRange, preferEnergy, preferEnergyStrict, preferMood, preferVocals, applyStrictLocks, hasEraBound, eraSpan, type YearRange, type VocalMode } from './show-filter.js';
 import { explicitGate } from './explicit-policy.js';
-import { describeTempoWindow, hotMixOf, hotMixRankTarget, nearestTempoFallback, tempoWindowFor, type TempoWindow } from './hot-mix-policy.js';
+import { chooseSyncedFirst, describeTempoWindow, hotMixOf, hotMixRankTarget, nearestTempoFallback, tempoWindowFor, type TempoWindow } from './hot-mix-policy.js';
 import { PHRASE_READY_FLAG, phraseReadyBarsOf, preferPhraseReady } from './phrase-ready-policy.js';
 import { phraseReadyTiers } from './phrase-ready.js';
 import { chooseOnHotMix, type HotMixFacts } from './hot-mix-facts.js';
@@ -609,7 +609,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
     // Hot Mix's phrase-ready preference (music/phrase-ready-policy.ts): after the
     // soft re-rank, which it keeps within each tier, and before the cap.
     const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), analysisOf);
-    const final = filterPickerCandidates(phraseReadyBars == null ? ranked : preferPhraseReady(ranked, facts!.tierOf), {
+    const rules = {
       recentIds,
       recentKeys,
       recentArtistRoots,
@@ -629,7 +629,13 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
       // flags: the cascade's last stage drops the track guard AND spacing.
       allowArtistRelaxation: !requireFreshArtist,
       allowTrackRelaxation: !requireFreshArtist,
-    });
+    };
+    const pick = (from: Candidate[]) => filterPickerCandidates(from, rules);
+    const list = phraseReadyBars == null ? ranked : preferPhraseReady(ranked, facts!.tierOf);
+    const final = tempoWindow
+      ? chooseSyncedFirst(list, facts!.syncedOf,
+        (from) => filterPickerCandidates(from, { ...rules, allowArtistRelaxation: false, allowTrackRelaxation: false }), pick)
+      : pick(list);
     return { final, tempoRelaxed };
   };
   // Never-starve scope: an answer whose tempos were still changing is kept.

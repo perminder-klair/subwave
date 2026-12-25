@@ -54,7 +54,7 @@ import {
 import { fitStoredGrid, fittedGridForRow, storedBytes } from './fitted-grid.js';
 import { mixTempoOf } from './hot-mix-policy.js';
 import { MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
-import type { SeamSide } from './hot-mix-seam.js';
+import { trustedSegments, type SeamSide } from './hot-mix-seam.js';
 import { barStructureOwed, readBarStructure, trustedBarLine, type BarStructureRead } from './bar-structure.js';
 import { barStructureRow } from './library-db/bar-structure.js';
 import { getDbNonce } from './library-db/handle.js';
@@ -122,41 +122,52 @@ export function hotMixStructureKey(trackId: string, headBpm: number | null): str
   return row && bars ? `${tempoKey(row, headBpm)}\u0000${bars.stamp}\u0000${bars.status}` : null;
 }
 
-// The tempo memo (header): track id -> the key it was decided on and the
-// tempo, or null for unknown. Bounded, oldest first out.
+// What a pick judges a track on: its tempo (null for unknown), and whether the
+// seam planner can match its bars at all (hot-mix-seam.ts trustedSegments). A
+// track with a tempo and no such bars airs a safe transition on both its sides.
+export interface HotMixPickFacts { bpm: number | null; synced: boolean }
+const UNKNOWN: HotMixPickFacts = Object.freeze({ bpm: null, synced: false });
+
+// The tempo memo (header): track id -> the key it was decided on and its
+// facts. Bounded, oldest first out.
 export const TEMPO_MEMO_MAX = 100_000;
-const tempoMemo = new Map<string, { key: string; bpm: number | null; wants?: { evidence: boolean; stamp: string | null } }>();
+const tempoMemo = new Map<string, { key: string; facts: HotMixPickFacts; wants?: { evidence: boolean; stamp: string | null } }>();
 
 function tempoKey(row: GridEvidenceRow, headBpm: number | null): string {
   return [row.revision ?? '', row.bytes ?? '', row.sourceBytes ?? '', headBpm ?? '', storedBytes(row)].join('\u0000');
 }
 
-function memoTempo(trackId: string, row: GridEvidenceRow | undefined, headBpm: number | null): number | null {
-  if (!row?.revision) return null;
+function memoFacts(trackId: string, row: GridEvidenceRow | undefined, headBpm: number | null): HotMixPickFacts {
+  if (!row?.revision) return UNKNOWN;
   const key = tempoKey(row, headBpm);
   const hit = tempoMemo.get(trackId);
-  if (hit && hit.key === key) return hit.bpm;
-  let bpm: number | null = null;
+  if (hit && hit.key === key) return hit.facts;
+  let facts = UNKNOWN;
   try {
-    bpm = mixTempoOf(sideOfEvidence(gridEvidenceOf(trackId, row), headBpm));
+    const side = sideOfEvidence(gridEvidenceOf(trackId, row), headBpm);
+    facts = { bpm: mixTempoOf(side), synced: side.ok && trustedSegments(side.side).length > 0 };
   } catch {
-    bpm = null;
+    facts = UNKNOWN;
   }
   tempoMemo.delete(trackId);
-  tempoMemo.set(trackId, { key, bpm });
+  tempoMemo.set(trackId, { key, facts });
   if (tempoMemo.size > TEMPO_MEMO_MAX) tempoMemo.delete(tempoMemo.keys().next().value!);
-  return bpm;
+  return facts;
 }
 
-// The tempo a Hot Mix pick judges this library track on (hot-mix-policy.ts
-// mixTempoOf of hotMixGridFor's side, memoised), or null for unknown. Never
-// throws.
-export function hotMixTempoFor(trackId: string, headBpm: number | null): number | null {
+// What a Hot Mix pick judges this library track on (hotMixGridFor's side,
+// memoised). Never throws.
+export function hotMixPickFactsFor(trackId: string, headBpm: number | null): HotMixPickFacts {
   try {
-    return memoTempo(trackId, gridEvidenceRowFor(trackId), headBpm);
+    return memoFacts(trackId, gridEvidenceRowFor(trackId), headBpm);
   } catch {
-    return null;
+    return UNKNOWN;
   }
+}
+
+// Its tempo alone (hot-mix-policy.ts mixTempoOf), or null for unknown.
+export function hotMixTempoFor(trackId: string, headBpm: number | null): number | null {
+  return hotMixPickFactsFor(trackId, headBpm).bpm;
 }
 
 // Whether a stored grid still wants the bar-line job (whole-beat-grid.ts
@@ -217,7 +228,7 @@ export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
     for (const row of page) {
       tracks++;
       const head = hotMixHeadBpm(row.headBpm);
-      const bpm = memoTempo(row.trackId, row, head);
+      const { bpm } = memoFacts(row.trackId, row, head);
       if (bpm != null) tempos.set(row.trackId, bpm);
       if (pause.due()) await pause.now();
       if (barLinesOwed(row.trackId, row, head)) owed++;

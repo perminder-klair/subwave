@@ -226,6 +226,23 @@ export function nearestTempoFallback<T>(
   return { tracks: measured.filter((x) => x.step <= reach + 1e-9).slice(0, NEAREST_KEEP).map((x) => x.t), relaxed: true };
 }
 
+// Tracks whose bars the seam planner cannot match are a last resort: each one
+// airs a safe transition going in and another coming out. `chooseFresh` picks
+// from the matchable tracks with no recency rule relaxed; only when it finds
+// nothing does `choose` see the whole list, under the caller's usual rules. So
+// a fresh track with unsure bars still comes before a repeat, and nothing here
+// can empty a list. `haveSynced`: the caller already holds a matchable track,
+// so a source with none adds nothing.
+export function chooseSyncedFirst<T>(
+  tracks: readonly T[], syncedOf: (t: T) => boolean,
+  chooseFresh: (list: T[]) => T[], choose: (list: T[]) => T[], haveSynced = false,
+): T[] {
+  const synced = tracks.filter(syncedOf);
+  if (synced.length === tracks.length) return choose(tracks.slice());
+  const fresh = synced.length ? chooseFresh(synced) : [];
+  return fresh.length || haveSynced ? fresh : choose(tracks.slice());
+}
+
 // What a pick's soft ranking (the pool's re-rank, the Shortlist's order) aims
 // at in a Hot Mix pick: the window's anchor tempo (the curve's, with one) and
 // the predecessor's key, so the nearest tempo to the target comes first and

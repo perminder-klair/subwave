@@ -8,6 +8,7 @@ import { buildPickerTools, type PickerScope } from '../llm/tools.js';
 import { SHORTLIST_PASSES_BOUNDS, SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import * as library from './library.js';
 import { chooseOnHotMix, type HotMixFacts } from './hot-mix-facts.js';
+import { chooseSyncedFirst } from './hot-mix-policy.js';
 import { preferPhraseReady } from './phrase-ready-policy.js';
 import { mixCompat, type Analysis } from './mix.js';
 import { artistCreditsOverlap, artistRootKey, creditInRoots, filterPickerCandidates } from './recency.js';
@@ -374,7 +375,7 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
   const bars = context.scope.phraseReadyBars;
   const hotMix = !!context.scope.tempoWindow;
   const target = context.transitionTarget;
-  if (!target && bars == null) return result;
+  if (!target && bars == null && !hotMix) return result;
   const order = (facts: HotMixFacts | null) => {
     // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
     const fit = target ? orderByTransitionFit(result.candidates, target, (candidate) => {
@@ -383,7 +384,11 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     }, offers) : result.candidates;
     // Then, with the show's phrase-ready preference, the tracks a phrase mix
     // can place first, each tier in fit order (music/phrase-ready-policy.ts).
-    return bars == null ? fit : preferPhraseReady(fit, facts!.tierOf);
+    const ordered = bars == null ? fit : preferPhraseReady(fit, facts!.tierOf);
+    // A source that ran before any matchable track was found may have offered
+    // tracks with unsure bars: they go once there is another to offer.
+    const keep = (list: typeof ordered) => list;
+    return hotMix ? chooseSyncedFirst(ordered, facts!.syncedOf, keep, keep) : ordered;
   };
   // An order, not a filter: one whose facts were still changing is kept. The
   // head of the list is what the order is for, so that is what is checked.

@@ -313,3 +313,31 @@ test('enqueue: switched off, the push and the log are what they were', async () 
   assert.deepEqual(off.logs.find((l) => l.kind === 'ai-pick')?.meta, { reason: 'Fixture', source: 'pool' });
   assert.ok(!off.logs.some((l) => /phrase-ready/.test(l.line)));
 });
+
+// ─── Unsure bars: the last resort ───────────────────────────────────────────
+
+test('pool and Shortlist: a track whose bars cannot be matched is offered only when nothing else is', async () => {
+  const unsure = song('unsure-124');
+  await storeSteadyTrack(unsure.id, 124, { unsureBars: true });
+  // With the phrase-ready order off too: the rule is Hot Mix's own.
+  for (const hotMix of [ON, OFF]) {
+    const show = await onAir(hotMix);
+    const pool = async (songs: Song[]) => {
+      random = songs;
+      offered = [];
+      clearPoolCache();
+      const { q } = stubQueue();
+      await pickViaPool(q, { dominantMood: null, activeShow: show, time: { period: 'night' } } as never, null, null, {} as never);
+      return ids(offered[0] as Array<{ id: string }>).sort();
+    };
+    assert.deepEqual(await pool([unsure, READY, SHORT]), ['ready-127', 'short-125']);
+    assert.deepEqual(await pool([unsure]), ['unsure-124'], 'never starved');
+
+    random = [unsure, READY];
+    const { q } = stubQueue();
+    const { scope } = await livePickerScope(q);
+    const list = await buildShortlist({ scope, discoveryPasses: 1 } as never);
+    const got = ids(list.candidates);
+    assert.ok(got.includes('ready-127') && !got.includes('unsure-124'), String(got));
+  }
+});

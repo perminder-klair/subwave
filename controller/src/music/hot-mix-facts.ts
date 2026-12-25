@@ -1,5 +1,5 @@
 // What a DJ Hot Mix pick reads of its candidates (each track's trusted tempo,
-// its phrase-ready tier), without holding the event loop. A first read fits the
+// whether its bars can be matched, its phrase-ready tier), without holding the event loop. A first read fits the
 // track's grid and parses its bars, 1 to 4 ms, and a source pool can be
 // thousands of tracks: read in one go, a cold pick stopped the controller for
 // seconds.
@@ -15,6 +15,7 @@
 // judged on its own fields.
 
 import { fitsTempoWindow, type TempoWindow } from './hot-mix-policy.js';
+import type { HotMixPickFacts } from './hot-mix-grid.js';
 import * as library from './library.js';
 import { phraseReadyTierOf } from './phrase-ready.js';
 import type { PhraseReadyTier } from './phrase-ready-policy.js';
@@ -30,22 +31,26 @@ export interface HotMixWant {
 
 export interface HotMixFacts {
   tempoOf(track: unknown): number | null;
+  // Whether the seam planner can match its bars; false for a track not read.
+  syncedOf(track: unknown): boolean;
   // 2 (no usable structure) for a track that was not read.
   tierOf(track: unknown): PhraseReadyTier;
 }
 
 const MAX_READS = 3;
+const UNREAD: HotMixPickFacts = Object.freeze({ bpm: null, synced: false });
 
 const wantsTier = (want: HotMixWant, tempo: number | null) => want.bars != null && (!want.within || fitsTempoWindow(tempo, want.within));
 
 async function readFacts(tracks: readonly unknown[], want: HotMixWant): Promise<HotMixFacts> {
-  const tempos = new Map<unknown, number | null>();
+  const mix = new Map<unknown, HotMixPickFacts>();
   const tiers = new Map<unknown, PhraseReadyTier>();
   const pause = sliceYielder();
   for (const t of tracks) {
-    if (tempos.has(t) || !t) continue;
-    const tempo = want.tempo ? library.mixTempoFor(t) : null;
-    tempos.set(t, tempo);
+    if (mix.has(t) || !t) continue;
+    const read = want.tempo ? library.mixPickFactsFor(t) : UNREAD;
+    const tempo = read.bpm;
+    mix.set(t, read);
     if (pause.due()) await pause.now();
     if (wantsTier(want, tempo)) {
       tiers.set(t, phraseReadyTierOf(t, want.bars!));
@@ -54,12 +59,12 @@ async function readFacts(tracks: readonly unknown[], want: HotMixWant): Promise<
   }
   // The choice gets a turn of its own.
   await pause.now();
-  return { tempoOf: (t) => tempos.get(t) ?? null, tierOf: (t) => tiers.get(t) ?? 2 };
+  return { tempoOf: (t) => mix.get(t)?.bpm ?? null, syncedOf: (t) => mix.get(t)?.synced ?? false, tierOf: (t) => tiers.get(t) ?? 2 };
 }
 
 function unchanged(t: unknown, facts: HotMixFacts, want: HotMixWant): boolean {
-  const tempo = want.tempo ? library.mixTempoFor(t) : null;
-  if (tempo !== facts.tempoOf(t)) return false;
+  const { bpm: tempo, synced } = want.tempo ? library.mixPickFactsFor(t) : UNREAD;
+  if (tempo !== facts.tempoOf(t) || synced !== facts.syncedOf(t)) return false;
   return !wantsTier(want, tempo) || phraseReadyTierOf(t, want.bars!) === facts.tierOf(t);
 }
 
