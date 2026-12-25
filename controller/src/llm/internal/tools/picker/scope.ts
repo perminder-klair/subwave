@@ -142,6 +142,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 type CollectOptions = {
   maxPerArtist?: number;
   order?: 'source';
+  // What the listener named: offered though it just played, whatever else the
+  // run has shown, so the request path can refuse it by name.
+  keepRecent?: boolean;
   preferredEnergy?: string;
   similarity?: { kind: 'audio' | 'text'; reference: string };
 };
@@ -271,7 +274,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // Relax track recency for the list, not per source (#2320): once `seen`
       // holds a fresh candidate, a source left with only just-played tracks
       // contributes nothing rather than letting them in beside it.
-      allowTrackRelaxation: !holdsFresh(),
+      allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
       maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
       cap,
     });
