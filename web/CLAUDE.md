@@ -84,6 +84,13 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - `/cloud` (`components/cloud/`) is the landing page's language on the project's own host only. Prices and allowances come from the portal's catalog (`lib/cloud.ts`), never a copy here, and the page stands without them; `stops.ts` holds only which parts each plan takes on. A claim about a plan is one the portal's own pricing, terms or refunds page makes.
 - The Observatory showcase's records are invented, so their sleeves are drawn (`observatory/Sleeve.tsx`), never fetched.
 
+## Stations page
+
+- `/stations` (`components/stations/`) is a world receiver over a wall of cards, and the header's Listen button opens it on every install. An install that is not in the directory gets a link to its own `/listen` there, so its player is never lost.
+- One light runs through it, and it is a claim about real places: the map's night, the panel and each card come from the sun's position over the station's own coordinates (`world.ts`, tested), never the station's clock.
+- The dial's scroll position is the only truth about what is tuned (`Dial.tsx`); a pin, a card and the arrow keys move the strip, never the state. The radio is one `<audio>` (`useReceiver.ts`), connects to nothing until Listen is pressed, and follows the dial only once it has settled.
+- The cards are drawn in a new order each UTC day (`place.ts` `drawnFor`), so no station is always first. The dial runs west to east. `/stations.json` keeps its own order, which the app reads.
+
 ## Drawings
 
 - The isometric kit (`components/iso/`) is shared by AXO and the landing and admin figures. Construction lines mean not built, not checked or nothing yet; ink means real. A figure's resting CSS is its finished still frame: motion layers on only under `prefers-reduced-motion: no-preference`, and `html.lite` kills it. Words a reader needs go in HTML beside the drawing, never in SVG text.

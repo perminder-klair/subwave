@@ -1,100 +1,162 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { AnimatedLink } from '@/components/ui/animated-link';
+import { memo } from 'react';
 import type { Station } from '@/lib/stations';
+import { cityOf, hostLabel } from './place';
+import Stamp from './Stamp';
+import styles from './stations.module.css';
+import type { Signal } from './useReceiver';
+import type { Live } from './useStationsLive';
+import type { Light } from './world';
 
-// One station in the directory: server-rendered static fields plus a live strip
-// that probes the station's own /api/now-playing from the listener's browser
-// (wide-open CORS, so no proxy). Same response shape as hooks/useStationFeed.ts.
-// The probe never throws to render: any failure resolves to "offline". 30s poll.
+// One station as a reception card, the postcard a radio station sends a listener
+// who wrote in to say they heard it. Its ground is the light over the station
+// now: dark after dark, light by day. The stamp is the song it is playing.
 
-type LiveStatus = 'loading' | 'on-air' | 'offline';
-
-interface Live {
-  status: LiveStatus;
-  track?: string; // "Artist — Title" when known
+/** What the card says where the song would go. */
+export function statusLine(live: Live): string {
+  switch (live.status) {
+    case 'on':
+      return 'On the air';
+    case 'off':
+      return 'Off the air';
+    case 'silent':
+      return 'No answer from this station';
+    case 'blocked':
+      return 'Open the station to hear it';
+    default:
+      return 'Checking the signal';
+  }
 }
 
-const POLL_MS = 30_000;
-const TIMEOUT_MS = 6_000;
-
-function formatTrack(np: { title?: string; artist?: string } | null | undefined): string | undefined {
-  if (!np) return undefined;
-  const t = (np.title || '').trim();
-  const a = (np.artist || '').trim();
-  if (a && t) return `${a} — ${t}`;
-  return t || a || undefined;
+function monthOf(submitted: string | undefined): string | null {
+  const at = submitted ? Date.parse(submitted) : NaN;
+  if (Number.isNaN(at)) return null;
+  return new Date(at).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-export default function StationCard({ station }: { station: Station }) {
-  const [live, setLive] = useState<Live>({ status: 'loading' });
+/** A few degrees either way, the same for a station every time. */
+function tilt(slug: string): number {
+  let n = 0;
+  for (const c of slug) n = (n * 31 + c.charCodeAt(0)) % 997;
+  return (n % 29) - 14;
+}
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const probe = async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-      try {
-        const res = await fetch(`${station.url}/api/now-playing`, {
-          signal: ctrl.signal,
-          // directory probe — don't let a stale CDN copy mask a down station
-          cache: 'no-store',
-        });
-        if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json()) as {
-          nowPlaying?: { title?: string; artist?: string } | null;
-          streamOnline?: boolean;
-        };
-        if (cancelled) return;
-        const online = data.streamOnline !== false; // undefined → assume up
-        const track = formatTrack(data.nowPlaying);
-        setLive(online ? { status: 'on-air', track } : { status: 'offline' });
-      } catch {
-        if (!cancelled) setLive({ status: 'offline' });
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-
-    probe();
-    const id = setInterval(probe, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [station.url]);
-
+function Postmark({ station }: { station: Station }) {
+  const month = monthOf(station.submitted);
+  const ring = `postmark-${station.slug}`;
   return (
-    <li className="bs-station-card">
-      <div className="bs-station-live" data-status={live.status}>
-        {live.status === 'on-air' ? (
-          <>
-            <span className="bs-live-dot" aria-hidden="true" />
-            <span className="bs-station-live-label">ON AIR</span>
-            {live.track ? <span className="bs-station-track">{live.track}</span> : null}
-          </>
-        ) : live.status === 'offline' ? (
-          <span className="bs-station-live-label bs-station-off">Offline</span>
-        ) : (
-          <span className="bs-station-live-label bs-station-off">Checking…</span>
-        )}
+    <svg className={styles.postmark} viewBox="0 0 150 84" aria-hidden="true">
+      <g transform={`rotate(${tilt(station.slug)} 75 42)`}>
+        <path id={ring} d="M42 42m-28 0a28 28 0 1 1 56 0" fill="none" />
+        <circle cx="42" cy="42" r="39" />
+        <circle cx="42" cy="42" r="23" />
+        <path d="M84 24q8-6 16 0t16 0 16 0 16 0M86 36q8-6 16 0t16 0 16 0 14 0M86 48q8-6 16 0t16 0 16 0 14 0M84 60q8-6 16 0t16 0 16 0 16 0" />
+        <text className={styles.postmarkCity}>
+          <textPath href={`#${ring}`} startOffset="50%" textAnchor="middle">
+            {cityOf(station).slice(0, 16)}
+          </textPath>
+        </text>
+        {month ? (
+          <text x="42" y="45" textAnchor="middle" className={styles.postmarkDate}>
+            {month}
+          </text>
+        ) : null}
+      </g>
+    </svg>
+  );
+}
+
+function StationCard({
+  station,
+  live,
+  light,
+  words,
+  signal,
+  href,
+  onListen,
+  onStop,
+}: {
+  station: Station;
+  live: Live;
+  light: Light;
+  /** The sky there, "After dark", when the station gave coordinates. */
+  words: string | null;
+  signal: Signal | null;
+  /** Where its own player is. */
+  href: string;
+  onListen: (station: Station) => void;
+  onStop: () => void;
+}) {
+  const heard = signal === 'playing' || signal === 'tuning';
+  const month = monthOf(station.submitted);
+  return (
+    <li className={styles.card} data-light={light} data-heard={heard || undefined}>
+      <div className={styles.cardTop}>
+        <div className={styles.cardName}>
+          <h3>
+            <a href={href}>{station.name}</a>
+          </h3>
+          {station.location ? <p>{station.location}</p> : null}
+          {words ? <p>{words}</p> : null}
+        </div>
+        <div className={styles.cardStamp}>
+          <Stamp name={station.name} live={live} />
+          <Postmark station={station} />
+        </div>
       </div>
 
-      <h3 className="bs-station-name">
-        <AnimatedLink href={station.url} variant="arrow">
-          {station.name}
-        </AnimatedLink>
-      </h3>
+      {station.description ? <p className={styles.cardNote}>{station.description}</p> : null}
 
-      <p className="bs-station-meta">
-        {station.location ? <span>{station.location}</span> : null}
-        {station.genre ? <span className="bs-station-genre">{station.genre}</span> : null}
-        {station.operator ? <span className="bs-station-operator">{station.operator}</span> : null}
-      </p>
+      <dl className={styles.cardFacts}>
+        <div>
+          <dt>Playing</dt>
+          <dd>
+            {live.title ? (
+              <>
+                <strong>{live.title}</strong>
+                {live.artist ? ` by ${live.artist}` : null}
+              </>
+            ) : (
+              statusLine(live)
+            )}
+          </dd>
+        </div>
+        {station.genre ? (
+          <div>
+            <dt>Plays</dt>
+            <dd>{station.genre}</dd>
+          </div>
+        ) : null}
+        {station.operator ? (
+          <div>
+            <dt>Run by</dt>
+            <dd>
+              {station.operator}
+              {month ? `, listed ${month}` : null}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
 
-      {station.description ? <p className="bs-station-desc">{station.description}</p> : null}
+      <div className={styles.cardActs}>
+        {live.status === 'blocked' ? null : (
+          <button
+            type="button"
+            className={styles.key}
+            onClick={() => (heard ? onStop() : onListen(station))}
+            aria-label={`${heard ? 'Stop' : 'Listen to'} ${station.name}`}
+          >
+            <span aria-hidden="true">{heard ? '■' : '▶'}</span>
+            {signal === 'tuning' ? 'Tuning in' : heard ? 'Stop' : signal === 'lost' ? 'Try again' : 'Listen'}
+          </button>
+        )}
+        <a href={href} className={styles.site} aria-label={`Open ${station.name}`}>
+          <span>{hostLabel(station.url)}</span> <span aria-hidden="true">↗</span>
+        </a>
+      </div>
     </li>
   );
 }
+
+export default memo(StationCard);

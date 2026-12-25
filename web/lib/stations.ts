@@ -85,7 +85,8 @@ export interface ShowcaseStation {
   isLocal?: boolean;
 }
 
-function hostOf(url: string): string {
+/** A site's host, without its `www.`; '' for anything that is not a URL. */
+export function hostOf(url: string): string {
   try {
     return new URL(url).host.replace(/^www\./, '').toLowerCase();
   } catch {
@@ -112,12 +113,25 @@ export async function getShowcaseStations(): Promise<ShowcaseStation[]> {
   return [local, ...all.filter((s) => s !== local)];
 }
 
+// Operators type their own country, so one place arrives under several names.
+const COUNTRY_ALIASES: Record<string, string> = {
+  us: 'united states',
+  usa: 'united states',
+  'united states of america': 'united states',
+  uk: 'united kingdom',
+  gb: 'united kingdom',
+  'great britain': 'united kingdom',
+};
+
+function countryKey(country: string): string {
+  const key = country.trim().toLowerCase().replaceAll('.', '');
+  return COUNTRY_ALIASES[key] ?? key;
+}
+
 /** Pure, over an already-loaded list: /stations reads the directory once and
  *  streams it into several Suspense boundaries, so calling getAllStations()
  *  here would cost a second catalog fetch per render. */
 export function stationStats(all: Station[]): { count: number; countries: number } {
-  const countries = new Set(
-    all.map((s) => (s.country || s.location || '').trim().toLowerCase()).filter(Boolean),
-  );
+  const countries = new Set(all.map((s) => countryKey(s.country || s.location || '')).filter(Boolean));
   return { count: all.length, countries: countries.size };
 }
