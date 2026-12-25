@@ -5,7 +5,7 @@ import StationsShell from '@/components/stations/StationsShell';
 export const metadata: Metadata = {
   title: 'SUB/WAVE — Stations',
   description:
-    'A directory of SUB/WAVE stations around the world. See who is on the air right now, and add your own.',
+    'Tune across SUB/WAVE stations around the world, hear what each one is playing right now, and add your own.',
 };
 
 export default function StationsLayout({ children }: { children: ReactNode }) {

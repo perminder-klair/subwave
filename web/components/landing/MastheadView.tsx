@@ -15,13 +15,14 @@ const LINKS = [
   { href: '/setup', label: 'Setup' },
 ] as const;
 
-// The button at the end of the bar: the way in to the station from any page. It
-// names no track, so it keeps one small size whatever is on air. On a phone it
+// The button at the end of the bar: the way in to every station on the air, from
+// any page. It opens the directory's receiver (/stations), which plays them in
+// place, and not one station's own player. On a phone it
 // draws in to its play key while the bar is naming a section (the stylesheet's
 // `.chip`).
-function ListenChip() {
+function ListenChip({ current }: { current?: 'page' }) {
   return (
-    <Link href="/listen" className={styles.chip}>
+    <Link href="/stations" className={styles.chip} aria-current={current}>
       <span className={styles.dot} aria-hidden="true" />
       Listen
       <span aria-hidden="true">▶</span>
@@ -120,7 +121,7 @@ export default function MastheadView({
       </nav>
 
       {dock && <Chapters folded={folded} />}
-      <ListenChip />
+      <ListenChip current={current('/stations')} />
 
       <span className={styles.edge} aria-hidden="true">
         <span className={styles.gauge} />

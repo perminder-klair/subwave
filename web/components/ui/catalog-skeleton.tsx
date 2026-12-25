@@ -5,22 +5,6 @@
 //
 // Server components: no state, no effects, nothing to hydrate.
 
-export function CatalogStatSkeleton() {
-  return (
-    <p className="bs-stat-strip" role="status" aria-label="Loading catalog">
-      <span className="bs-skeleton bs-skeleton-stat" />
-    </p>
-  );
-}
-
-export function CatalogMapSkeleton() {
-  return (
-    <div className="bs-station-map" aria-hidden="true">
-      <span className="bs-skeleton bs-skeleton-map" />
-    </div>
-  );
-}
-
 /** `count` should be roughly a screenful: enough to hold the scroll height
  *  steady, not so many that a short catalog visibly collapses on arrival. */
 export function CatalogGridSkeleton({ count = 6 }: { count?: number }) {

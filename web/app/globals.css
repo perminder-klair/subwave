@@ -4076,8 +4076,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     vertical-align: top;
 }
 
-/* STATIONS — the community directory: stat strip, equirectangular world chart,
-   submit CTA, and a grid of cards that probe each station's now-playing API. */
+/* CATALOG PAGES — what the community pages share. The stations page draws its
+   own (components/stations/stations.module.css). */
 
 /* Stat strip — "12 stations · 7 countries". */
 .bs-stat-strip {
@@ -4104,48 +4104,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     opacity: 0.5;
 }
 
-/* World chart — dotted continent silhouette with plotted station markers. */
-.bs-station-map {
-    margin: 0 0 clamp(28px, 4vw, 44px);
-    padding: clamp(12px, 2vw, 20px);
-    border-top: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-}
-.bs-station-map-svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    overflow: visible;
-}
-.bs-map-land circle {
-    fill: color-mix(in oklab, var(--ink) 26%, transparent);
-}
-.bs-map-pulse {
-    fill: none;
-    stroke: var(--accent);
-    stroke-width: 0.4;
-}
-.bs-map-halo {
-    fill: color-mix(in oklab, var(--accent) 22%, transparent);
-}
-.bs-map-dot {
-    fill: var(--accent);
-}
-.bs-map-label {
-    font-family: var(--font-mono);
-    font-size: 5.4px;
-    letter-spacing: 0.04em;
-    fill: var(--muted);
-    text-transform: uppercase;
-}
-.bs-map-caption {
-    margin: 10px 0 0;
-    font-size: 12px;
-    color: var(--muted);
-    text-align: center;
-}
-
-/* Submit CTA — sits between the map and the grid. */
+/* Call to action on the 404 and error pages. */
 .bs-station-cta {
     display: flex;
     flex-wrap: wrap;
@@ -4190,17 +4149,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     font-size: 13px;
     color: var(--muted);
 }
-.bs-station-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-
-/* Suspense fallbacks for the catalog-backed regions of /stations and /shows.
-   Both pages are force-dynamic and await a remote catalog, so without a boundary
+/* Suspense fallbacks for the catalog-backed regions of the community pages.
+   They are force-dynamic and await a remote catalog, so without a boundary
    the hero and CTA wait on the network too. These reserve the same footprint as
    the real thing so nothing jumps when the data streams in. */
 .bs-skeleton {
@@ -4225,14 +4175,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     width: min(260px, 60%);
     height: clamp(28px, 4vw, 44px);
 }
-/* The chart is a width-100%/height-auto SVG on a 360x180 viewBox, so the
-   placeholder must track the same 2:1 ratio — a fixed height lands ~200px short
-   at desktop widths and the page below the map jumps when the chart streams in. */
-.bs-skeleton-map {
-    width: 100%;
-    aspect-ratio: 360 / 180;
-}
-/* One card's worth of column, mirroring .bs-station-card's top rule. */
+/* One card's worth of column, with a catalog card's top rule. */
 .bs-skeleton-card {
     display: flex;
     flex-direction: column;
@@ -4322,63 +4265,6 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 }
 .bs-skill-brief-block[open] .bs-skill-brief-close {
     display: inline;
-}
-
-/* Live strip — ON AIR + current track, or Offline / Checking. */
-.bs-station-live {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    min-height: 16px;
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-}
-.bs-station-live-label {
-    font-weight: 700;
-    color: var(--accent);
-}
-.bs-station-off {
-    color: var(--muted);
-    font-weight: 600;
-}
-.bs-station-track {
-    flex-basis: 100%;
-    margin-top: 2px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.02em;
-    text-transform: none;
-    color: var(--ink);
-}
-
-.bs-station-name {
-    margin: 0;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.12;
-    letter-spacing: -0.01em;
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-station-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    margin: 0;
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-station-genre {
-    color: var(--accent);
-}
-.bs-station-desc {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
 }
 
 /* LIBRARY OBSERVATORY — full-bleed data-art view (web/app/observatory). Scoped
@@ -5066,7 +4952,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
     letter-spacing: 0;
     text-transform: none;
 }
-/* The closing strip on the stations, 404 and error pages. */
+/* The closing strip on the 404 and error pages. */
 .bs-paper .bs-station-cta {
     align-items: center;
 }
