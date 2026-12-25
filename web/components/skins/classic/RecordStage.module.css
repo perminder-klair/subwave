@@ -1,0 +1,80 @@
+/* Focus mode's stage (RecordStage.tsx): everything between the top bar and the
+   deck. The record takes what the words leave, whichever side is short, so it
+   is sized from this box and not from the screen. */
+.stage {
+  position: absolute;
+  inset: 80px 0 104px;
+  container-type: size;
+}
+.inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  height: 100%;
+  padding-inline: 16px;
+}
+.record {
+  /* 168px holds the gap and the words at their tallest, a two-line title, so
+     the record keeps its size from song to song. */
+  --record: clamp(120px, min(100cqw - 48px, 100cqh - 168px), 780px);
+  position: relative;
+  flex: none;
+  will-change: transform;
+}
+.dial {
+  --dial: var(--record);
+}
+.stage[data-offline] .record {
+  opacity: 0.45;
+}
+.words {
+  min-width: 0;
+  max-width: min(100%, 44rem);
+  text-align: center;
+}
+/* A short, wide place puts the words beside the record. */
+@container (max-height: 430px) and (min-width: 560px) {
+  .inner {
+    flex-direction: row;
+    gap: 32px;
+  }
+  .record {
+    --record: clamp(120px, min(100cqh - 16px, 45cqw), 780px);
+  }
+  .words {
+    text-align: left;
+  }
+}
+
+/* Room for the lyrics (AmbientLyrics' focus place): a band under the words, or
+   from lg the right half. */
+@media (max-width: 1023px) and (min-height: 700px) {
+  .stage[data-lyrics] {
+    bottom: 240px;
+  }
+}
+@media (min-width: 1024px) {
+  .stage {
+    bottom: 128px;
+  }
+  .stage[data-lyrics] {
+    right: 50%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage {
+    animation: record-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .record {
+    transition: opacity 400ms;
+  }
+}
+@keyframes record-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}

@@ -34,7 +34,29 @@ export const RINGS: readonly DialRing[] = [
   { stem: 'drums', label: 'DRUMS', inner: 76.2, outer: 100, name: 94.4, size: 4.7, copies: 4, hop: 1.75, meter: 100.7, warm: 'steel', cool: 'bluesteel' },
 ];
 
-/** Radians a second. It never speeds up, slows or jumps, whatever the music does. */
+/** A name as it is cut into a ring: how many times it goes round, fewer when it
+ *  is long, and shortened when even twice is too much. The names are set in a
+ *  fixed-width face along the bottom half of a circle, so none can be longer
+ *  than half the way round. */
+export function ringName(ring: DialRing, song: string): { text: string; copies: number } {
+  const step = ring.size * 0.6 + 0.6; // one letter, and the space after it
+  const round = Math.PI * 2 * ring.name;
+  const letters = (copies: number) => Math.floor(round / Math.max(2, copies) / step - 2.5);
+  // Chinese, Japanese and Korean letters are square, so they take more room.
+  const wide = (letter: string) => (/[\u1100-\u11ff\u2e80-\ud7af\uf900-\ufaff\uff00-\uff60]/.test(letter) ? 1.7 : 1);
+  const length = (text: string) => [...text].reduce((sum, letter) => sum + wide(letter), 0);
+  const end = ` · ${ring.label}`;
+  for (let copies = ring.copies; copies >= 2; copies--) {
+    if (length(song + end) <= letters(copies)) return { text: song + end, copies };
+  }
+  const kept = [...song];
+  while (kept.length > 1 && length(`${kept.join('')}…${end}`) > letters(2)) kept.pop();
+  return { text: `${kept.join('').trimEnd()}…${end}`, copies: 2 };
+}
+
+/** Radians a second. It never speeds up, slows or jumps, whatever the music
+ *  does. Only the classic skin's record has a pace of its own, one for each
+ *  song (skins/classic/recordFocus.ts). */
 export const TURN = 0.8;
 /** How long a new ring takes to push the old one up, in seconds. */
 export const PUSH = 0.42;
@@ -100,6 +122,15 @@ export function swapTimes(volumes: Volumes, { duration, handover = 0, beat = nul
     taken.push(out[stem]);
   }
   return out;
+}
+
+/** How far the record gives under a mouse resting on it, in degrees: the side
+ *  under the pointer goes down a little, most at the rim. From the dial's
+ *  middle, in units. */
+export const GIVE = 7;
+export function giveUnder(x: number, y: number): { rx: number; ry: number } {
+  const r = Math.max(100, Math.hypot(x, y));
+  return { rx: (-GIVE * y) / r, ry: (GIVE * x) / r };
 }
 
 /** The part under a point of the dial's box, given from its middle in units.
