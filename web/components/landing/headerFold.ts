@@ -1,5 +1,5 @@
 // When the site header folds its sections row away, and when it brings it back.
-// The bar itself (the nameplate and the on-air chip) never leaves the screen.
+// The bar itself (the nameplate and the Listen button) never leaves the screen.
 //
 // Travel is counted since the reader last changed direction, so a slow scroll
 // folds the row as surely as a flick does, and a thumb resting on the glass
