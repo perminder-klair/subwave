@@ -70,7 +70,7 @@ export default function Observatory() {
         </p>
         <ManualFigure
           src="/screenshots/observatory.webp"
-          alt="The Library Observatory: thousands of glowing points clustered into a single mass with genre names labelling each region, a rail of colour and filter controls on the left, and panels for energy, mood, tempo and loudness on the right"
+          alt="The Library Observatory: more than a thousand glowing points in clusters, with genre names labelling each region and lines joining the song on air to the ones queued, a rail of colour and filter controls on the left, and panels for airplay, energy, mood and tempo on the right"
           caption="The whole library in one picture — points clustered by genre, lit by energy, with the filter rail on the left and the running read-out of whatever is in view on the right."
           width={2732}
           height={2048}
@@ -119,10 +119,10 @@ export default function Observatory() {
         </p>
         <ManualFigure
           src="/screenshots/observatory-track.webp"
-          alt="A track dossier: title, artist and album, then BPM, key, energy and length, the mood tags with energy and acoustic meters, the text and audio embedding heatmaps, and a Mix Next list of nearest tracks"
-          caption="The top of a track dossier — BPM, key, energy and length, then the mood tags and meters. Scrolling on gets you the embedding heatmaps and the Mix Next list."
-          width={907}
-          height={3272}
+          alt="A track dossier: title, artist and album, then BPM, key, energy and length, how the track plays from end to end, its mood tags and meters, its nearest neighbours, when it has aired, and the text and audio embedding heatmaps"
+          caption="The top of a track dossier — BPM, key, energy and length, then how the track plays end to end. Scrolling on gets you its mood tags, its nearest neighbours, when it aired and the embedding heatmaps."
+          width={740}
+          height={4980}
           shot="tall"
         />
       </section>
