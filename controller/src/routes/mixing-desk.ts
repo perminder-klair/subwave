@@ -457,7 +457,10 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
   const pairTiming = transitionTimingFor(id, listenerDelayMs);
   const { beatsPlayback, preview, regular, ...transitionInfo } = pairTiming ?? {};
   const transition = pairTiming ? transitionInfo : null;
-  const timing = beatsPlayback?.timing;
+  // Drawn as rendered: a render that handed over early says when (stem-beats.ts).
+  const planned = beatsPlayback?.timing;
+  const timing = planned && beatsPlayback.handoverSec !== undefined
+    ? { ...planned, handoverFrame: Math.round(beatsPlayback.handoverSec * planned.sampleRate) } : planned;
   const incomingAtSec = timing ? timing.incomingEntryFrame / timing.sampleRate
     : regular ? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
   const stemTransition = pairTiming ? {

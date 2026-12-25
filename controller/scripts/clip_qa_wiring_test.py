@@ -221,6 +221,50 @@ class StemBeatsRenderTests(unittest.TestCase):
             self.assertNotIn("vocal_swap_sec", failed)
             self.assertGreater(failed["qa"]["vocal_overlap_sec"], 3)
 
+    def handover(self, stops_at, resumes_at=None, entry=2.0, last_hit=False):
+        """The handover of a song whose music stops, in an overlap to 26 s at half a second a beat."""
+        from stem_beats_audition import _handover
+
+        sound = tone(26.0, 220.0, 0.1).T.astype(np.float32)
+        at = np.arange(sound.shape[1]) / SR
+        gap = (at >= stops_at) & (at < (26.0 if resumes_at is None else resumes_at))
+        if last_hit:
+            gap &= ~((at >= 24.0) & (at < 24.3))
+        sound = np.where(gap, sound * 0.02, sound)
+        parts = {"bass": sound, "drums": sound * 0.5, "other": sound * 0.5, "vocals": sound * 0}
+        timing = dict(handoverFrame=26 * SR, incomingEntryFrame=round(entry * SR), outgoingEndFrame=26 * SR,
+                      tempoPeriodSeconds=0.5)
+        return _handover(parts, timing)
+
+    def test_the_handover_moves_to_the_bar_line_where_the_music_stops(self):
+        self.assertEqual(self.handover(26.0), 26.0)   # it never stops
+        self.assertEqual(self.handover(24.1), 26.0)   # a one-bar break is left alone
+        self.assertEqual(self.handover(22.1), 22.0)
+        self.assertEqual(self.handover(20.1), 20.0)
+        self.assertEqual(self.handover(19.6), 20.0)   # the nearer line, not the one before
+        self.assertEqual(self.handover(20.1, last_hit=True), 20.0)
+        # A break the song comes back from is not its end.
+        self.assertEqual(self.handover(12.0, resumes_at=15.0), 26.0)
+        # Never before the incoming song has had four beats to come in over.
+        self.assertEqual(self.handover(10.0, entry=15.0), 18.0)
+        self.assertEqual(self.handover(10.0, entry=25.0), 26.0)
+
+    def test_an_early_handover_is_answered_and_a_failed_one_keeps_the_plan(self):
+        import stem_beats_audition as audition
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plain = self.render(root, "plain")
+            self.assertNotIn("handover_sec", plain)
+            with patch.object(audition, "_handover", return_value=4.0):
+                moved = self.render(root, "moved")
+            self.assertEqual(moved["handover_sec"], 4.0)
+            self.assertNotEqual(md5(moved["path"]), md5(plain["path"]))
+            with patch.object(audition, "_handover", side_effect=RuntimeError("x")):
+                failed = self.render(root, "failed")
+            self.assertNotIn("handover_sec", failed)
+            self.assertEqual(md5(failed["path"]), md5(plain["path"]))
+
     # Loud enough that the overlap goes over the -1.01 dBFS ceiling, so the
     # overlap fit cuts it.
     LOUD = (8.0, 8.0)
