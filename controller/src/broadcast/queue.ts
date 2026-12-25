@@ -2370,23 +2370,19 @@ class Queue {
     this.persist();
   }
 
-  // Seconds until ITEM airs: the on-air clock extended past every sent-but-
-  // unaired item ahead of it in `upcoming`. An unknown length anywhere in the
-  // chain makes the answer unknowable (null → callers take the safe path).
+  // Seconds until the track ITEM follows ends: the on-air clock extended past
+  // every sent-but-unaired item ahead of it in `upcoming`, by the one walk every
+  // forecast reads (runningOrder), so a stem clip or a bed on the way counts and
+  // each crossfade comes off. An unknown length anywhere in the chain makes the
+  // answer unknowable (null → callers take the safe path).
   // Live — call it again after any await; the sender's TTS/render waits can
   // stretch tens of seconds and a stale value overstates the real window.
   remainingUntilItemAirs(item: QueueItem): number | null {
     const idx = this.upcoming.indexOf(item);
     if (idx < 0) return null;
-    let remaining = this.remainingSecOnAir();
-    if (remaining == null || idx === 0) return remaining;
-    for (const ahead of this.upcoming.slice(0, idx)) {
-      if (!ahead.sent) continue; // unsent ahead items drain first anyway
-      const playable = this.playableSecOf(ahead);
-      if (playable == null) return null;
-      remaining += playable;
-    }
-    return remaining;
+    // Unsent items ahead drain first anyway.
+    const ahead = this.upcoming.slice(0, idx).filter(i => i.sent);
+    return this.runningOrder(ahead, { endSec: this.remainingSecOnAir(), prev: this.current }).endSec;
   }
 
   // The seconds ITEM will air, or null when its length is unknown: the track's
@@ -7350,14 +7346,14 @@ class Queue {
 
   // When will this queued item reach air? A FORECAST, and named as one.
   //
-  // Deliberately NOT `remainingUntilItemAirs`, which walks only the SENT chain
-  // ahead of an item. That is right for its own caller — the drain only ever
-  // asks about the first UNSENT item, so nothing unsent is ever ahead of it,
-  // and the skip there is a defensive no-op. It is wrong here: this answers a
+  // Deliberately NOT `remainingUntilItemAirs`, which counts only the SENT chain
+  // ahead of an item, to the end of the track before it. That is right for its
+  // own caller — the drain only ever asks about the first UNSENT item, so
+  // nothing unsent is ever ahead of it, and the skip there is a defensive
+  // no-op. It is wrong here: this answers a
   // listener's "when does my request play", where an unsent album track sitting
-  // in front of them is very much going to play first. Two questions, two
-  // walks, both stated — rather than one walk that means different things to
-  // its two callers.
+  // in front of them is very much going to play first. Two questions over one
+  // walk (runningOrder), each naming the items it counts.
   //
   // Null when unknowable, and that is the whole of its error handling: no
   // start stamp (boot, recover, an untracked auto play), or any item ahead with
@@ -7402,8 +7398,9 @@ class Queue {
   // The walk itself, over ITEMS from a starting point: `endSec` is when the
   // playable span before the first item ends (null: unknown), `prev` the item
   // that span belongs to, and `idle` says nothing is airing, so the first item
-  // starts at `endSec` with no seam to overlap. `nextStartSec` is when a plain
-  // track queued behind the last item would fade in.
+  // starts at `endSec` with no seam to overlap. The returned `endSec` is
+  // when the last item's own span ends, and `nextStartSec` when a plain track
+  // queued behind it would fade in.
   //
   // What an item's start means for the items behind it: a SENT item's bed or
   // break is on the mixer's timeline and pushes them back; an unsent one's is
@@ -7421,7 +7418,7 @@ class Queue {
   private runningOrder(
     items: readonly QueueItem[],
     start: { endSec: number | null; prev: QueueItem | null; idle?: boolean },
-  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; nextStartSec: number | null } {
+  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; endSec: number | null; nextStartSec: number | null } {
     const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
     let { endSec, prev } = start;
     let idle = !!start.idle;
@@ -7443,7 +7440,7 @@ class Queue {
       idle = false;
       return { durationSec, airsInSec };
     });
-    return { rows, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
+    return { rows, endSec, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
   }
 
   // Tracks played in the last `hours` hours — used by the picker to block
