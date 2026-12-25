@@ -17,8 +17,8 @@ export interface WizardData {
   // demo library).
   music: WizardMusic;
   navidrome: { url: string; user: string; pass: string };
-  // How the login above did when it was tested; null when it was not.
-  navidromeTest: { ok: boolean | null; msg?: string };
+  // How the music chosen did when it was tested; null when it was not.
+  musicTest: { ok: boolean | null; msg?: string; empty?: boolean };
 
   llm: {
     provider: string;
@@ -89,7 +89,7 @@ export interface WizardData {
 export const DEFAULT_DATA: WizardData = {
   music: { mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [], saved: null },
   navidrome: { url: '', user: '', pass: '' },
-  navidromeTest: { ok: null },
+  musicTest: { ok: null },
   llm: {
     provider: 'ollama',
     // Ollama's hosted "cloud" model works with a stock install (no local pull)
@@ -151,6 +151,9 @@ export const STEP_HINTS: Record<StepId, string> = {
   tts: 'what the DJ sounds like',
   review: 'throw the switch',
 };
+
+/** A connection test that worked, on a library with nothing in it. */
+export const EMPTY_LIBRARY = 'connected, but no music found';
 
 // AbortSignal timeouts reject with TimeoutError; everything else (refused, DNS,
 // CORS/TLS) is a bare "Failed to fetch", so name the controller instead.
@@ -492,7 +495,8 @@ export function useWizard(hosted = false, fresh = false, startAt: string | null 
         body: JSON.stringify(creds),
         signal: AbortSignal.timeout(15000),
       });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; tracks?: number; error?: string };
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; tracks?: number; empty?: boolean; error?: string };
+      if (j.ok && j.empty) return { ok: false, empty: true, msg: EMPTY_LIBRARY };
       return { ok: !!j.ok, msg: j.ok ? connectedLine(j) : (j.error || `controller returned HTTP ${r.status}`) };
     } catch (err: unknown) {
       return { ok: false, msg: fetchErrorMsg(err) };

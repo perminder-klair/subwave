@@ -5,8 +5,9 @@
 // Next again on the same values goes on: it can be fixed later in Settings, and
 // setup must never be a dead end.
 //
-// A router source (Jellyfin, Plex) has no going on: the save refuses a source
-// that does not answer, so its form stays until one does (steps.tsx).
+// A new router source (Jellyfin, Plex) has no going on: the save refuses one
+// that does not answer, so its form stays until it does (steps.tsx). One that
+// answers with no music in it holds once like the rest.
 
 export type GateNext =
   | { kind: 'test' }

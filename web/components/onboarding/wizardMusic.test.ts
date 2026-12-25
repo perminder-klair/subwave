@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMusic, hasOwnCard, musicFailed, musicFromSaved, musicSaveBody, musicUnchanged, type WizardMusic } from './wizardMusic';
+import { countedEmpty, hasMusic, hasOwnCard, musicFromSaved, musicSaveBody, musicUnchanged, noMusic, type WizardMusic } from './wizardMusic';
 
 const unread: WizardMusic = { mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [], saved: null };
 const creds = { url: 'http://nd:4533', user: 'u', pass: 'p' };
@@ -84,9 +84,19 @@ test('what the station plays from already is told apart from a change', () => {
   assert.equal(musicUnchanged({ ...routed, mode: 'navidrome' }, kept, onFile), false);
 });
 
-test('a failed Navidrome test counts only while the station goes on with Navidrome', () => {
-  assert.equal(musicFailed(unread, { ok: false }), true);
-  assert.equal(musicFailed(unread, { ok: true }), false);
-  assert.equal(musicFailed(unread, { ok: null }), false);
-  assert.equal(musicFailed({ ...unread, mode: 'router', sources: [jf] }, { ok: false }), false);
+test('why a station will be silent: nothing connected, a failed test, or no music', () => {
+  assert.equal(noMusic(unread, blank, null, { ok: null }), 'none');
+  assert.equal(noMusic(unread, creds, null, { ok: false }), 'failed');
+  assert.equal(noMusic(unread, creds, null, { ok: false, empty: true }), 'empty');
+  assert.equal(noMusic(unread, creds, null, { ok: true }), null);
+  // Not tested (the demo, or a combination kept): nothing is claimed.
+  assert.equal(noMusic({ ...unread, mode: 'router', sources: [jf] }, blank, null, { ok: null }), null);
+  assert.equal(noMusic({ ...unread, mode: 'router', sources: [jf] }, blank, null, { ok: false, empty: true }), 'empty');
+});
+
+test('a source is empty only when it counts neither songs nor albums', () => {
+  assert.equal(countedEmpty({ songs: 0, albums: 0 }), true);
+  assert.equal(countedEmpty({ songs: 0, albums: 40 }), false);
+  assert.equal(countedEmpty({ songs: 9, albums: 0 }), false);
+  assert.equal(countedEmpty(undefined), false);
 });

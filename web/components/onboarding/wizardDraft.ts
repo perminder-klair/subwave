@@ -53,7 +53,7 @@ export function answersOf(data: WizardData, answered: readonly StepId[]): Answer
         })),
       },
       navidrome: { ...navidrome, pass: '' },
-      navidromeTest: data.navidromeTest,
+      musicTest: data.musicTest,
     } : {}),
     ...(has('llm') ? {
       llm: { ...llm, apiKey: '' },

@@ -1,5 +1,6 @@
 // POST /onboarding/test-navidrome: a passed test also says how many tracks
-// the server holds, when the server says; the count never fails a test.
+// the server holds, when the server says, and when this login finds no music at
+// all; neither fails a test.
 //
 // Run: `npm test -- onboarding-test-navidrome`.
 
@@ -48,7 +49,7 @@ const probe = async () => {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url: 'http://nd.test:4533/', user: 'dj', pass: 'secret' }),
   });
-  return await res.json() as { ok: boolean; serverType?: string; tracks?: number };
+  return await res.json() as { ok: boolean; serverType?: string; tracks?: number; empty?: boolean };
 };
 
 test('a passed test carries the track count from the scan status', async (t) => {
@@ -57,7 +58,15 @@ test('a passed test carries the track count from the scan status', async (t) => 
   assert.equal(r.ok, true);
   assert.equal(r.serverType, 'navidrome');
   assert.equal(r.tracks, 12480);
-  assert.deepEqual(asked, ['/rest/ping', '/rest/getScanStatus']);
+  assert.deepEqual(asked, ['/rest/ping', '/rest/getScanStatus', '/rest/getRandomSongs']);
+});
+
+test('a login that finds no music says so, without the whole server\'s count', async (t) => {
+  stubNavidrome(t, () => Response.json({ 'subsonic-response': { status: 'ok', scanStatus: { scanning: false, count: 12480 }, randomSongs: {} } }));
+  const r = await probe();
+  assert.equal(r.ok, true);
+  assert.equal(r.empty, true);
+  assert.equal('tracks' in r, false);
 });
 
 test('a server that does not count, or fails the count, still passes without one', async (t) => {
