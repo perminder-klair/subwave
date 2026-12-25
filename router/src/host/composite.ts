@@ -29,13 +29,14 @@
 // Nothing is deduplicated. The same album exposed by two sources appears twice
 // under two ids; the admin UI says so before merging.
 
+import { envInt } from '../env.js';
 import type { AlbumListType, PlaylistPatch } from '../sdk/types.js';
 import { norm } from '../util.js';
 import type { Capabilities, HostSource, SubAlbum, SubGenre } from './types.js';
 import { UnsupportedError } from './types.js';
 
 /** How long a merged album-list snapshot answers paged requests. */
-const SNAPSHOT_TTL_MS = Number(process.env.ROUTER_SNAPSHOT_TTL_MS || 10 * 60_000);
+const SNAPSHOT_TTL_MS = envInt('ROUTER_SNAPSHOT_TTL_MS', 10 * 60_000, { min: 0 });
 const SNAPSHOT_PAGE = 500;
 const SNAPSHOT_MAX = 200_000;
 const GENRE_COUNTS_TTL_MS = 5 * 60_000;

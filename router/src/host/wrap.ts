@@ -13,6 +13,7 @@
 // (NAVIDROME_TIMEOUT_MS), so a slow backend surfaces as a router error the
 // controller can log, rather than as the controller giving up first.
 
+import { envInt } from '../env.js';
 import type { AlbumListType, PlaylistPatch, SourceLogger, SourcePlugin } from '../sdk/types.js';
 import type { IdCodec } from './ids.js';
 import { resolveArt, resolveStream } from './media.js';
@@ -28,7 +29,7 @@ import {
 } from './normalize.js';
 import { UnsupportedError, type Capabilities, type HostSource, type SubAlbum } from './types.js';
 
-const OP_TIMEOUT_MS = Number(process.env.ROUTER_OP_TIMEOUT_MS || 25_000);
+const OP_TIMEOUT_MS = envInt('ROUTER_OP_TIMEOUT_MS', 25_000);
 const STARRED_TTL_MS = 30_000;
 /** Calls one album page may take to fill. Reached only by a backend that answers a few rows at a time. */
 const MAX_PAGE_CALLS = 100;
