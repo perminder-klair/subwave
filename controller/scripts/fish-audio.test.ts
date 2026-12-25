@@ -63,6 +63,73 @@ test('buildFishTtsRequest maps the S2.1 wire body and preserves expression cues'
   });
 });
 
+test('buildFishTtsRequest sends no speed at normal speed', () => {
+  for (const speed of [undefined, 1, 1.0, NaN]) {
+    const body = buildFishTtsRequest({ text: 'Hello.', referenceId: 'voice_ref_123', speed });
+    assert.equal('prosody' in body, false, String(speed));
+  }
+});
+
+// Fish's own words for `s3-pro-free` (#2814).
+const SPEED_REFUSAL = 'Model s3-pro-free does not support custom prosody speed control (prosody.speed). '
+  + 'Omit it to use the default speed (1.0), or use a paid model.';
+
+test('a model that refuses a custom speed is asked again without it, and remembered', async () => {
+  const work = await mkdtemp(path.join(tmpdir(), 'subwave-fish-'));
+  const seen: Array<{ model: unknown; prosody: unknown }> = [];
+  try {
+    await withServer(async (req, res) => {
+      const body = await readJson(req) as { prosody?: unknown };
+      seen.push({ model: req.headers.model, prosody: body.prosody });
+      if (req.headers.model === 's3-pro-free' && body.prosody) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ message: SPEED_REFUSAL }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'audio/mpeg' });
+      res.end(validMp3Audio());
+    }, async origin => {
+      // No retry delays: the resend must not need one of the retries.
+      const say = (model: string, speed: number) => synthesizeFish({
+        apiKey: 'test-only-key', model, text: 'On air.', referenceId: 'voice-abc', speed,
+        outPath: path.join(work, 'line.mp3'),
+      }, { origin, retryDelaysMs: [], timeoutMs: 5_000 });
+
+      assert.equal((await say('s3-pro-free', 0.94)).speedRefused, true);
+      assert.deepEqual(seen.map(s => s.prosody), [{ speed: 0.94 }, undefined]);
+
+      seen.length = 0;
+      assert.equal((await say('s3-pro-free', 1.06)).speedRefused, true);
+      assert.deepEqual(seen.map(s => s.prosody), [undefined], 'the refusal is remembered');
+      assert.equal((await say('s3-pro-free', 1)).speedRefused, false, 'normal speed was never refused');
+
+      seen.length = 0;
+      assert.equal((await say('s3-pro', 1.06)).speedRefused, false);
+      assert.deepEqual(seen, [{ model: 's3-pro', prosody: { speed: 1.06 } }], 'other models keep the field');
+    });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test('a 400 about anything else is still a failure', async () => {
+  let calls = 0;
+  await withServer((req, res) => {
+    calls++;
+    req.resume();
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: 'reference_id not found' }));
+  }, async origin => {
+    await assert.rejects(
+      synthesizeFish({
+        apiKey: 'test-only-key', model: 's3-mini', text: 'On air.', referenceId: 'nope', speed: 0.94,
+      }, { origin, retryDelaysMs: [0, 0], timeoutMs: 5_000 }),
+      /Fish Audio TTS failed \(400\): reference_id not found/,
+    );
+  });
+  assert.equal(calls, 1);
+});
+
 test('Fish retry policy is limited to 429 and 5xx', () => {
   assert.equal(shouldRetryFishStatus(429), true);
   assert.equal(shouldRetryFishStatus(500), true);
@@ -110,7 +177,7 @@ test('synthesizeFish retries bounded 429/5xx responses then streams MP3 atomical
         speed: 0.9,
         outPath,
       }, { origin, retryDelaysMs: [0, 0], timeoutMs: 5_000 });
-      assert.equal(result, outPath);
+      assert.deepEqual(result, { outPath, speedRefused: false });
     });
 
     assert.equal(calls, 3);
