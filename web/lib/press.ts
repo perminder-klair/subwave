@@ -107,7 +107,7 @@ export interface Shot {
 
 export const SHOTS: Shot[] = [
   { id: 'player-classic', name: 'The player', caption: 'The Classic skin: what’s on, what the DJ just said, and a button to ask for a song.', width: 1200, height: 750 },
-  { id: 'player-platter', name: 'Platter', caption: 'The same station as a turntable. Eight skins ship with the player.', width: 1200, height: 750 },
+  { id: 'player-platter', name: 'Platter', caption: 'The same station as one big record. Eight skins ship with the player.', width: 1200, height: 750 },
   { id: 'player-unit', name: 'Unit SW-9', caption: 'The same station as a tabletop receiver.', width: 1200, height: 750 },
   { id: 'player-glass', name: 'Glass', caption: 'One big lens over the song’s cover and title.', width: 1200, height: 750 },
   { id: 'observatory', name: 'Observatory', caption: 'Every track in the library, mapped by how it sounds.', width: 1200, height: 900 },
