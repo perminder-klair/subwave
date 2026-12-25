@@ -55,20 +55,23 @@ test('ANALYZE_DOWNBEATS=beat-this neither turns grids on nor stops turning them 
   }
 });
 
-test('New Style Stems stand down while grids are off, and run again when they are on', async () => {
-  await settings.update({
+test('stem mixes stand down while grids are off, and run again when they are on', async () => {
+  const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
+  // Stem Beats too, which the switch holds out for now (settings/stem-mixes.ts).
+  const beats = { stemsStyle: 'new-style' as const, newStyleStemBlends: true, newStyleStemBeats: true };
+  await updateReplacedStems({
     audio: { wholeTrackBeatGrids: true },
-    transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: true },
+    transitions: { pairDrain: true, stemMixes: true, ...beats },
   });
   assert.equal(newStyleStandDown(), null);
   assert.equal(stemBeatsEnabled(), true);
   assert.equal(regularStemBlendsEnabled(), true);
 
-  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: false } });
   assert.equal(newStyleStandDown(), 'grids-off');
   assert.equal(stemBeatsEnabled(), false, 'Stem Beats stands down (and an in-flight render, which re-reads this, is abandoned)');
   assert.equal(regularStemBlendsEnabled(), false, 'New Style Stem Blend stands down');
-  assert.equal(settings.get().transitions.newStyleStemBeats, true, 'the operator\'s switches are kept');
+  assert.equal(settings.get().transitions.stemMixes, true, 'the operator\'s switch is kept');
   assert.equal(wholeBeatGridEnabled(), false, 'nothing turns grids back on');
   const lines: string[] = [];
   const out = { id: 'a', title: 'A', artist: 'X', duration: 200 };
@@ -76,12 +79,8 @@ test('New Style Stems stand down while grids are off, and run again when they ar
   assert.equal(await maybeRenderStemBeats(out, inn, 200, (_kind, message) => lines.push(message)), null);
   assert.deepEqual(lines, [], 'no render is tried and no misleading "no prepared cues" fallback is logged');
 
-  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true } });
   assert.equal(newStyleStandDown(), null);
   assert.equal(stemBeatsEnabled(), true);
 
-  // The legacy path never reads grids.
-  await settings.update({ audio: { wholeTrackBeatGrids: false }, transitions: { stemsStyle: 'legacy', stemBlends: true } });
-  assert.equal(newStyleStandDown(), null);
-  assert.equal(regularStemBlendsEnabled(), true);
 });

@@ -70,7 +70,6 @@ import { sessionRollDue, stationPosition, type StationPosition } from './session
 import { withTrace, pruneOldEvents } from '../observability/events.js';
 import * as archives from './archives.js';
 import * as stemCacheStore from '../music/stem-cache.js';
-import * as pickStems from './pick-stems.js';
 import * as stemBlendStore from './stem-blend.js';
 import * as doctor from '../doctor.js';
 import * as backup from '../backup/scheduled.js';
@@ -1413,14 +1412,10 @@ async function nightlyDoctor() {
 // music/stem-priority.ts ranking rather than by age. The analysis pass
 // settles after itself too. Most hours this reads the usage snapshot and
 // walks nothing (stem-cache.ts); a full walk runs at least once a day, which
-// is what catches dirs added or removed by hand. With pick-time stems on, the
-// dirs of tracks still in the queue go last (pick-stems-policy.ts
-// sweepKeepLast); off, there is no set and the order is the ranking alone.
-// Run by the hourly cleanup; exported for scripts/pick-stems.test.ts.
+// is what catches dirs added or removed by hand. Run by the hourly cleanup.
 export async function stemCacheSweepTick() {
   try {
-    const keepLast = pickStems.sweepKeepLast(queue.upcoming.map(item => item?.track?.id));
-    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep(undefined, { keepLast });
+    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep();
     if (offline) queue.log('error', offline);
     if (removed) {
       queue.log('scheduler',

@@ -10,7 +10,7 @@
 # reads as a pass in `npm test`. The run also counts the cases it executed
 # against the list it expected, so a case that silently never runs fails too.
 #
-# The clips copy the legacy beat carry's shape (analyze_worker.render_transition):
+# The clips have the retired beat carry's shape, the one with a loop to duck:
 # 120 BPM, six incoming bars of 2 s, the outgoing drum loop under the first
 # four (its last bar fading), the incoming drums dropping on bar 4, two
 # full-mix bars to the hand-off. The bounds asserted here are the test's own

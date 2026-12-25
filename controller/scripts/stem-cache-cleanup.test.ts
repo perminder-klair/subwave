@@ -42,7 +42,7 @@ function retained(trackId: string, revision = 'original') {
 }
 
 test('Legacy dry run counts recognized stems and requires separate confirmations', async () => {
-  await settings.update({ transitions: { stemsStyle: 'new-style' } });
+  await settings.update({ transitions: { stemMixes: true } });
   const protectedIds = new Set(['queued']);
   const cleanup = createStemCleanup(() => protectedIds);
   await file('legacy-track', 'tail-drums.flac');
@@ -89,7 +89,7 @@ test('changes to protection, style, mount or file identity invalidate an acknowl
   const ids = new Set(['queued']);
   const cleanup = createStemCleanup(() => ids);
   await file('candidate', 'tail-bass.flac');
-  await assert.rejects(cleanup.preview('new-style', 'all'), /inactive/);
+  await assert.rejects(cleanup.preview('new-style', 'all'), /are using this cache/);
   let preview = await cleanup.preview('legacy', 'all');
   await cleanup.acknowledge(preview.id);
   ids.add('candidate');
@@ -101,11 +101,12 @@ test('changes to protection, style, mount or file identity invalidate an acknowl
   await file('candidate', 'tail-bass.flac', 'new version');
   await assert.rejects(cleanup.apply(preview.id), /changed/);
 
-  preview = await cleanup.preview('legacy', 'all');
-  await cleanup.acknowledge(preview.id);
-  await settings.update({ transitions: { stemsStyle: 'legacy' } });
+  // New Style's cache can go only while stem mixes are off; Legacy's always.
+  await settings.update({ transitions: { stemMixes: false } });
+  preview = await cleanup.preview('new-style', 'all');
+  await settings.update({ transitions: { stemMixes: true } });
   await assert.rejects(cleanup.apply(preview.id), /changed/);
-  await settings.update({ transitions: { stemsStyle: 'new-style' } });
+  await assert.rejects(cleanup.preview('new-style', 'all'), /are using this cache/);
 
   preview = await cleanup.preview('legacy', 'all');
   const oldRoot = root + '-original';
@@ -139,7 +140,7 @@ test('changes to protection, style, mount or file identity invalidate an acknowl
 
 test('New Style rarely-played and stale-window filters act on committed windows only', async () => {
   const cleanup = createStemCleanup(() => new Set());
-  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: { stemsStyle: 'legacy' } });
+  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: { stemMixes: false } });
   for (const id of ['rare', 'airing']) db.upsertTrackMeta(id, { title: id, artist: 'test', album: '', fileSize: 100 });
   db.recordPlay({
     playedAt: new Date().toISOString(), trackId: 'airing', title: 'airing', artist: 'test', album: null,
@@ -198,7 +199,7 @@ test('the analyzer process shares the cleanup lock even after the controller req
 });
 
 test('cleanup HTTP routes require admin access, a dry run and both Legacy confirmations', async () => {
-  await settings.update({ transitions: { stemsStyle: 'new-style' } });
+  await settings.update({ transitions: { stemMixes: true } });
   await file('http-track', 'head-drums.flac');
   const { listen } = await import('./test-utils/http.js');
   const express = (await import('express')).default;

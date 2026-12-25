@@ -14,18 +14,16 @@ import { settingsHref } from '../settings/settings-link';
 import { MIX_STYLE } from '../mixing-desk/stem-preview';
 import type { StemCheck, StemCheckId, StemHandoff, StemStatus } from './queries';
 
-const STEMS_SETTINGS = settingsHref('stems', 'stems');
+const STEMS_SETTINGS = settingsHref('stems', 'stem-mixes');
 
 interface CheckCopy { ok: string; blocked: string; why: string; fix: string; href: string }
 
 export function checkCopy(id: StemCheckId, presenter: string | null): CheckCopy {
   const who = presenter ?? 'The presenter on air';
   switch (id) {
-    case 'stems-on': return { ok: 'Stems are on', blocked: 'Stems are off', why: 'Every song change uses the usual transition.', fix: 'Turn on stems', href: STEMS_SETTINGS };
-    case 'mix-chosen': return { ok: 'A stem mix is switched on', blocked: 'No stem mix is switched on', why: 'Stems are on, but the station hasn’t been told which kind of mix to make.', fix: 'Choose a mix', href: STEMS_SETTINGS };
+    case 'stems-on': return { ok: 'Stem mixes are on', blocked: 'Stem mixes are off', why: 'Every song change uses the usual transition.', fix: 'Turn on stem mixes', href: STEMS_SETTINGS };
     case 'pair-aware': return { ok: 'The station plans two songs at a time', blocked: 'Pair-aware transitions are off', why: 'A mix is built from both songs, so the station has to know the next one early.', fix: 'Turn it on', href: STEMS_SETTINGS };
     case 'beat-grids': return { ok: 'Whole-song beat grids are on', blocked: 'Whole-song beat grids are off', why: 'The beat grid says where each beat falls, which is how two songs are lined up.', fix: 'Turn on beat grids', href: settingsHref('library', 'beat-grids') };
-    case 'stem-cache': return { ok: 'The stem cache is on', blocked: 'The stem cache is off', why: 'Legacy blends can only use stems already saved to disk.', fix: 'Turn on the cache', href: STEMS_SETTINGS };
     case 'separator': return { ok: 'The analyzer can split songs', blocked: 'The analyzer can’t split songs', why: 'Splitting needs the heavy analyzer. This station is running one without it.', fix: 'Set up the heavy analyzer', href: '/manual/analysis' };
     case 'quiet-only': return { ok: 'Songs can be split at any time', blocked: 'Quiet-only analysis is on', why: 'It stops the splitting that has to happen just before a mix.', fix: 'Open analysis options', href: '/admin/library' };
     case 'dj-mode': return { ok: `${who} mixes in DJ mode`, blocked: `${who} isn’t in DJ mode`, why: 'Only a presenter with DJ mode on blends songs. This follows whoever is on air.', fix: 'Open Personas', href: '/admin/personas' };
@@ -35,7 +33,7 @@ export function checkCopy(id: StemCheckId, presenter: string | null): CheckCopy 
 const VERDICT: Record<StemStatus['verdict'], { title: string; text: string }> = {
   ready: { title: 'Ready to mix with stems', text: 'When two songs suit each other, the station mixes them with stems. When they don’t, the usual transition plays.' },
   blocked: { title: 'Stems can’t play yet', text: 'Until this is fixed, every song change uses the usual transition. Nothing else is affected.' },
-  off: { title: 'Stems are off', text: 'Song changes use the usual transition. Turn stems on to try the mixes above.' },
+  off: { title: 'Stem mixes are off', text: 'Song changes use the usual transition. Turn on Stem mixes to mix them by part.' },
   checking: { title: 'Checking the analyzer', text: 'The analyzer hasn’t said yet whether it can split songs. If this stays, check that it’s running.' },
 };
 
