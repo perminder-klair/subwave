@@ -1031,10 +1031,16 @@ html.lite .sw-ripple-circle {
    tracking tightens the big serif; opsz handles contrast. */
 .v3-title {
     font-size: clamp(22px, 4.6vw, 56px);
-    line-height: 1;
+    line-height: 1.1;
     letter-spacing: -0.01em;
     font-weight: 800;
     text-wrap: balance;
+}
+/* A clamp clips at the last line's box, which is shorter than the tails of g, j
+   and p in most display faces. This is room for the tails in all of them and,
+   at this line height, not enough to show the top of the line clamped away. */
+.v3-title:is(.line-clamp-1, .line-clamp-2) {
+    padding-bottom: 0.07em;
 }
 .v3-eyebrow {
     font-size: 11px;
@@ -1062,11 +1068,6 @@ html.lite .sw-ripple-circle {
 }
 .player-topbar .v3-caption {
     font-size: 12px;
-}
-/* Mobile second line reads as supporting text — smaller and fainter. */
-.player-topbar .v3-caption.player-topbar-subline {
-    font-size: 10px;
-    color: color-mix(in srgb, var(--muted) 85%, transparent);
 }
 
 /* CONSOLE DECK — the player footer's hardware controls (TransportBar). Layout +

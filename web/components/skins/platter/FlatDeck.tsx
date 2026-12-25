@@ -61,7 +61,7 @@ export default function FlatDeck({
           <span className="font-mono text-[clamp(6px,1.3cqw,9px)] font-bold tracking-[0.26em] text-[var(--accent)]">
             {stationName}
           </span>
-          <span className="line-clamp-2 font-display text-[clamp(13px,3.1cqw,22px)] leading-[0.95] font-extrabold italic">
+          <span className="line-clamp-2 shrink-0 pb-[0.12em] font-display text-[clamp(13px,3.1cqw,22px)] leading-[1.1] font-extrabold italic">
             {title}
           </span>
           <span className="truncate font-mono text-[clamp(5px,1.1cqw,8px)] tracking-[0.2em] text-[#7a736a] uppercase">
