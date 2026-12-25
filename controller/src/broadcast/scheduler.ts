@@ -11,9 +11,11 @@ import { writeFileAtomicSync } from '../util/atomic-file.js';
 import { shuffle } from '../util/shuffle.js';
 import { mapPool } from '../util/async-pool.js';
 import * as subsonic from '../music/subsonic.js';
+import * as playlistStore from '../music/playlists.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as dj from '../llm/dj.js';
 import * as library from '../music/library.js';
+import { STATE_FILE_WATCHES } from '../music/library-file-watch.js';
 import * as likes from './likes.js';
 import { onCacheChange } from '../settings/store.js';
 import { applyKnownTrackCeiling } from '../music/track-duration.js';
@@ -32,7 +34,8 @@ import { createPoolBuilder } from './auto-pool.js';
 import { applyTrackFloor, capCueOutSec, trackLengthSeconds } from '../music/track-floor.js';
 import { purgeSummary, runScheduledOrphanPurge } from '../music/orphan-purge.js';
 import { allTrackIdsOrdered } from '../music/library-db.js';
-import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, rotationCoast, rotationOrder, showNoRepeatGuard } from '../music/show-recency.js';
+import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, pickFilters, rotationCoast, rotationOrder, showNoRepeatGuard, strictShowFiltersSliced } from '../music/show-recency.js';
+import type { EnforcedFilters } from '../music/filter-coverage-policy.js';
 import { knownDurationSec } from './queue/pure.js';
 import { autoPlaylistShowLabel, createShowBuildTracker } from './auto-playlist-show.js';
 import { createAutoPlaylistRefresh, type RefreshResult } from './auto-playlist-refresh.js';
@@ -55,7 +58,7 @@ import { VERBATIM_META } from './prompt-memory.js';
 import { scheduledTalkAir, talkOnlyBetweenTracks, withTalkAir } from './talk-air.js';
 import { mayReplacePendingTalk, type PendingTalk } from './queue/kinds.js';
 import { talkTickPlan, type TalkAir, type TalkKind, type TalkPlan } from './talk-scheduler.js';
-import { djCallsAllowed } from './listeners.js';
+import { djCallsAllowed, trimHistory as trimListenerHistory } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { optionalSegmentsAllowed } from './dj-budget.js';
 import { agenticTick, skillCatalog, runCapability } from '../skills/_agent.js';
@@ -66,11 +69,11 @@ import { sessionRollDue, stationPosition, type StationPosition } from './session
 import { withTrace, pruneOldEvents } from '../observability/events.js';
 import * as archives from './archives.js';
 import * as stemCacheStore from '../music/stem-cache.js';
-import * as pickStems from './pick-stems.js';
 import * as stemBlendStore from './stem-blend.js';
 import * as doctor from '../doctor.js';
 import * as backup from '../backup/scheduled.js';
 import { scheduledTagTick } from './tag-schedule.js';
+import { yearJobTick } from './year-job.js';
 import { autoEnableRealPath, realPathOptedIn } from '../music/navidrome-players.js';
 import { onLibraryMountLost, proveLibraryMount } from '../music/library-mount.js';
 
@@ -287,6 +290,31 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     } catch {}
   }
   const strictGenreNorms = strict ? genreNames.map(normGenre).filter(Boolean) : [];
+  // The show's mood, energy and vocal filters as both pick paths enforce them
+  // (#2709): each applies only when enough of the tracks the show can draw from
+  // carry its data (music/filter-coverage-policy.ts). Judged by the pick paths'
+  // own scan, page by page, so the coast and the DJ's picks reach one decision
+  // for one show; a prepared episode judged its own tracks, which are then the
+  // coast's only source. Null keeps the filters as set: a show that is not
+  // strict, or a library read that failed, which is how the coast filtered
+  // before #2709. Its locks never-starve, so it never empties the coast.
+  let enforced: EnforcedFilters | null = null;
+  if (strict && episodeSource) {
+    enforced = pickFilters(episodeSource, null);
+  } else if (strict) {
+    try {
+      enforced = await strictShowFiltersSliced(library.candidateFilterTrackBatches(), {
+        show, playlistTracks: playlistPool?.tracks ?? null, excludedIds, resolvedGenres: genreNames,
+      }, library.candidateFilterTracks);
+    } catch (err) {
+      queue.log('error', `Auto-playlist: could not read the library to judge show "${show?.name}"'s filter coverage (${err.message}) — applying its mood, energy and vocal filters as set`);
+    }
+  }
+  const lockMoods: string[] = enforced ? enforced.moods : showMoods;
+  const lockEnergies: string[] = enforced ? enforced.energies : showEnergies;
+  const lockVocals: VocalMode = enforced ? enforced.vocals : showVocals;
+  // The show the airable-anchor rule reads: its filters as decided above.
+  const lockShow = show && enforced ? { ...show, ...enforced } : show;
   // Strict: hard-drop off-genre/off-era tracks per source, even if that empties
   // the source — this playlist airs with no LLM gatekeeper. Mood and energy use
   // per-source never-starve instead, since an untagged library would otherwise
@@ -295,8 +323,8 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     let out = clean.pass(items);
     if (strictGenreNorms.length) out = out.filter((t: any) => genreMatches(t, strictGenreNorms));
     if (strict && hasEraBound(eras)) out = inYearRange(out, eras);
-    if (strict && showMoods.length) out = preferMood(out, showMoods);
-    if (strict && showEnergies.length) out = preferEnergyStrict(out, showEnergies);
+    if (strict && lockMoods.length) out = preferMood(out, lockMoods);
+    if (strict && lockEnergies.length) out = preferEnergyStrict(out, lockEnergies);
     return out;
   };
   // Shrink the off-genre/off-playlist sources so the dedicated show source
@@ -316,7 +344,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // rotation the pickers walk (#2320) never reaches it.
   const rotation = strictPlaylist && !episodeSource
     ? showNoRepeatGuard(0, 0, {
-        show,
+        show: lockShow,
         playlistTracks: playlistPool!.tracks,
         excludedIds,
         resolvedGenres: genreNames,
@@ -434,13 +462,13 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // shows' same-mood playlists into the pool (#642).
   if (poolMoods.length && allowsMoodPlaylistDiscovery({ hasPlaylistAnchor: !!show?.playlistIds?.length, playlistTracks: playlistPool?.tracks })) {
     try {
-      const playlists = await subsonic.getPlaylists();
+      const playlists = await playlistStore.getPlaylists();
       const matched = playlists.filter((p: any) =>
         poolMoods.some(m => p.name?.toLowerCase().includes(m.toLowerCase())));
       const tracks: any[] = [];
       for (const pl of matched.slice(0, 2)) {
         try {
-          const songs = await subsonic.getPlaylist(pl.id);
+          const songs = await playlistStore.getPlaylist(pl.id);
           tracks.push(...songs);
         } catch {}
       }
@@ -615,9 +643,9 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     const filtered = applyStrictLocks(pool, {
       genres: genreNames,   // resolved library tags ([] → no genre step)
       eras,
-      moods: showMoods,
-      energies: showEnergies,
-      vocals: showVocals,
+      moods: lockMoods,
+      energies: lockEnergies,
+      vocals: lockVocals,
     }, { starve: false });
     replacePool(filtered);
   }
@@ -641,7 +669,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // steers the airing, so its coast is left to its own source.
   if (strictPlaylist && !episodeSource) {
     const airable = rotation ?? airableAnchorTracks(playlistPool!.tracks, {
-      show, excludedIds, resolvedGenres: genreNames, minTrackSec: minDurationSec, maxTrackSec: selectionMaxSec,
+      show: lockShow, excludedIds, resolvedGenres: genreNames, minTrackSec: minDurationSec, maxTrackSec: selectionMaxSec,
     });
     const before = pool.length;
     // Copied as take() copies: the top-up rows are the memoised playlist's own
@@ -696,11 +724,24 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   noteCoastReloaded(written, reloaded);
   if (!reloaded) queue.log('scheduler', 'Auto-playlist written but the mixer did not confirm the reload — the file watch re-reads it; an off-air playlist is replaced on the next refresh');
 
+  const eraTag = eras
+    .filter(e => e.fromYear != null || e.toYear != null)
+    .map(e => `${e.fromYear ?? ''}-${e.toYear ?? ''}`)
+    .join(',');
   // Surface a silently-degraded strict genre and a too-thin strict pool (#629).
+  // The thin pool names every filter in force, not the genre alone: a mood,
+  // energy, vocal or era filter can be what made the cut.
   if (strict && showGenres.length && !genreNames.length) {
     queue.log('scheduler', `Auto-playlist: strict genre(s) "${showGenres.join(', ')}" not found in library — fallback left unfiltered`);
   } else if (strict && genreNames.length && pool.length < TARGET_POOL) {
-    queue.log('scheduler', `Auto-playlist: only ${pool.length} in-genre tracks for ${genreNames.join(', ')} — looping a short genre-pure fallback`);
+    const inForce = [
+      `genre ${genreNames.join('/')}`,
+      eraTag ? `years ${eraTag}` : '',
+      lockMoods.length ? `mood ${lockMoods.join('/')}` : '',
+      lockEnergies.length ? `energy ${lockEnergies.join('/')}` : '',
+      lockVocals ? `${lockVocals} only` : '',
+    ].filter(Boolean).join(', ');
+    queue.log('scheduler', `Auto-playlist: only ${pool.length} tracks left under show "${show?.name}"'s strict filters (${inForce}) — looping a short fallback`);
   }
   if (strictPlaylist && pool.length < TARGET_POOL
     && pool.reduce((sec, t) => sec + (trackLengthSeconds(t) ?? 0), 0) < COAST_MIN_SEC) {
@@ -710,10 +751,6 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   const playlistTag = hasPlaylist
     ? (playlistPool!.names.length ? playlistPool!.names.join('/') : `${show?.playlistIds.length ?? 0} playlist(s)`)
     : '';
-  const eraTag = eras
-    .filter(e => e.fromYear != null || e.toYear != null)
-    .map(e => `${e.fromYear ?? ''}-${e.toYear ?? ''}`)
-    .join(',');
   const showInfo = show
     ? `, show=${show.name}${strict ? ' filters=strict' : ''}` +
       (showGenres.length ? ` genre=${(genreNames.length ? genreNames : showGenres).join(',')}` : '') +
@@ -833,10 +870,7 @@ export async function rollSessionNow(
   // first hour, so once it airs the generic time check stands down (#310).
   let introAired = false;
   try {
-    // `opportunity: false` — a wall-clock tick, not a handover moment. It may
-    // hold the intro, but banking its decline would spend the one required
-    // opportunity inside the track the sign-off ducked (#1576).
-    introAired = await programme.onSessionSettled(queue, ctx, undefined, { opportunity: false });
+    introAired = await programme.onSessionSettled(queue, ctx);
   } catch (err) {
     queue.log('error', `Programme episode hook failed: ${err.message}`);
   }
@@ -1314,12 +1348,31 @@ async function cleanup() {
   } catch (err) {
     queue.log('error', `Library WAL checkpoint failed: ${err.message}`);
   }
+  // Are library.db and playlists.db at their paths still the files this
+  // controller has open? Said once in the booth log when one is not, said when it
+  // clears, and again only if it recurs (music/library-file-watch.ts). Reports
+  // only, never stops the cleanup.
+  for (const watch of STATE_FILE_WATCHES) {
+    try {
+      const file = watch.check();
+      if (file.announce) queue.log('error', file.announce);
+      if (file.cleared) queue.log('scheduler', file.cleared);
+    } catch (err) {
+      console.warn(`[library] ${watch.file.name} file check failed: ${err.message}`);
+    }
+  }
   // Drop event day-files past the retention horizon.
   try {
     const removed = await pruneOldEvents();
     if (removed) queue.log('scheduler', `Cleanup: pruned ${removed} old event log file(s)`);
   } catch (err) {
     queue.log('error', `Event log prune failed: ${err.message}`);
+  }
+  try {
+    const removed = await trimListenerHistory();
+    if (removed) queue.log('scheduler', `Cleanup: dropped ${removed} listener-history row(s) past their retention`);
+  } catch (err) {
+    queue.log('error', `Listener history trim failed: ${err.message}`);
   }
   // Archive retention. 0 (the default) keeps everything.
   try {
@@ -1356,19 +1409,14 @@ async function nightlyDoctor() {
   }
 }
 
-// Stem cache sweep — keep the per-track Demucs stem windows inside the
-// operator's byte budget (feature: stem-blend transitions), evicting by the
-// music/stem-priority.ts ranking rather than by age. The analysis pass
-// settles after itself too. Most hours this reads the usage snapshot and
-// walks nothing (stem-cache.ts); a full walk runs at least once a day, which
-// is what catches dirs added or removed by hand. With pick-time stems on, the
-// dirs of tracks still in the queue go last (pick-stems-policy.ts
-// sweepKeepLast); off, there is no set and the order is the ranking alone.
-// Run by the hourly cleanup; exported for scripts/pick-stems.test.ts.
+// Stem cache sweep — keep the per-track stems an older version saved inside the
+// operator's byte budget, evicting by the music/stem-priority.ts ranking rather
+// than by age. Most hours this reads the usage snapshot and walks nothing
+// (stem-cache.ts); a full walk runs at least once a day, which is what catches
+// dirs added or removed by hand. Run by the hourly cleanup.
 export async function stemCacheSweepTick() {
   try {
-    const keepLast = pickStems.sweepKeepLast(queue.upcoming.map(item => item?.track?.id));
-    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep(undefined, { keepLast });
+    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep();
     if (offline) queue.log('error', offline);
     if (removed) {
       queue.log('scheduler',
@@ -1743,7 +1791,12 @@ export function startScheduler() {
   // :59, clear of the */5 janitors, the :02 cleanup, :23 backup, :41 real-path
   // tick and the 04:17 / 04:47 nightly jobs; the policy starts the day's run on
   // the first tick at or after the set time (broadcast/tag-schedule.ts).
-  cron.schedule('4-59/5 * * * *', scheduledTagTick, { noOverlap: true });
+  // The daily original-year lookups (#2681) take their turn after it, so a tag
+  // run due on the same tick gets the slot first (broadcast/year-job.ts).
+  cron.schedule('4-59/5 * * * *', async () => {
+    await scheduledTagTick();
+    await yearJobTick();
+  }, { noOverlap: true });
 
   syncSkillCrons();
   // Each task bakes the zone in at registration, so a live timezone change has

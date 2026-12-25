@@ -6,7 +6,7 @@
 // The worker protocol is still the flat one (one request computes everything a
 // track's flags allow), so a work item is translated into today's request
 // flags: a CLAP-only item takes the embedding-only fast path, an item without
-// clap/vocal/stems turns those models OFF for that track, and anything else is
+// clap/vocal turns those models OFF for that track, and anything else is
 // a full analysis. Per-facet worker requests come with the protocol change.
 
 import {
@@ -18,9 +18,7 @@ import {
   type FacetCell,
 } from './library-db/facets.js';
 import { MAX_ANALYSIS_FAILURES, analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
-import { yearRetryDue } from './original-year-policy.js';
-
-export type { FacetCell };
+import { yearDue } from './original-year-policy.js';
 
 // One track's stored facet rows (absent facet = never attempted).
 export type TrackFacets = ReadonlyMap<Facet, FacetCell>;
@@ -36,7 +34,7 @@ export type TrackFacets = ReadonlyMap<Facet, FacetCell>;
 //   outdated      measured by an older facet version, under the retry limit
 //   all           every track in scope (force a redo)
 export type WhereKind = 'needs' | 'missing' | 'unmeasurable' | 'failed' | 'outdated' | 'all';
-export const WHERE_KINDS: readonly WhereKind[] = ['needs', 'missing', 'unmeasurable', 'failed', 'outdated', 'all'];
+const WHERE_KINDS: readonly WhereKind[] = ['needs', 'missing', 'unmeasurable', 'failed', 'outdated', 'all'];
 
 export interface Where {
   kind: WhereKind;
@@ -56,6 +54,9 @@ export interface PlanCapabilities {
   // without one (`no-curve`) is re-planned only on `=== true`: an analyzer that
   // predates the curve would answer without it again, every run.
   loudnessCurve?: boolean | null;
+  // They carry the 25 ms levels too (loudness v3). A figure stored without
+  // them (`no-fine`) is re-planned only on `=== true`, the same rule.
+  fineLevels?: boolean | null;
   // Tail answers carry the tail's loudness curve (tail v3). A placed tail
   // stored without one (`no-curve`) is re-planned only on `=== true`, the
   // same rule as loudness.
@@ -63,6 +64,9 @@ export interface PlanCapabilities {
   // MusicBrainz year lookups (settings.embedding.enrichment.originalYear).
   // Absent = on, the setting's own default.
   yearLookups?: boolean;
+  // Days before a not-found year is due again (enrichment.originalYearRetryDays).
+  // Absent = nothing expires.
+  yearRetryDays?: number;
 }
 
 export interface PlanInput {
@@ -81,7 +85,6 @@ export interface WorkRequest {
   embeddingOnly: boolean; // clap alone: skip every CPU feature
   clap: boolean;
   vocal: boolean;
-  stems: boolean;
 }
 
 export interface WorkItem {
@@ -92,7 +95,7 @@ export interface WorkItem {
 
 // 'year-known': the year needs no lookup (trusted, resolved or manual).
 // 'year-off': MusicBrainz lookups are switched off in the settings.
-export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'year-known' | 'year-off' | 'limit';
+export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-fine' | 'year-known' | 'year-off' | 'limit';
 
 export interface FacetPlanCount {
   facet: Facet;
@@ -115,9 +118,9 @@ export interface AcousticsPlan {
   warnings: string[];
 }
 
-export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now()): boolean {
+function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now(), yearRetryDays = 0): boolean {
   const current = FACET_VERSIONS[facet];
-  if (facet === 'year') return yearMatchesWhere(cell, where, now);
+  if (facet === 'year') return yearMatchesWhere(cell, where, now, yearRetryDays);
   switch (where.kind) {
     case 'all':
       return true;
@@ -145,8 +148,9 @@ export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: W
 
 // The year facet's own selection: a lookup has no analysis failure count, and a
 // failed one is retried on the delays in original-year-policy.ts, not on the
-// next run. `--where failed` takes every failed lookup, exhausted or not.
-function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number): boolean {
+// next run. 'needs' is that module's yearDue, the rule the automatic passes ask.
+// `--where failed` takes every failed lookup, exhausted or not.
+function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number, retryDays: number): boolean {
   const current = FACET_VERSIONS.year;
   switch (where.kind) {
     case 'all':
@@ -162,8 +166,7 @@ function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number
         (!where.reason || (cell.reason ?? '').toLowerCase().includes(where.reason.toLowerCase()));
     case 'needs':
     default:
-      return !cell || cell.version < current ||
-        (cell.status === 'failed' && yearRetryDue(cell.attempts, cell.at, now));
+      return yearDue(cell, { now, retryDays, version: current }) != null;
   }
 }
 
@@ -195,14 +198,14 @@ function tailWithVocal(state: TrackFacets, now: number, capabilities: PlanCapabi
 // The one rule for "placeable": tailWithVocal, the automatic tail retake
 // (placeableTailIds) and the Library's re-measure count (sqlTailRetakeDue)
 // all read it.
-export function tailPlaceable(state: TrackFacets): boolean {
+function tailPlaceable(state: TrackFacets): boolean {
   return state.get('edges')?.status === 'ok';
 }
 
 // SQL twin of tailPlaceable over track_facet_status, for an outer row aliased
 // `p` (e.g. 's.'): the track's edges row is measured ok. The alias is required:
 // unqualified, `track_id` inside the subquery would name its own row.
-export const sqlTailPlaceable = (p: string): string =>
+const sqlTailPlaceable = (p: string): string =>
   `EXISTS (SELECT 1 FROM track_facet_status pe WHERE pe.track_id = ${p}track_id AND pe.facet = 'edges' AND pe.status = 'ok')`;
 
 // The automatic tail retake (#2482): the regular run plans `tail` ('needs')
@@ -255,12 +258,10 @@ export function requestFor(facets: readonly Facet[]): WorkRequest {
   const has = (f: Facet) => facets.includes(f);
   const clap = has('clap');
   const vocal = has('vocal');
-  const stems = has('stems');
   return {
-    embeddingOnly: clap && !vocal && !stems && !FULL_PASS.some(has),
+    embeddingOnly: clap && !vocal && !FULL_PASS.some(has),
     clap,
     vocal,
-    stems,
   };
 }
 
@@ -275,13 +276,14 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
   };
   const unavailable = (f: Facet, cell: FacetCell | undefined): SkipReason | null => {
     if (f === 'clap' && input.capabilities.clap === false) return 'no-clap';
-    if ((f === 'vocal' || f === 'stems') && input.capabilities.demucs === false) return 'no-demucs';
+    if (f === 'vocal' && input.capabilities.demucs === false) return 'no-demucs';
     if (f === 'vocal' && cell?.reason === 'head-only' &&
       !tailVocalBackfillAvailable(input.capabilities.tailVocal)) return 'no-tail-vocal';
     // An analyzer without them would answer `loudness` with a window figure
     // (still due) and `edges` not at all: a guaranteed no-op.
     if (WHOLE_FILE_FACETS.includes(f) && input.capabilities.wholeFile === false) return 'no-whole-file';
     if (f === 'loudness' && cell?.reason === 'no-curve' && input.capabilities.loudnessCurve !== true) return 'no-curve';
+    if (f === 'loudness' && cell?.reason === 'no-fine' && input.capabilities.fineLevels !== true) return 'no-fine';
     if (f === 'tail' && tailCurveHeld(cell, input.capabilities)) return 'no-curve';
     if (f === 'year' && input.capabilities.yearLookups === false) return 'year-off';
     if (f === 'year' && cell?.status === 'ok') return 'year-known';
@@ -297,7 +299,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     const state = input.state.get(id) ?? empty;
     const picked: Facet[] = [];
     for (const f of facets) {
-      if (!matchesWhere(state.get(f), f, input.where, now)) continue;
+      if (!matchesWhere(state.get(f), f, input.where, now, input.capabilities.yearRetryDays)) continue;
       counts.get(f)!.matched += 1;
       const why = unavailable(f, state.get(f));
       if (why) {
@@ -333,17 +335,14 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
   if (facets.includes('clap') && input.capabilities.clap === null) {
     warnings.push('CLAP capability unknown (analyzer not probed) — clap items are planned but may produce no vector');
   }
-  if ((facets.includes('vocal') || facets.includes('stems')) && input.capabilities.demucs === null) {
-    warnings.push('Demucs capability unknown (analyzer not probed) — vocal/stems items are planned but may be no-ops');
+  if (facets.includes('vocal') && input.capabilities.demucs === null) {
+    warnings.push('Demucs capability unknown (analyzer not probed) — vocal items are planned but may be no-ops');
   }
   if (facets.includes('tail')) {
     warnings.push(
       'tail: the window ends where the music stops when the edges facet is measured (run `--facets edges` first); ' +
         'without edges it is the end of the file, and the tail stays due',
     );
-  }
-  if (facets.includes('stems')) {
-    warnings.push('stems: the stem-cache byte budget is enforced at run time, so fewer than planned may be written');
   }
   const whole = WHOLE_FILE_FACETS.filter((f) => facets.includes(f));
   if (whole.length) {

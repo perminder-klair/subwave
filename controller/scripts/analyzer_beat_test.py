@@ -182,6 +182,89 @@ def t_baseline_failure_removes_recovered_wav_but_not_caller_input():
     os.remove(source)
 
 
+def t_supporting_tempo():
+    # Ten beats cannot establish a standalone BPM.
+    short = np.arange(10) * 25
+    for frames, reason in [(short, "too-few-beats"),
+                           (np.cumsum([10, 40] * 10), "irregular-intervals"),
+                           (np.cumsum([25] * 10 + [45] + [25] * 10), "unstable-spans"),
+                           (np.arange(20) * 30, "pulse-fit-mismatch")]:
+        evidence = {}
+        assert aw.librosa_local_candidate(120, frames, 25600, diagnostics=evidence) is None
+        assert evidence["rejection"] == reason
+    assert aw.supporting_edge_tempo(120, short, 25600) == 120
+    assert aw.supporting_edge_tempo(120, short[:9], 25600) is None
+    assert aw.supporting_edge_tempo(60, short, 25600) is None
+    assert aw.supporting_edge_tempo(120, np.cumsum([10, 40] * 10), 25600) is None
+    partial = aw.librosa_track_candidate(np.arange(0, 60, .5), 120)
+    assert partial["bpm"] is None and partial["supporting"] == 120
+    single = aw.librosa_track_candidate(np.arange(0, 30, .5), 60)
+    assert single["bpm"] is None and single["supporting"] is None
+
+
+def t_span_tempo():
+    beats = np.arange(0, 120, .5)
+    assert aw._span_tempo(beats[:11]) is None
+    assert aw._span_tempo([0] * 20) is None
+    assert aw._span_tempo(np.delete(beats, 20)) == 120
+    assert aw._span_tempo(np.r_[beats, np.arange(120, 240, .75)]) is None
+    track = aw.librosa_track_candidate(beats, 120)
+    edge = {"candidate": 80, "supporting": None}
+    assert aw.contextual_edge(edge, beats, 100, 120, track)["candidate"] == 120
+    assert aw.contextual_edge(edge, beats, 100, 120, dict(track, support=.6)) == edge
+    assert aw.contextual_edge(edge, beats[:210], 100, 120, track) == edge
+    changed = np.r_[beats[:200], np.arange(100, 120, .75)]
+    assert aw.contextual_edge(edge, changed, 100, 120, track) == edge
+    assert aw._span_tempo(changed[changed >= 120 - aw.OUTRO_SECONDS]) == 80
+
+
+def t_stale_tail_keeps_head_and_track():
+    from unittest.mock import patch, MagicMock
+    import tempfile
+    from contextlib import ExitStack
+
+    with tempfile.NamedTemporaryFile() as audio, ExitStack() as stack:
+        source = MagicMock(complete=True, duration_s=100, src_path=audio.name)
+        source.load.return_value = (np.zeros(10000), 100)
+        stack.enter_context(patch.object(aw.FileSource, "from_request", return_value=source))
+        stack.enter_context(patch.object(aw, "pulse_track", return_value=(120, np.arange(200), 0)))
+        stack.enter_context(patch.object(aw, "librosa_local_candidate", return_value=120))
+        stack.enter_context(patch.object(aw, "librosa_track_candidate", return_value={
+            "bpm": 120, "support": 1, "sections": []}))
+        librosa = MagicMock()
+        librosa.frames_to_time.return_value = np.arange(200) * .5
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+            "tail_window": {"duration_ms": 90000, "end_ms": 89000}})["librosa_tempos"]
+        assert result["stale_tail_window"]
+        assert result["head"]["candidate"] == 120
+        assert result["track"]["bpm"] == 120
+        assert result["tail"] is None
+        assert result["windows"]["tailEnd"] == 0
+        source.close.assert_called_once()
+        # A complete response with a misleading header still yields BPM.
+        source.duration_s = 90
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True})["librosa_tempos"]
+        assert result["duration_reconciled"]
+        assert result["track"]["bpm"] == 120
+        from unittest.mock import patch
+        with patch.object(aw, "librosa_track_candidate", return_value={"bpm": None, "support": 0, "sections": []}):
+            librosa.beat.beat_track.return_value = (np.array([112.0]), np.array([0, 1]))
+            legacy = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+                "include_legacy_fallback": True})["librosa_tempos"]
+            assert legacy["legacy_head"] == 112
+            without = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True})["librosa_tempos"]
+            assert "legacy_head" not in without
+        qualified = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+            "include_legacy_fallback": True})["librosa_tempos"]
+        assert "legacy_head" not in qualified
+        source.complete = False
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": False})["librosa_tempos"]
+        assert result["reason"] == "source-not-complete"
+
+
+test("stale tail placement preserves head and track", t_stale_tail_keeps_head_and_track)
+test("elapsed beat spans and contextual edges preserve real changes", t_span_tempo)
+test("supporting evidence stays separate from qualified tempos", t_supporting_tempo)
 print("main beat tracking")
 test("a beat tracker exception keeps the rest of analysis", t_main_beat_failure_keeps_independent_analysis)
 test("a successful beat tracker keeps numeric BPM and grids", t_main_beat_success_keeps_numeric_bpm_and_grid)

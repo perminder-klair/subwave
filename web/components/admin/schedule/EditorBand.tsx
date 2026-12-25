@@ -7,7 +7,7 @@ import { cn } from '../../../lib/cn';
 import { Button } from '../../ui/button';
 import { DayPills, DayPresets, Mu, SlotMenu } from './bits';
 import type { ScheduleShow } from './lib';
-import { HOURS, dayName, hhmm } from './lib';
+import { HOURS, daysLabel, hhmm } from './lib';
 
 export interface EditorLine {
   day: number;
@@ -39,8 +39,8 @@ export interface LineEditorProps {
   line: EditorLine;
   lineShowId: string | null;
   lineDays: number[];
-  /** The show currently occupying the edited range (context line). */
-  currentName: string | null;
+  /** What the edited hours hold now, in words (context line). */
+  currentLabel: string;
   colorOf: (id: string | null | undefined) => string;
   onLineChange: (patch: Partial<EditorLine>) => void;
   onLineShow: (id: string) => void;
@@ -55,7 +55,7 @@ export interface LineEditorProps {
 /** A board-card click loads its order here; this line is the tool for finer
  *  ranges, other shows and multi-day writes. */
 export function LineEditor({
-  shows, line, lineShowId, lineDays, currentName, colorOf,
+  shows, line, lineShowId, lineDays, currentLabel, colorOf,
   onLineChange, onLineShow, onToggleLineDay, onSetLineDays, onAir, onQuiet, orderNo,
 }: LineEditorProps) {
   const lineShow = shows.find(s => s.id === lineShowId) ?? null;
@@ -64,9 +64,7 @@ export function LineEditor({
       <div className="mb-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
         <span className="eyebrow flex-none whitespace-nowrap text-ink">Write an order</span>
         <Mu className="min-w-0 flex-1 truncate tracking-[0.08em]">
-          <span className="hidden sm:inline">Fill in the sentence, then add it to the schedule · </span>
-          {dayName(line.day)} {hhmm(line.start)} → {hhmm(line.end)}{' '}
-          {currentName ? `is currently ${currentName}` : 'is currently silent'}
+          {daysLabel(lineDays)} {hhmm(line.start)} → {hhmm(line.end)} {currentLabel}
         </Mu>
         <Mu className="ml-auto hidden flex-none text-[8.5px] whitespace-nowrap sm:block">Becomes order №{orderNo}</Mu>
       </div>
@@ -82,17 +80,7 @@ export function LineEditor({
             disabled={shows.length === 0}
           />
           <span>on</span>
-          <SlotMenu
-            ariaLabel="Day"
-            label={dayName(line.day)}
-            options={[
-              { key: '1', label: 'Monday' }, { key: '2', label: 'Tuesday' },
-              { key: '3', label: 'Wednesday' }, { key: '4', label: 'Thursday' },
-              { key: '5', label: 'Friday' }, { key: '6', label: 'Saturday' },
-              { key: '0', label: 'Sunday' },
-            ]}
-            onSelect={k => onLineChange({ day: Number(k) })}
-          />
+          <DayPills selected={lineDays} onToggle={onToggleLineDay} />
           <span>from</span>
           <SlotMenu
             ariaLabel="From hour"
@@ -110,9 +98,8 @@ export function LineEditor({
             options={HOURS.filter(h => h > line.start).concat(24).map(h => ({ key: String(h), label: hhmm(h) }))}
             onSelect={k => onLineChange({ end: Number(k) })}
           />
-          <span className="mx-1 hidden h-5 w-px bg-separator-strong sm:block" />
+          <span className="mx-1 hidden h-5 w-px bg-separator-strong xl:block" />
           <DayPresets selected={lineDays} onSelect={onSetLineDays} />
-          <DayPills selected={lineDays} onToggle={onToggleLineDay} />
           <span className="ml-auto flex w-full gap-2 sm:w-auto">
             <Button
               variant="accent"

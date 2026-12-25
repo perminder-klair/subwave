@@ -243,9 +243,8 @@ export async function walkNavidrome(
     );
   }
   if (toAccept.size > 0) {
-    const resent = db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
-    logEvent('info', `${toAccept.size.toLocaleString('en-GB')} file(s) accepted as changed: their analysis is kept`
-      + (resent ? `; ${resent.toLocaleString('en-GB')} with a new size have their stems separated again` : ''));
+    db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
+    logEvent('info', `${toAccept.size.toLocaleString('en-GB')} file(s) accepted as changed: their analysis is kept`);
   }
   // Only once acted on: a walk that dies before here, or a held clear, asks
   // again from the old mark.
@@ -293,7 +292,7 @@ export async function reconcileOnly() {
     }
     console.log(`[tag] reconcile pruned ${pruned} orphaned tracks no longer on the music source`);
     reportCatalogueReady(walked);
-    const resolved = await backfillOriginalYears(pendingOriginalYearIds(false), false, 4);
+    const resolved = await backfillOriginalYears(pendingOriginalYearIds(false), 4);
     if (resolved) console.log(`[tag] reconcile resolved ${resolved} original years via MusicBrainz`);
   } else {
     // A transient empty Navidrome response must never wipe the DB.

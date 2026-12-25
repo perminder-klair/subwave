@@ -1,4 +1,5 @@
 import { showPreparation } from './broadcast/show-preparation.js';
+import { flushPendingState } from './state-flush.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
@@ -23,7 +24,7 @@ import { startScheduler, flushPendingAutoPlaylist, refreshAutoPlaylist } from '.
 import { initJingleShowList, startJingleShowSync } from './broadcast/jingle-show-sync.js';
 import { showKeyAt } from './broadcast/show-boundary.js';
 import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
-import { autoPlaylistReady, skipTrack } from './broadcast/liquidsoap-control.js';
+import { autoPlaylistReady, skipTrack, streamState } from './broadcast/liquidsoap-control.js';
 import * as geminiTts from './audio/gemini.js';
 import * as geminiLibrary from './audio/gemini-library.js';
 import { startListenerMonitor } from './broadcast/listeners.js';
@@ -79,6 +80,12 @@ import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
 import { runPendingDbMaintenance } from './music/db-maintenance-state.js';
+import { claimLibraryCreation } from './music/library-db/creator.js';
+
+// The controller is the one process that creates library.db: on a new station, a
+// station it boots into and after a reset. Every child, CLI and worker only opens
+// the file it made (music/library-create-policy.ts).
+claimLibraryCreation('controller');
 
 // Fail fast in production if the admin gate isn't configured.
 assertAdminConfigured();
@@ -112,6 +119,7 @@ function shutdown(signal: string): void {
   } catch (err: any) {
     console.error('[shutdown] library close failed:', err.message);
   }
+  flushPendingState();
   process.exit(0);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -442,6 +450,10 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   void library.load()
     .then(() => { queue.backfillLibraryMix(); })
     .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
+  // A controller-only restart while the station is off air: the mixer still is.
+  // Before the idle monitor, whose live boot drops a stale pause stamp. Only a
+  // mixer that says so is off air: an unreachable or booting one comes up on air.
+  if (await streamState().catch(() => null) === 'off') queue.noteStreamStopped();
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

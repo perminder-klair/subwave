@@ -1,0 +1,22 @@
+/* The desk's motion. At rest it is the finished still, and html.lite stops the
+   rest (globals.css kills animations there; the transition is killed here). */
+
+.record {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pen {
+    transition: stroke 0.6s ease;
+  }
+  .spin {
+    animation: desk-spin 4s linear infinite;
+  }
+}
+
+:global(html.lite) .pen { transition: none; }
+
+@keyframes desk-spin {
+  to { transform: rotate(360deg); }
+}

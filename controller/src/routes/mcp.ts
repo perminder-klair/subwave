@@ -33,7 +33,7 @@ const HTTP_REQUEST_POLL_BUDGET_MS = 15_000;
 // from an older client keeps a small batch, and the work-bearing method is
 // capped at one per POST, the same as an unbatched call.
 export const MCP_MAX_BATCH = 10;
-export const MCP_MAX_TOOL_CALLS_PER_POST = 1;
+const MCP_MAX_TOOL_CALLS_PER_POST = 1;
 
 export function mcpBatchRefusal(body: unknown): string | null {
   if (!Array.isArray(body)) return null;

@@ -13,7 +13,7 @@
 //
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR, so STATE_DIR is set
 // before library-db is imported (dynamic import below), matching
-// scripts/stem-backfill.test.ts.
+// scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- id-adoption` (folded into `npm run test`).
 
 import test, { after } from 'node:test';
@@ -45,6 +45,7 @@ const NEW_REDONE = '0swFTnex6snHrxlMKLfJgA';
 const stateDir = mkdtempSync(join(tmpdir(), 'subwave-adopt-'));
 process.env.STATE_DIR = stateDir;
 
+const { readFineLevels } = await import('../src/music/fine-levels.js');
 const db = await import('../src/music/library-db.js');
 const stemCache = await import('../src/music/stem-cache.js');
 const rotation = await import('../src/music/id-rotation.js');
@@ -60,12 +61,20 @@ db.upsertTrackTags(OLD_HEX, { moods: ['warm', 'dusty'], energy: 'medium', source
 db.upsertTrackEnrichment(OLD_HEX, { lastfmTags: ['classic rock'], lyricExcerpt: 'la la' });
 db.upsertTrackAnalysis(OLD_HEX, {
   bpm: 120, musicalKey: 'Am', introMs: 4200, loudnessLufs: -11.2, peakDb: -0.8,
-  vocalRanges: [], outro: { ending: 'fade' } as never, stemsAttempted: true,
+  vocalRanges: [], outro: { ending: 'fade' } as never,
   // Dead-air trim (#1470). Days of decode time on a real library, and the
   // columns landed AFTER the first version of the carry list was written —
   // the exact class of loss the derived carry set exists to stop.
   leadSilenceMs: 6_000, tailSilenceMs: 9_000, tailStartMs: 191_000,
 });
+// The whole-file pass's 25 ms levels, a BLOB: carried with the figure they were
+// measured with (WHOLE_FILE_LOUDNESS_EXTRAS), or the rotation costs a re-read.
+sql.prepare("UPDATE tracks SET stems_at = '2026-10-01T00:00:00Z' WHERE id = ?").run(OLD_HEX);
+const FINE = Uint8Array.from([0, 200, 255, 13]);
+db.writeFacetResults(OLD_HEX, { source: 'url', loudness: {
+  loudnessLufs: -11.2, peakDb: -0.8, samplePeakDb: -1, loudnessRangeLu: 6, version: 3,
+  curve: { whole: { startMs: 3000, stepMs: 1000, lufs: [-112] } }, fineLevels: { frameMs: 25, floorDb: -80, levels: FINE },
+} });
 db.setOriginalYear(OLD_HEX, 1978); // MusicBrainz resolution — must outrank walk-time album-tag year
 // 1978 is the era the row resolves to at this point, so the write leaves
 // text_vector_dirty = 0 — the state the adoption must carry across.
@@ -200,6 +209,12 @@ await test('dead-air trim measurements survive the rotation', () => {
   assert.equal(row.tail_start_ms, 191_000);
 });
 
+await test('the 25 ms levels ride over byte for byte, and stay settled', () => {
+  assert.deepEqual([...readFineLevels(db.getFineLevels(NEW_HEX))!.levels], [...FINE]);
+  assert.equal(db.getFineLevels(OLD_HEX), null);
+  assert.deepEqual(sql.prepare("SELECT version, reason FROM track_facet_status WHERE track_id = ? AND facet = 'loudness'").get(NEW_HEX), { version: 3, reason: null });
+});
+
 await test('analysis failures follow an un-analysed successor, and are not resurrected onto an analysed one', () => {
   const failed = sql.prepare(
     'SELECT analyze_error, analyze_fail_count FROM tracks WHERE id = ?',
@@ -315,7 +330,7 @@ await test('facet status follows the adopted track and its merged columns', () =
     assert.deepEqual(facets(old), {}, `rows left behind on ${old}`);
   }
   assert.deepEqual(facets(NEW_HEX), {
-    head: 'ok', loudness: 'ok', tail: 'ok', clap: 'ok', vocal: 'ok', stems: 'ok',
+    head: 'ok', loudness: 'ok', tail: 'ok', clap: 'ok', vocal: 'ok',
   });
   // The un-analysed successor inherits the strikes on every facet...
   assert.equal(facets(NEW_FAIL).head, 'failed×3');

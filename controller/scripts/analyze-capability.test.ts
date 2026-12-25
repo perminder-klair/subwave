@@ -94,22 +94,6 @@ test('the vocal dimension names Demucs, not CLAP', () => {
   assert.match(broken.notice!, /checkpoint is corrupt/);
 });
 
-test('the stem dimension gets the same split, not the old dead-end advice', () => {
-  // The stem cache rides Demucs, so a failed Demucs load reaches it on the same
-  // `capable: false` a lean image does. It was the one widening still hard-coded
-  // to "use the heavy analyzer image" — advice to do the thing already done, in
-  // the widening the rest of this module exists to stop doing that in.
-  const lean = backfillDecision({ dimension: 'stem', wanted: true, capable: false, error: null });
-  assert.match(lean.notice!, /^stem backfill skipped/);
-  assert.match(lean.notice!, /built without Demucs/);
-  const broken = backfillDecision({
-    dimension: 'stem', wanted: true, capable: false, error: 'checkpoint is corrupt',
-  });
-  assert.match(broken.notice!, /Demucs is installed but failed to load/);
-  assert.match(broken.notice!, /checkpoint is corrupt/);
-  assert.ok(!/ANALYZER_HEAVY/.test(broken.notice!), 'stem load failure repeats the lean-image advice');
-});
-
 test('the retry names a process that exists on THIS deployment', () => {
   // The latch is sticky on purpose, so the retry sentence is the whole exit
   // route — and it is not the same process everywhere. A sidecar remembers the

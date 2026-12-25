@@ -6,6 +6,7 @@
 // this process, not an isolated per-query allocation measurement.
 // LOOKUP_SCALE_N=76289 LOOKUP_SCALE_TMP=/var/tmp npm run bench:lookups
 import { createTempDir } from './test-utils/temp-dir.js';
+import { claimLibraryCreation } from '../src/music/library-db/creator.js';
 import type { TrackRow } from '../src/music/library-db.js';
 import assert from 'node:assert/strict';
 import { rmSync, statSync } from 'node:fs';
@@ -16,6 +17,8 @@ import { envInt, envStr } from '../src/util/env.js';
 const n = envInt('LOOKUP_SCALE_N', 2000, { min: 1 });
 const dir = createTempDir(join(envStr('LOOKUP_SCALE_TMP', tmpdir()), 'subwave-lookup-scale-'));
 process.env.STATE_DIR = dir;
+// Seeds a scratch library in its own temp dir (music/library-db/creator.ts).
+claimLibraryCreation('bench: scratch library');
 const db = await import('../src/music/library-db.js');
 await db.open({ embeddingDim: 3 });
 const d = db.getDb()!;

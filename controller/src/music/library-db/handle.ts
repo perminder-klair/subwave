@@ -3,6 +3,7 @@
 
 import Database from 'better-sqlite3';
 import { STATE_DIR } from '../../config.js';
+import type { FileId } from '../../util/file-id.js';
 
 
 export const DB_PATH = `${STATE_DIR}/library.db`;
@@ -44,6 +45,10 @@ let currentEmbeddingDim: number | null = null;
 // Minted per open(), so change tokens from different handles are never
 // comparable and a stale 304 can't survive a swap.
 let dbNonce = '0';
+// The identity of the file open() opened, read at the path right after the open.
+// Null when closed, or when the path could not be read then. What the library
+// file watch compares the path against (music/library-file-watch.ts).
+let openedFileId: FileId | null = null;
 
 // For callers distinguishing "never opened" from "open"; otherwise use requireDb().
 export function getDb(): Database.Database | null {
@@ -63,16 +68,39 @@ export function getDbNonce(): string {
   return dbNonce;
 }
 
+export function getOpenedFileId(): FileId | null {
+  return openedFileId;
+}
+
 // Written only by lifecycle.ts's open()/close(); it lives here so nothing else has
 // to import lifecycle to reach the handle.
 export function setHandle(next: {
   db?: Database.Database | null;
   embeddingDim?: number | null;
   nonce?: string;
+  fileId?: FileId | null;
 }): void {
   if ('db' in next) db = next.db ?? null;
   if ('embeddingDim' in next) currentEmbeddingDim = next.embeddingDim ?? null;
   if (next.nonce !== undefined) dbNonce = next.nonce;
+  if ('fileId' in next) openedFileId = next.fileId ?? null;
 }
 
 
+
+// Columns no wide row read carries: up to a megabyte on a DJ set, and read by
+// one route, by id (tracks.ts getFineLevels).
+const NOT_IN_WIDE_ROWS = new Set(['fine_levels']);
+const wideColumns = new WeakMap<Database.Database, string>();
+
+// What a read of whole `tracks` rows selects, in place of `*`: every column but
+// those. `table_xinfo`, not `table_info`, which leaves out the generated `genre`.
+export function wideTrackColumns(d: Database.Database): string {
+  let sql = wideColumns.get(d);
+  if (sql === undefined) {
+    sql = (d.pragma('table_xinfo(tracks)') as Array<{ name: string }>)
+      .filter(c => !NOT_IN_WIDE_ROWS.has(c.name)).map(c => `"${c.name}"`).join(', ');
+    wideColumns.set(d, sql);
+  }
+  return sql;
+}

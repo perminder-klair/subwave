@@ -65,13 +65,13 @@ export function V3AlertDialog({
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="v3-alert-overlay fixed inset-0 z-[60] bg-overlay [backdrop-filter:blur(6px)_saturate(1.05)] [-webkit-backdrop-filter:blur(6px)_saturate(1.05)]" />
+        <AlertDialog.Overlay className="v3-alert-overlay screen-edges fixed inset-0 z-[60] bg-overlay [backdrop-filter:blur(6px)_saturate(1.05)] [-webkit-backdrop-filter:blur(6px)_saturate(1.05)]" />
         <AlertDialog.Content
           className={cn(
             'v3-alert-content fixed top-1/2 left-1/2 z-[70] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 border border-ink bg-bg text-ink shadow-drawer outline-none',
           )}
         >
-          <div className="border-b border-ink px-5 py-3">
+          <div className="border-b border-ink bg-bar px-5 py-3">
             <AlertDialog.Title className="v3-eyebrow m-0 text-[11px]">
               {title}
             </AlertDialog.Title>
@@ -82,7 +82,7 @@ export function V3AlertDialog({
             </AlertDialog.Description>
             {details}
           </div>
-          <div className={cn('flex justify-end gap-2 border-t border-ink px-5 py-3', slide && 'flex-wrap items-center')}>
+          <div className={cn('flex justify-end gap-2 border-t border-ink bg-bar px-5 py-3', slide && 'flex-wrap items-center')}>
             <AlertDialog.Cancel className="v3-eyebrow v3-focus cursor-pointer border border-ink bg-transparent px-3.5 py-1.5 text-[10px] text-ink">
               {cancelLabel}
             </AlertDialog.Cancel>

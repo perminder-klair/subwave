@@ -106,9 +106,10 @@
 }
 .hitOff { cursor: default; }
 .knob {
-  cursor: ns-resize;
+  cursor: grab;
   touch-action: none;
 }
+.knob:active { cursor: grabbing; }
 
 /* The drawing table: a dot on every isometric grid point. */
 .gridDesk,
@@ -138,6 +139,11 @@
 }
 .bloomFlood { flood-color: var(--accent); flood-opacity: 0.35; }
 .seg { fill: color-mix(in oklab, var(--ink) 13%, transparent); }
+/* The song's words on the glass: a word still to be sung waits in a faded
+   pen, and there is no outline, or the drawing's hairline would run round
+   every letter. */
+.words { stroke: none; }
+.txUnsung { fill: color-mix(in oklab, var(--ink) 38%, var(--bg)); }
 .sweep0 { stop-color: var(--accent); stop-opacity: 0; }
 .sweep1 { stop-color: var(--accent); stop-opacity: 0.22; }
 /* The band that runs down the glass as it lights. At rest it isn't there. */
@@ -262,6 +268,20 @@
 .side.sideFocus { width: 0; border-right-color: transparent; }
 .side.sideFocus > * { opacity: 0; }
 
+/* Slim, and in the plate's own ink: the bar shows only on a window too short
+   for the column. */
+.sideScroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink) 35%, transparent) transparent;
+}
+
+/* The ring round the power button: spreading while it waits to be pressed,
+   breathing while the stream locks. The still frame is the ring at rest. It
+   moves in steps of under a pixel, about 15 a second: no browser composites
+   it inside the drawing, so a smooth ring repainted every frame of standby. */
+.ringCall,
+.ringWait { transform-box: fill-box; transform-origin: center; }
+
 .pulse { animation: axo-pulse 2.4s ease-in-out infinite; }
 @keyframes axo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
@@ -274,6 +294,8 @@
   .draw { transition: stroke 1.2s ease, stroke-dasharray 1.6s ease; }
   .sweep { animation: axo-sweep 1.5s ease-out 0.1s both; }
   .screenIn { animation: axo-screen-in 0.7s ease-out both; }
+  .ringCall { animation: axo-ring-call 1.6s steps(24) infinite; }
+  .ringWait { animation: axo-ring-wait 1s steps(8) infinite; }
   .sideMoves { transition: width 0.55s cubic-bezier(0.65, 0, 0.35, 1), border-color 0.55s ease; }
   .sideMoves > * { transition: opacity 0.3s ease; }
 }
@@ -282,6 +304,11 @@
   75% { opacity: 0.8; }
   100% { opacity: 0; transform: translateY(150px); }
 }
+@keyframes axo-ring-call {
+  from { opacity: 0.9; transform: scale(0.77); }
+  to { opacity: 0; transform: scale(1.69); }
+}
+@keyframes axo-ring-wait { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 /* A display striking up: a flicker, then on. */
 @keyframes axo-screen-in {
   0% { opacity: 0; }
@@ -293,7 +320,9 @@
 
 :global(html.lite) .draw { transition: none; }
 :global(html.lite) .sweep,
-:global(html.lite) .screenIn { animation: none; }
+:global(html.lite) .screenIn,
+:global(html.lite) .ringCall,
+:global(html.lite) .ringWait { animation: none; }
 :global(html.lite) .sideMoves,
 :global(html.lite) .sideMoves > * { transition: none; }
 @media (prefers-reduced-motion: reduce) {

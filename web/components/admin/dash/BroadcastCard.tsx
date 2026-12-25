@@ -1,12 +1,16 @@
 'use client';
 
-// Master control: who runs the station, as one console strip. On the left the
+// Master control: who runs the station, as one console. First the
 // MODE keys, three across with a lamp each (dash/mode.ts words them; the
 // controller decides what a mode does), and under them what the mode means on
-// air right now and who set it. On the right the two things the DJ does by
+// air right now and who set it. Then the two things the DJ does by
 // itself, each a lamp key that is a switch, and the fallback playlist's
 // rebuild. A key is filled from the station's answer, never on the press: the
-// poll after the write moves it.
+// poll after the write moves it. The two halves always stack: at its widest on
+// the Dash the card has under 800 px inside, where side by side the switches'
+// labels wrap. The row stretches the card to the Listeners beside it, so the
+// keys grow to fill it. Three across, a key keeps two lines for its description,
+// so the labels line up however each one wraps.
 
 import type { ReactNode } from 'react';
 import { Bot, Hand, Handshake, ListMusic, MessageSquareText, RefreshCw, type LucideIcon } from 'lucide-react';
@@ -56,12 +60,12 @@ export function BroadcastCard({
   const manual = !!mode && mode.runsAs !== 'auto';
   const locked = !!busy || !ready || manual;
   return (
-    <Card title="Broadcast" sub="who runs the station" bodyClass="@container">
-      <div className="grid gap-4 @min-[760px]:grid-cols-[1.25fr_1fr] @min-[760px]:gap-6">
+    <Card title="Broadcast" foldKey="dash-broadcast" sub="who runs the station" className="flex flex-col" bodyClass="@container flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col gap-4">
         {mode ? (
-          <div className="grid content-start gap-2">
+          <div className="flex grow flex-col gap-2">
             <span className="text-[9px] font-bold tracking-[0.2em] text-muted uppercase">Mode</span>
-            <div role="radiogroup" aria-label="Station mode" className="grid grid-cols-3 border border-ink">
+            <div role="radiogroup" aria-label="Station mode" className="grid grow grid-cols-3 border border-ink">
               {modeOptions(mode).map((option, i) => {
                 const face = MODE_FACE[option.id];
                 const Icon = face?.icon ?? Bot;
@@ -105,11 +109,11 @@ export function BroadcastCard({
           </div>
         ) : null}
 
-        <div className={cn('grid content-start gap-2', !mode && '@min-[760px]:col-span-2')}>
+        <div className="flex grow flex-col gap-2">
           <span className="text-[9px] font-bold tracking-[0.2em] text-muted uppercase">
             By itself{manual ? ' · off while the station is in Manual' : ''}
           </span>
-          <div className="grid grid-cols-2 gap-2 @min-[420px]:grid-cols-3">
+          <div className="grid grow grid-cols-2 gap-2 @min-[420px]:grid-cols-3">
             <LampKey
               icon={ListMusic}
               label="Auto-pick"
@@ -131,14 +135,14 @@ export function BroadcastCard({
               disabled={!!busy}
               onClick={onRefresh}
               title="Rebuild the playlist Liquidsoap falls back to when the queue is empty"
-              className="col-span-2 grid min-h-[68px] content-between gap-2 border border-dashed border-ink/50 px-3 py-2.5 text-left transition-colors hover:border-solid hover:border-ink hover:bg-[var(--ink-soft)] disabled:cursor-not-allowed disabled:opacity-50 @min-[420px]:col-span-1"
+              className="col-span-2 grid min-h-[68px] content-start gap-2 border border-dashed border-ink/50 px-3 py-2.5 text-left transition-colors hover:border-solid hover:border-ink hover:bg-[var(--ink-soft)] disabled:cursor-not-allowed disabled:opacity-50 @min-[420px]:col-span-1 @min-[420px]:content-between"
             >
               <RefreshCw className={cn('size-[18px] text-muted', busy === 'refresh' && 'motion-safe:animate-spin')} strokeWidth={1.5} aria-hidden />
               <span className="grid gap-0.5">
                 <span className="text-[11px] font-bold tracking-[0.14em] uppercase">
                   {busy === 'refresh' ? 'Rebuilding…' : 'Rebuild fallback'}
                 </span>
-                <span className="text-[10px] leading-tight text-muted">the auto-playlist under the queue</span>
+                <span className="text-[10px] leading-tight text-muted @min-[420px]:min-h-[2lh]">the auto-playlist under the queue</span>
               </span>
             </button>
           </div>
@@ -187,7 +191,7 @@ function LampKey({
       disabled={disabled}
       onClick={onPress}
       className={cn(
-        'grid min-h-[68px] content-between gap-2 border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        'grid min-h-[68px] content-start gap-2 border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 @min-[420px]:content-between',
         on
           ? 'border-vermilion bg-[var(--accent-soft)] hover:bg-[color-mix(in_oklab,var(--accent)_20%,var(--bg))]'
           : 'border-ink/50 hover:bg-[var(--ink-soft)]',
@@ -204,7 +208,7 @@ function LampKey({
       </span>
       <span className="grid gap-0.5">
         <span className="text-[11px] font-bold tracking-[0.14em] text-ink uppercase">{label}</span>
-        <span className="text-[10px] leading-tight text-muted">{desc}</span>
+        <span className="text-[10px] leading-tight text-muted @min-[420px]:min-h-[2lh]">{desc}</span>
       </span>
     </button>
   );

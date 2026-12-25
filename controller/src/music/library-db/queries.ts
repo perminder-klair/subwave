@@ -265,12 +265,10 @@ export function enrichedIds(): string[] {
   ).map(r => r.id);
 }
 
-export function untaggedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT id FROM tracks WHERE ${SQL_NO_MOODS} LIMIT ?`
-    : `SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function untaggedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -282,12 +280,10 @@ export function untaggableMarks(): Array<{ id: string; key: string }> {
     .all() as Array<{ id: string; key: string }>;
 }
 
-export function unembeddedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL LIMIT ?`
-    : `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function unembeddedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -453,6 +449,15 @@ export function candidateFilterTracks(): Array<{
   return rows.map(candidateFilterTrack);
 }
 
+// The same rows for a bounded set of ids (a pinned playlist), by primary key.
+export function candidateFilterTracksByIds(ids: readonly string[]): ReturnType<typeof candidateFilterTracks> {
+  const rows = requireDb().prepare(`SELECT id, title, artist, year, original_year,
+    is_compilation, era_untrusted, genres, genre, moods, audio_moods, energy, duration_sec,
+    vocal_ranges_json, ${SQL_TAIL_VOCAL_RANGES} AS tail_vocal_ranges_json, explicit_status
+    FROM tracks WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as CandidateFilterRow[];
+  return rows.map(candidateFilterTrack);
+}
+
 function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candidateFilterTracks>[number] {
   return {
     id: row.id,
@@ -475,7 +480,7 @@ function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candid
 }
 
 // Every track's id, title and artist, for the request route's near-title
-// lookup (request-match.ts nearTitleMatches): the same rows as
+// lookup (request-match.ts nearTitleMatchesInSlices): the same rows as
 // candidateFilterTracks, without the JSON columns it parses for every row.
 export function trackTitles(): Array<{ id: string; title: string | null; artist: string | null }> {
   return requireDb().prepare('SELECT id, title, artist FROM tracks').all() as Array<{ id: string; title: string | null; artist: string | null }>;
@@ -491,7 +496,7 @@ export const CANDIDATE_FILTER_PAGE_ROWS = 500;
 // the whole catalogue. Pages are not one snapshot. A restore or reset between
 // pages swaps or closes the handle, and the next page throws rather than read
 // a closed statement or splice two libraries: the caller falls back to the
-// whole synchronous read (strictShowLibraryPoolSliced).
+// whole synchronous read (strictShowCatalogueSliced).
 export async function* candidateFilterTrackBatches(): AsyncGenerator<ReturnType<typeof candidateFilterTracks>> {
   const handle = requireDb();
   const stmt = handle.prepare(`SELECT rowid AS candidate_rowid, id, title, artist, year, original_year,

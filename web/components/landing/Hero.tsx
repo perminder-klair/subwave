@@ -66,9 +66,11 @@ export default function Hero() {
             <Link href="/setup" className={styles.btn}>
               Set up your station <span aria-hidden="true">→</span>
             </Link>
-            <Link href="/landing#tune-in" className={styles.btnPaper}>
+            {/* A plain anchor: this page answers at / and at /landing, and a
+                routed link to either one reloads it at the top. */}
+            <a href="#tune-in" className={styles.btnPaper}>
               Get the apps <span aria-hidden="true">↓</span>
-            </Link>
+            </a>
           </div>
           <p className={styles.heroApps}>Apps for macOS, Windows, Linux, iPhone and Android</p>
         </div>

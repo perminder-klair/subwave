@@ -13,7 +13,7 @@ export function micHoldCrossAllowanceSec(crossfadeSec: number): number {
 /** now-playing.json tick — how long the marker can sit before we see it. */
 export const PAUSE_TALK_MARKER_POLL_MS = 1_500;
 /** radio.liq's say.txt poll. */
-export const PAUSE_TALK_SAY_POLL_MS = 500;
+const PAUSE_TALK_SAY_POLL_MS = 500;
 /** Marker observation plus the mixer picking the clip up. */
 export const PAUSE_TALK_RELEASE_LATENCY_MS = PAUSE_TALK_MARKER_POLL_MS + PAUSE_TALK_SAY_POLL_MS;
 /** Slack on top of every measured term. A little extra silence is recoverable;
@@ -38,8 +38,16 @@ export const PAUSE_TALK_RECOVERY_AMBIGUITY_MS = 1_500;
 /** At a track boundary, a pause-and-talk segment whose silence was never armed
  *  either keeps its slot for a later push to arm ('hold') or gives up the break
  *  and airs as ducked boundary speech ('fallback'). `boundariesWaited` counts
- *  the boundaries it has already held through. */
-export function unarmedBreakAtBoundary(boundariesWaited: number | null | undefined): 'hold' | 'fallback' {
+ *  the boundaries it has already held through. A segment about the track that
+ *  just ended (`aboutEndingTrack`, #2756) never holds: a later break would
+ *  follow a later track, so maybePushPauseTalk would refuse to arm one and
+ *  airPendingVoice would drop it at the next change. Ducked speech here is its
+ *  only airing. */
+export function unarmedBreakAtBoundary(
+  boundariesWaited: number | null | undefined,
+  { aboutEndingTrack = false }: { aboutEndingTrack?: boolean } = {},
+): 'hold' | 'fallback' {
+  if (aboutEndingTrack) return 'fallback';
   const waited = Number.isFinite(boundariesWaited) ? Math.max(0, boundariesWaited as number) : 0;
   return waited < PAUSE_TALK_UNARMED_MAX_BOUNDARIES ? 'hold' : 'fallback';
 }

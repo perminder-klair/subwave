@@ -23,11 +23,12 @@ import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
 
-// DJ mode makes a persona behave like a working radio DJ rather than a
-// between-track narrator: it back-announces AND teases what's next, runs
-// threads/callbacks across the session (paired with the cross-hour memory in
-// broadcast/session.ts), and is generally more present. The "more present"
-// part is expressed here as a one-rung bump up the FREQUENCIES ladder, reused
+// DJ mode makes a persona mix the songs rather than only talk between them:
+// transition effects and stem blends (effectsActive below), short tempo/key
+// runs (broadcast/dj-agent/runs.ts), a picker told to keep a thread going, and
+// links trimmed to a measured intro (dj-agent/enqueue.ts). It never makes a
+// link back-announce (llm/internal/prompts/context.ts ANGLES.link). It also
+// talks more: that is a one-rung bump up the FREQUENCIES ladder here, reused
 // by ident cadence (broadcast/dj-gate.ts), between-track segment floors
 // (skills/_agent.ts), and auto-link spacing (broadcast/queue.ts). A persona
 // with djMode off returns its base frequency unchanged, so a default station
@@ -476,7 +477,7 @@ export function resolveOnAirLocation(s: unknown = peek()) {
 
 // The template renderDjPrompt renders: the active library entry (load() and
 // update() resolve it into djPrompt), else the built-in default.
-export function djPromptTemplate(s: unknown = peek()): string {
+function djPromptTemplate(s: unknown = peek()): string {
   const stored = s as { djPrompt?: string } | null | undefined;
   return stored?.djPrompt && stored.djPrompt.trim() ? stored.djPrompt : DEFAULT_DJ_PROMPT_TEMPLATE;
 }

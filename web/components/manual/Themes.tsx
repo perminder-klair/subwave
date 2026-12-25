@@ -28,7 +28,7 @@ const SKINS = [
   },
   {
     name: 'Unit SW-9',
-    blurb: 'A tabletop receiver — milled aluminium, soft-touch keys, weighted knobs, and every live fact on one glowing dot-matrix window.',
+    blurb: 'A tabletop receiver — milled aluminium, soft-touch keys, weighted knobs, and every live fact on one glowing dot-matrix window. Slide the fader (or press D) to pick what the window shows: levels, the wave or the lyrics. When the DJ talks, their words take over the window and the speaker glows.',
   },
   {
     name: 'Drift',
@@ -44,7 +44,7 @@ const SKINS = [
   },
   {
     name: 'Platter',
-    blurb: 'The flagship vinyl face — a reference turntable is the interface, needle tracking and all.',
+    blurb: 'One big record cut from the song on air: a groove is as wide as the song is loud there, so you can see a chorus coming. Press F and you drop down to the needle and ride the groove, with the words written along its wall. Requests and what just played are in the sleeve at the edge.',
   },
   {
     name: 'AXO-1',
@@ -224,7 +224,7 @@ export default function Themes() {
 
       <section className="bs-section">
         <p className="bs-eyebrow">THE TOKEN MAP</p>
-        <h2>Eighteen knobs, no surprises.</h2>
+        <h2>Twenty knobs, no surprises.</h2>
         <p>
           A theme writes a fixed set of CSS variables onto <code className="bs-code-inline">&lt;html&gt;</code>.
           Any other key in your JSON is silently dropped, so a malformed theme can&rsquo;t
@@ -234,7 +234,7 @@ export default function Themes() {
           <code className="bs-code-inline">--accent</code> when omitted.
         </p>
         <ul className="bs-list">
-          <li><strong>Surface</strong> &mdash; <code className="bs-code-inline">--bg</code> page background (&ldquo;paper&rdquo;), <code className="bs-code-inline">--surface</code> raised card fill, <code className="bs-code-inline">--surface-border</code> its border, <code className="bs-code-inline">--field</code> input/textarea fill.</li>
+          <li><strong>Surface</strong> &mdash; <code className="bs-code-inline">--bg</code> page background (&ldquo;paper&rdquo;), <code className="bs-code-inline">--surface</code> raised card fill, <code className="bs-code-inline">--surface-border</code> its border, <code className="bs-code-inline">--field</code> the player&rsquo;s input fill and the troughs behind meters. The admin console&rsquo;s inputs pick their own fill and outline to stay readable on a card; <code className="bs-code-inline">--field-admin</code> and <code className="bs-code-inline">--input-admin</code> override them, and most themes leave both out.</li>
           <li><strong>Text</strong> &mdash; <code className="bs-code-inline">--ink</code> main text, <code className="bs-code-inline">--muted</code> secondary text, <code className="bs-code-inline">--ink-faint</code> the third, faintest rung.</li>
           <li><strong>Accent</strong> &mdash; <code className="bs-code-inline">--accent</code> the station&rsquo;s accent (active states, on-air pill, focus rings), <code className="bs-code-inline">--accent-2</code> a genuinely different second ink (charts, secondary marks), <code className="bs-code-inline">--accent-soft</code> the accent tinted well into the paper.</li>
           <li><strong>Structure</strong> &mdash; <code className="bs-code-inline">--line</code> crisp hairline, <code className="bs-code-inline">--soft-border</code> the softer hairline between sections, <code className="bs-code-inline">--overlay</code> translucent wash for hover and modal scrims.</li>

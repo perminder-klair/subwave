@@ -1,27 +1,88 @@
+/* The deck's one box. The waveform and a blend's four parts lie in the same
+   place, so one can take over from the other and nothing on the page moves.
+   Every height in here is fixed for that reason: 20 + 107 + 23 + 32. */
+.stage {
+  --zoom: 1;
+  --zoom-origin: 50%;
+  position: relative;
+  height: 182px;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.waves,
+.parts {
+  position: absolute;
+  inset: 0;
+  transform-origin: var(--zoom-origin) 50%;
+}
+
+/* The waveform stretches until the blend fills the view, while the parts grow
+   out of the blend's own place in it. Closing runs the same way back. */
+.parts { opacity: 0; visibility: hidden; transform: scaleX(calc(1 / var(--zoom))); }
+.stage[data-lanes] .parts { opacity: 1; visibility: visible; transform: none; }
+.stage[data-lanes] .waves { opacity: 0; visibility: hidden; transform: scaleX(var(--zoom)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(html:not(.lite)) .stage:not([data-aiming]) > * {
+    transition: transform 520ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 320ms ease, visibility 320ms;
+  }
+}
+
+.eventsViewport,
+.viewport { overflow: clip; }
+.eventsViewport { height: 20px; }
+.eventsTimeline { position: relative; height: 100%; }
+
+.eventLane {
+  position: relative;
+  height: 20px;
+}
+
+.event {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.eventBlock {
+  flex: none;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.eventBlock[data-event-kind="jingle"] { background: color-mix(in oklab, var(--ink) 60%, transparent); }
+.eventBlock[data-event-kind="bed"] { background: color-mix(in oklab, var(--ink) 28%, transparent); }
+.eventBlock[data-estimated] {
+  background: repeating-linear-gradient(135deg,
+    color-mix(in oklab, var(--ink) 16%, transparent) 0 3px,
+    color-mix(in oklab, var(--ink) 65%, transparent) 3px 5px);
+}
+
+.eventName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .deck {
+  --grip-height: 23px;
   position: relative;
   isolation: isolate;
-}
-
-.viewport,
-.eventsViewport {
-  overflow: clip;
-}
-
-.eventsViewport {
-  height: 10px;
-}
-
-.eventsTimeline {
-  position: relative;
-  height: 100%;
+  padding-bottom: var(--grip-height);
 }
 
 .viewport,
 .segment,
 .timeline {
   position: relative;
-  height: 59px;
+  height: 107px;
 }
 
 .segment {
@@ -29,8 +90,14 @@
   overflow: hidden;
 }
 
+.trackSegments {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+}
+
 .waveformHost {
-  height: 44px;
+  height: 92px;
   margin-top: 15px;
 }
 
@@ -49,7 +116,7 @@
 }
 
 .downbeatTick {
-  stroke: var(--accent);
+  stroke: var(--ink);
   stroke-width: 1.5;
 }
 
@@ -62,283 +129,23 @@
   align-items: center;
 }
 
-.eventLane {
-  position: absolute;
-  inset: 1px 0;
-  height: 8px;
-  border-radius: 2px;
-  background: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-.eventMarker {
+/* Where the blend lies on the waveform. */
+.blendBand {
   position: absolute;
   inset-block: 0;
-  border-radius: 2px;
+  border-inline: 1px solid color-mix(in oklab, var(--ink) 45%, transparent);
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
 }
 
-.estimatedSpeechMarker {
-  background-color: color-mix(in oklab, var(--marker-color) 24%, transparent);
-  background-image: repeating-linear-gradient(135deg,
-    transparent 0 3px,
-    color-mix(in oklab, var(--marker-color) 92%, transparent) 3px 5px);
-}
-
-.eventLegend {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 4px;
-  font-size: 10px;
-}
-
-.laneLabel {
-  margin-top: 4px;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--muted);
-}
-
-.stemFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 32px;
-}
-
-.stemDescription {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 4px 12px;
-  color: var(--ink);
-  font-size: 12px;
-  text-align: center;
-}
-
-.stemDescription span { color: var(--muted); }
-
-.expandButton {
-  min-height: 32px;
-  padding-inline: 4px;
-  color: var(--accent);
-  font-size: 12px;
-  line-height: 1;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.expandButton:focus-visible,
-.expandedStatus button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
-}
-
-.expandedLanes {
-  margin-top: 12px;
-  border-top: 1px solid color-mix(in oklab, var(--ink) 14%, transparent);
-  padding-top: 8px;
-}
-
-.expandedLegend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 5px;
-  font-size: 12px;
-}
-
-.outgoingLegend { color: var(--outgoing-color); }
-.incomingLegend { color: var(--incoming-color); }
-
-.sourceNote {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.stageLegend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  margin-block: 8px;
-  color: var(--ink);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.expandedDuration {
-  margin-left: auto;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.expandedStatus {
-  padding-block: 12px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.expandedStatus button {
-  min-height: 32px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.expandedPlot {
-  --stem-progress: 0%;
-}
-
-.stemRuler {
-  display: flex;
-  justify-content: space-between;
-  margin-left: 64px;
-  padding-block: 4px;
-  color: var(--ink);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.stemDetailRow {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  align-items: center;
-  border-top: 1px solid color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-.stemDetailName {
-  color: var(--ink);
-  font-size: 12px;
-  text-transform: capitalize;
-}
-
-.stemDetailChart {
-  position: relative;
-  min-width: 0;
-  height: 76px;
-  overflow: clip;
-}
-
-.stemDetailChart svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.stemDetailChart .expandedStatus {
+.waveformRetry {
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
+  right: 4px;
+  bottom: 0;
   margin: 0;
-  padding: 4px;
-  background: color-mix(in oklab, var(--bg) 88%, transparent);
-  text-align: center;
-}
-
-.outgoingWave { stroke: var(--outgoing-color); }
-.incomingWave { stroke: var(--incoming-color); }
-
-@media (max-width: 640px) {
-  .outgoingWave,
-  .incomingWave { stroke-width: 1; }
-}
-
-.stemLivePlayhead {
-  display: none;
-  position: absolute;
-  inset-block: 0;
-  left: var(--stem-progress);
-  width: 2px;
-  background: var(--ink);
-  box-shadow: 1px 0 0 var(--bg);
-  pointer-events: none;
-}
-
-.expandedPlot[data-active="true"] .stemLivePlayhead { display: block; }
-
-.chartRule {
-  stroke: color-mix(in oklab, var(--ink) 12%, transparent);
-  stroke-width: 1;
-}
-
-.chartMarker {
-  stroke: color-mix(in oklab, var(--ink) 65%, transparent);
-  stroke-dasharray: 3 3;
-  stroke-width: 1;
-}
-
-.trackTime {
-  margin-left: auto;
+  padding: 2px 4px;
+  background: var(--bg);
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.preparedSpeech {
-  color: var(--muted);
   font-size: 10px;
-}
-
-.estimatedLegend {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--muted);
-}
-
-.estimatedLegend i {
-  width: 10px;
-  height: 8px;
-  border-radius: 2px;
-  background-color: color-mix(in oklab, var(--marker-color) 24%, transparent);
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in oklab, var(--marker-color) 92%, transparent) 3px 5px);
-}
-
-.stemActions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.autoEnabled { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
-
-.syncControls {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  min-height: 30px;
-  color: var(--muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.syncControls button {
-  min-width: 28px;
-  min-height: 28px;
-  padding-inline: 5px;
-  color: var(--ink);
-  border: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
-  border-radius: 3px;
-  line-height: 1;
-}
-
-.syncControls button:disabled { opacity: .45; }
-.syncControls output { min-width: 48px; text-align: center; color: var(--ink); }
-.syncControls .syncReset { min-width: 40px; color: var(--accent); }
-
-.syncControls button:focus-visible,
-.expandButton:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-@media (max-width: 480px) {
-  .eventLegend { flex-wrap: wrap; gap: 5px 10px; }
-  .syncControls { justify-content: flex-start; }
 }
 
 .transitionMarker {
@@ -347,6 +154,7 @@
   inset-block: 0;
   border-inline-start: 1px dashed var(--ink);
 }
+.observedTransitionMarker { border-inline-start-style: solid; }
 
 .transitionLabel {
   position: absolute;
@@ -354,74 +162,305 @@
   right: 4px;
   padding-inline: 3px;
   color: var(--ink);
-  background: var(--bg);
+  background: var(--card-bg);
   font-size: 10px;
   white-space: nowrap;
 }
 
-.observedTransitionMarker {
-  border-inline-start-style: solid;
+.syncControls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 32px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.syncControls button {
+  min-width: 28px;
+  min-height: 28px;
+  padding-inline: 6px;
+  border: 1px solid color-mix(in oklab, var(--ink) 25%, transparent);
+  color: var(--ink);
+  line-height: 1;
+}
+.syncControls .syncToggle {
+  border-color: transparent;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ink) 35%, transparent);
+  text-underline-offset: 3px;
+}
+.syncControls button:disabled { opacity: .45; }
+.syncControls output { min-width: 48px; text-align: center; color: var(--ink); }
+.speechStatus { margin-right: auto; }
+
+.syncControls button:focus-visible,
+.viewToggle:focus-visible,
+.laneStatus button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 
-.stemLane {
-  inset-block: 0;
-  height: 10px;
-  background: color-mix(in oklab, var(--ink) 8%, transparent);
+/* A blend's four parts: 20 + 18 + 4 lanes of 32 + 16. */
+.lanes {
+  display: grid;
+  grid-template: 20px 18px 128px 16px / 56px minmax(0, 1fr);
 }
+.lanesTop,
+.moments,
+.lanesPlot,
+.lanesRuler { grid-column: 2; }
+.lanesTop { overflow: clip; }
 
-.stemMarker {
+.moments,
+.lanesRuler {
+  position: relative;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.moments span {
   position: absolute;
-  inset-block: 0;
-  min-width: 2px;
-  overflow: visible;
-  border-radius: 2px;
-  background: linear-gradient(90deg,
-    var(--outgoing-color) 0 var(--out-width),
-    color-mix(in oklab, var(--outgoing-color) 50%, var(--incoming-color)) var(--out-width) calc(var(--out-width) + var(--overlap-width)),
-    var(--incoming-color) calc(var(--out-width) + var(--overlap-width)) 100%);
-}
-
-.stemMarker > span {
-  position: absolute;
-  top: 0;
-  left: 3px;
-  color: var(--bg);
-  font-size: 9px;
-  line-height: 10px;
+  overflow: hidden;
+  padding-inline: 4px;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  text-shadow: 0 1px 2px var(--ink);
+  color: var(--ink);
+  font-weight: 600;
 }
 
+.laneNames {
+  display: grid;
+  grid-template-rows: repeat(4, 32px);
+  align-items: center;
+  grid-row: 3;
+  grid-column: 1;
+  color: var(--ink);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.lanesPlot {
+  --stem-progress: 0%;
+  position: relative;
+  grid-row: 3;
+}
+.lane { height: 32px; }
+.lane + .lane { border-top: 1px solid color-mix(in oklab, var(--ink) 10%, transparent); }
+.lane,
+.laneNames span { transition: opacity 200ms; }
+.lane[data-dimmed],
+.laneNames span[data-dimmed] { opacity: .35; }
+
+.laneChart {
+  position: relative;
+  height: 100%;
+  overflow: clip;
+}
+.laneChart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.chartRule {
+  stroke: color-mix(in oklab, var(--ink) 30%, transparent);
+  stroke-width: 1;
+}
+.outgoingWave { fill: var(--desk-out); }
+.incomingWave { fill: var(--desk-in); }
+.outgoingName { color: var(--desk-out-name); }
+.incomingName { color: var(--desk-in-name); }
+
+.laneStatus {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  background: color-mix(in oklab, var(--card-bg) 88%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+}
+.laneStatus button {
+  min-height: 28px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.moment {
+  position: absolute;
+  inset-block: 0;
+  border-inline-start: 1px dashed color-mix(in oklab, var(--ink) 45%, transparent);
+}
+.moment[data-handover] {
+  top: -18px;
+  border-inline-start: 1px solid var(--ink);
+}
+
+/* What has been played steps back; the line is now. */
+.lanesPlayed,
+.lanesPlayhead {
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+.lanesPlayed {
+  left: 0;
+  width: var(--stem-progress);
+  background: color-mix(in oklab, var(--card-bg) 45%, transparent);
+}
+.lanesPlayhead {
+  left: var(--stem-progress);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+}
+.lanesPlot[data-active] > :is(.lanesPlayed, .lanesPlayhead) { display: block; }
+
+.lanesRuler { color: var(--muted); }
+.lanesRuler span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.lanesRuler span:first-child { left: 0; transform: none; }
+.lanesRuler span:last-child { right: 0; transform: none; }
+.lanesRuler span[data-exact] { color: var(--ink); font-weight: 600; }
+
+/* The one sentence about the change. Two lines, always, so its height holds. */
+.change {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
+  padding-block: 8px;
+}
+.changeLead,
+.changeDetail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+.changeDetail {
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 36px;
+  height: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .lanes { grid-template-columns: 46px minmax(0, 1fr); }
+  .laneNames { font-size: 11px; }
+}
+
+/* The playhead: a thin line over the waveform, and its grip in a strip of its
+   own below. Nothing but the line covers the waveform, because the operator
+   reads what is under "now" to sync it by ear. */
 .playhead {
   position: absolute;
   z-index: 3;
   inset-block: 0;
   left: 25%;
-  width: 5px;
-  transform: translateX(-50%);
-  pointer-events: none;
-  background: var(--bg);
-}
-
-.playhead::before {
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
   width: 2px;
   transform: translateX(-50%);
-  background: var(--ink);
-  content: '';
+  pointer-events: none;
 }
 
-.playhead::after {
+.playheadNeedle {
   position: absolute;
-  top: 0;
-  left: 50%;
-  width: 10px;
-  height: 10px;
-  transform: translateX(-50%);
-  border: 2px solid var(--bg);
-  border-radius: 50%;
+  inset: 0 0 3px;
   background: var(--accent);
-  content: '';
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg) 70%, transparent);
+}
+
+/* The hand on the playhead: a full touch target over the line and the grip. */
+.playheadHandle {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  left: 50%;
+  width: 44px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The grip: a bead of clear Liquid Glass where glass may draw, a solid pill
+   where not. It keeps a gap below the waveform, so the glass has room to swell. */
+.playheadGrip {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 20px;
+  margin-left: -20px;
+  border-radius: 10px;
+  pointer-events: none;
+  background: var(--ink);
+}
+
+/* Three ridges, to say it slides sideways. */
+.playheadGrip i {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, var(--bg) 0 1px, transparent 1px 4px);
+}
+
+.playhead[data-syncing] .playheadGrip { background: var(--accent); }
+
+/* A touch screen keeps :hover after the finger lifts. */
+@media (hover: hover) {
+  .playheadHandle:hover .playheadGrip { background: var(--accent); }
+}
+
+.playheadHandle:focus { outline: none; }
+
+.playheadHandle:focus-visible .playheadGrip {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* A press focuses it from script, which browsers can read as a key's focus. */
+.playheadHandle:active .playheadGrip { outline: none; }
+
+.playheadReadout {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

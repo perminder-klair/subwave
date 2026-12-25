@@ -2,15 +2,18 @@ import Skyline from './art/Skyline';
 import Masthead from './landing/Masthead';
 import DialFooter from './landing/DialFooter';
 import Hero from './landing/Hero';
+import PageStage from './landing/PageStage';
 import {
   Console,
   Faces,
   Galaxy,
   LivePlayer,
   Requests,
+  SongChanges,
   Studio,
   TheBox,
   TheDJ,
+  TheDoctor,
   TuneIn,
   YourStack,
 } from './landing/Sections';
@@ -33,12 +36,14 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <LivePlayer stations={stations} />
         <Faces />
         <TheDJ />
+        <SongChanges />
         <Galaxy />
         <YourStack />
         <Requests />
         <Studio />
         <Console />
         <TheBox />
+        <TheDoctor />
         {/* A town of receivers standing on the closing section's top edge. */}
         <div className={styles.skyBand}>
           <Skyline />
@@ -46,6 +51,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <TuneIn />
       </main>
       <DialFooter />
+      <PageStage rootId="landing-main" />
     </div>
   );
 }

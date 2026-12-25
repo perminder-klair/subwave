@@ -89,10 +89,6 @@ bootstrap_state_dirs() {
     return 0
 }
 
-# Listener buffer depth comes only from the controller-written handoff. An env
-# override would silently outrank the saved setting, and a controller older
-# than stream-mounts.json would keep advertising that setting, putting every
-# listener-facing clock on the wrong offset.
 read_state_num() {
     # $1 = filename, $2 = fallback. Non-numeric or missing → fallback.
     _v=$(cat "$STATE_DIR/$1" 2>/dev/null || true)
@@ -102,6 +98,10 @@ read_state_num() {
     esac
 }
 
+# Listener buffer depth comes only from the controller-written handoff. An env
+# override would silently outrank the saved setting, and a controller older
+# than stream-mounts.json would keep advertising that setting, putting every
+# listener-facing clock on the wrong offset.
 stream_buffer_seconds() {
     read_state_uint liquidsoap_stream_buffer_seconds.txt 22
 }
@@ -655,8 +655,6 @@ if [ -f "$RADIO_LOG" ] && [ "$(stat -c %s "$RADIO_LOG" 2>/dev/null || echo 0)" -
     echo "broadcast: rotated oversized radio.log to radio.log.old" >&2
 fi
 
-# Icecast passwords: env override > persisted secrets file > freshly generated,
-# read as data and validated (see resolve_icecast_secrets above).
 resolve_icecast_secrets "$SECRETS"
 write_icecast_secrets "$SECRETS"
 # Liquidsoap connects over loopback inside this container; radio.liq reads
@@ -685,8 +683,6 @@ if [ "$(cat "$LISTENER_AUTH_FLAG" 2>/dev/null | tr -d '[:space:]')" = "true" ]; 
     echo "broadcast: listener auth ON — mounts require credentials via $LISTENER_AUTH_URL" >&2
 fi
 
-# One <mount> block per stream mount, each burst sized for its own bitrate, and
-# the bitrates handed to liquidsoap (see render_stream_mounts above).
 MOUNTS_XML=/etc/icecast2/stream-mounts.xml
 render_stream_mounts "$MOUNTS_XML" "$MOUNT_AUTH_URL_XML" "$RADIO_LIQ"
 
@@ -734,7 +730,6 @@ sed \
     "$TEMPLATE" > "$RENDERED"
 chown icecast2 "$RENDERED" 2>/dev/null || true
 
-# Launch the pair, then wait for either to die.
 echo "broadcast: starting icecast2" >&2
 sudo -E -u icecast2 icecast2 -n -c "$RENDERED" &
 ICECAST_PID=$!

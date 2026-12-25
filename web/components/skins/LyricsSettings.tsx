@@ -16,6 +16,8 @@ export interface LyricsSettingsProps {
   shown: boolean;
   onToggle: () => void;
   track: TrackLyrics;
+  /** The skin shows timed lyrics only, so untimed ones are said not to show. */
+  timedOnly?: boolean;
   className?: string;
 }
 
@@ -51,7 +53,7 @@ export function usePopoverDismiss(
   }, [open, close, popoverRef, triggerRef]);
 }
 
-export default function LyricsSettings({ shown, onToggle, track, className }: LyricsSettingsProps) {
+export default function LyricsSettings({ shown, onToggle, track, timedOnly, className }: LyricsSettingsProps) {
   const synced = shown && syncedLyricsReady(track);
   return (
     <div className={cn('grid gap-3 text-left tracking-normal normal-case', className)}>
@@ -79,7 +81,7 @@ export default function LyricsSettings({ shown, onToggle, track, className }: Ly
           </button>
         </div>
         <p className="m-0 mt-1.5 text-[11px] leading-snug text-muted" aria-live="polite">
-          {lyricsNote(track, shown)}
+          {lyricsNote(track, shown, timedOnly)}
         </p>
       </div>
 

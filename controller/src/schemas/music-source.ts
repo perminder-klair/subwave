@@ -196,6 +196,15 @@ export const routerStatusSchema = z.object({
 
 export type RouterStatus = z.infer<typeof routerStatusSchema>;
 
+/** GET /internal/serving: what the router serves now, with no health probe. */
+export const routerServingSchema = z.object({
+  /** How many sources the served library is made of. */
+  sources: z.number(),
+  playlists: z.boolean(),
+});
+
+export type RouterServing = z.infer<typeof routerServingSchema>;
+
 export const routerTestResultSchema = z.object({
   ok: z.boolean().catch(false),
   state: z.enum(['healthy', 'unreachable', 'not-configured', 'error']).catch('error'),

@@ -8,8 +8,9 @@ import { djText } from '../strategy/text.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
 import { onAirLocationGrounding } from './grounding.js';
+import { NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE, noRequestBriefLine, UNNAMED_REQUESTER_CLAUSE } from './requester-grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
-import { buildContextLines, decoratePrompt, pickTimePhrase, randomSeed, steerLine } from './context.js';
+import { buildContextLines, decoratePrompt, pickTimePhrase, promptDaypart, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { dateDetailFor, stationYear } from '../../../broadcast/date-policy.js';
 import { isNamedRequester } from '../../../util/request-guard.js';
@@ -178,6 +179,12 @@ export async function generateIntro({ track, context, requestedBy = null, reques
   // an unknown year is (#2117).
   const album = track.album && !albumIsCompilation(track) ? track.album : null;
   ctxLines.push(`Now starting: "${track.title}" by ${track.artist}${album ? ` from ${album}` : ''}${eraYear ? ` (${eraYear})` : ''}${feelSuffix}`);
+  // An unsigned request says so last, after the context lines rather than in
+  // the Rules above them: the show line among them can carry a brief that asks
+  // to credit whoever asked by name, so the rule comes after the brief, the
+  // order the hourly check's NO_REQUEST_BRIEF_CLAUSE takes (#2644). A named
+  // request adds nothing here.
+  if (!namedBy) ctxLines.push(UNNAMED_REQUESTER_CLAUSE);
 
   // Talk-within-the-intro (A.3 phase 1): when the track's intro runway is
   // known, budget the line to land before the vocals. Advisory + additive —
@@ -216,7 +223,6 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   const djName = speaker?.name || 'your host';
   const stationName = settings.get().station;
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS });
   // Daypart only: an ident is generated at the cron tick but airs after
   // LLM + TTS + voice-queue latency — an exact "18:15" routinely lands on air
   // minutes late (issue #864). "Keep it loose, never the exact minutes" was
@@ -226,14 +232,22 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   // computed in code (context.clock.spokenDaypart, "in the afternoon") and
   // the hour is banned outright, not just the minutes.
   //
+  // Banning the hour while still showing it was not enough either (#2763):
+  // handed "Local time: 10:45 am" two lines above the ban, a 9B model aired
+  // "Ten minutes past ten" at 10:45. So the reading is withheld
+  // (clockReading: false keeps the tags, "after dark") and the ban says no
+  // time was supplied, the pairing a handoff has (handoffClockClause, #2724).
+  //
   // The nudge has to move with the field, not just alongside it: withholding
   // the Local time line while still telling the model to nod at the clock is
-  // how you get an invented one (broadcast/clock-policy.ts).
+  // how you get an invented one (broadcast/clock-policy.ts). With the clock
+  // switched off there is no nudge at all, as before.
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, clockReading: false });
   const daypart = context?.clock?.spokenDaypart;
   const clockNudge = speakClockAllowed()
     ? (daypart
-        ? ` If you nod to the clock, say only "${daypart}" — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).`
-        : ` If you nod to the clock, name only the part of the day (morning, afternoon, evening, night) — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).`)
+        ? ` If you mention the time, say only "${daypart}": never an hour, never minutes, because no clock time was supplied.`
+        : ' Do not state a clock time; none was supplied.')
     : '';
   const handover = context?.showHandover;
   const nextShow = handover?.phase === 'final-quarter-hour'
@@ -242,6 +256,8 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
     ? ` ${String(handover.nextShow.presenter).trim()} presents the next scheduled show, "${String(handover.nextShow.name).trim()}". If natural, give it one brief nod; never describe it as your own show, make it a required signpost, or explain the schedule.`
     : '';
   ctxLines.push(`Task: ${lengthPhrase('stationId', speaker)} for ${stationName} with ${djName}. A little understated.${clockNudge}${handoverNudge}`);
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return ctxLines.join('\n');
 }
 
@@ -252,7 +268,7 @@ export const STATION_ID_OPENERS_NOTE = '(The station name still belongs in the l
 export async function generateStationId({ recap = null, context = null, recentOpeners = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   return djText({
-    system: djSystem(speaker),
+    system: djSystem(speaker) + '\n\n' + NO_REQUEST_CLAUSE,
     prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), {
       kind: 'station_id', recap, recentOpeners,
       kindOpeners: { of: 'station-id', label: 'station IDs', note: STATION_ID_OPENERS_NOTE },
@@ -275,24 +291,38 @@ export async function generateStationId({ recap = null, context = null, recentOp
 // line), but the recent-openers blocklist still steers the first words clear of
 // what just aired. A handoff fires at most ~once an hour, so that's plenty.
 
+// A handoff never states a clock time (#2724). Its prompt used to show the raw
+// reading ("Local time: 16:00") with nothing said about it, and a sign-off or
+// greeting aired "Six-forty Pee-Emm" at 16:00. The reading is withheld
+// (clockReading: false) and the ban goes with it, because a model that is only
+// denied the time invents one. The clock switched off, or a boundary whose time
+// is unknown, offers no part of the day either.
+function handoffClockClause(context: any): string {
+  const daypart = speakClockAllowed() ? promptDaypart(context?.clock) : null;
+  return daypart
+    ? ` If you mention the time, say only "${daypart}": never an hour, never minutes, because no clock time was supplied.`
+    : ' Do not state a clock time; none was supplied.';
+}
+
 export function signoffPrompt({ personaOut, personaIn, showOut = null, showIn = null, context = null, recap = null, recentOpeners = null }: any) {
   // This runs after the session has rolled, so context.activeShow belongs to
   // the incoming programme. Never feed that show line to the outgoing DJ: it
   // makes their sign-off claim they have been presenting the new show.
   const ctxLines = buildContextLines(context, {
     contextFields: SCRIPT_CONTEXT_FIELDS.filter(field => field !== 'show'),
+    clockReading: false,
   });
   const outName = personaOut?.name || 'your host';
   const inName = personaIn?.name || 'the next host';
   const handTo = showIn ? `${inName}, who's bringing you "${showIn}"` : inName;
   const closing = showOut ? ` Your show, "${showOut}", is wrapping up.` : ' Your time on air is wrapping up.';
-  ctxLines.push(`Task:${closing} Sign off in character as ${outName} and hand the mic over to ${handTo}. Say ${inName}'s name as you pass it along. ${lengthPhrase('link', personaOut)}. This is a real DJ passing the baton, warm and natural — not a formal announcement, and don't over-explain the schedule.`);
+  ctxLines.push(`Task:${closing} Sign off in character as ${outName} and hand the mic over to ${handTo}. Say ${inName}'s name as you pass it along. ${lengthPhrase('link', personaOut)}. This is a real DJ passing the baton, warm and natural — not a formal announcement, and don't over-explain the schedule.${handoffClockClause(context)}`);
   return decoratePrompt(ctxLines.join('\n'), { kind: 'handoff', recap, recentOpeners });
 }
 
 export async function generateSignoff(args: any) {
   return djText({
-    system: djSystem(args.personaOut),
+    system: djSystem(args.personaOut) + '\n\n' + NO_INVENTED_REQUESTER_CLAUSE,
     prompt: signoffPrompt(args),
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateSignoff',
@@ -301,7 +331,7 @@ export async function generateSignoff(args: any) {
 }
 
 export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, episodeAngle = null, episodeSubject = null, sameHost = false, context = null, recap = null, recentOpeners = null }: any) {
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS });
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, clockReading: false });
   const inName = personaIn?.name || 'your host';
   const outName = personaOut?.name || 'the previous host';
   // Programme shows: this greeting doubles as the episode's intro, so the
@@ -316,13 +346,13 @@ export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, ep
   const handoffTask = sameHost
     ? `Task: you're ${inName}, continuing with listeners as the station moves into a new show. Give one short, natural acknowledgement of the change${showIn ? ` into "${showIn}"` : ''}. Do not thank, introduce, or refer to yourself as another DJ; this is one continuous voice, not a handover.`
     : `Task: you're ${inName}, just taking over the mic from ${outName}. Acknowledge ${outName} warmly and naturally by name, then ease into your own shift without continuing their topic.`;
-  ctxLines.push(`${handoffTask}${showClause} ${lengthPhrase('link', personaIn)}. Keep it easy and in character; you're stepping up to the decks, not reading a bulletin.`);
+  ctxLines.push(`${handoffTask}${showClause} ${lengthPhrase('link', personaIn)}. Keep it easy and in character; you're stepping up to the decks, not reading a bulletin.${handoffClockClause(context)}`);
   return decoratePrompt(ctxLines.join('\n'), { kind: 'handoff', recap, recentOpeners });
 }
 
 export async function generateHandoffGreeting(args: any) {
   return djText({
-    system: djSystem(args.personaIn),
+    system: djSystem(args.personaIn) + '\n\n' + NO_INVENTED_REQUESTER_CLAUSE,
     prompt: handoffGreetingPrompt(args),
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateHandoffGreeting',
@@ -349,7 +379,7 @@ export async function generateAdLib({ instruction, context = null, recap = null,
   });
 }
 
-export function fuzzyAirTime(clock: any): string | null {
+function fuzzyAirTime(clock: any): string | null {
   const raw = clock?.hhmm || clock?.display;
   const match = typeof raw === 'string' ? raw.match(/\b(\d{1,2}):(\d{2})\b/) : null;
   if (!match) return null;
@@ -398,6 +428,7 @@ export function linkPrompt({
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
     PERSONA_GROUNDING_RULE,
+    NO_INVENTED_REQUESTER_CLAUSE,
     lengthPhrase('link', speaker) + '.',
   ];
   // Automatic links are attached to the track start, where measured intro and
@@ -466,7 +497,7 @@ export function linkPrompt({
 // narrow translation/romanisation pass, but it must not inherit linkPrompt's
 // editorial task, sleeve notes, recap or high-variance sampling. Those inputs
 // turn a two-word continuity job back into a natural DJ link.
-export function announceFallbackPrompt({ artist, form, persona }: {
+function announceFallbackPrompt({ artist, form, persona }: {
   artist: unknown;
   form: 'this-is' | 'next-up';
   persona: unknown;
@@ -584,8 +615,10 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   if (showWelcome && context?.activeShow?.name) {
     ctxLines.push(`The schedule is now in "${context.activeShow.name}". After the required time check, you may add one short, natural welcome to it. The complete line may be two short sentences. Do not introduce yourself by name, mention an outgoing presenter, or claim the show began at a particular time.`);
   }
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return djText({
-    system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE,
+    system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE + '\n\n' + NO_REQUEST_CLAUSE,
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
     temperature: 0.9, topP: 0.95, repeatPenalty: 1.15, seed: randomSeed(),
     kind: 'generateHourlyTime',

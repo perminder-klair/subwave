@@ -14,8 +14,13 @@
 //     and `steps` (tool arguments, results and backend error text) and
 //     `promptSuffix` (model-only coaching). The admin sees tool trails in the
 //     LLM call log on /debug.
+//   - a line the operator stopped (#2759): its words are what was meant to be
+//     said, and they may be why it was stopped. The console reads the same feed
+//     with the line in it at GET /dj/session.
 //
 // Pure: no settings, queue or session imports.
+
+import { normalizeForDisplay } from '../audio/speech-text.js';
 
 /** Top-level keys of queue.snapshot() a listener may see. The queue items are
  *  already a projection (queue.snapshot()'s mapItem), so they pass through. */
@@ -104,4 +109,37 @@ export function publicSessionTurn(turn: TurnLike): PublicTurn {
     if (Object.prototype.hasOwnProperty.call(src, k)) meta[k] = src[k];
   }
   return { t: turn?.t, role: turn?.role, kind: turn?.kind, text: turn?.text, meta };
+}
+
+const isCut = (turn: TurnLike): boolean => (turn?.meta as { cut?: unknown } | null | undefined)?.cut === true;
+
+const spokenKey = (text: unknown): string =>
+  typeof text === 'string' ? normalizeForDisplay(text).trim().toLowerCase() : '';
+
+/** GET /session's turns: a line the operator stopped is left out, and so are its
+ *  words wherever the DJ's own working repeats them (a pick turn carries the
+ *  link it wrote as `meta.say`, a request turn may be the reply itself). Matched
+ *  on the end of the text, because the spoken line has lost any speaker label. */
+export function listenerBoothFeed(turns: readonly TurnLike[]): PublicTurn[] {
+  const stopped = turns.filter(isCut).map(t => spokenKey(t.text)).filter(Boolean);
+  const repeats = (text: unknown) => {
+    const key = stopped.length ? spokenKey(text) : '';
+    return !!key && stopped.some(words => key.endsWith(words));
+  };
+  return turns
+    .filter(t => !isCut(t) && !(t?.role === 'dj' && repeats(t.text)))
+    .map((turn) => {
+      const out = publicSessionTurn(turn);
+      if (repeats(out.meta.say)) delete out.meta.say;
+      return out;
+    });
+}
+
+/** GET /dj/session's turns: every line, a stopped one marked `meta.cut`. */
+export function operatorBoothFeed(turns: readonly TurnLike[]): PublicTurn[] {
+  return turns.map((turn) => {
+    const out = publicSessionTurn(turn);
+    if (isCut(turn)) out.meta.cut = true;
+    return out;
+  });
 }

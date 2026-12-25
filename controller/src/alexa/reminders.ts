@@ -1,9 +1,9 @@
 import type { services } from 'ask-sdk-model';
 
 export const REMINDER_PERMISSION = 'alexa::alerts:reminders:skill:readwrite';
-export const REMINDER_LEAD_SECONDS = 60;
-export const REMINDER_MIN_ETA_SECONDS = 120;
-export const REMINDER_MAX_ETA_SECONDS = 1_800;
+const REMINDER_LEAD_SECONDS = 60;
+const REMINDER_MIN_ETA_SECONDS = 120;
+const REMINDER_MAX_ETA_SECONDS = 1_800;
 
 export interface AlexaReminderClient {
   create(request: services.reminderManagement.ReminderRequest): Promise<{ alertToken: string }>;

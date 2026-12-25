@@ -1,9 +1,11 @@
 // Schema migrations, versioned by PRAGMA user_version; run in order on open.
 
 import Database from 'better-sqlite3';
+import { ensureBpmReviewTable } from './bpm-review.js';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureFacetStatus } from './facets.js';
+import { ensureYearReasks } from './year-reasks.js';
 import { ensureGenreInputs, touchGenreInputs } from './genre-inputs.js';
 
 // Returns the dim track_vectors is actually created at (stored dim when
@@ -712,10 +714,13 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // it, so it never takes a number from upstream's migration sequence. Runs
   // last because the seed reads track_audio_vectors.
   ensureFacetStatus(d);
+  // Reads the year rows the line above derives.
+  ensureYearReasks(d);
   // Whole-track beat grids: outside the user_version chain like the facet
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
+  ensureBpmReviewTable(d);
   // Stem Beats cues and the transition-refresh seed: by name and never
   // throwing, like the grids above.
   ensureStemBeatsCues(d);
@@ -793,9 +798,11 @@ function ensureStemBeatsCues(d: Database.Database): void {
 
 // What an open owes the whole-track grid table, read without a write lock: the
 // table, its added columns, its status index, legacy JSON rows whose indexed
-// columns are unset (encoding_version stamps a row as done), and orphan rows. foreign_keys is off in library.db, so
-// ON DELETE CASCADE never fires, and older prune and adoption paths left grid
-// rows behind; the orphan check is an anti-join on tracks' primary key.
+// columns are unset (encoding_version stamps a row as done), and orphan rows.
+// ON DELETE CASCADE fires on the controller's connection (better-sqlite3 turns
+// foreign_keys on by default) but not on one with it off (the sqlite3 CLI, the
+// maintenance rebuild around its copy), so grid rows can still be left behind;
+// the orphan check is an anti-join on tracks' primary key.
 function wholeBeatGridWork(d: Database.Database): boolean {
   const table = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_beat_grids'`).get();
   if (!table) return true;
@@ -1029,9 +1036,8 @@ function vecCount(d: Database.Database): number {
 //   - `grid_provenance_json`: where a Beat This grid came from (model,
 //     window, source fingerprint, timing evidence), written beside beats_json
 //     and bars_json. NULL until a learned grid is measured.
-//   - `stems_tail_misses`: stem passes in a row whose proven tail did not land
-//     (#2238, music/stem-stamp-policy.ts). Such a pass leaves stems_at unset so
-//     the backfill tries again, up to a bound. NULL = none; reset with stems_at.
+//   - `stems_tail_misses`: unused since #2661 (it counted failed saves of a
+//     track's stems); the column stays, so an older version still opens the file.
 //
 // Several processes open this DB, and two can both find a column missing on the
 // first open after an upgrade, so the ALTERs re-read under the write lock. The
@@ -1068,7 +1074,12 @@ function ensureNamedColumns(d: Database.Database): void {
     // answer for it yet (a failure, a pass that ended early, --limit): later
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
+    ['tail_bpm', 'REAL'], ['head_bpm', 'REAL'], ['track_bpm', 'REAL'], ['track_bpm_estimate', 'TEXT'],
     ['grid_provenance_json', 'TEXT'],
+    // The whole-file pass's 25 ms levels (loudness v3, music/fine-levels.ts),
+    // or its unavailable marker. NULL = the figure predates them, or none.
+    // Never in a wide row read (handle.ts wideTrackColumns).
+    ['fine_levels', 'BLOB'],
     // 1 = transition grids/cues need refreshing after an accepted replacement.
     ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];

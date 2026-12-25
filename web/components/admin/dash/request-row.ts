@@ -103,7 +103,7 @@ export function requestTally(requests: readonly RequestLike[]): RequestTally {
 
 /** The station's calendar day a request was asked on, as a sortable key
  *  ("2026-11-19"), or '' when its time can't be read. */
-export function requestDayKey(t: string | number | null | undefined, tz?: string | null): string {
+function requestDayKey(t: string | number | null | undefined, tz?: string | null): string {
   if (t == null) return '';
   const date = new Date(t);
   if (Number.isNaN(date.getTime())) return '';

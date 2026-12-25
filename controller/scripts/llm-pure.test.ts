@@ -7,7 +7,7 @@ import test from 'node:test';
 import { z } from 'zod';
 import { generateText, APICallError, ToolChoiceViolationError } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
-import { stripThinking, truncationError, extractJson, usageOf, perfOf, warningsOf, budgetMode, isGenerationControlError, isProviderRequestTimeout, isUnreachable, isTransient, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isConnectionRefused, errReason, nearestId, isElevenLabsV3, isFishS21Model, cloudExpressionCueFamily, elevenLabsTtsModelIds, snapV3Stability, modelTolerant, schemaHint, clipText, soulBrief, SOUL_BRIEF_MAX, renderTerminalPrompt, messageText } from '../src/llm/internal/core/pure.js';
+import { stripThinking, truncationError, extractJson, leakedToolCallArgs, usageOf, perfOf, warningsOf, budgetMode, isGenerationControlError, isProviderRequestTimeout, isUnreachable, isTransient, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isConnectionRefused, errReason, nearestId, isElevenLabsV3, isFishS21Model, cloudExpressionCueFamily, elevenLabsTtsModelIds, snapV3Stability, modelTolerant, schemaHint, clipText, soulBrief, SOUL_BRIEF_MAX, renderTerminalPrompt, messageText } from '../src/llm/internal/core/pure.js';
 import { withDeadline, withTransientRetry, retryAfterMs } from '../src/llm/internal/core/retry.js';
 import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, isOllamaCloudLeg, declaresStableToolList, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
 import { agentPlan } from '../src/llm/internal/strategy/plan.js';
@@ -1089,6 +1089,24 @@ async function main() {
     assert.equal(extractJson('here you go: {"a":1,"b":2} done'), '{"a":1,"b":2}');
     assert.throws(() => extractJson('no json here'));
     assert.throws(() => extractJson(''));
+  });
+  await test('leakedToolCallArgs reads a Gemma 4 call written as text, and only the named tool', () => {
+    const read = (s: string) => { const a = leakedToolCallArgs(stripThinking(s), 'done'); return a === null ? null : JSON.parse(a); };
+    assert.deepEqual(read('call:done{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>'), { id: 'tr-123', reason: 'keeps it up' });
+    assert.deepEqual(read('<|tool_call>call:done{id:<|"|>a<|"|>}<tool_call|>'), { id: 'a' }, 'with its opening tag');
+    assert.deepEqual(read('call:done{"id":"a","n":2}'), { id: 'a', n: 2 }, 'JSON-quoted arguments still read');
+    assert.deepEqual(read('call:done{say:null,ok:true,n:-1.5,tags:[<|"|>x<|"|>,<|"|>y<|"|>],in:{deep_key:<|"|>z<|"|>}}'),
+      { say: null, ok: true, n: -1.5, tags: ['x', 'y'], in: { deep_key: 'z' } });
+    assert.deepEqual(read('call:done{say:<|"|>He said "go": {now}, \\o/\nnew line<|"|>}'), { say: 'He said "go": {now}, \\o/\nnew line' },
+      'quotes, braces, colons and line breaks inside a string are text');
+    assert.deepEqual(read('call:randomSongs{n:3}<tool_call|>call:done{id:<|"|>b<|"|>}<tool_call|>'), { id: 'b' }, 'after a leaked discovery call');
+    assert.equal(read('call:randomSongs{}<tool_call|><|tool_response>'), null, 'a discovery call is never an answer');
+    assert.equal(read('call:doneish{id:<|"|>a<|"|>}'), null);
+    assert.equal(read('recall:done{id:<|"|>a<|"|>}'), null);
+    assert.equal(read('call:done{id:<|"|>tr-1'), null, 'cut off mid-string');
+    assert.equal(read('call:done{id:<|"|>tr-1<|"|>,'), null, 'never closed');
+    assert.equal(read(''), null);
+    assert.equal(read('{"id":"a"}'), null, 'plain JSON is extractJson\'s');
   });
   await test('usageOf normalises totalUsage / usage / missing', () => {
     assert.deepEqual(usageOf({ totalUsage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }), { input: 10, output: 5, total: 15 });

@@ -23,7 +23,7 @@ a station or in an image build.
 | What | Pin |
 | --- | --- |
 | Shipped model | `small0` ONNX, release `beat-this-small0-v1`, `https://github.com/perminder-klair/subwave/releases/download/beat-this-small0-v1/beat_this-small0.onnx`, sha256 `5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf` |
-| Optional model | `final0` ONNX, 82,236,463 bytes, sha256 `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`; mount it into the analyzer and set `BEAT_THIS_MODEL` |
+| Optional model | `final0` ONNX, release `beat-this-final0-v1`, `https://github.com/perminder-klair/subwave/releases/download/beat-this-final0-v1/beat_this-final0.onnx`, 82,236,463 bytes, sha256 `32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed`; mount it into the analyzer and set `BEAT_THIS_MODEL`. The first export (sha256 `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`, not published) is registered beside it, so its grids stay readable |
 | beat_this | v1.1.0, commit `ad7974846029835307ba19a3d5cefbf40b243041` |
 | `small0` checkpoint | `https://f0k.de/pubs/2024_ismir/beat_this-small0.ckpt`, sha256 `6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b` |
 | `final0` checkpoint | `https://f0k.de/pubs/2024_ismir/beat_this-final0.ckpt`, sha256 `8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331` |
@@ -100,6 +100,17 @@ the hash, because a different CPU or torch build may fold constants into
 different bits. So an audit that gets a different hash should run
 `parity.py` on both files before suspecting the asset. The image build's gate
 is the hash: `sha256sum -c` fails on any other bytes.
+
+The published `final0` asset is such a case: the same pins on a second
+machine gave a file of the same size and graph (82,236,463 bytes, 5,156
+nodes) with sha256 `32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed`.
+Two exports there were byte-identical to each other, its logits match
+PyTorch's to within 6.58e-05 on the parity audio's 4 chunks, and `parity.py`
+found its beat and downbeat times identical to `File2Beats(dbn=False)` on
+upstream's 155 s test song and 12, 20 and 40 s cuts of it (854 beats, 215
+downbeats). Both `final0` files are registered as current
+([the model register](#the-model-register)), so grids measured with either
+are read and either may measure.
 
 ## Parity with upstream
 
@@ -201,6 +212,12 @@ RUN mkdir -p /opt/analyzer/models && \
 The checksum pins the same GitHub release asset on every architecture. The
 CPU runtime and model are present in every analyzer and AIO build.
 
+The optional `final0` export (82 MB) is a release asset too, the non-latest
+prerelease `beat-this-final0-v1`. No build fetches it: an operator downloads
+it, checks its sha256 and mounts it (`docs/tts-heavy.md`). The station
+measures only with a registered file, so a rebuilt export with another hash
+is refused until it is registered.
+
 | Role | How | Build depends on |
 | --- | --- | --- |
 | What ships | the release asset, fetched by URL and checked by sha256 in heavy builds | GitHub, which the build already needs |
@@ -213,6 +230,34 @@ The alternatives that were weighed:
 | Builder stage (shipped before the release asset) | Exported from source and parity-checked on every build, but each build paid ~1 GB of downloads and a minute of export, and an outage at `f0k.de` or the PyTorch index broke image builds. |
 | Hugging Face repo | Same shape as a release asset. The heavy tier already depends on HF at run time, but the lean tier never has. |
 | Git LFS, or the file committed | LFS needs setup in every clone and CI job and has bandwidth quotas. A plain commit is simplest, but every model update adds ~10 MB to history for good. |
+
+### The model register
+
+Every ONNX file the station uses is listed by sha256, with a state, in one
+register kept twice: `BEAT_THIS_MODEL_REGISTER` in
+`controller/src/schemas/beat-grid.ts` (whose header carries the reasoning) and
+`MODEL_REGISTER` in `controller/scripts/beat_this_grid.py`.
+`controller/scripts/beat-this-model-register.test.ts` fails when the two
+differ. Preprocessing versions have the same register beside it.
+
+| State | The analyzer measures with it | Its stored grids are read |
+| --- | --- | --- |
+| `current` | yes | yes |
+| `older` | no | yes |
+| `revoked` | no | no |
+
+A file that is not registered is refused at both ends: it never measures, and
+a grid it measured is never read. Stem Beats reads grids by the same rule.
+
+The register is read on every grid load, which is why a hash is never deleted
+to retire a model. Deleting it makes every grid that model measured unreadable
+the moment the station restarts on the new release, mid-show if one is on
+air, and the features that read grids fall back to their legacy timing.
+They come back one by one at pick time, or through a Backfill, which counts a
+grid from an unregistered file as missing (`CURRENT_GRID_SQL` in
+`controller/src/music/beat-grid-coverage.ts`) and would measure every one of
+them again: days of GPU on a large library. A newer model does not make the
+old timestamps wrong.
 
 ### Publishing a new model version
 
@@ -236,14 +281,28 @@ This is the one place the steps are written down.
 
    Never replace the file in an existing release: every commit that pins the
    old hash would stop building.
-3. **Bump the URL and the sha256 in both Dockerfiles**, in lockstep, and
+3. **Register it, in both registers, in one commit.** Add the new file as
+   `current`. If it replaces a file the analyzer should stop measuring with,
+   move that one to `older`, never out of the register: its grids keep
+   serving. A new export of the same checkpoint can simply stay `current`
+   beside the old one, as the two `final0` files do; the beats are the same.
+   A preprocessing change adds its version as `current` and moves the
+   previous one to `older` the same way.
+
+   `revoked` is only for a file (or preprocessing version) found faulty. Its
+   grids are dropped at the next restart. Coverage counts a revoked file's
+   grids as missing by their `model_sha256`, so a normal Backfill measures
+   them again; a preprocessing version is not stored in a column, so a
+   revoked one's grids need a refresh Backfill. Re-measuring `older` grids in the background is the planned
+   follow-up; it should exist before a release that matters moves a model to
+   `older`, so the library drifts to the new model without an operator
+   having to start a refresh.
+4. **Bump the URL and the sha256 in both Dockerfiles**, in lockstep, and
    the "Shipped model" pin above. If the file name changes, the worker's
    default `BEAT_THIS_MODEL` (`controller/scripts/analyze_worker.py`) and the
-   download destination change with it. Update the whole-track schema's model
-   checksum so grids from the previous model become cache misses. Build the
-   standard analyzer image and run
-   `controller/scripts/analyzer_downbeat_test.py` inside it; its real-model
-   case uses the baked file.
+   download destination change with it. Build the standard analyzer image and
+   run `controller/scripts/analyzer_downbeat_test.py` inside it; its
+   real-model case uses the baked file.
 
 ## Licence
 

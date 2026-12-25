@@ -44,7 +44,7 @@ import { changeToken } from './stats.js';
 import { artistNameKey, artistParticipantKeys, nameKey } from '../recency.js';
 import { genreRuns, normGenre } from '../genre-fold.js';
 
-export const SEARCH_KEY_COLUMNS = [
+const SEARCH_KEY_COLUMNS = [
   'title_key', 'artist_key', 'album_key', 'artist_keys',
   'genre_keys', 'genre_runs', 'tag_keys', 'mood_keys',
 ] as const;

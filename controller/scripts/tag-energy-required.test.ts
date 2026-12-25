@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createLibraryFile } from './test-utils/library-file.js';
 
 const MODEL = 'mock:model';
 
@@ -106,6 +107,8 @@ if (process.argv[2] !== 'batch' && process.argv[2] !== 'cant-tell') {
   // Runs this file as a child in `mode`, with its own STATE_DIR, and returns
   // what the child printed on its RESULT line.
   function runChild(mode: string, root: string) {
+    // The library a station's controller made first: a child never creates it.
+    createLibraryFile(root);
     const out = spawnSync(process.execPath, [
       '--experimental-test-module-mocks', '--no-warnings', '--import', 'tsx', fileURLToPath(import.meta.url), mode,
     ], { env: { ...process.env, STATE_DIR: root }, encoding: 'utf8', timeout: 30_000 });

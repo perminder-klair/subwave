@@ -2,7 +2,7 @@
 // pin which sides the card offers an ask on and how it words the answer.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askBody, askSides, askedByText, currentChoice, dropLines, lapsedText, seamLabel, sideChoices } from './seam';
+import { askBody, askSides, currentChoice, dropLines, lapsedText, seamLabel, sideChoices } from './seam';
 import type { SeamItem, SeamRead } from '../../../lib/schemas.generated';
 
 const item = (extra: Partial<SeamItem> = {}): SeamItem => ({
@@ -37,18 +37,16 @@ test('the DJ\'s clears the operator ask; a gesture is sent with its side', () =>
   assert.equal(currentChoice(item({ operatorAsk: { entry: 'blend' } }), 'exit'), 'dj');
 });
 
-test('the words: label, who asked, drops and a lapse', () => {
+test('the words: label, drops and a lapse', () => {
   assert.equal(seamLabel(item()), 'Not armed yet');
   assert.equal(seamLabel(item({ seamIn: { label: 'Washout + Sweep', source: 'armed' } })), 'Washout + Sweep');
-  assert.equal(askedByText(item({ askedBy: { entry: 'operator', exit: 'dj' } })), 'in: you · out: DJ');
-  assert.equal(askedByText(item()), '');
   assert.deepEqual(dropLines(item({ mixDrops: [{ effect: 'sweep', reason: 'pair-fit', label: 'Pair did not suit it' }] })), ['Sweep: Pair did not suit it']);
   assert.match(lapsedText(item({ operatorAskLapsed: { side: 'entry', effect: 'chop', reason: 'predecessor-changed', pressedAfter: null } })) ?? '', /Chop lapsed.*comes back/);
   assert.equal(lapsedText(item()), null);
 });
 
 // ─── The splice tape ────────────────────────────────────────────────────────
-import { countdownText, jointAskedBy, jointAsks, jointCrossSec, jointShape, onAirProgress, tempoText } from './seam';
+import { jointAskedBy, jointAsks, jointCrossSec, jointShape, onAirProgress, tempoText } from './seam';
 
 const armedNone = { sweep: false, blend: false, dissolve: false, chop: false, washout: false, loop: false };
 
@@ -102,9 +100,14 @@ test('tempo, progress and countdown say nothing they do not know', () => {
   assert.equal(onAirProgress({ startedAt: 1000, durationSec: 200 }, 101_000), 0.5);
   assert.equal(onAirProgress({ startedAt: 1000, heardAt: 51_000, durationSec: 200 }, 101_000), 0.25);
   assert.equal(onAirProgress({ startedAt: 1000, durationSec: 10 }, 999_000), 1);
+  assert.equal(onAirProgress({ startedAt: 1000, durationSec: 150, onAirSec: 200 }, 101_000), 0.5, 'a stem clip counts');
   assert.equal(onAirProgress({ durationSec: 200 }, 5), null);
   assert.equal(onAirProgress(null, 5), null);
-  assert.equal(countdownText(162_000, 60_000), '1:42');
-  assert.equal(countdownText(60_000, 60_000), null);
-  assert.equal(countdownText(undefined, 60_000), null);
+});
+
+test('a rendered arrival names its clip from the track before it, never from stemSeam alone', async () => {
+  const { stemArrival } = await import('./seam');
+  assert.equal(stemArrival(undefined, true), null);
+  assert.equal(stemArrival(true, undefined), 'Stem Blend');
+  assert.equal(stemArrival(true, true), 'Stem Beats');
 });

@@ -58,15 +58,119 @@ export interface TokensRead {
 
 // ─── from controller/src/schemas/beat-grid.ts ────────────────────────────
 
-// Optional evidence attached to a measured window. Neither this metadata nor
-// agreement with librosa qualifies a track for any kind of stem transition.
+// Beat grid shapes: the optional evidence attached to a measured window, the
+// whole-track grid the library stores, and the Beat This model register both
+// are checked against. Neither the window metadata nor agreement with librosa
+// qualifies a track for any kind of stem transition.
+//
+// THE MODEL REGISTER. A stored whole-track grid is timestamps measured from one
+// exact recording by one exact ONNX file, and it records that file's sha256.
+// The sha256 is checked at three places: the analyzer measures only with a
+// file the register lets it use (analyze_worker.py, `model_may_measure`), the
+// controller reads a stored grid only when its recorded model and
+// preprocessing are readable here, and Stem Beats applies the same read rule
+// (stem_beats_cues.py `cues_from_whole_grid`). The checksum stays: an unknown
+// or home-made file never measures, and a grid it measured is never read.
+//
+// What the register adds is a state per file, because deleting a hash is not
+// a way to retire a model. The read check runs on every grid the controller
+// loads, so a release that dropped the previous model's hash would make every
+// stored grid unreadable the moment the station restarted on it, mid-show if
+// one is on air, and every feature reading grids would fall back to legacy
+// timing until each was measured again: one by one at pick time, or by a
+// Backfill, which counts a grid from an unregistered file as missing
+// (beat-grid-coverage.ts) and would measure them all, days of GPU on a large
+// library. A newer model does not make old timestamps wrong.
+//
+//   current  the analyzer may measure with it, and its grids are read;
+//   older    superseded: the analyzer refuses to measure with it, and the
+//            grids it measured are still read. A model upgrade moves the
+//            previous model here, never out of the register;
+//   revoked  found faulty: refused for measuring, and its stored grids are
+//            refused too. The one deliberate way to drop grids. Coverage
+//            counts a revoked file's grids as missing (by model_sha256), so
+//            a normal Backfill measures them again; a revoked preprocessing
+//            version has no column, so its grids need a refresh Backfill.
+//
+// Preprocessing versions follow the same states: the analyzer writes the
+// current one, and a stored grid reads when its version is registered and not
+// revoked. So neither a model nor a preprocessing change invalidates stored
+// grids at a restart.
+//
+// controller/scripts/beat_this_grid.py carries the same register for the
+// analyzer, and scripts/beat-this-model-register.test.ts reads that file and
+// fails on any difference. Change both together (tools/beat-this/README.md,
+// "Publishing a new model version").
+
+// The model names the register files each export under.
+export const beatThisModelSchema = z.enum(['small0', 'final0']);
+export type BeatThisModelName = z.infer<typeof beatThisModelSchema>;
+export type BeatThisRegisterState = 'current' | 'older' | 'revoked';
+export interface BeatThisModelEntry {
+  readonly model: BeatThisModelName;
+  readonly sha256: string;
+  readonly state: BeatThisRegisterState;
+}
+export interface BeatThisPreprocessingEntry {
+  readonly version: number;
+  readonly state: BeatThisRegisterState;
+}
+
+export const BEAT_THIS_MODEL_REGISTER: readonly BeatThisModelEntry[] = [
+  { model: 'small0', sha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf', state: 'current' },
+  { model: 'final0', sha256: '6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965', state: 'current' },
+  // The published release asset beat-this-final0-v1 (tools/beat-this/README.md):
+  // the same checkpoint, exported on another machine, since an ONNX export is
+  // not byte-identical across machines.
+  { model: 'final0', sha256: '32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed', state: 'current' },
+];
+
+export const BEAT_THIS_PREPROCESSING_REGISTER: readonly BeatThisPreprocessingEntry[] = [
+  { version: 1, state: 'current' },
+];
+
+// A state whose stored grids are read: everything but revoked.
+function readableState(state: BeatThisRegisterState | null): boolean {
+  return state === 'current' || state === 'older';
+}
+
+/** The register's state for this model file, or null when it is not registered. */
+export function beatThisModelState(
+  model: string, sha256: string, register: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+): BeatThisRegisterState | null {
+  return register.find(entry => entry.model === model && entry.sha256 === sha256)?.state ?? null;
+}
+
+/** The register's state for this preprocessing version, or null when it is not registered. */
+export function beatThisPreprocessingState(
+  version: number, register: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+): BeatThisRegisterState | null {
+  return register.find(entry => entry.version === version)?.state ?? null;
+}
+
+/** A stored grid from this model file is read: registered and not revoked. */
+export function wholeGridModelReadable(
+  model: string, sha256: string, register: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+): boolean {
+  return readableState(beatThisModelState(model, sha256, register));
+}
+
+/**
+ * A grid from this preprocessing version is read, whole-track or a window's
+ * provenance: registered and not revoked.
+ */
+export function beatThisPreprocessingReadable(
+  version: number, register: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+): boolean {
+  return readableState(beatThisPreprocessingState(version, register));
+}
 
 export const beatGridProvenanceSchema = z.object({
   version: z.literal(1),
   backend: z.literal('beat-this-onnx'),
   model: z.enum(['small0', 'final0', 'custom']),
   modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  preprocessingVersion: z.literal(1),
+  preprocessingVersion: z.number().int().refine(version => beatThisPreprocessingReadable(version)),
   windowStartMs: z.number().int().nonnegative(),
   windowEndMs: z.number().int().positive(),
   evidence: z.object({
@@ -96,33 +200,46 @@ export const beatGridSourceSchema = z.object({
 
 export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
 
-export const beatThisModelSha256 = {
-  small0: ['5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'],
-  final0: ['6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965'],
-} as const;
-export const beatThisModelSchema = z.enum(['small0', 'final0']);
+// Each model's current files: the files the analyzer may measure with today.
+// Reading goes by the whole register (wholeGridModelReadable).
+export const beatThisModelSha256: Readonly<Record<BeatThisModelName, readonly string[]>> = {
+  small0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'small0' && e.state === 'current').map(e => e.sha256),
+  final0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'final0' && e.state === 'current').map(e => e.sha256),
+};
 
-export const wholeTrackBeatGridSchema = z.object({
-  status: z.enum(['ready', 'sparse']),
-  version: z.literal(1),
-  backend: z.literal('beat-this-onnx'),
-  model: beatThisModelSchema,
-  modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  preprocessingVersion: z.literal(1),
-  durationMs: z.number().int().positive(),
-  beatsMs: z.array(z.number().int().nonnegative()),
-  downbeatsMs: z.array(z.number().int().nonnegative()),
-  source: beatGridSourceSchema,
-}).refine(grid => {
-  const beats = new Set(grid.beatsMs);
-  const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
-  const pinnedHashes: readonly string[] = beatThisModelSha256[grid.model];
-  return pinnedHashes.includes(grid.modelSha256)
-    && ready === (grid.status === 'ready')
-    && [grid.beatsMs, grid.downbeatsMs].every(times =>
-      times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
-    && grid.downbeatsMs.every(time => beats.has(time));
-});
+/**
+ * The whole-track grid schema read against the given registers. Production
+ * reads through `wholeTrackBeatGridSchema` (the shipped registers); tests pass
+ * another register to stand for an upgrade without touching the shipped one.
+ */
+export function wholeTrackBeatGridSchemaFor(
+  models: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
+  preprocessing: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
+) {
+  return z.object({
+    status: z.enum(['ready', 'sparse']),
+    version: z.literal(1),
+    backend: z.literal('beat-this-onnx'),
+    model: beatThisModelSchema,
+    modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    preprocessingVersion: z.number().int(),
+    durationMs: z.number().int().positive(),
+    beatsMs: z.array(z.number().int().nonnegative()),
+    downbeatsMs: z.array(z.number().int().nonnegative()),
+    source: beatGridSourceSchema,
+  }).refine(grid => {
+    const beats = new Set(grid.beatsMs);
+    const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
+    return wholeGridModelReadable(grid.model, grid.modelSha256, models)
+      && beatThisPreprocessingReadable(grid.preprocessingVersion, preprocessing)
+      && ready === (grid.status === 'ready')
+      && [grid.beatsMs, grid.downbeatsMs].every(times =>
+        times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
+      && grid.downbeatsMs.every(time => beats.has(time));
+  });
+}
+
+export const wholeTrackBeatGridSchema = wholeTrackBeatGridSchemaFor();
 
 export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
 
@@ -334,6 +451,82 @@ export const blockEntrySchema = z.object({
   artist: z.string().nullable().optional(),
   album: z.string().nullable().optional(),
 });
+
+// ─── from controller/src/schemas/bpm-review.ts ───────────────────────────
+
+// Request bodies of the Library's Suspect BPM routes (routes/library/maintenance.ts).
+// Each error names the request as a whole, the strings the tab has always shown.
+
+const BPM_SCOPE_ERROR = 'Invalid BPM scan scope.';
+const BPM_SCAN_ERROR = 'Invalid BPM scan scope or mode.';
+const BPM_DECISION_ERROR = 'Invalid BPM decision.';
+
+// int() also bounds it to a safe integer.
+const bpmScanLimit = (error: string) => z.number({ error }).int({ error }).min(0, { error });
+// Track ids to scan; absent or null means the whole library up to `limit`.
+const bpmScanIds = (error: string) => z.array(z.string({ error }).min(1, { error }), { error })
+  .min(1, { error }).max(10000, { error }).nullish();
+
+/** POST /library/suspect-bpm/availability. */
+export const bpmAvailabilityBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({ limit: bpmScanLimit(BPM_SCOPE_ERROR), ids: bpmScanIds(BPM_SCOPE_ERROR) }, { error: BPM_SCOPE_ERROR }),
+);
+export type BpmAvailabilityBody = z.infer<typeof bpmAvailabilityBodySchema>;
+
+/** POST /library/suspect-bpm/scan: a preview measures, an apply saves eligible previews. */
+export const bpmScanBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    mode: z.enum(['upgrade', 'remeasure', 'preview', 'apply'], { error: BPM_SCAN_ERROR }),
+    approvalToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    limit: bpmScanLimit(BPM_SCAN_ERROR),
+    ids: bpmScanIds(BPM_SCAN_ERROR),
+  }, { error: BPM_SCAN_ERROR }),
+);
+export type BpmScanBody = z.infer<typeof bpmScanBodySchema>;
+
+const bpmPositive = z.number({ error: BPM_DECISION_ERROR }).positive({ error: BPM_DECISION_ERROR });
+const bpmTrackId = z.string({ error: BPM_DECISION_ERROR }).min(1, { error: BPM_DECISION_ERROR });
+// The preview token the tab was shown; null for a row without a preview.
+const bpmPreviewToken = z.string({ error: BPM_DECISION_ERROR }).nullish();
+
+/** Which reading each section keeps: the stored one, the proposal, or the proposal halved or doubled. */
+export const bpmTempoChoiceSchema = z.enum(['stored', 'proposed', 'half', 'double'], { error: BPM_DECISION_ERROR });
+export const bpmTempoChoicesSchema = z.object({
+  track: bpmTempoChoiceSchema, head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
+}, { error: BPM_DECISION_ERROR });
+export type BpmTempoChoices = z.infer<typeof bpmTempoChoicesSchema>;
+
+/** POST /library/suspect-bpm/decision. `bpm` is the stored BPM the tab saw. */
+export const bpmDecisionBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    id: bpmTrackId,
+    accept: z.boolean({ error: BPM_DECISION_ERROR }),
+    bpm: bpmPositive,
+    proposed: bpmPositive,
+    token: bpmPreviewToken,
+    choices: bpmTempoChoicesSchema.optional(),
+  }, { error: BPM_DECISION_ERROR }),
+);
+export type BpmDecisionBody = z.infer<typeof bpmDecisionBodySchema>;
+
+/** POST /library/suspect-bpm/undo. `releaseOnly` clears a stale decision without rewriting tempos. */
+export const bpmUndoBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    id: bpmTrackId,
+    bpm: bpmPositive,
+    token: bpmPreviewToken,
+    releaseOnly: z.boolean({ error: BPM_DECISION_ERROR }).optional(),
+  }, { error: BPM_DECISION_ERROR }),
+);
+export type BpmUndoBody = z.infer<typeof bpmUndoBodySchema>;
+
+
+export const bpmUndoScanSchema = z.object({ batch: z.string().uuid() });
+export type BpmUndoScan = z.infer<typeof bpmUndoScanSchema>;
 
 // ─── from controller/src/schemas/db-maintenance.ts ───────────────────────
 
@@ -580,7 +773,7 @@ export const queueBlockSchema = z
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
 
 /**
- * Why a targeted skip skipped nothing (#2017), the `reason` of its 409.
+ * Why a skip skipped nothing (#2017), the `reason` of its 409.
  *
  *   * `track-changed` — now-playing no longer names the track the caller
  *     meant: it ended, during the commit wait or before the request arrived.
@@ -595,8 +788,14 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  *     mixer has since placed a bed or a pause-and-talk break after it.
  *     Neither rewrites now-playing, so the name is stale and a skip would cut
  *     the item, not the song.
+ *
+ * And why any skip, targeted or not, skipped nothing:
+ *
+ *   * `programme-paused` — the programme is frozen, idle-paused with nobody
+ *     listening or off air. The mixer would skip the silence it is serving, and
+ *     the track would still be there when the programme resumes.
  */
-export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
+export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air', 'programme-paused'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
@@ -666,8 +865,7 @@ export const fadeBodySchema = skipBodySchema;
 export type FadeBody = SkipBody;
 
 /**
- * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
- * four, and
+ * Why a fade faded nothing (the `reason` of its 409/503): the skip's own, and
  *   * `ending`: the track ends on its own sooner than a fade would (it is
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
@@ -678,6 +876,15 @@ export type FadeBody = SkipBody;
  */
 export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
+
+/**
+ * Why `POST /dj/speech/stop` stopped nothing (the `reason` of its 409/503):
+ *   * `no-speech`: nothing is being said;
+ *   * `programme-paused`: nobody is listening, or the station is off air;
+ *   * `mixer-too-old`: the mixer has no `speech_stop` (an older broadcast image).
+ */
+export const STOP_SPEECH_REFUSAL_REASONS = ['no-speech', 'programme-paused', 'mixer-too-old'] as const;
+export type StopSpeechRefusalReason = (typeof STOP_SPEECH_REFUSAL_REASONS)[number];
 
 // ─── from controller/src/schemas/file-format.ts ──────────────────────────
 
@@ -1219,7 +1426,12 @@ export function pickCallKind(trackSelection: unknown): string {
 
 /** The tagging row: the tagger's probes and row stamps read its model. */
 export const TAG_CALL_KIND = 'tag-library';
-export const LLM_CALL_MODEL_MAX = 200;
+
+/** The longest model id any model field stores: both LLM legs, the per-call map
+ *  below, embeddings and cloud TTS. One limit, so an id that saves in one saves
+ *  in all of them. Sized for a full Hugging Face GGUF path,
+ *  `hf:<owner>/<repo>/<file>.gguf` (#2738). */
+export const MODEL_ID_MAX = 256;
 
 export function isLlmCallKind(v: unknown): v is string {
   return typeof v === 'string' && KIND_IDS.has(v);
@@ -1234,7 +1446,7 @@ function callModelRow(kind: string, model: unknown): CallModelRow {
   if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
   if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
   const id = model.trim();
-  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  if (id.length > MODEL_ID_MAX) return { problem: (label) => `${label}.${kind} is longer than ${MODEL_ID_MAX} characters` };
   return { model: id };
 }
 
@@ -1540,6 +1752,15 @@ export const routerStatusSchema = z.object({
 
 export type RouterStatus = z.infer<typeof routerStatusSchema>;
 
+/** GET /internal/serving: what the router serves now, with no health probe. */
+export const routerServingSchema = z.object({
+  /** How many sources the served library is made of. */
+  sources: z.number(),
+  playlists: z.boolean(),
+});
+
+export type RouterServing = z.infer<typeof routerServingSchema>;
+
 export const routerTestResultSchema = z.object({
   ok: z.boolean().catch(false),
   state: z.enum(['healthy', 'unreachable', 'not-configured', 'error']).catch('error'),
@@ -1814,6 +2035,10 @@ export const llmProbeSchema = z
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
 
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
+
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
  * schema, because the tts patch belongs to settings.update() — this inspects one
@@ -1824,10 +2049,10 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
 
@@ -1853,7 +2078,8 @@ export const cloudCheckoutSchema = z.object({
 
 // The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
 // query and its answer. Mirrored into the web bundle, so a player and the
-// controller read one definition of each.
+// controller read one definition of each. The admin read's range
+// (routes/library/peaks.ts) is here too.
 
 // A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
 export const PEAKS_SONG_ID_MAX = 200;
@@ -1865,6 +2091,26 @@ export const PEAKS_SONG_ID_MAX = 200;
 export const nowPlayingPeaksQuerySchema = z.object({
   songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
 });
+
+// Whole milliseconds into the file, as a query string carries them; an empty
+// value reads as absent. Unlike `n`, a bad one is refused: guessing at a range
+// would draw the wrong part of the track.
+const PEAKS_MS_MESSAGE = 'must be a whole number of milliseconds';
+const peaksMsQuery = z.preprocess(
+  v => (v === '' ? undefined : v),
+  z.string(PEAKS_MS_MESSAGE)
+    .regex(/^\d{1,9}$/, PEAKS_MS_MESSAGE)
+    .transform(Number)
+    .optional(),
+);
+
+// The admin's `GET /library/track/:id/peaks` range: `from` absent is the
+// start, `to` absent is the end, and with both absent there is no range: only
+// a request that names one can answer on the `rms` scale. `n` is left to the route, as above.
+export const trackPeaksQuerySchema = z.object({
+  from: peaksMsQuery,
+  to: peaksMsQuery,
+}).refine(q => q.to === undefined || q.to > (q.from ?? 0), { message: 'must be after from', path: ['to'] });
 
 // Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
 // this client does not know still reads as "no bars".
@@ -2966,6 +3212,17 @@ export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 // with no ids, a patch that changes nothing, a generate with nothing to
 // generate from.
 
+// A playlist the station keeps itself (controller music/station-playlists.ts),
+// told from the music server's by its id alone. Longer than any router plugin's
+// id prefix may be (router host/ids.ts), so no source can publish one.
+export const STATION_PLAYLIST_PREFIX = 'station_';
+export function isStationPlaylistId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(STATION_PLAYLIST_PREFIX);
+}
+/** Where a new playlist is kept. */
+export const PLAYLIST_STORES = ['station', 'server'] as const;
+export type PlaylistStore = (typeof PLAYLIST_STORES)[number];
+
 export const playlistGenerationResultSchema = z.object({
   tracks: z.array(z.object({
     id: z.string(),
@@ -3138,6 +3395,10 @@ export const playlistSaveSchema = z.preprocess(
       .max(PLAYLIST_NAME_MAX, `name must be 1-${PLAYLIST_NAME_MAX} chars`),
     songIds: playlistIdList,
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    // Read on a create only: an existing playlist stays where it is. Absent (or
+    // anything else) leaves the choice to the station.
+    store: z.unknown().optional().transform((v): PlaylistStore | undefined =>
+      PLAYLIST_STORES.find((s) => s === v)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
     // All three are optional and lenient: a caller from before they existed
@@ -4931,7 +5192,7 @@ export const micPatchSchema = settingsBlockOf({
 });
 
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
-// rather than six flat keys beside pairDrain/stemBlends: those two are drain
+// rather than six flat keys beside pairDrain: that one is drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
 // the dissolve should not read as a sibling of the pair-drain kill switch.
 //
@@ -4951,15 +5212,11 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  stemsEnabled: settingsBoolLike(),
-  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
-  newStyleStemBlends: settingsBoolLike(),
+  stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Dismissing the note is the only thing a client may do to it.
+  stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
-  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
-  stemBlends: settingsBoolLike(),
-  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
-  pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
   // boolean / a real number in range (load() repairs a hand edit instead).
@@ -5111,6 +5368,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -5195,7 +5457,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(
@@ -5388,7 +5649,6 @@ export const audioPatchSchema = settingsBlockOf({
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
-  stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
   // and load() doesn't floor it either.
@@ -7832,8 +8092,8 @@ export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 // ---------------------------------------------------------------- clip QA
 //
 // The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
-// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
-// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// step 5): what controller/scripts/clip_qa.py measured on a
+// Stem Blend or a Stem Beats clip, carried on the seam and logged.
 // Log only: nothing reads these numbers to decide anything yet. Thresholds and
 // a veto are later steps, in their own policy module.
 //
@@ -7950,6 +8210,8 @@ export const seamItemSchema = z.object({
   title: z.string().nullable(),
   artist: z.string().nullable(),
   bpm: z.number().optional(),
+  headBpm: z.number().optional(),
+  tailBpm: z.number().optional(),
   musicalKey: z.string().optional(),
   gainDb: z.number().optional(),
   /** The playable span, after both cues: the queue's own duration ladder. */
@@ -8135,6 +8397,10 @@ export const seamReadSchema = z.object({
      *  the anchor the forecasts count from; can be past asOf while the jingle
      *  plays. Absent when nothing delayed it. */
     heardAt: z.number().optional(),
+    /** How long the track is on air from startedAt, where the stem clips that
+     *  bring it in or take it out add to `durationSec`, which counts neither.
+     *  Absent when none does. */
+    onAirSec: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

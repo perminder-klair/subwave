@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { NowPlayingTrack } from '../../lib/types';
 import { Btn } from './ui';
 import { latencyZone } from './dash/latency-gauge';
+import { StopSpeechButton } from './dash/StopSpeechButton';
 
 export interface HealthMetrics {
   /** current listeners */
@@ -163,6 +164,8 @@ export interface StationHeaderProps {
   busy: string | null;
   /** Opens the Skip dialog, which also offers the never-play blocks. */
   onSkip: () => void;
+  /** Stops what the DJ is saying; the song plays on. */
+  onStopSpeech: () => void;
   /** The playing file's own format line ("FLAC · 44.1 kHz · 16-bit"),
    *  shown after the artist in the caption style of the album · DJ line
    *  below it; null while unknown, so nothing renders. */
@@ -178,6 +181,7 @@ export default function StationHeader({
   pickerBusy,
   busy,
   onSkip,
+  onStopSpeech,
   fileFormat,
 }: StationHeaderProps) {
   // Latest targets, read by the animation loop without re-subscribing.
@@ -293,7 +297,8 @@ export default function StationHeader({
             <div className="text-[22px] font-bold text-muted">nothing reported playing</div>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <StopSpeechButton np={np} busy={busy} onStop={onStopSpeech} />
           <Btn
             lg
             tone="danger"

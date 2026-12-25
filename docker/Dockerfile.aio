@@ -18,6 +18,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# /changelog reads the repo's own changelog (web/lib/changelog.ts).
+COPY CHANGELOG.md ./content/CHANGELOG.md
 ENV NEXT_TELEMETRY_DISABLED=1
 # Source builds only — absolute URLs render per-request off the RUNTIME env.
 ARG SITE_URL
@@ -112,6 +114,10 @@ COPY --from=nodebin /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=nodebin /usr/local/include/node /usr/local/include/node
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# Fail the build on a Node whose fetch crashes the process when a server closes
+# the connection mid-read (#2739; fixed in 22.24.0). See the script's header.
+COPY docker/check-fetch-parser.mjs /tmp/check-fetch-parser.mjs
+RUN node /tmp/check-fetch-parser.mjs && rm /tmp/check-fetch-parser.mjs
 
 # Caddy — the loopback edge.
 COPY --from=caddybin /usr/bin/caddy /usr/local/bin/caddy
@@ -206,6 +212,12 @@ ENV KOKORO_MODEL=/opt/kokoro/models/kokoro-v1.0.onnx \
 # defaults to the cu128 index (sm_75 through sm_120). publish-images.yml
 # passes each build's cuda_family as TORCH_CUDA; which tags each build
 # publishes under is the CUDA tag table in docs/internals/infrastructure.md.
+#
+# onnxruntime (Beat This) follows the build exactly as in the analyzer image:
+# the CUDA 12 onnxruntime-gpu wheel on cu128, onnxruntime-gpu 1.20.2 on cu124,
+# the CPU wheel otherwise, and a CUDA build fails unless CUDAExecutionProvider
+# is there and the CPU wheel is not. `npm run check:publish-matrix` fails when
+# these installs and the analyzer's differ (#2567).
 ARG WITH_CLAP=0
 ARG WITH_DEMUCS=0
 ARG WITH_CUDA=0
@@ -221,8 +233,17 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
     fi && \
     python3 -m venv /opt/analyzer/venv && \
     /opt/analyzer/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/analyzer/venv/bin/pip install --no-cache-dir librosa==0.11.0 soundfile==0.14.0 pyloudnorm==0.2.0 onnxruntime==1.27.0 && \
-    /opt/analyzer/venv/bin/python -c "import onnxruntime" && \
+    /opt/analyzer/venv/bin/pip install --no-cache-dir librosa==0.11.0 soundfile==0.14.0 pyloudnorm==0.2.0 && \
+    if [ "$WITH_CUDA" = "1" ] && [ "$TORCH_CUDA" = "cu128" ]; then \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir flatbuffers packaging protobuf && \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir --no-deps \
+        --index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/ \
+        onnxruntime-gpu==1.27.0; \
+    elif [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir onnxruntime-gpu==1.20.2; \
+    else \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir onnxruntime==1.27.0; \
+    fi && \
     if [ "$WITH_CLAP" = "1" ]; then \
       /opt/analyzer/venv/bin/pip install --no-cache-dir \
         --index-url "$TORCH_INDEX" \
@@ -238,13 +259,19 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
         torch==$TORCH_VER torchaudio==$TORCH_VER demucs==4.0.1 && \
       /opt/analyzer/venv/bin/python -c "import torch, torchaudio, demucs" ; \
     fi && \
+    if [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/python -c "import torch; torch.cuda.is_available(); import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()" && \
+      /opt/analyzer/venv/bin/python -c "import importlib.metadata as m; assert 'onnxruntime' not in {(d.metadata['Name'] or '').lower() for d in m.distributions()}, 'CPU onnxruntime installed beside onnxruntime-gpu'"; \
+    else \
+      /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"; \
+    fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
 # ANALYZE_PYTHON flips on the controller's local analyze backend; HF_HOME puts
 # CLAP/Demucs weights under the persisted state dir so they survive recreates.
 # ANALYZE_WORKER defaults to /app/scripts/analyze_worker.py (copied below).
 ENV ANALYZE_PYTHON=/opt/analyzer/venv/bin/python \
     HF_HOME=/var/sub-wave/hf-cache
-# Checksum-pinned small0 export. Keep the asset and CPU onnxruntime pin in
+# Checksum-pinned small0 export. Keep the asset and the onnxruntime pins in
 # lockstep with docker/Dockerfile.analyzer.
 RUN mkdir -p /opt/analyzer/models && \
     curl -fsSL --retry 3 -o /opt/analyzer/models/beat_this-small0.onnx \
@@ -280,8 +307,8 @@ WORKDIR /app
 COPY --from=webbuild /web/.next/standalone /web
 COPY --from=webbuild /web/.next/static /web/.next/static
 COPY --from=webbuild /web/public /web/public
-# /news + sitemap read the dispatch markdown at runtime — the standalone trace
-# doesn't include it.
+# /news, /changelog + sitemap read their markdown at runtime — the standalone
+# trace doesn't include it.
 COPY --from=webbuild /web/content /web/content
 
 # --- Broadcast + edge config + bundled audio --------------------------------

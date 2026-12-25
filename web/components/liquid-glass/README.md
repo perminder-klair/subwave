@@ -6,7 +6,7 @@ at `eb79ea7` (2026-12-16), MIT (`LICENSE`). Only the files SUB/WAVE uses are her
 
 | File | Used by |
 | --- | --- |
-| `glass-layer.tsx`, used directly | Glass skin lens and dock |
+| `glass-layer.tsx`, used directly | Glass skin lens and dock, the admin rail's tuning-dial loupe (`components/admin/StationSwitcher.tsx`), the grip on the Mixing Desk's playhead (`mixing-desk/PlayheadGrip.tsx`), the top bar's on-air bead (`AdminShell.tsx`) |
 | `glass-button.tsx` | Glass skin request |
 | `glass-button-group.tsx` (+ `glass-popup.tsx`) | nothing now: the Glass skin's dock is its own host, since the group takes no `backdrop` |
 | `controls/RangeSlider.tsx` (+ `controls/**`, `glass-counter.tsx`) | Glass skin volume |
@@ -33,6 +33,10 @@ at `eb79ea7` (2026-12-16), MIT (`LICENSE`). Only the files SUB/WAVE uses are her
   and the engine pictures pinned boxes apart from the page, so glass rooted at the page (the
   default) comes back blank there. Pass `backdrop` a selector for the skin's own box
   (`[data-glass-room]` in the Glass skin).
+- **It does not look into a shadow root** (WaveSurfer's waveforms). Copy the strip under the glass into
+  a canvas and name that as the `backdrop`. Never lay it over a waveform someone has to read: the Mixing
+  Desk's playhead was a lens once, and it hid what was under "now".
+- **A theme switch needs `hooks/useGlassRemeasure.ts`**, or the glass keeps the old theme's colours.
 - **`live` is for glass over moving content only.** It retakes the picture every frame, so the
   Glass skin's lens asks for it only while its type drifts: playing, motion allowed.
 - **`@ui-sdk/core` and `@ui-sdk/react` are pinned exactly** to the beta the library was built on

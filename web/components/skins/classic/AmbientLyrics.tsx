@@ -67,7 +67,6 @@ function useWideStage(): boolean {
 // up: right of the track info's column (CenterStage's 360px), beside the
 // rail, above the waveform.
 const PLACE = cn(
-  'absolute z-[1] font-display text-ink',
   'right-[80px] left-4 h-[124px] sm:right-24 sm:left-8',
   'bottom-[228px] [@media(min-width:640px)_and_(max-width:1023px)]:bottom-[220px]',
   '[@media(min-width:640px)_and_(max-width:1023px)_and_(min-height:760px)]:bottom-[308px]',
@@ -76,6 +75,14 @@ const PLACE = cn(
   'lg:top-[72px] lg:right-28 lg:left-[360px] lg:h-auto',
   '[@media(min-width:1024px)_and_(min-height:760px)]:bottom-[300px]',
   '[@media(min-width:1024px)_and_(max-height:759px)]:bottom-[212px]',
+);
+
+// In focus mode the record has the stage (RecordStage.module.css makes the same
+// room): a band between its words and the deck, or from lg the right half.
+const FOCUS_PLACE = cn(
+  'right-4 bottom-[108px] left-4 h-[124px] sm:right-8 sm:left-8',
+  '[@media(max-width:1023px)_and_(max-height:699px)]:hidden',
+  'lg:top-[72px] lg:right-10 lg:bottom-[128px] lg:left-1/2 lg:h-auto',
 );
 
 // The column fades out top and bottom, so lines dissolve into the stage rather
@@ -241,11 +248,13 @@ export interface AmbientLyricsProps {
   /** The skin's one answer for this track (useTrackLyrics). */
   track: TrackLyrics;
   trackStartedAt: number | null;
+  /** Focus mode's record has the stage (RecordStage). */
+  focus?: boolean;
   /** Called with whether lyrics are showing, so the stage can make room. */
   onPresenceChange: (shown: boolean) => void;
 }
 
-export default memo(function AmbientLyrics({ track, trackStartedAt, onPresenceChange }: AmbientLyricsProps) {
+export default memo(function AmbientLyrics({ track, trackStartedAt, focus = false, onPresenceChange }: AmbientLyricsProps) {
   const calm = useSkinCalm();
   const positionMs = useLyricClock(track, trackStartedAt, TICK_MS);
   const { lyrics } = track;
@@ -262,7 +271,7 @@ export default memo(function AmbientLyrics({ track, trackStartedAt, onPresenceCh
   if (!shown || !lyrics) return null;
 
   return (
-    <section aria-label="Lyrics" className={cn(PLACE, synced && 'pointer-events-none')}>
+    <section aria-label="Lyrics" className={cn('absolute z-[1] font-display text-ink', focus ? FOCUS_PLACE : PLACE, synced && 'pointer-events-none')}>
       {/* Keyed by track: a new song fades in, placed at its own start. */}
       <m.div
         key={lyrics.songId}

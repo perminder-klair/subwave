@@ -141,7 +141,7 @@ export function ShowEditorSection({
       aria-labelledby={`${uid}-heading`}
       className="min-w-0 scroll-mt-24 lg:scroll-mt-6"
     >
-      <div className="mb-4 grid gap-1 border-b border-separator-strong pb-3">
+      <div className="mb-4 grid gap-1 bg-bar px-4 py-3">
         <h2 id={`${uid}-heading`} tabIndex={-1} className="v3-focus w-fit text-lg font-bold tracking-[-0.02em]">
           {title}
         </h2>

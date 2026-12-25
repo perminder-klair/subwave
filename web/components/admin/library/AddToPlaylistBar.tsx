@@ -33,7 +33,7 @@ export function AddToPlaylistBar({ count, playlists, busy, onAdd, onClear }: {
             <SelectItem value="__new">New playlist…</SelectItem>
             {(playlists || []).map(p => (
               <SelectItem key={p.id} value={p.id}>
-                {p.name} · {p.songCount}
+                {p.name} · {p.songCount}{p.source === 'station' ? ' · station' : ''}
               </SelectItem>
             ))}
           </SelectContent>

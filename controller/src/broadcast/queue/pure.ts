@@ -428,10 +428,11 @@ export function sleep(ms: number) {
 }
 
 // Do two track refs point at the same song? Used by the stale back-announce
-// guard. Prefer the Subsonic id when both carry one (the reliable key); fall
-// back to a normalised title match for auto-playlist tracks that reach the
-// watcher without an id.
-function sameTrack(
+// guard, and by the held track-tied segment's (segment-position-policy.ts).
+// Prefer the Subsonic id when both carry one (the reliable key); fall back to a
+// normalised title match for auto-playlist tracks that reach the watcher
+// without an id.
+export function sameTrack(
   a: { id?: string | null; title?: string | null } | null,
   b: { id?: string | null; title?: string | null } | null,
 ): boolean {
@@ -917,6 +918,22 @@ export function exitOverlapSec(
   return typeof grid === 'number' && Number.isFinite(grid) && grid > 0 && grid < stamp ? grid : stamp;
 }
 
+// How long OUTGOING still sounds once INCOMING has started: what seamStartSec
+// takes off that seam, read back from it so a drawing of the two can never
+// disagree with the forecast. A bed or a pause-and-talk silence before INCOMING
+// overlaps nothing, because INCOMING starts after OUTGOING has ended. An
+// unknown INCOMING is an ordinary seam. The admin desk overlaps two tracks by
+// this (routes/mixing-desk.ts, visual-events).
+export function seamOverlapSec(
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'> | null | undefined,
+  stationCrossSec: number,
+): number {
+  const next = incoming ?? {};
+  const hidden = (Number(next.bedDelaySec) || 0) + (Number(next.pauseDelaySec) || 0);
+  return Math.max(0, hidden - seamStartSec(0, outgoing, next, stationCrossSec));
+}
+
 // The grid cross a started track keeps: the drain's proposal only when the
 // mixer reported applying that same figure (now-playing.json gridCrossSec,
 // written to three decimals). A failed proof reports 0 and an older mixer
@@ -941,8 +958,9 @@ function stationOverlapSec(stationCrossSec: number): number {
 // handoff. Older single-file clips still put the whole render on the incoming clock.
 export function stemOutgoingLeadSec(item: Pick<QueueItem, 'stemBlend'> | null | undefined): number {
   const blend = item?.stemBlend;
-  const timing = blend?.beatsPlayback?.timing;
-  return blend?.leadPath && blend.entryPath && timing ? timing.incomingEntryFrame / timing.sampleRate : 0;
+  if (!blend?.leadPath || !blend.entryPath) return 0;
+  const timing = blend.beatsPlayback?.timing;
+  return timing ? timing.incomingEntryFrame / timing.sampleRate : blend.regular?.handover?.lineEndsSec ?? 0;
 }
 
 export function stemClipExtraSec(
@@ -966,6 +984,32 @@ export function pendingStemCueInSec(
   if (!incoming.stemSeam || incoming.cueInSec != null) return 0;
   const cue = Number(incoming.stemCueInSec);
   return Number.isFinite(cue) && cue > 0 ? cue : 0;
+}
+
+// What stem clips add to ITEM's time on air beyond its own file's span: the clip
+// it came in through, on air under its own title from its start stamp
+// (`headSec`), and the part of the clip it leaves in before the next song is
+// heard (`tailSec`). PRECEDING is the row that aired before it.
+export interface StemClips { headSec: number; tailSec: number }
+export function stemClips(
+  preceding: Parameters<typeof stemClipExtraSec>[0],
+  item: Pick<QueueItem, 'stemSeam' | 'stemBlend'>,
+  stationCrossSec: number,
+): StemClips {
+  return { headSec: stemClipExtraSec(preceding, item, stationCrossSec), tailSec: stemOutgoingLeadSec(item) };
+}
+
+// Seconds ITEM is on air from its start stamp, or null when no clip adds to its
+// playable span (or that is unknown). Published beside `duration`, never in
+// place of it: consoles add the clips to `duration` themselves.
+export function onAirSecWith(
+  playableSec: number | null | undefined,
+  item: Parameters<typeof pendingStemCueInSec>[0],
+  clips: StemClips,
+): number | null {
+  const extra = clips.headSec + clips.tailSec;
+  if (playableSec == null || !(extra > 0)) return null;
+  return Math.max(0, playableSec - pendingStemCueInSec(item)) + extra;
 }
 
 // When a track after a between-tracks jingle is first HEARD, as ms past its

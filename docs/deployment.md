@@ -1,6 +1,6 @@
 # Deploying SUB/WAVE
 
-Three things to pick:
+The shortest path is the standalone CLI (`curl -fsSL https://cli.getsubwave.com | sh`, see [`cli/README.md`](../cli/README.md)). This page covers doing it with `docker compose` yourself. Three things to pick:
 
 1. **Mode** — `dev` (local hacking), `prod` (single-host, bundled Caddy), or `prod-byo` (you bring your own reverse proxy).
 2. **Install style** — `no-clone` (curl two files) or `cloned` (git clone the repo).
@@ -31,8 +31,9 @@ The three compose files at the repo root.
 ### `docker-compose.yml` — production with bundled Caddy (default)
 
 For a public single-host deploy — the file a fresh `docker compose up -d`
-picks up. Spins up **5 containers** (Caddy + Icecast + Liquidsoap +
-Controller + Web). **Only Caddy binds a host port** (default `:7700`);
+picks up. Spins up Caddy, Broadcast (Icecast + Liquidsoap in one container),
+Controller, Web, the acoustic analyzer, the music router and a Docker socket
+proxy. **Only Caddy binds a host port** (default `:7700`);
 everything else is internal to the docker network and reachable through
 Caddy's reverse proxy. Cloudflare is expected to terminate TLS in front.
 `radio.liq`, `sounds/`, and the Caddyfile are **baked into images** — no
@@ -65,7 +66,7 @@ Icecast falls through to the Next.js catch-all and 404s. On one hostname:
 | `/api/*` | Controller `:7701` | Strip the `/api` prefix (Caddy `handle_path`). |
 | everything else | Web `:7700` | |
 
-A path-prefix rule matching `^/stream` covers the first row and any mount
+A path-prefix rule matching `^/stream` covers the stream row and any mount
 added later. Splitting the player across two hostnames is a different job —
 it needs a web rebuild with `NEXT_PUBLIC_*` pointing at each.
 
@@ -74,15 +75,14 @@ configurations live in [Reverse-proxy recipes](reverse-proxy.md).
 
 ### `docker-compose.dev.yml` — local development
 
-For local hacking. Spins up **3 containers** (Icecast + Liquidsoap +
-Controller). The web UI runs **outside Docker** as a Next.js dev server
+For local hacking. The same services as prod without Caddy and Web. The web UI runs **outside Docker** as a Next.js dev server
 (`npm run dev` on :7700) so JSX edits hot-reload instantly.
 `controller/src/`, `radio.liq`, and `sounds/` are **bind-mounted** so
 editing the controller, the mixer script, or dropping in new audio doesn't
 need a rebuild — the controller container runs under `tsx watch`.
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d   # icecast + liquidsoap + controller
+docker compose -f docker-compose.dev.yml up -d   # broadcast, controller, analyzer, router
 cd web && npm run dev                             # web UI on :7700, separate process
 ```
 
@@ -186,8 +186,8 @@ npm start                       # status + menu
 npm start -- status             # snapshot of stack + now-playing + recent events
 npm start -- doctor             # full diagnostic sweep
 npm start -- logs controller    # tail one service
-npm start -- restart liquidsoap # plain restart (radio.liq is bind-mounted in dev)
-npm start -- restart controller # rebuild + recreate (source is COPY-d at build)
+npm start -- restart broadcast  # plain restart (radio.liq is bind-mounted in dev)
+npm start -- restart controller # prod: rebuild + recreate (source is COPY-d at build)
 
 # Updates (cloned prod installs)
 ./scripts/update.sh             # git pull + rebuild changed services + recreate
@@ -319,14 +319,14 @@ Everything that survives `docker compose down` lives in `state/`:
 | `setup-config.json` | Wizards | Navidrome creds + setup-complete timestamp |
 | `secrets.env` (0600) | Wizards | Cloud LLM/TTS API keys, sourced into the controller's `process.env` on boot |
 | `settings.json` | Admin UI / wizard | DJ personas, shows, schedule, TTS choices, weather location |
-| `icecast-secrets.env` | `subwave-icecast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
+| `icecast-secrets.env` | `subwave-broadcast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
 | `session.json` + `sessions/` | Controller | Live DJ session + archived past sessions |
 | `queue.json` | Controller | Track queue snapshot (survives a controller restart) |
 | `jingles/`, `jingles.m3u`, `jingles.json` | Controller / `generate-jingles.sh` | Rendered station idents |
 | `voice/` | Controller | TTS WAVs rendered for each spoken segment |
 | `archive/` | Liquidsoap | Hourly MP3 archive (`YYYY-MM-DD/HH-00.mp3`) |
 | `logs/` | Controller + Liquidsoap | Event logs |
-| `stems/` | Analyzer | Cached Demucs stem windows for stem-blend transitions — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
+| `stems/` | Analyzer | Stem windows kept for Stem mixes, and per-track stems an older version saved — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
 | `stem-cache-usage.json`, `stem-cache-usage.journal` | Controller + tagger | The stem cache's stored size, so the hourly sweep need not walk it, and the journal of stem-folder changes that keeps it true. Not backed up (re-measured on the next walk); safe to delete, which costs one walk |
 | `transitions/` | Analyzer | Rendered stem-blend clips (swept after ~1h) |
 | `next.txt`, `jingle-now.txt`, `say.txt`, `intro.txt`, `auto.m3u`, `now-playing.json` | Controller ⇄ Liquidsoap | File-based IPC (see `CLAUDE.md`) |
@@ -402,16 +402,16 @@ Before you do it, know this:
   and, when `STEMS_DIR` is set, the relocated root as well, which the in-state
   loop never reaches.
 - **What the analyzer writes inside the cache stays deletable.** The
-  per-track folders (`stems/<id>/`) and the stem files are created 777 / 666
-  whatever the analyzer's umask, so a controller that is a different user on
+  stem files are created 666 in folders opened to 777, whatever the analyzer's
+  umask, so a controller that is a different user on
   the share (a remote analyzer, or NFS squashing root to `nobody`) can still
-  evict them. Before, they came out 755 / 644 and eviction failed with
+  evict them. The per-track folders (`stems/<id>/`) of older versions could
+  come out 755 / 644, and eviction failed with
   `dir delete(s) failed — check ownership/permissions on state/stems`; a
   `umask 0000` override on the analyzer's command was the workaround, and can
   go.
 
-  Folders already on disk keep their old mode, because a cached track is not
-  written again. If you saw that error, open them once after upgrading, from
+  Those folders keep their old mode. If you saw that error, open them once after upgrading, from
   inside the analyzer, which is the user that owns them. Run this wherever the
   analyzer runs. With a remote analyzer that is the GPU host, not the station:
   `ANALYZER_REPLICAS=0` removes the station's `analyzer` container, and the
@@ -430,8 +430,7 @@ Before you do it, know this:
   as used. A folder the sweep's permission check catches costs no other track.
   One that passes the check and then refuses its delete leaves the budget check
   only when that delete fails, so the tracks the sweep deleted before reaching
-  it may have gone in its place. A cache held over budget by stuck folders alone
-  writes no new stems.
+  it may have gone in its place.
 - **Transition clips are not part of this cache.** The rendered clips live in
   `state/transitions` (multi-station: `state/stations/<id>/transitions`), so
   `STEMS_DIR` does not move them and they do not count against the stem
@@ -456,14 +455,13 @@ Before you do it, know this:
   can't write just means transitions fall back to a plain crossfade, but the
   same warning on `voice/` or `logs/` is worth acting on.
 - **An unmounted share is not read as an empty cache.** The cache root
-  carries a marker file, `.subwave-stems`, written the first time the analysis
-  pass uses the cache (an existing cache gets one on its next pass). If the
+  carries a marker file, `.subwave-stems`, written the first time a stem mix
+  uses the cache. If the
   share is not mounted, the mount point is still there with no marker and no
   stems in it while the library still has stems recorded, so the controller
-  treats the cache as offline: no stems are written, backfilled or swept, the
-  analysis pass and the hourly sweep log why, and the doctor warns. Mount the
-  share and everything resumes. An analyzer on another machine checks the
-  same marker on its own mount before writing. If you emptied the cache on
+  treats the cache as offline: no stems are written or swept, the
+  hourly sweep logs why, and the doctor warns. Mount the
+  share and everything resumes. If you emptied the cache on
   purpose and want to start again, create the file yourself:
   `touch /mnt/bigdisk/subwave-stems/.subwave-stems`.
 
@@ -738,6 +736,5 @@ in-memory and since-boot: a restart empties it, and call 121 pushes call 1 out.
 
 ## What's intentionally not included
 
-- **A `curl | sh` installer.** The two-file install (`curl docker-compose.yml` + `curl .env.example`) is the deliberate "as simple as it can be without piping random scripts into your shell" line.
 - **A fully arm64 stack.** The split-stack core — `subwave-{caddy,broadcast,controller,web}` — and the lean `subwave-analyzer` ARE published for `linux/arm64` as well as `linux/amd64`, so a Pi 5 / arm64 NAS runs them natively (Dockerfile.controller picks its Piper build off `$TARGETARCH`; Kokoro/onnx have arm64 wheels). What is amd64-only: the `subwave-aio` all-in-one images (the bundled Next.js build fails its arm64 cross-build under QEMU), `subwave-tts-heavy` (Chatterbox), and the heavy/CUDA analyzer variants. On arm64, run the split stack and leave those opt-ins off — or set `DOCKER_DEFAULT_PLATFORM=linux/amd64` and accept emulation.
 - **Multi-host / k8s.** SUB/WAVE is a personal radio station — one Icecast mount, one broadcast. Scaling horizontally would mean per-listener streams, which defeats the design.

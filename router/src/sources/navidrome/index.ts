@@ -109,6 +109,8 @@ interface SubPlaylist {
   owner?: string;
   created?: string;
   changed?: string;
+  songCount?: number;
+  duration?: number;
   entry?: SubChild[];
 }
 
@@ -232,18 +234,22 @@ export default defineSource((ctx) => {
     musicBrainzId: a.musicBrainzId,
   });
 
+  const playlistOf = (p: SubPlaylist): Playlist => ({
+    id: p.id,
+    name: p.name ?? '',
+    comment: p.comment,
+    public: p.public,
+    owner: p.owner ?? user,
+    created: p.created,
+    changed: p.changed,
+    songCount: p.songCount,
+    duration: p.duration,
+    songs: (p.entry ?? []).map(song),
+  });
+
   async function playlistFrom(p: SubPlaylist): Promise<Playlist> {
     const full = p.entry ? p : ((await find<{ playlist?: SubPlaylist }>('getPlaylist', { id: p.id }))?.playlist ?? p);
-    return {
-      id: p.id,
-      name: full.name ?? '',
-      comment: full.comment,
-      public: full.public,
-      owner: full.owner ?? user,
-      created: full.created,
-      changed: full.changed,
-      songs: (full.entry ?? []).map(song),
-    };
+    return { ...playlistOf(full), id: p.id };
   }
 
   async function playlistById(id: string): Promise<Playlist | undefined> {
@@ -348,7 +354,9 @@ export default defineSource((ctx) => {
 
     async playlists() {
       const body = await call<{ playlists?: { playlist?: SubPlaylist[] } }>('getPlaylists');
-      return Promise.all((body.playlists?.playlist ?? []).map(playlistFrom));
+      // Subsonic lists playlists with their totals and without their songs; an
+      // entry with no total is read in full to count them.
+      return Promise.all((body.playlists?.playlist ?? []).map((p) => (p.songCount === undefined ? playlistFrom(p) : playlistOf(p))));
     },
 
     playlist: playlistById,

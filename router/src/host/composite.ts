@@ -14,7 +14,9 @@
 //            would hide every source after the first until it ran out).
 //   writes — stars go to each id's owner; a new playlist goes to the owner of
 //            the first song whose source can hold playlists, and ids that
-//            backend cannot hold are dropped.
+//            backend cannot hold are dropped. A write whose every id would be
+//            dropped is refused: it would make an empty playlist, or empty
+//            the one it overwrites.
 //
 // A child that throws during a merge is logged and left out of that answer:
 // one dead backend shrinks the library instead of failing the request.
@@ -28,6 +30,7 @@
 // under two ids; the admin UI says so before merging.
 
 import type { AlbumListType, PlaylistPatch } from '../sdk/types.js';
+import { norm } from '../util.js';
 import type { Capabilities, HostSource, SubAlbum, SubGenre } from './types.js';
 import { UnsupportedError } from './types.js';
 
@@ -35,14 +38,36 @@ import { UnsupportedError } from './types.js';
 const SNAPSHOT_TTL_MS = Number(process.env.ROUTER_SNAPSHOT_TTL_MS || 10 * 60_000);
 const SNAPSHOT_PAGE = 500;
 const SNAPSHOT_MAX = 200_000;
+const GENRE_COUNTS_TTL_MS = 5 * 60_000;
+/** How long a page waits for a source's genre counts. The songs are read after them, so the two waits add up. */
+const GENRE_COUNTS_WAIT_MS = 2_000;
 /** Album lists a library walk pages through completely (controller music/subsonic.ts getAlbumList). */
 const ENUMERATIONS: ReadonlySet<AlbumListType> = new Set(['alphabeticalByName']);
 
-export function interleave<T>(lists: T[][]): T[] {
+function interleave<T>(lists: T[][]): T[] {
   const out: T[] = [];
   const depth = Math.max(0, ...lists.map((l) => l.length));
   for (let i = 0; i < depth; i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
   return out;
+}
+
+/**
+ * Where each list stands once `offset` items of their interleaving are gone,
+ * from their lengths alone (Infinity = unknown). Lets a deep page be read
+ * from each source directly, not by fetching everything before it.
+ */
+function interleaveStarts(lengths: number[], offset: number): number[] {
+  const taken = (depth: number) => lengths.reduce((n, l) => n + Math.min(l, depth), 0);
+  if (taken(Infinity) <= offset) return [...lengths];
+  // The deepest full row inside the offset, then the part row after it.
+  let depth = 0;
+  for (let hi = offset + 1; hi - depth > 1; ) {
+    const mid = Math.floor((depth + hi) / 2);
+    if (taken(mid) <= offset) depth = mid;
+    else hi = mid;
+  }
+  let left = offset - taken(depth);
+  return lengths.map((l) => (l > depth && left-- > 0 ? depth + 1 : Math.min(l, depth)));
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -84,6 +109,13 @@ export function createComposite(children: HostSource[]): HostSource {
     return kept;
   }
 
+  // The songs of a playlist write, for the one source that will hold it.
+  function playlistIds(target: HostSource, ids: string[], op: string): string[] {
+    const kept = ownedBy(target, ids, op);
+    if (ids.length && !kept.length) throw new Error(`none of these tracks are in ${target.label}, so its playlist cannot hold them`);
+    return kept;
+  }
+
   // Each source gets only its own ids. A track on a source that cannot star
   // is skipped with a note rather than failing the stars that can land; only
   // a set where nothing can star reports the op as unsupported.
@@ -107,13 +139,15 @@ export function createComposite(children: HostSource[]): HostSource {
   // pages slice it until the snapshot expires.
   const snapshots = new Map<AlbumListType, { at: number; albums: Promise<SubAlbum[]> }>();
   async function fullList(child: HostSource, type: AlbumListType): Promise<SubAlbum[]> {
-    const out: SubAlbum[] = [];
-    for (let offset = 0; offset < SNAPSHOT_MAX; offset += SNAPSHOT_PAGE) {
+    // Keyed by id: a page repeats an album after a row it had to drop (wrap.ts).
+    const out = new Map<string, SubAlbum>();
+    for (let offset = 0; offset < SNAPSHOT_MAX; ) {
       const page = await child.albumList(type, SNAPSHOT_PAGE, offset);
-      out.push(...page);
+      for (const a of page) out.set(a.id, a);
       if (page.length < SNAPSHOT_PAGE) break;
+      offset += page.length;
     }
-    return out;
+    return [...out.values()];
   }
   function snapshot(type: AlbumListType): Promise<SubAlbum[]> {
     const hit = snapshots.get(type);
@@ -122,6 +156,29 @@ export function createComposite(children: HostSource[]): HostSource {
     albums.catch(() => snapshots.delete(type));
     snapshots.set(type, { at: Date.now(), albums });
     return albums;
+  }
+
+  // How many songs a source holds in a genre. Infinity when it lists the genre
+  // without counting it (Jellyfin, Plex), did not answer, or has not yet: a
+  // slow count is left to finish for the next page to use.
+  const genreCounts = new Map<HostSource, { at: number; counts: Promise<Map<string, number> | null> }>();
+  async function genreLength(child: HostSource, genre: string): Promise<number> {
+    let hit = genreCounts.get(child);
+    if (!hit || Date.now() - hit.at > GENRE_COUNTS_TTL_MS) {
+      const counts = child.genres().then((all) => new Map(all.map((g) => [norm(g.value), g.songCount])), () => null);
+      hit = { at: Date.now(), counts };
+      genreCounts.set(child, hit);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), GENRE_COUNTS_WAIT_MS);
+    });
+    const counts = await Promise.race([hit.counts, late]);
+    clearTimeout(timer);
+    if (!counts) return Infinity;
+    const count = counts.get(norm(genre));
+    // Not listed: nothing there. Listed at 0: not counted.
+    return count === undefined ? 0 : count || Infinity;
   }
 
   const caps = (key: keyof Capabilities) => children.some((c) => c.capabilities[key]);
@@ -196,12 +253,27 @@ export function createComposite(children: HostSource[]): HostSource {
       if (type === 'random') {
         return shuffle((await fanOut('albumList', (c) => c.albumList(type, size, 0))).flat()).slice(0, size);
       }
-      return (await snapshot(type)).slice(offset, offset + size);
+      // A short discovery list needs only the head of each source's; the
+      // snapshot reads every album they hold.
+      const end = offset + size;
+      if (!ENUMERATIONS.has(type) && end <= SNAPSHOT_PAGE) {
+        return interleave(await fanOut('albumList', (c) => c.albumList(type, end, 0))).slice(offset, end);
+      }
+      return (await snapshot(type)).slice(offset, end);
     },
 
     async songsByGenre(genre, count, offset) {
-      const lists = await fanOut('songsByGenre', (c) => c.songsByGenre(genre, count + offset, 0));
-      return interleave(lists).slice(offset, offset + count);
+      // Each source is asked from its own place in the interleaving. Asking
+      // for `offset + count` from the start costs the whole genre, and a
+      // backend that caps its answer (Navidrome: 500) has nothing that deep.
+      const lengths = offset ? await Promise.all(children.map((c) => genreLength(c, genre))) : children.map(() => Infinity);
+      const starts = interleaveStarts(lengths, offset);
+      const parts = await fanOut('songsByGenre', async (c) => {
+        const i = children.indexOf(c);
+        if (starts[i]! >= lengths[i]!) return [];
+        return (await c.songsByGenre(genre, count, starts[i]!)).map((song, k) => ({ song, depth: starts[i]! + k, i }));
+      });
+      return parts.flat().sort((a, b) => a.depth - b.depth || a.i - b.i).slice(0, count).map((r) => r.song);
     },
 
     async randomSongs(size, filter) {
@@ -258,12 +330,12 @@ export function createComposite(children: HostSource[]): HostSource {
       // source in the set could take.
       const target = songIds.map(owner).find((o) => o?.capabilities.playlists) ?? children.find((c) => c.capabilities.playlists);
       if (!target) throw new UnsupportedError(name, 'createPlaylist');
-      return target.createPlaylist(name_, ownedBy(target, songIds, 'createPlaylist'));
+      return target.createPlaylist(name_, playlistIds(target, songIds, 'createPlaylist'));
     },
 
     async overwritePlaylist(id, name_, songIds) {
       const target = owner(id);
-      return target ? target.overwritePlaylist(id, name_, ownedBy(target, songIds, 'overwritePlaylist')) : undefined;
+      return target ? target.overwritePlaylist(id, name_, playlistIds(target, songIds, 'overwritePlaylist')) : undefined;
     },
 
     async updatePlaylist(id, patch: PlaylistPatch) {

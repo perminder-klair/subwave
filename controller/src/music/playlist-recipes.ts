@@ -1,4 +1,4 @@
-// Persist sync recipes separately from Navidrome playlists. Missing or corrupt recipe files
+// Persist sync recipes separately from the music server's playlists. Missing or corrupt recipe files
 // read as empty so playlist saves continue.
 
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';

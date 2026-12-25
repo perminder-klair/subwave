@@ -16,7 +16,6 @@
 //             outro_json carries the loudness curve from v3)
 //   clap      the CLAP audio vector (track_audio_vectors)
 //   vocal     vocal_ranges_json (+ the outro's tail vocal ranges)
-//   stems     stems_at (the stem-cache attempt stamp)
 //   edges     edge_lead_ms, edge_tail_ms, decoded_duration_ms
 //   year      original_year from MusicBrainz, for era-suspect tracks only. Not
 //             an analyzer facet: no audio, one MusicBrainz lookup per track
@@ -27,7 +26,8 @@
 //             every re-derive, like an explicit unmeasurable answer.
 //
 // Status: 'ok' = measured; 'unmeasurable' = attempted, and this version can't
-// measure it for this file (terminal until the version is bumped); 'failed' =
+// measure it for this file (terminal until the version is bumped, except a
+// year's, which expires: original-year-policy.yearDue); 'failed' =
 // the track's analysis failed without a retained measurement. On every status,
 // `attempts` mirrors analyze_fail_count. No row = never attempted.
 //
@@ -42,17 +42,17 @@
 import type Database from 'better-sqlite3';
 import { ANALYSIS_VERSION, requireDb } from './handle.js';
 import { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capability.js';
-import { YEAR_MAX_ATTEMPTS, yearRetryDue } from '../original-year-policy.js';
+import { YEAR_DUE_ORDER, YEAR_MAX_ATTEMPTS, yearDue, type YearDue, type YearRowFacts } from '../original-year-policy.js';
 import { eraSuspectSql } from '../era-suspect.js';
 import { parseLoudnessCurve } from '../loudness-curve.js';
 
-export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'year'] as const;
+export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'edges', 'year'] as const;
 export type Facet = (typeof FACETS)[number];
 // The facets the audio analyzer produces. An analysis failure (analyze_fail_count,
 // analyze_error) counts against these only: it says nothing about a MusicBrainz
 // lookup, and a lookup failure says nothing about the audio.
 export type AnalysisFacet = Exclude<Facet, 'year'>;
-export const ANALYSIS_FACETS = FACETS.filter((f): f is AnalysisFacet => f !== 'year');
+const ANALYSIS_FACETS = FACETS.filter((f): f is AnalysisFacet => f !== 'year');
 export function isAnalysisFacet(f: Facet): f is AnalysisFacet {
   return f !== 'year';
 }
@@ -70,6 +70,10 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // loudness, true peak, sample peak, LRA); v1 = the analysis window's figure,
 // which every head analysis still writes. The stored version is the
 // measurement's own (`loudness_version`, NULL = 1), never assumed.
+// v3 = the same figures with the pass's 25 ms levels beside them (#2691,
+// fine-levels.ts). A v2 figure is just as good for gain and stays in use
+// (MIN_WHOLE_FILE_LOUDNESS_VERSION); it is due once more for the levels, on an
+// analyzer that says it gives them (`no-fine`).
 // edges = silence at both ends against the absolute floor + the decoded length,
 // from the same whole-file decode.
 // tail v3 = a placed window (v2) whose outro carries the short-term loudness
@@ -81,11 +85,10 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // and the regular run's tail retake (analyze.ts tailRetakePlan).
 export const FACET_VERSIONS: Readonly<Record<Facet, number>> = {
   head: 1,
-  loudness: 2,
+  loudness: 3,
   tail: 3,
   clap: 1,
   vocal: 2,
-  stems: 1,
   edges: 1,
   year: 1,
 };
@@ -114,7 +117,7 @@ export const TAIL_PLACEMENT_TOLERANCE_MS = 3000;
 // The stamp a placed answer actually stores is placedTailVersion (3 when its
 // outro carries the loudness curve, else 2, due again); PLACED_TAIL_STAMP is
 // the "placed" marker the same-window rule for tail vocals passes along.
-export const MIN_PLACED_TAIL_VERSION = 2;
+const MIN_PLACED_TAIL_VERSION = 2;
 export const PLACED_TAIL_STAMP = FACET_VERSIONS.tail;
 export function isPlacedTailStamp(version: number | null | undefined): version is number {
   return (version ?? 1) >= MIN_PLACED_TAIL_VERSION;
@@ -165,7 +168,7 @@ export function tailEndsAtMusic(
 // placement tolerance? Compared on the end (decoded length minus trailing
 // silence), which is what a placed tail window ends at. Unknown on either side
 // is no move: there is nothing to compare.
-export function tailPlacementMoved(
+function tailPlacementMoved(
   before: { edge_tail_ms: number | null; decoded_duration_ms: number | null },
   after: { edge_tail_ms: number | null; decoded_duration_ms: number | null },
 ): boolean {
@@ -205,17 +208,18 @@ export function isWholeFileLoudnessVersion(version: number | null | undefined): 
   return (version ?? 1) >= MIN_WHOLE_FILE_LOUDNESS_VERSION;
 }
 // Written only with a whole-file figure, and dropped with it: a window figure
-// (or none) in its place leaves all four NULL.
-export const WHOLE_FILE_LOUDNESS_EXTRAS = ['loudness_version', 'sample_peak_db', 'loudness_range_lu', 'loudness_curve_json'] as const;
+// (or none) in its place leaves them all NULL.
+export const WHOLE_FILE_LOUDNESS_EXTRAS = ['loudness_version', 'sample_peak_db', 'loudness_range_lu', 'loudness_curve_json', 'fine_levels'] as const;
 
 export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 
 // Where the analysed audio came from, as far as the controller knows; or, for
 // the year row, which lookup host gave the answer (original-year-policy.ts).
-export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs';
+export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs' | 'legacy';
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags
-// in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads.
+// in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads (or,
+// asked for its type alone, the levels BLOB).
 export interface FacetSourceRow {
   analysis_version: number | null;
   has_loudness: number;      // loudness_lufs IS NOT NULL
@@ -223,9 +227,9 @@ export interface FacetSourceRow {
   has_outro: number;         // outro_json IS NOT NULL
   outro_has_vocals: number;  // outro_json carries a "vocalRanges" key
   has_vocal: number;         // vocal_ranges_json IS NOT NULL ('[]' is measured, counts)
-  has_stems: number;         // stems_at IS NOT NULL
   loudness_version: number;  // COALESCE(loudness_version, 1): which measurement loudness_lufs is
   has_loudness_curve?: number; // loudness_curve_json IS NOT NULL (the whole-file pass's curve, or its unavailable marker)
+  has_fine_levels?: number;  // fine_levels is set (the same pass's 25 ms levels, or their unavailable marker)
   has_edges: number;         // decoded_duration_ms IS NOT NULL
   edge_tail_ms: number | null;
   tail_version: number | null; // 2 = a tail window the analyzer placed from the edges, 3 = with the loudness curve; 1 = placed for an end that has moved
@@ -244,9 +248,9 @@ export const FACET_SOURCE_SELECT =
    outro_json IS NOT NULL                             AS has_outro,
    COALESCE(instr(outro_json, '"vocalRanges"'), 0) > 0 AS outro_has_vocals,
    vocal_ranges_json IS NOT NULL                      AS has_vocal,
-   stems_at IS NOT NULL                               AS has_stems,
    COALESCE(loudness_version, 1)                      AS loudness_version,
    loudness_curve_json IS NOT NULL                    AS has_loudness_curve,
+   typeof(fine_levels) <> 'null'                      AS has_fine_levels,
    decoded_duration_ms IS NOT NULL                    AS has_edges,
    edge_tail_ms, tail_version,
    analyze_fail_count, analyze_error,
@@ -321,6 +325,9 @@ export function deriveFacetRows(
     // counts as the curve column set: settled, never re-read for nothing.
     const v = row.loudness_version || 1;
     if (isWholeFileLoudnessVersion(v) && !row.has_loudness_curve) ok('loudness', 'no-curve', v - 1);
+    // The same rule for the 25 ms levels (loudness v3): one version below
+    // until an analyzer that gives them has read the file once.
+    else if (isWholeFileLoudnessVersion(v) && !row.has_fine_levels) ok('loudness', 'no-fine', Math.min(v, FACET_VERSIONS.loudness - 1));
     else ok('loudness', null, v);
     out[out.length - 1]!.measuredVersion = true;
   }
@@ -347,8 +354,6 @@ export function deriveFacetRows(
     if (headOnly) ok('vocal', 'head-only', FACET_VERSIONS.vocal - 1);
     else ok('vocal');
   }
-
-  if (row.has_stems) ok('stems');
 
   if (row.has_edges) ok('edges');
 
@@ -415,7 +420,7 @@ export function facetFailure(facet: string, reason: string | null | undefined): 
   return `${facet}: ${reason ?? 'failed'}`;
 }
 
-export function failedFacetsOf(error: string | null | undefined): Set<Facet> {
+function failedFacetsOf(error: string | null | undefined): Set<Facet> {
   const named = new Set<Facet>();
   if (!error) return named;
   for (const part of error.split('; ')) {
@@ -511,7 +516,7 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     // re-measure the facet keeps it. Vocal reasons describe the current
     // columns instead, so a previously lost tail cannot retain a stale null
     // reason. A failure's reason is the latest error.
-    // An ok loudness or tail row's reason (`no-curve`) describes the columns too.
+    // An ok loudness or tail row's reason (`no-curve`, `no-fine`) describes the columns too.
     if (!isFresh && prev && prev.status === r.status && r.status !== 'failed' && r.facet !== 'vocal' && r.facet !== 'year' &&
       !((r.facet === 'loudness' || r.facet === 'tail') && r.status === 'ok')) r.reason = prev.reason;
     // Measuring edges re-decides which window a stored tail sits on (the
@@ -520,8 +525,16 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     // a tail re-read it does not need.
     const promoted = r.measuredVersion &&
       (opts.rederive || (r.facet === 'tail' && (fresh.has('edges') || tried.has('edges'))));
+    // A year lookup that failed again was asked under the current version: kept
+    // at the older one, it would be due at once on every pass, with no backoff.
+    const failedNow = r.facet === 'year' && opts.yearFailed != null;
+    // Loudness v3 adds levels to a figure. An "unmeasurable" the whole-file
+    // version already gave (a silent file) has no figure and no levels, so it is
+    // final at v3 too, instead of one more read of each such file.
+    const settled = !!opts.rederive && r.facet === 'loudness' && r.status === 'unmeasurable' &&
+      prev?.status === r.status && isWholeFileLoudnessVersion(prev.version);
     const version =
-      isFresh || promoted || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
+      isFresh || promoted || failedNow || settled || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
         ? r.version : Math.min(prev.version, r.version);
     // 'seed' is reserved for rows the seed wrote; a live write that creates a
     // row without measuring it (a failure, a re-derive) records what it knows.
@@ -537,7 +550,7 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     ) {
       continue;
     }
-    const answerHeld = prev && !isFresh && prev.status === r.status && r.status !== 'failed' && prev.version === version;
+    const answerHeld = prev && !isFresh && prev.status === r.status && r.status !== 'failed' && (settled || prev.version === version);
     upsert.run(id, r.facet, version, r.status, r.reason, r.attempts, source, answerHeld ? prev.at : now, unmeasurable[r.facet] ?? null);
   }
   // Whatever the columns no longer support (cleared, or a failure wiped by a
@@ -571,8 +584,10 @@ export function facetDerivationStamp(): string {
   // re-opens a 'capped-download' tail an earlier derivation had settled.
   // Revision 5 settles the tail of a file the edges scan found silent.
   // Revision 6 marks a placed tail without its loudness curve `no-curve`.
+  // Loudness v3 changes FACET_VERSIONS, so it needed no revision of its own.
   // Adding a facet changes FACET_VERSIONS, so the year facet's rows were
-  // derived for every track on the first open after it landed.
+  // derived for every track on the first open after it landed. Removing one does
+  // too: the stems facet's rows (#2661) went in that re-derive.
   return JSON.stringify({ revision: 6, analysis: ANALYSIS_VERSION, facets: FACET_VERSIONS });
 }
 
@@ -710,10 +725,9 @@ export function restampFacetRows(id: string, at: string): void {
 // An unmeasured tail's row goes: only the analysis it explained is cleared.
 // Without keepVocal a placed tail (v2) survives too, its columns kept by
 // clearAnalysis; an end-of-file one goes with its columns.
-export function clearFacetRows(opts: { keepVocal?: boolean; clearStems?: boolean } = {}): void {
+export function clearFacetRows(opts: { keepVocal?: boolean } = {}): void {
   const facets: Facet[] = ['head', 'clap'];
   if (!opts.keepVocal) facets.push('vocal');
-  if (opts.clearStems) facets.push('stems');
   const d = requireDb();
   d.prepare(
     `DELETE FROM track_facet_status
@@ -759,7 +773,7 @@ export function clearFacetFailures(id?: string): void {
 // or failed fewer than FACET_MAX_ATTEMPTS times. Ordered for stable resumption.
 // The year facet has its own retry rule (yearLookupDueIds).
 export function facetNeedsIds(facet: Facet, limit?: number): string[] {
-  if (facet === 'year') return yearLookupDueIds(Date.now(), limit);
+  if (facet === 'year') return yearLookupDueIds(Date.now(), { limit });
   const sql =
     `SELECT t.id FROM tracks t
        LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = ?
@@ -773,30 +787,44 @@ export function facetNeedsIds(facet: Facet, limit?: number): string[] {
   ).map(r => r.id);
 }
 
-// Era-suspect tracks owed a MusicBrainz lookup at `now`: never asked (no row,
-// which the walk leaves for a track it has just found suspect), outdated, or
-// failed and past its retry delay (original-year-policy.yearRetryDue). A
-// not-found answer is settled; it is asked again only by an explicit run.
-// A manual year is resolved, so it never appears here.
-export function yearLookupDueIds(now: number, limit?: number): string[] {
-  const rows = requireDb()
-    .prepare(
-      `SELECT t.id, s.version, s.status, s.attempts, s.at FROM tracks t
-         LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = 'year'
-        WHERE ${eraSuspectSql('t.')}
-          AND t.original_year IS NULL
-          AND (s.track_id IS NULL OR s.version < ? OR s.status = 'failed')
-        ORDER BY t.id`,
-    )
-    .all(FACET_VERSIONS.year) as Array<{ id: string; version: number | null; status: string | null; attempts: number | null; at: string | null }>;
-  const out: string[] = [];
-  const cap = limit && limit > 0 ? Math.floor(limit) : Infinity;
+// Era-suspect tracks with no year and what they are owed at `now`
+// (original-year-policy.yearDue is the whole rule). A track just found suspect
+// has no row, which reads as never asked. A manual year is resolved, so it
+// never appears here.
+const YEAR_OWED_SQL =
+  `SELECT t.id, s.status, s.version, s.attempts, s.at, s.source, t.original_year_checked_at AS checkedAt
+     FROM tracks t LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = 'year'
+    WHERE ${eraSuspectSql('t.')} AND t.original_year IS NULL`;
+type YearOwedRow = Omit<YearRowFacts, 'status'> & { id: string; status: string | null };
+const dueOf = (r: YearOwedRow, now: number, retryDays: number): YearDue | null =>
+  yearDue(r.status == null ? null : { ...r, status: r.status }, { now, retryDays, version: FACET_VERSIONS.year });
+
+// The due tracks in the order they are asked: never asked, failed, then the
+// answers asked again, oldest first so a capped pass works through all of them.
+// `retryDays` is the operator's setting (0 or absent: nothing expires);
+// `reaskLimit` caps the last group, `limit` the whole list.
+export function yearLookupDueIds(
+  now: number,
+  opts: { retryDays?: number; reaskLimit?: number; limit?: number } = {},
+): string[] {
+  const rows = requireDb().prepare(`${YEAR_OWED_SQL} ORDER BY t.id`).all() as YearOwedRow[];
+  const groups: Record<YearDue, YearOwedRow[]> = { new: [], failed: [], reask: [] };
   for (const r of rows) {
-    if (out.length >= cap) break;
-    if (r.status === 'failed' && (r.version ?? 0) >= FACET_VERSIONS.year && !yearRetryDue(r.attempts ?? 0, r.at, now)) continue;
-    out.push(r.id);
+    const due = dueOf(r, now, opts.retryDays ?? 0);
+    if (due) groups[due].push(r);
   }
-  return out;
+  // Array.sort is stable, so equal stamps keep the id order.
+  const asked = (r: YearOwedRow) => Date.parse(r.checkedAt ?? r.at ?? '') || 0;
+  groups.reask.sort((x, y) => asked(x) - asked(y));
+  if (opts.reaskLimit != null) groups.reask = groups.reask.slice(0, Math.max(0, opts.reaskLimit));
+  const ids = YEAR_DUE_ORDER.flatMap(k => groups[k]).map(r => r.id);
+  return opts.limit && opts.limit > 0 ? ids.slice(0, Math.floor(opts.limit)) : ids;
+}
+
+// What one track is owed, by the same rule; null when nothing.
+export function yearDueFor(id: string, now: number, retryDays = 0): YearDue | null {
+  const r = requireDb().prepare(`${YEAR_OWED_SQL} AND t.id = ?`).get(id) as YearOwedRow | undefined;
+  return r ? dueOf(r, now, retryDays) : null;
 }
 
 export interface FacetCount {
@@ -850,6 +878,10 @@ export interface FacetCell {
   reason: string | null;
   // When the row last changed; the year facet's retry delay counts from it.
   at?: string | null;
+  // Year rows only (original-year-policy.yearDue): who answered, and the
+  // track's own checked stamp, which a miss's age counts from.
+  source?: string | null;
+  checkedAt?: string | null;
 }
 
 // Stored rows for `facets`, keyed by track then facet. Tracks with no row for
@@ -859,14 +891,20 @@ export function loadFacetState(facets: readonly Facet[]): Map<string, Map<Facet,
   if (facets.length === 0) return out;
   const rows = requireDb()
     .prepare(
-      `SELECT track_id, facet, status, version, attempts, reason, at FROM track_facet_status
+      `SELECT track_id, facet, status, version, attempts, reason, at, source,
+              CASE WHEN facet = 'year'
+                THEN (SELECT original_year_checked_at FROM tracks WHERE id = track_id) END AS checkedAt
+         FROM track_facet_status
         WHERE facet IN (${facets.map(() => '?').join(',')})`,
     )
     .all(...facets) as Array<FacetCell & { track_id: string; facet: Facet }>;
   for (const r of rows) {
     let m = out.get(r.track_id);
     if (!m) out.set(r.track_id, (m = new Map()));
-    m.set(r.facet, { status: r.status, version: r.version, attempts: r.attempts, reason: r.reason, at: r.at ?? null });
+    m.set(r.facet, {
+      status: r.status, version: r.version, attempts: r.attempts, reason: r.reason, at: r.at ?? null,
+      ...(r.facet === 'year' ? { source: r.source, checkedAt: r.checkedAt } : {}),
+    });
   }
   return out;
 }

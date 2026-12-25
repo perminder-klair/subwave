@@ -15,7 +15,7 @@ import { COMPOSE_YML, COMPOSE_BYO_YML, COMPOSE_TTS_HEAVY_GPU_YML, COMPOSE_ANALYZ
 import { DEFAULT_SUBWAVE_HOME, writeHomeConfig } from '../home.ts';
 import { loadConfig, saveConfig } from '../config.ts';
 import { parseEnvFile, writeEnvFile } from '../util.ts';
-import { cliImageTag } from '../version.ts';
+import { cliImageTag, pinAhead } from '../version.ts';
 import { runStartCommand } from './start.ts';
 import {
   banner, header, ok, warn, info, muted, p, pc, exitIfCancelled, pauseForEnter,
@@ -41,13 +41,13 @@ function detectTimezone(): string {
 // `--yes` is for the curl|sh installer: it must skip every prompt, because on
 // macOS Bun delivers no stdin from a piped parent (oven-sh/bun#13374) and the
 // first Clack prompt would hang un-killably.
-export interface InitOptions {
+// Without it, each option given answers its own prompt and the rest are asked.
+interface InitOptions {
   yes?: boolean;
   mode?: Mode;
   adminUser?: string;
   adminPass?: string;
   siteUrl?: string;
-  tz?: string; // defaults to the detected host zone
   start?: boolean; // default true; the installer's `--no-start` maps to false
 }
 
@@ -57,22 +57,24 @@ export async function runInitCommand(opts: InitOptions = {}): Promise<void> {
   muted('After this, run `subwave start` then `subwave setup` to finish configuration.');
   console.log();
 
-  const answers = opts.yes ? defaultAnswers(opts) : await collectAnswers();
+  const answers = opts.yes ? defaultAnswers(opts) : await collectAnswers(opts);
   await scaffold(answers);
+  // The start below must run the install just written, whatever --home or
+  // SUBWAVE_HOME named before the prompt.
+  process.env.SUBWAVE_HOME = answers.home;
 
+  if (opts.start === false) {
+    console.log();
+    muted('Next:');
+    muted('  subwave start          # docker compose up -d');
+    muted('  subwave setup          # configure Navidrome / LLM / TTS / DJ');
+    return;
+  }
   if (opts.yes) {
-    if (opts.start !== false) {
-      await runStartCommand();
-    } else {
-      console.log();
-      muted('Next:');
-      muted('  subwave start          # docker compose up -d');
-      muted('  subwave setup          # configure Navidrome / LLM / TTS / DJ');
-    }
+    await runStartCommand();
     return;
   }
 
-  // scaffold() just persisted preferredEnv, so runStartCommand() won't re-ask.
   console.log();
   const startNow = exitIfCancelled(await p.confirm({
     message: 'Bring the stack up now?',
@@ -85,12 +87,15 @@ export async function runInitCommand(opts: InitOptions = {}): Promise<void> {
   await pauseForEnter();
 }
 
+function expandHome(dir: string): string {
+  return dir.startsWith('~/') ? resolve(homedir(), dir.slice(2)) : resolve(dir);
+}
+
 // Mirrors collectAnswers()'s defaults, minus the prompts. Never clobbers an
 // existing install.
 function defaultAnswers(opts: InitOptions): InitAnswers {
   const envHome = process.env.SUBWAVE_HOME?.trim();
-  const homeRaw = envHome || DEFAULT_SUBWAVE_HOME;
-  const homeAbs = homeRaw.startsWith('~/') ? resolve(homedir(), homeRaw.slice(2)) : resolve(homeRaw);
+  const homeAbs = expandHome(envHome || DEFAULT_SUBWAVE_HOME);
 
   if (existsSync(resolve(homeAbs, 'docker-compose.yml'))) {
     warn(`${homeAbs} already contains a docker-compose.yml — leaving it untouched.`);
@@ -104,22 +109,25 @@ function defaultAnswers(opts: InitOptions): InitAnswers {
     adminUser: opts.adminUser ?? 'admin',
     adminPass: opts.adminPass ?? crypto.randomBytes(16).toString('hex'),
     siteUrl: opts.siteUrl ?? '',
-    tz: opts.tz?.trim() || detectTimezone(),
+    tz: detectTimezone(),
   };
 }
 
-async function collectAnswers(): Promise<InitAnswers> {
+async function collectAnswers(opts: InitOptions): Promise<InitAnswers> {
+  // --home arrives as SUBWAVE_HOME. It pre-fills rather than skips: this is the
+  // one answer that decides what gets overwritten.
+  const homeDefault = expandHome(process.env.SUBWAVE_HOME?.trim() || DEFAULT_SUBWAVE_HOME);
   const home = exitIfCancelled(await p.text({
     message: 'Install directory',
-    initialValue: DEFAULT_SUBWAVE_HOME,
-    placeholder: DEFAULT_SUBWAVE_HOME,
+    initialValue: homeDefault,
+    placeholder: homeDefault,
     validate: (v) => {
       if (!v) return 'Required.';
       if (!v.startsWith('/') && !v.startsWith('~/')) return 'Use an absolute path or ~/something.';
       return undefined;
     },
   }), { backOnCancel: false });
-  const homeAbs = home.startsWith('~/') ? resolve(homedir(), home.slice(2)) : resolve(home);
+  const homeAbs = expandHome(home);
 
   if (existsSync(resolve(homeAbs, 'docker-compose.yml'))) {
     warn(`${homeAbs} already contains a docker-compose.yml.`);
@@ -136,7 +144,7 @@ async function collectAnswers(): Promise<InitAnswers> {
   }
 
   // Dev isn't an option here — devs use `git clone` + `npm start`, no init step.
-  const mode = exitIfCancelled(await p.select<Mode>({
+  const mode = opts.mode ?? exitIfCancelled(await p.select<Mode>({
     message: 'Deployment shape',
     initialValue: 'prod',
     options: [
@@ -154,19 +162,19 @@ async function collectAnswers(): Promise<InitAnswers> {
   }), { backOnCancel: false });
 
   // Mandatory in prod — the controller exits without them.
-  const adminUser = exitIfCancelled(await p.text({
+  const adminUser = opts.adminUser ?? exitIfCancelled(await p.text({
     message: 'Admin username (gates /admin and /onboarding)',
     initialValue: 'admin',
     placeholder: 'admin',
   }), { backOnCancel: false });
 
-  const adminPass = exitIfCancelled(await p.password({
+  const adminPass = opts.adminPass ?? (exitIfCancelled(await p.password({
     message: 'Admin password (leave blank to generate a random one)',
-  }), { backOnCancel: false }) || crypto.randomBytes(16).toString('hex');
+  }), { backOnCancel: false }) || crypto.randomBytes(16).toString('hex'));
 
   // Cosmetic: OG cards, canonical URLs, sitemap, manifest. Blank falls back to
   // a localhost origin.
-  const siteUrl = exitIfCancelled(await p.text({
+  const siteUrl = opts.siteUrl ?? exitIfCancelled(await p.text({
     message: 'Public site URL (https://radio.example.com — blank to defer)',
     initialValue: '',
     placeholder: 'https://radio.example.com',
@@ -225,7 +233,10 @@ async function scaffold(a: InitAnswers): Promise<void> {
   // Unpinned, image refs float on :latest and can drift ahead of the compose
   // files this binary carries. A dev build has no tag to pin to.
   const pinTag = cliImageTag();
-  if (pinTag) {
+  const ahead = pinTag ? pinAhead(readFileSync(envPath, 'utf8'), pinTag) : null;
+  if (ahead) {
+    warn(`.env pins SUBWAVE_VERSION ${ahead}, newer than this CLI (${pinTag}) — left as it is. Run \`subwave self-update\`.`);
+  } else if (pinTag) {
     applyVersionPin(envPath, pinTag);
     ok(`pinned SUBWAVE_VERSION=${pinTag} (images track this CLI; delete the line to follow :latest)`);
   } else {
@@ -236,7 +247,7 @@ async function scaffold(a: InitAnswers): Promise<void> {
   writeHomeConfig({ home: a.home });
   ok('recorded install path in ~/.config/subwave/config.json');
 
-  // preferredEnv is what makes future `subwave start` skip the env prompt.
+  // `subwave start` with no argument brings up preferredEnv.
   saveConfig({ ...loadConfig(), preferredEnv: a.mode });
 
   // A generated password is shown once and lives only in the .env just written.

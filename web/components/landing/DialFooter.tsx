@@ -21,7 +21,7 @@ import styles from './landing.module.css';
 // over ordinary links: without a mouse, and on a narrow screen, they are three
 // plain rows and the needle, scale and readout are gone.
 //
-// The shop, the supplement and the one advertisement show only on the
+// The press kit, the shop, the supplement and the one advertisement show only on the
 // project's own site (IS_OFFICIAL_HOST): every install serves these pages, and
 // they have no business on another operator's domain. The ad is a plain link,
 // labelled, with rel="sponsored".
@@ -41,8 +41,10 @@ const BANDS: { tag: string; name: string; links: FootLink[] }[] = [
       { href: '/listen', label: 'Open the player' },
       { href: '/stations', label: 'Stations on air' },
       { href: '/news', label: 'Dispatches' },
+      { href: '/changelog', label: 'Changelog' },
       { href: '/manual', label: 'Manual' },
       { href: '/setup', label: 'Setup' },
+      ...(IS_OFFICIAL_HOST ? [{ href: '/press', label: 'Press kit' }] : []),
     ],
   },
   {

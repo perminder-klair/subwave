@@ -1,6 +1,6 @@
 // Direct requests: interpret once, then resolve identity and eligibility in code.
 // No model tools or station/session state belong in this module.
-import { artistNameKey, artistParticipantKeys, nameKey } from './recency.js';
+import { artistNameKey, artistParticipantKeys, isVariousArtistsName, nameKey } from './recency.js';
 import {
   languageTerms,
   requestName,
@@ -852,19 +852,7 @@ const byNearTitleScore = <T extends { id: string }>(a: { row: T; score: number }
 // The library titles near the listener's words, best first: every row whose
 // title scores at least `minScore`, as a full requestTitleSimilarity pass over
 // the rows would find, but only the rows the prefilter above keeps are scored.
-// Ties keep a stable order by id.
-export function nearTitleMatches<T extends { id: string; title?: string | null }>(
-  term: string,
-  rows: readonly T[],
-  minScore = NEAR_TITLE_MIN_SCORE,
-): Array<{ row: T; score: number }> {
-  const found: Array<{ row: T; score: number }> = [];
-  scoreNearTitles(term, nearTitleProbe(term), rows, minScore, found);
-  pruneNearTitleMemo(term, rows);
-  return found.sort(byNearTitleScore);
-}
-
-// The same answer for the request route, a slice of rows at a time with the
+// Ties keep a stable order by id. It takes a slice of rows at a time with the
 // event loop between slices, so a large library never holds the controller in
 // one block (the first call after a start also builds every title's probe),
 // and the request's deadline can stop it between slices.
@@ -1256,6 +1244,66 @@ export interface RequestedRecording {
   // Do the words ask for this exact hit to be played, plainly enough that the
   // request agent stops searching on it? Stricter than isExact.
   asksToPlay(song: RequestSong): boolean;
+  // The words name a title and an artist, so only an exact hit answers them.
+  titleAndArtist: boolean;
+}
+
+// The acts of a joint credit the server lists as one name ("Tegi Pannu & SOE").
+// These joins sit inside act names too ("Simon & Garfunkel"), so this split is
+// evidence only beside a matching title, never an artist match of its own.
+const JOINT_CREDIT = /\s*[,;]\s*|\s+(?:&|\+|\/|x|and|with|vs\.?)\s+/iu;
+
+function jointActs(song: RequestSong): string[] {
+  return creditKeys(song).flatMap(credit => {
+    const acts = credit.split(JOINT_CREDIT).map(act => act.trim()).filter(act => requestName(act));
+    return acts.length > 1 ? acts : [];
+  });
+}
+
+// Is a song a copy of one already heard or queued, whatever its id? The same
+// song carries another id on another source or album, and its tags differ with
+// it ("Mehfil" by one, "Mehfil (feat. A & B)" by the other), so an id alone let
+// a request replay a song that had just finished. Two rows are one song when
+// their titles match, featured credits and edition labels aside, and they share
+// an act. Live, remix and acoustic cuts stay their own songs, and a row with no
+// usable artist is never a copy of anything.
+//
+// The acts are compared first: they are set lookups, and a title comparison is
+// not cheap enough to run against two hours of plays for every candidate.
+const NO_ACT = new Set(['unknown', 'unknown artist']);
+
+function repeatActs(song: RepeatSong): string[] {
+  const credited = { ...song, id: '' } as RequestSong;
+  return [...creditKeys(credited), ...jointActs(credited)]
+    .map(artistIdentityKey)
+    .filter(act => act && !NO_ACT.has(act) && !isVariousArtistsName(act));
+}
+
+export interface RepeatSong {
+  title?: string | null;
+  artist?: string | null;
+  artists?: unknown;
+}
+
+export function repeatFinder<T extends RepeatSong>(songs: Iterable<T>): (song: RepeatSong | null | undefined) => T | null {
+  const byAct = new Map<string, Set<T>>();
+  for (const song of songs) {
+    if (!song.title) continue;
+    for (const act of repeatActs(song)) {
+      const rows = byAct.get(act);
+      if (rows) rows.add(song); else byAct.set(act, new Set([song]));
+    }
+  }
+  return song => {
+    if (!song?.title || !byAct.size) return null;
+    for (const act of repeatActs(song)) {
+      for (const row of byAct.get(act) ?? []) {
+        // An edition label counts only on the asking side, so ask both ways.
+        if (requestTitleMatches(song.title, row.title) || requestTitleMatches(row.title, song.title)) return row;
+      }
+    }
+    return null;
+  };
 }
 
 // The framing that asks for music outright: "play X", "could you put on X".
@@ -1310,6 +1358,10 @@ function asksBeyond(text: string, title: string, credits: string[]): boolean {
 // "Disturbia - Rihanna" is read as "Rihanna" by "Disturbia". There the track's
 // title and credits must account for every word but framing.
 //
+// "Misunderstood by Tegi Pannu" is also met by "Misunderstood" credited to "Tegi
+// Pannu & SOE", one act of the pair, but only when no recording carries the
+// credit as they wrote it.
+//
 // A pin outranks the model's own reading, so a doubt pins nothing: the model's
 // search still runs. Wrong here is a wrong song on air, and a miss is the
 // behaviour this replaced.
@@ -1322,14 +1374,15 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
   const title = literal.title || literal.bareName;
   if (!title || (literal.title && literal.language)) return null;
   if (!artist && requestName(title).split(' ').every(word => GENERIC_ASK.has(word))) return null;
-  const isExact = (song: RequestSong) => {
+  const meets = (song: RequestSong, acts: string[]) => {
     const name = String(song.title ?? '');
-    const credits = creditKeys(song);
+    const credits = [...creditKeys(song), ...acts];
     const named = (requestTitleMatches(title, name)
-      && (requestArtistMatches(artist, song) || credits.some(credit => headsLiteral(artist ?? '', credit))))
+      && (requestArtistMatches(artist, song) || acts.some(act => requestArtistMatches(artist, { id: song.id, artist: act })) || credits.some(credit => headsLiteral(artist ?? '', credit))))
       || (!framingOnly(name) && namedInRequest(said, name, credits));
     return named && !asksBeyond(said, name, credits);
   };
+  const isExact = (song: RequestSong) => meets(song, []) || meets(song, jointActs(song));
   // An exact hit is evidence; ending the search on it is a decision, so it asks
   // for more (#2528). A title alone is no ask for music: "hello", "thank you" and
   // "who is this?" are titles too, and the model must stay free to answer them
@@ -1341,7 +1394,7 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
   const asksToPlay = (song: RequestSong) => {
     if (!isExact(song)) return false;
     const name = String(song.title ?? '');
-    const credits = creditKeys(song).filter(Boolean);
+    const credits = [...creditKeys(song), ...jointActs(song)].filter(Boolean);
     const untitled = maskNames(said, [name], ' ', false);
     if (!PLAY_LEAD.test(said) && !credits.some(credit => inRequest(untitled, credit))) return false;
     const rest = maskNames(said, [name, ...credits], ' ', false);
@@ -1353,7 +1406,12 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
     asksToPlay,
     // A bare name that is also an act on the page names the act: "play Queen"
     // is not a request for Perfume Genius's "Queen".
-    exactIn: songs => (!artist && songs.some(song => requestArtistMatches(title, song)) ? [] : songs.filter(isExact)),
+    exactIn: songs => {
+      if (!artist && songs.some(song => [song, ...jointActs(song).map(act => ({ id: song.id, artist: act }))].some(credited => requestArtistMatches(title, credited)))) return [];
+      const own = songs.filter(song => meets(song, []));
+      return own.length ? own : songs.filter(isExact);
+    },
+    titleAndArtist: !!(literal.title && artist),
   };
 }
 
@@ -1498,7 +1556,7 @@ export function normalizeRequestMatch(match: RequestMatch, options: { moods?: re
 // The listener's words as an exact title, then an exact artist: no fuzzy
 // reading, so "rock" can't land on "Rocks", and no pools. This is what the
 // words get when no interpreter can answer. One that can reads first.
-export function resolveExactName(name: string, deps: Pick<Parameters<typeof resolveDirectRequest>[1], 'catalog' | 'recentIds' | 'queuedIds' | 'currentId' | 'signal' | 'heldBack'>): Promise<RequestSelection> {
+export function resolveExactName(name: string, deps: Pick<Parameters<typeof resolveDirectRequest>[1], 'catalog' | 'recentIds' | 'queuedIds' | 'currentId' | 'repeatOf' | 'signal' | 'heldBack'>): Promise<RequestSelection> {
   return resolveDirectRequest({
     kind: 'track', title: name, artist: null, album: null, scope: 'song', literal: true, titleOnly: true,
   }, { ...deps, exactOnly: true, exactIdentity: true, moodSongs: async () => [], fallbackSongs: async () => [] });
@@ -1519,6 +1577,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   recentIds: Set<string>;
   queuedIds: Set<string>;
   currentId?: string | null;
+  // Is this another copy of a song that is queued, on air or on cooldown, under
+  // an id the sets above don't hold (queue.requestRepeats)?
+  repeatOf?(song: RequestSong): 'cooldown' | 'already-queued' | null;
   moodSongs(mood: string): Promise<RequestSong[]>;
   languageSongs?(language: string): Promise<RequestSong[]>;
   fallbackSongs(): Promise<RequestSong[]>;
@@ -1601,8 +1662,11 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const contextProven = (song: RequestSong) => !match.releaseContext
     || title === match.releaseContext.wholeTitle
     || releaseContextMatches(match.releaseContext, song);
-  const identity = (song: RequestSong, scripts: TitleScripts = 'across') => (!title || requestTitleMatches(title, song.title, scripts))
-    && requestCandidateArtistMatches(resolvedArtistName, song)
+  // `joint` also reads one act of a joint credit as the artist (jointActs), only
+  // beside a named title.
+  const identity = (song: RequestSong, scripts: TitleScripts = 'across', joint = false) => (!title || requestTitleMatches(title, song.title, scripts))
+    && (requestCandidateArtistMatches(resolvedArtistName, song) || (joint && !!title
+      && jointActs(song).some(act => requestCandidateArtistMatches(resolvedArtistName, { id: song.id, artist: act }))))
     && (!match.album || requestName(song.album) === requestName(match.album))
     && contextProven(song);
   const tags = (song: RequestSong) => [song.genre, ...(song.genres || []).map(g => typeof g === 'string' ? g : g.name)].map(requestName).filter(Boolean);
@@ -1624,7 +1688,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const constraints = (song: RequestSong, source: string) =>
     (!requiredGenre || (genre && source === `genre:${genre}`) || genreMatches(song))
     && (!requiredLanguage || (source === 'language-library' && languagePool.length > 0) || languageMatches(song));
-  const eligible = (song: RequestSong) => !recentIds.has(song.id) && !queuedIds.has(song.id) && song.id !== currentId;
+  const eligible = (song: RequestSong) => !recentIds.has(song.id) && !queuedIds.has(song.id) && song.id !== currentId && !deps.repeatOf?.(song);
+  const refusedAs = (song: RequestSong): 'cooldown' | 'already-queued' => queuedIds.has(song.id) || song.id === currentId ? 'already-queued'
+    : recentIds.has(song.id) ? 'cooldown' : deps.repeatOf?.(song) ?? 'cooldown';
   const unique = (songs: RequestSong[]) => [...new Map(songs.filter(s => s?.id).map(s => [s.id, s])).values()];
   let similaritySeed: RequestSong | null = null;
   const overlap = (left: string[], right: string[]) => {
@@ -1732,9 +1798,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     }
     return { titles: titles.size > 1, acts: acts.size > 1 };
   };
-  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs): RequestSelection | null => {
+  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs, joint = false): RequestSelection | null => {
     const tie = exact ? ambiguousBridges(judged, scripts) : { titles: false, acts: false };
-    const isName = (s: RequestSong) => identity(s, scripts)
+    const isName = (s: RequestSong) => identity(s, scripts, joint)
       && !(tie.titles && bridgedTitle(s)) && !(tie.acts && bridgedActs(s).length);
     const found = unique(songs).filter(s => constraints(s, source) && (!exact || isName(s)));
     const pool = deps.heldBack ? found.filter(s => !deps.heldBack!(s)) : found;
@@ -1766,7 +1832,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       return {
         track,
         source,
-        outcome: queuedIds.has(track.id) || track.id === currentId ? 'already-queued' : 'cooldown',
+        outcome: refusedAs(track),
         errors,
       };
     }
@@ -1780,8 +1846,14 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     };
   };
   const refusal = (): RequestSelection | null => held ? {
-    ...held, outcome: queuedIds.has(held.track.id) || held.track.id === currentId ? 'already-queued' : 'cooldown', errors,
+    ...held, outcome: refusedAs(held.track), errors,
   } : heldByShow ? { ...heldByShow, outcome: 'matched', errors, unmetPreferences: [] } : null;
+
+  // A recording under a joint credit, asked for by one of its acts. It comes
+  // after every recording that carries the credit as written, one that is
+  // refused by name included, and before any near title.
+  const selectJoint = (songs: RequestSong[]) => title && resolvedArtistName
+    ? select(songs, 'joint-credit', true, 'across', songs, true) || refusal() : null;
 
   if (match.similarTo) {
     const seedRequest: RequestMatch = {
@@ -1898,6 +1970,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       }
       // The same order for a named artist: the library's own spelling of it
       // ("Guns and Roses" is Guns N' Roses) proves a hit before any near match.
+      let librarySpelling: string | null = null;
       if (artistName && !match.reversible && !actTried) {
         const artist = await resolveArtist(artistName);
         const spelled = artist && ((!match.literal && !unverifiedConditions.length) || requestArtistMatches(artistName, { id: artist.id, artist: artist.name }))
@@ -1907,6 +1980,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
           const exact = select(searched, 'search') || refusal();
           if (exact) return exact;
           resolvedArtistName = artistName;
+          librarySpelling = spelled;
         }
       }
       // Navidrome's token search is intentionally bounded and may miss a
@@ -1930,6 +2004,13 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       const localExact = select(searched, 'search-transliterated', true, 'across', bridged)
         || select(local, 'local-library', true, 'across', bridged) || refusal();
       if (localExact) return localExact;
+      for (const spelling of [artistName, librarySpelling]) {
+        if (!spelling) continue;
+        resolvedArtistName = spelling;
+        const shared = selectJoint(bridged);
+        resolvedArtistName = artistName;
+        if (shared) return shared;
+      }
       const fuzzy = selectFuzzy(searched, 'search') || (localAsked ? selectFuzzy(local, 'local-fuzzy') : null);
       if (fuzzy) return fuzzy;
       // Generic "Title from Artist" is also a common artist frame. Try that
@@ -1978,7 +2059,8 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     if (match.reversible && artistName) {
       const reading = { title, artistName };
       [title, artistName, resolvedArtistName] = [reading.artistName, reading.title, reading.title];
-      const swapped = select(await search(title), 'search') || refusal();
+      const hits = await search(title);
+      const swapped = select(hits, 'search') || refusal() || selectJoint(hits);
       if (swapped) return swapped;
       [title, artistName, resolvedArtistName] = [reading.title, reading.artistName, reading.artistName];
     }
@@ -1994,7 +2076,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const hits = await search(term);
     for (const artist of match.artist ? [match.artist] : others.length ? others : [null]) {
       resolvedArtistName = artist;
-      const hit = select(hits, 'search') || refusal();
+      const hit = select(hits, 'search') || refusal() || selectJoint(hits);
       if (hit) return hit;
     }
     [title, resolvedArtistName] = [null, match.artist];

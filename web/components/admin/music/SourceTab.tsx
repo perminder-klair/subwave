@@ -45,6 +45,7 @@ import { SourceFields } from './SourceFields';
 import { PluginInstall } from './PluginInstall';
 import { SourcePicker } from './SourcePicker';
 import { TestResultLine } from './TestResultLine';
+import { readingText, testSource } from './testSource';
 import { MUSIC_RELINK_KEY, MUSIC_SOURCE_KEY, type MusicSaveResponse, type MusicSourceView } from './queries';
 import {
   ADVANCED,
@@ -62,7 +63,6 @@ import {
   selectablePlugins,
   selectionLabel,
   selectionPayload,
-  sentConfig,
   sourceOptions,
   storedSource,
   withAddedSource,
@@ -128,41 +128,6 @@ interface Draft {
   combined: boolean;
   sources: DraftSource[];
 }
-
-// A source reading its library for the first time (a long playlist, a server
-// mid-scan) answers the router's probe with `reading`. That is not a failure:
-// ask again until it is ready, for about three minutes.
-const READ_WAIT_MS = 4_000;
-const READ_TRIES = 12;
-
-/** Test one draft source, waiting out a first read. `onReading` gets the tracks read so far. */
-async function testSource(
-  adminFetch: AdminFetch,
-  source: DraftSource,
-  plugin: MusicPluginInfo | undefined,
-  onReading: (count: number | null) => void,
-  alive: () => boolean,
-): Promise<RouterTestResult> {
-  for (let i = 0; ; i++) {
-    let r: RouterTestResult;
-    try {
-      r = await adminJson<RouterTestResult>(adminFetch, '/settings/music-source/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plugin: source.plugin, config: sentConfig(source, plugin) }),
-      });
-    } catch (err) {
-      return { ok: false, state: 'error', error: errorMessage(err) };
-    }
-    if (!r.reading || !alive()) return r;
-    if (i >= READ_TRIES) return { ...r, error: `${r.error ?? 'still reading its library'}. It is taking a while: try again in a minute.` };
-    onReading(r.readCount ?? null);
-    await new Promise((ok) => setTimeout(ok, READ_WAIT_MS));
-  }
-}
-
-const readingText = (count: number | null) =>
-  `Reading the library for the first time${count !== null ? ` (${num(count)} tracks so far)` : ''}. This can take a minute.`;
 
 function useAlive(): () => boolean {
   const ref = useRef(true);
@@ -378,7 +343,7 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
           <li>Mood tags, analysis, likes and the blocklist move across by artist, title, album and length, in the background. Progress shows on this page.</li>
           <li>Tracks {x.label} doesn&apos;t have are kept out of picks, not deleted. Remove them from Library when you&apos;re sure; switching back brings them back.</li>
           <li>{onAirLabel}&apos;s settings stay on file, and this page offers the way back.</li>
-          <li>Show playlist pins and playlist recipes point at the old server&apos;s playlists and need re-picking.</li>
+          <li>Playlists kept on the station come along. Show pins and recipes for the old server&apos;s playlists need re-picking; they are kept, so they work again if you switch back.</li>
         </ul>
       ) : undefined,
       confirmLabel: `Switch to ${x.label}`,
@@ -617,7 +582,7 @@ function NotOnAir({ target, onAir, combined, sameLibrary, onAdd, addLabel }: { t
 
 function ActionBar({ note, problem, label, busy, disabled, onClick }: { note: string; problem: boolean; label: string; busy: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bg px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
+    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bar px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
       <span role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12.5px] leading-[1.5]', problem ? 'text-[var(--danger)]' : 'text-muted')}>
         {note}
       </span>
@@ -699,7 +664,7 @@ function CombinedSources({ plugins, sources, setSources, sourceFor, adminFetch }
       <Card title="Combined library" sub="several libraries, one station">
         <div className="field-hint">
           The station plays from every source below as one library. Lists are interleaved, and each track still
-          streams from the server it lives on. Nothing is de-duplicated, so an album two sources hold appears twice.
+          streams from the server it lives on. Nothing is de-duplicated, so an album two sources hold appears twice. New playlists are kept on the station, so they can mix sources.
           Every source must answer for the station to switch. Combining is still experimental.
         </div>
       </Card>

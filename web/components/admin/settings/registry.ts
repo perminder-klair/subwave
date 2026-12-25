@@ -49,9 +49,8 @@ export const LLM_PROVIDER_FORM_KEYS = [
 // stem cache under transitions; it saves to `audio.*`). One list, read by the
 // section's dirty check and its SaveBar's error scope.
 export const STEM_FORM_KEYS = [
-  'transitions.stemsEnabled', 'transitions.pairDrain', 'transitions.stemsStyle', 'transitions.newStyleStemBlends', 'transitions.cacheNewStyleStems',
-  'transitions.newStyleStemBeats', 'transitions.stemBlends', 'transitions.pickTimeStems',
-  'transitions.stemCache', 'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
+  'transitions.stemMixes', 'transitions.pairDrain', 'transitions.cacheNewStyleStems',
+  'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
 ] as const;
 
 // `satisfies`, never a `readonly SectionSpec[]` annotation: the annotation
@@ -135,7 +134,7 @@ export const SECTIONS = [
     // `transitions` is split at the leaf: the crossfade curve and the DJ
     // transition effects stay on Broadcast & mixer, where their cards are.
     id: 'stems', group: 'operations', label: 'Stems',
-    hint: 'cache · blends · cleanup', icon: Layers,
+    hint: 'mixes · cache · cleanup', icon: Layers,
     formKeys: STEM_FORM_KEYS,
   },
   {
@@ -186,7 +185,6 @@ export const RESTART_PATHS: readonly string[] = [
   'stream.opusEnabled',
   'stream.opusBitrate',
   'stream.flacEnabled',
-  'stream.oggIcyMetadata',
   'stream.aacEnabled',
   'stream.aacBitrate',
   'stream.bitrate',
@@ -211,7 +209,7 @@ export const ADVANCED_CARDS: Partial<Record<SectionId, readonly string[]>> = {
   listeners: ['ai-dj-influence'],
   broadcast: [
     'crossfade', 'duck-depth', 'dj-transition-effects', 'max-track-length', 'dead-air-trim',
-    'loudness-levelling', 'opus-stream', 'flac-stream', 'ogg-metadata',
+    'loudness-levelling', 'opus-stream', 'flac-stream',
     'aac-stream', 'stream-mp3-bitrate', 'listener-buffer', 'max-listeners',
     'listener-country',
   ],
@@ -343,6 +341,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Last.fm track tags', section: 'library', card: 'Enrichment', keywords: 'lastfm per song crowd tags backfill' },
   { label: 'Tags from Discogs (genres and styles, per album)', section: 'library', card: 'Enrichment', keywords: 'discogs styles genres album crowd tags lastfm replacement' },
   { label: 'Lyrics', section: 'library', card: 'Enrichment', keywords: 'lyrics embed text' },
+  { label: 'Ask again for missing original years', section: 'library', card: 'Enrichment', keywords: 'musicbrainz discogs year era not found retry days expire' },
 
   // ── web search ─────────────────────────────────────────────────────────────
   { label: 'Provider', section: 'search', card: 'Provider', keywords: 'duckduckgo tavily brave searxng keenable parallel firecrawl outcrawl specstream live facts' },
@@ -387,10 +386,11 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },
-  { label: 'Pair-aware transitions', section: 'stems', card: 'Stems', keywords: 'pair drain successor crossfade' },
-  { label: 'Stem cache', section: 'stems', card: 'Stems', keywords: 'demucs drums bass vocals disk' },
-  { label: 'Stem cache budget', section: 'stems', card: 'Stems', keywords: 'gb evict oldest' },
-  { label: 'Stem-blend seams', section: 'stems', card: 'Stems', keywords: 'drums carry under intro blend' },
+  { label: 'Stem mixes', section: 'stems', card: 'Stem mixes', keywords: 'stem blend beats legacy new style drums bass vocals tempo match beat sync' },
+  { label: 'Pair-aware transitions', section: 'stems', card: 'Stem mixes', keywords: 'pair drain successor crossfade' },
+  { label: 'Keep stems for reuse', section: 'stems', card: 'Stem mixes', keywords: 'stem cache demucs disk' },
+  { label: 'Stem cache budget', section: 'stems', card: 'Stem mixes', keywords: 'gb evict oldest' },
+  { label: 'Delete old stems', section: 'stems', card: 'Delete old stems', keywords: 'legacy stem cache cleanup disk space free' },
   { label: 'Orphan stems cleanup', section: 'stems', card: 'Orphan stems cleanup', keywords: 'quarantine purge deleted tracks left library reclaim disk daily pass' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },
   { label: 'Cut fade endings at their audible end', section: 'broadcast', card: 'Crossfade', keywords: 'fade out ending tail silence quiet inaudible cue out exit overlap' },
@@ -407,10 +407,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Loudness source', section: 'broadcast', card: 'Loudness levelling', keywords: 'replaygain measured lufs' },
   { label: 'Target loudness', section: 'broadcast', card: 'Loudness levelling', keywords: 'lufs normalisation level' },
   { label: 'Max boost', section: 'broadcast', card: 'Loudness levelling', keywords: 'db cap gain ceiling' },
-  { label: 'Serve the secondary Opus mount', section: 'broadcast', card: 'Opus stream', keywords: 'opus ogg mount restart' },
+  { label: 'Serve the secondary Opus mount', section: 'broadcast', card: 'Opus stream', keywords: 'opus ogg mount metadata tags restart' },
   { label: 'Bitrate', section: 'broadcast', card: 'Opus stream', keywords: 'opus kbps restart' },
-  { label: 'Serve the lossless FLAC mount', section: 'broadcast', card: 'FLAC stream', keywords: 'flac lossless ogg mount restart' },
-  { label: 'Push ICY track titles on the Opus mount', section: 'broadcast', card: 'Ogg metadata', keywords: 'opus icy metadata ogg flac native tags titles' },
+  { label: 'Serve the lossless FLAC mount', section: 'broadcast', card: 'FLAC stream', keywords: 'flac lossless ogg mount metadata tags restart' },
   { label: 'Serve the AAC mount', section: 'broadcast', card: 'AAC stream', keywords: 'aac adts mount restart' },
   { label: 'Bitrate', section: 'broadcast', card: 'AAC stream', keywords: 'aac kbps restart' },
   { label: 'Bitrate', section: 'broadcast', card: 'Stream MP3 bitrate', keywords: 'mp3 kbps stream restart' },

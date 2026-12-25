@@ -490,6 +490,15 @@ test('a playing recording is refused even with the repeat cooldown disabled', as
   assert.equal((await resolveDirectRequest(songRequest, f.deps)).outcome, 'already-queued');
 });
 
+for (const refused of ['cooldown', 'already-queued'] as const) {
+  test(`another source's copy of a named recording is refused by name as ${refused}, never queued`, async () => {
+    const f = fixture({ searchPage: async () => ({ songs: [exact], rawCount: 1 }) });
+    const r = await resolveDirectRequest(songRequest, { ...f.deps, repeatOf: song => (song.id === exact.id ? refused : null) });
+    assert.equal(r.track?.id, exact.id);
+    assert.equal(r.outcome, refused);
+  });
+}
+
 test('cooldown off does not invent a two-hour exclusion', async () => {
   const f = fixture();
   assert.equal((await resolveDirectRequest(songRequest, f.deps)).outcome, 'matched');
@@ -1545,4 +1554,59 @@ test('a named seed with no neighbours falls to a stand-in instead of a refusal',
   const r = await resolveDirectRequest(modelFreeRequest('something like Tum Hi Ho'), { ...f.deps, similarSeedSongs: async () => [] });
   assert.equal(r.track?.id, filler.id);
   assert.equal(r.outcome, 'substituted');
+});
+
+// One act of a credit the server lists as one name, beside a matching title.
+const joint: RequestSong = { id: 'joint', title: 'Misunderstood', artist: 'Tegi Pannu & SOE' };
+const namesake: RequestSong = { id: 'namesake', title: 'Misunderstood', artist: 'Kenny K-Shot' };
+const page = (...songs: RequestSong[]) => ({ searchPage: async () => ({ songs, rawCount: songs.length }), resolveArtist: async () => null });
+const jointAsk: RequestMatch = { title: 'Misunderstood', artist: 'Tegi Pannu', search_terms: ['Misunderstood', 'Tegi Pannu'], scope: 'song' };
+
+test('a title by one act of a joint credit is that recording, never another act\'s song of the name', async () => {
+  for (const match of [jointAsk, modelFreeRequest('Misunderstood by Tegi Pannu'), modelFreeRequest('Tegi Pannu - Misunderstood')]) {
+    const r = await resolveDirectRequest(match, { ...fixture(page(namesake, joint)).deps, text: 'Misunderstood by Tegi Pannu' });
+    assert.equal(r.track?.id, 'joint');
+    assert.equal(r.outcome, 'matched');
+  }
+  for (const artist of ['SOE, Tegi Pannu', 'SOE x Tegi Pannu', 'A, B & Tegi Pannu']) {
+    const r = await resolveDirectRequest(jointAsk, fixture(page(namesake, { ...joint, artist })).deps);
+    assert.deepEqual([r.track?.id, r.outcome], ['joint', 'matched'], artist);
+  }
+});
+
+test('a joint credit on cooldown or in the queue is refused by name, never swapped', async () => {
+  const recent = await resolveDirectRequest(jointAsk, { ...fixture(page(namesake, joint)).deps, recentIds: new Set(['joint']) });
+  assert.deepEqual([recent.track?.id, recent.outcome], ['joint', 'cooldown']);
+  const queued = await resolveDirectRequest(jointAsk, { ...fixture(page(namesake, joint)).deps, queuedIds: new Set(['joint']) });
+  assert.deepEqual([queued.track?.id, queued.outcome], ['joint', 'already-queued']);
+});
+
+test('the act\'s own recording outranks one it shares, even on cooldown', async () => {
+  const solo = { ...joint, id: 'solo', artist: 'Tegi Pannu' };
+  const r = await resolveDirectRequest(jointAsk, fixture(page(joint, solo)).deps);
+  assert.deepEqual([r.track?.id, r.outcome], ['solo', 'matched']);
+  const held = await resolveDirectRequest(jointAsk, { ...fixture(page(joint, solo)).deps, recentIds: new Set(['solo']) });
+  assert.deepEqual([held.track?.id, held.outcome], ['solo', 'cooldown']);
+});
+
+test('a joint credit is no match on part of an act, another title, or the artist alone', async () => {
+  for (const match of [{ ...jointAsk, artist: 'Pannu' }, { ...jointAsk, title: 'Another Name' }, { ...jointAsk, artist: 'SOE Band' }]) {
+    const r = await resolveDirectRequest(match, { ...fixture(page(joint)).deps, exactOnly: true });
+    assert.notEqual(r.outcome, 'matched', JSON.stringify(match));
+  }
+  const alone = await resolveDirectRequest({ artist: 'Tegi Pannu' }, { ...fixture(page(joint)).deps, exactOnly: true });
+  assert.notEqual(alone.outcome, 'matched');
+});
+
+test('the library\'s own spelling of the act proves its joint credit too', async () => {
+  const f = fixture({ ...page(namesake, joint), resolveArtist: async () => ({ id: 'tegi', name: 'Tegi Pannu' }) });
+  const r = await resolveDirectRequest({ ...jointAsk, artist: 'Teggy Pannu' }, f.deps);
+  assert.deepEqual([r.track?.id, r.outcome], ['joint', 'matched']);
+});
+
+test('a joint credit read as search terms alone still names the recording', async () => {
+  const f = fixture(page(namesake, joint));
+  const r = await resolveDirectRequest({ title: null, artist: null, mood: 'calm', search_terms: ['Misunderstood', 'Tegi Pannu'], scope: 'song' },
+    { ...f.deps, text: 'Misunderstood by Tegi Pannu' });
+  assert.deepEqual([r.track?.id, r.outcome], ['joint', 'matched']);
 });

@@ -59,7 +59,7 @@ let months: ReadonlySet<string> | null = null;
  * as several words or with digits ("tháng 11", "11月") is left to the numeric
  * date patterns. Built once.
  */
-export function calendarMonthNames(): ReadonlySet<string> {
+function calendarMonthNames(): ReadonlySet<string> {
   if (months) return months;
   const out = new Set<string>();
   const locales = new Set<string>(['en']);
@@ -286,7 +286,13 @@ function tidy(s: string): string {
 // A line that was nothing but dates comes back empty and its caller drops it;
 // a line with no date comes back unchanged.
 export function stripDateSentences(text: string): string {
-  const spans = findDatePhrases(text);
+  return stripSentencesAt(text, findDatePhrases(text));
+}
+
+// Every sentence holding one of `spans` (offsets into `text`, sorted by start),
+// gone; the rest of the line kept, tidied. The one sentence splitter both
+// prompt-memory strips use: this one and clock-phrases.ts stripClockSentences.
+export function stripSentencesAt(text: string, spans: readonly DatePhrase[]): string {
   if (spans.length === 0) return text;
   let out = text;
   for (let i = spans.length - 1; i >= 0; i--) {

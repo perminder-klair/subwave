@@ -10,7 +10,7 @@
 # reads as a pass in `npm test`. The run also counts the cases it executed
 # against the list it expected, so a case that silently never runs fails too.
 #
-# The clips copy the legacy beat carry's shape (analyze_worker.render_transition):
+# The clips have the retired beat carry's shape, the one with a loop to duck:
 # 120 BPM, six incoming bars of 2 s, the outgoing drum loop under the first
 # four (its last bar fading), the incoming drums dropping on bar 4, two
 # full-mix bars to the hand-off. The bounds asserted here are the test's own
@@ -482,6 +482,30 @@ def t_no_loop_kicks():
     assert qa["vocal_overlap_sec"] == 0.0  # the rest still measured
 
 
+def t_residue_is_not_kicks():
+    # What separation leaves in an intro without drums (-46 dBFS), off the
+    # loop's beat: it has onsets of its own, and none of them is a kick.
+    def read(amp):
+        args = render()
+        args["in_drums_ref"] = kicks(CLIP_S, 0.0, CLIP_S, offset=0.13, amp=amp)
+        clip, sr = args.pop("clip"), args.pop("sr")
+        return clip_qa.measure_clip(clip, sr, **args)
+    residue, quiet = read(0.005), read(0.03)
+    assert "kick_drift_segments" not in residue and "kick_drift_unmatched_segments" not in residue, f"{sorted(residue)}"
+    assert has(residue, "kick_drift_grid_segments") > 0  # the loop against the grid is still read
+    # A quiet recording's kicks (-30 dBFS), 130 ms off: measured, and apart.
+    assert has(quiet, "kick_drift_unmatched_segments") > 0, f"{quiet}"
+
+
+def t_residue_carries_no_dip():
+    # A pad with a hole in it, and only drum residue across the hole.
+    pad = tone(8.0, 440.0, 0.2)
+    pad[int(3 * SR):int(5 * SR)] *= 0.05
+    residue = kicks(8.0, 0.0, 8.0, amp=0.005)
+    qa = clip_qa.measure_clip(pad + residue, SR, out_placed={"drums": residue}, in_placed={})
+    assert has(qa, "energy_dip_judged_windows") > 0 and has(qa, "energy_dip_db") > 15.0, f"{qa}"
+
+
 def t_cut_outside_window():
     args = render()
     args["blend_start_sec"] = 30.0
@@ -886,6 +910,8 @@ CASES = [
     ("a silent neighbour leaves that level step absent", t_silent_neighbour),
     ("no bar grid, no kick drift", t_no_bars_no_drift),
     ("a loop with no kick leaves kick drift absent", t_no_loop_kicks),
+    ("drums too quiet to be kicks are not timed, and quiet kicks still are", t_residue_is_not_kicks),
+    ("drum residue does not carry an energy dip", t_residue_carries_no_dip),
     ("a cut outside the tail window is not judged", t_cut_outside_window),
     ("a half-scale sine peaks at -6.02 dBFS", t_peak_value),
     ("a missing or malformed duck is absent", t_bad_duck),

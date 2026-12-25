@@ -34,8 +34,10 @@ const BILLIE = row('billie', 'Billie Jean', 'Michael Jackson');
 const QUEEN_SONG = row('queen-song', 'Queen', 'Perfume Genius');
 const HELLO = row('hello', 'Hello', 'Adele', '25');
 const CREEP = row('creep', 'Creep', 'Radiohead');
+const JOINT = row('joint', 'Misunderstood', 'Tegi Pannu & SOE');
+const NAMESAKE = row('namesake', 'Misunderstood', 'Kenny K-Shot');
 const FILLERS = Array.from({ length: 62 }, (_, i) => row(`filler-${i}`, `Deep Cut ${i}`, 'Rihanna', `Album ${i}`));
-const CATALOGUE = [...FILLERS, MAN_DOWN, DISTURBIA, STAND, LETTER, RHAPSODY, COVER, SOMETHING, ISLA, BILLIE, QUEEN_SONG, HELLO, CREEP];
+const CATALOGUE = [...FILLERS, MAN_DOWN, DISTURBIA, STAND, LETTER, RHAPSODY, COVER, SOMETHING, ISLA, BILLIE, QUEEN_SONG, HELLO, CREEP, NAMESAKE, JOINT];
 
 interface Call { query: string; songCount: number; songOffset: number }
 const calls: Call[] = [];
@@ -239,6 +241,24 @@ test('requestedRecording: titles holding framing words, and a cover by another a
   assert.equal(requestedRecording('Umbrella by Jay-Z')?.isExact({ ...row('x', 'Umbrella', 'Rihanna & Jay-Z'), artists: [{ name: 'Rihanna' }, { name: 'Jay-Z' }] }), true);
   // A title alone is met by any act's recording of it.
   assert.equal(requestedRecording('Bohemian Rhapsody')?.isExact(COVER), true);
+});
+
+test('requestedRecording: one act of a joint credit the server lists as one name', () => {
+  for (const text of ['Misunderstood by Tegi Pannu', 'play misunderstood by soe', 'Misunderstood Tegi Pannu', 'Misunderstood by Tegi Pannu & SOE']) {
+    const ask = requestedRecording(text)!;
+    assert.deepEqual(ask.exactIn([NAMESAKE, JOINT]).map((s) => s.id), ['joint'], text);
+    assert.equal(ask.asksToPlay(JOINT), true, text);
+  }
+  for (const artist of ['A, Tegi Pannu', 'A x Tegi Pannu', 'A, B & Tegi Pannu']) {
+    assert.equal(requestedRecording('Misunderstood by Tegi Pannu')!.isExact(row('x', 'Misunderstood', artist)), true, artist);
+  }
+  // Half an act's name is not the act.
+  assert.equal(requestedRecording('Misunderstood by Pannu')!.isExact(JOINT), false);
+  // The act's own recording outranks one it shares.
+  const solo = row('solo', 'Misunderstood', 'Tegi Pannu');
+  assert.deepEqual(requestedRecording('Misunderstood by Tegi Pannu')!.exactIn([JOINT, solo]).map((s) => s.id), ['solo']);
+  // A bare name that is one of the acts on the page names the act.
+  assert.deepEqual(requestedRecording('play SOE')!.exactIn([JOINT, row('y', 'Soe', 'Someone')]), []);
 });
 
 test('requestedRecording: a pair written either way round', () => {
@@ -457,6 +477,23 @@ test('an exact hit on cooldown or in the queue stays offered, and the answer say
     assert.equal(answer.via, undefined, query);
     assert.equal(embeddingCalls, 0, query);
   }
+});
+
+test('a held exact hit stays offered when another tool has already shown fresh tracks', async () => {
+  // The model searches and browses in one round. Once the browse had surfaced a
+  // fresh track the held hit was dropped, so nothing after it knew the library
+  // had the song, and the listener was told it did not.
+  const { tools, seen } = buildPickerTools({ requestText: 'disturbia by rihanna', recentIds: new Set(['disturbia']) });
+  seen.set('letter', LETTER);
+  const answer = await exec(tools.searchLibrary, 'Rihanna');
+  assert.equal(answer.tracks[0].id, 'disturbia');
+  assert.deepEqual(readExactRequest(answer), { id: 'disturbia' });
+  assert.match(answer.note, /1 matching track\(s\) exist/);
+  // Only the ask: the model's own search still drops what just played.
+  assert.deepEqual(tracksOf(answer).filter((t) => t.id === 'disturbia').length, 1);
+  const own = buildPickerTools({ requestText: 'something calm', recentIds: new Set(['disturbia']) });
+  own.seen.set('letter', LETTER);
+  assert.ok(!titles(await exec(own.tools.searchLibrary, 'Disturbia')).includes('Disturbia'));
 });
 
 test('a fresh copy of the ask needs no note, whatever an older copy did', async () => {
@@ -760,6 +797,14 @@ test('through the real agent: an exact ask on cooldown is refused by name with n
   assert.equal(queue.upcoming.length, 0);
 });
 
+test('through the real agent: a song under a joint credit is queued for one of its acts', async () => {
+  // The model names no id: the look-up by the listener's words is what finds it.
+  const answer: Answer = { kind: 'track', id: null, ack: 'Misunderstood, coming up.', intro: "Here's Tegi Pannu with Misunderstood." };
+  const result = await withModel('Tegi Pannu', answer, () => runRequest(queue, { requester: 'anon', text: 'Misunderstood by Tegi Pannu' }));
+  assert.equal(result?.track?.id, 'joint');
+  assert.equal(queue.upcoming[0]?.track.id, 'joint');
+});
+
 test('through the real agent: the native and the Ollama paths stop on the exact hit too', async () => {
   const legs: Array<[string, Record<string, unknown>, typeof withModel]> = [
     ['native (hosted openai-compatible)', { provider: 'openai-compatible', model: 'fixture-model', compatibleMode: 'hosted', baseUrl: 'http://127.0.0.1:9/v1' }, withModel],
@@ -808,4 +853,26 @@ test('the claim guard\'s corrective lookup and re-pick never look the listener\'
   // searchLibrary may re-ask page 0 after a short random deep page; every
   // search3 is still the one lookup, for the name the lines claimed.
   assert.deepEqual([...new Set(calls.filter((c) => c.songCount > 0).map((c) => c.query))], ['Michael Jackson']);
+});
+
+test("through the real agent: another source's copy of a song that just played is refused by name", async (t) => {
+  queue.upcoming = [];
+  t.mock.property(queue, '_recentPlays', [{ id: 'other-source', title: 'Disturbia (feat. Someone)', artist: 'RIHANNA', endedAt: new Date(Date.now() - 54 * 60_000).toISOString() }]);
+  const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
+    const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
+    assert.equal(bodies.length, 1, 'one search turn, then the refusal');
+    return out;
+  });
+  assert.equal(result?.refused, 'cooldown');
+  assert.match(result?.ack ?? '', /Disturbia/);
+  assert.equal(queue.upcoming.length, 0, 'nothing queued');
+});
+
+test("the request agent's tools keep another source's copy of a recent song behind a fresh one", async () => {
+  const { buildPickerContext, pickerScope } = await import('../src/llm/internal/tools/picker/scope.js');
+  const recentIds = new Set<string>();
+  const scope = pickerScope({ recentIds, repeatOf: (song: any) => song.id === 'copy' });
+  const out = buildPickerContext(scope).collect([row('copy', 'Disturbia', 'Rihanna'), MAN_DOWN]);
+  assert.deepEqual(out.map((song: any) => song.id), [MAN_DOWN.id]);
+  assert.ok(recentIds.has('copy'), 'the copy reads as recent to every later check');
 });

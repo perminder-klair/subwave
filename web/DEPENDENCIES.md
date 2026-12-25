@@ -40,6 +40,16 @@ from Next's ESLint tooling that the previous update left in place. If an audit
 ever proposes downgrading `eslint-config-next` to clear an advisory, keep it
 aligned with Next and wait for an upstream release instead.
 
+The December 2026 update moves the web and the controller to the newest releases
+inside their current majors, Next.js and its two companions to 16.5.3 together,
+and refreshes the lockfiles to clear `npm audit` in both. It leaves these for
+their own changes: the AI SDK packages, whose DeepSeek provider now sends Medium
+reasoning as `low` where it sent `high`; the next majors of `motion`,
+`wavesurfer.js`, `@streamdown/mermaid`, `@hookform/resolvers`, `better-sqlite3`
+and `helmet`; `three`; and the controller's `liqe`, held at 3.8.7 because 3.8.12
+reads some regexes and quoted ranges differently in Library searches and changes
+the types `music/search-query.ts` compiles from.
+
 `tui` (vercel-labs/tui) is pinned exactly, because it is an experimental 0.x
 release, and the TTY skin uses it off its documented path. It is a terminal
 library that declares Node 24 and imports `node:fs` from its one entry.
@@ -71,5 +81,7 @@ beta, and the vendored Liquid Glass controls (`components/liquid-glass/README.md
 take their behaviour (keyboard, focus, ARIA) from that exact release. Move them
 only together with a re-vendor of those files, to the versions the library's own
 `package.json` names, then look at the Glass skin with and without `?lite=1`.
-They serve only the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt); the admin forms
-stay on Radix.
+They serve the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt), and
+the skins' dials: `components/skins/dial.ts`, `useDial.ts` and `RepeatButton.tsx` use core's number helpers, `bindDrag` and
+`bindRepeat`, some of them marked experimental. After moving the pin, run `npm test -- skins/dial`, then drag, scroll and
+key a knob in a browser. The admin forms stay on Radix.

@@ -71,12 +71,13 @@ router.get('/now-playing/peaks', requireStationAuth, async (req, res) => {
     // Asked only for a play with no stamped cue (auto playlist, or not sent).
     let trim: { cueInSec: number | null; cueOutSec: number | null } | undefined;
     const policy = () => (trim ??= resolveSilenceTrim(library.get(songId)));
+    const clips = found.play ? queue.stemClipsOf(found.play) : null;
     res.json({
       id: songId,
       play: found.when,
       ...answer,
-      cueInMs: toMs(cueInFor(found.play, () => policy().cueInSec)),
-      cueOutMs: toMs(cueOutFor(found.play, () => policy().cueOutSec)),
+      cueInMs: toMs(cueInFor(found.play, () => policy().cueInSec, clips?.headSec)),
+      cueOutMs: toMs(cueOutFor(found.play, () => policy().cueOutSec, clips?.tailSec)),
     });
   } catch (err) {
     queue.log('error', `/now-playing/peaks failed: ${err instanceof Error ? err.message : String(err)}`);

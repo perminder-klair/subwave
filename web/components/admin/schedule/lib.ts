@@ -51,12 +51,21 @@ export const HOURS = Array.from({ length: SCHEDULE_HOURS }, (_, h) => h);
 
 // Same palette and index-keyed assignment as ShowsPanel, so a show's colour
 // matches between the two pages. Each hex is blended 25% toward the theme paper so
-// the twelve hues sit in-palette on every theme; consumers only ever use these as
-// CSS color values, so color-mix is safe.
+// the hues sit in-palette on every theme; consumers only ever use these as
+// CSS color values, so color-mix is safe. The second dozen were picked for
+// their distance (in OKLab) from the first and from each other. Append, never
+// reorder: a show's colour is its place in the roster.
 export const SHOW_COLORS = [
   '#c5302a', '#2f6f4f', '#3a5fa8', '#9a5b1f', '#6b4a8a', '#1f7a7a',
   '#a83a6b', '#4a6b1f', '#8a6a1f', '#3a3a8a', '#7a2f5a', '#2f7a3a',
+  '#093e1b', '#633f0c', '#265368', '#8a0700', '#413145', '#5f0d6f',
+  '#6e5f61', '#1c560b', '#621c21', '#874035', '#6a53bd', '#9043a1',
 ].map((hex) => `color-mix(in oklab, ${hex} 75%, var(--bg))`);
+
+/** The colour of the show at `index` in the roster; transparent for none (-1). */
+export function showColorAt(index: number): string {
+  return index >= 0 ? (SHOW_COLORS[index % SHOW_COLORS.length] ?? 'transparent') : 'transparent';
+}
 
 export function emptyWeek(): Schedule {
   return emptyScheduleWeek();
@@ -103,7 +112,7 @@ export function weekOrders(schedule: Schedule): Block[] {
   return DAYS.flatMap(d => dayBlocks(schedule, d.key).filter(b => b.showId));
 }
 
-export function bookedHoursOf(schedule: Schedule, day: number): number {
+function bookedHoursOf(schedule: Schedule, day: number): number {
   return (schedule[day] ?? []).filter(Boolean).length;
 }
 
@@ -131,6 +140,49 @@ export function setRange(
   const week = cloneWeek(schedule);
   for (const d of days)
     for (let h = start; h < end && h < SCHEDULE_HOURS; h++) week[d]![h] = value;
+  return week;
+}
+
+/** Display order (Mon first) for a set of storage day keys. */
+function inWeekOrder(days: number[]): number[] {
+  return DAYS.map(d => d.key).filter(d => days.includes(d));
+}
+
+/** Presses one day of an order's day set. The last day never comes off: an order
+ *  with no day would write nothing. */
+export function toggleDay(days: number[], day: number): number[] {
+  if (!days.includes(day)) return inWeekOrder([...days, day]);
+  return days.length > 1 ? inWeekOrder(days.filter(d => d !== day)) : days;
+}
+
+/** 'Friday', 'Weekdays', 'Mon, Wed, Fri': an order's day set in words. */
+export function daysLabel(days: number[]): string {
+  const set = inWeekOrder(days);
+  const key = set.join();
+  if (set.length === 1) return dayName(set[0]!);
+  if (key === '1,2,3,4,5,6,0') return 'Every day';
+  if (key === '1,2,3,4,5') return 'Weekdays';
+  if (key === '6,0') return 'Weekend';
+  return set.map(d => dayName(d).slice(0, 3)).join(', ');
+}
+
+/** What holds [start, end) on `days` now, in the order met. null = silent hours. */
+export function occupants(
+  schedule: Schedule,
+  days: number[],
+  start: number,
+  end: number,
+): (string | null)[] {
+  const seen = new Set<string | null>();
+  for (const d of inWeekOrder(days))
+    for (let h = start; h < end; h++) seen.add(schedule[d]?.[h] ?? null);
+  return [...seen];
+}
+
+/** Makes each day in `to` the same as `from`, silent hours included. */
+export function copyDay(schedule: Schedule, from: number, to: number[]): Schedule {
+  const week = cloneWeek(schedule);
+  for (const d of to) if (d !== from) week[d] = [...week[from]!];
   return week;
 }
 
@@ -162,7 +214,7 @@ export function resizedRun(
   return { start: block.start, end: Math.max(Math.min(hour, SCHEDULE_HOURS), block.start + 1) };
 }
 
-export function movedRun(block: Block, hour: number): { start: number; end: number } {
+function movedRun(block: Block, hour: number): { start: number; end: number } {
   const start = Math.min(Math.max(hour, 0), SCHEDULE_HOURS - block.span);
   return { start, end: start + block.span };
 }
@@ -209,7 +261,7 @@ export interface DayRuns {
   gaps: number[];
 }
 
-export function dayRuns(schedule: Schedule, day: number): DayRuns {
+function dayRuns(schedule: Schedule, day: number): DayRuns {
   const runs: DayRun[] = [];
   const gaps: number[] = [0];
   for (const b of dayBlocks(schedule, day)) {

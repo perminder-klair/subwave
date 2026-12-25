@@ -1,10 +1,10 @@
 // The AXO loop repaints only what it writes, so what it skips is pinned here:
-// a repeated value is never written twice, and on touch WebKit it runs every
-// other frame whatever the display's rate.
+// a repeated value is never written twice, and it runs about 30 times a second
+// whatever the display's rate. What the speakers hear is here too.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TOUCH_FRAME_MS, createWriter, frameGate, type LoopNode } from './loop';
+import { FRAME_MS, createEar, createWriter, frameGate, type LoopNode } from './loop';
 
 function node() {
   const calls: string[] = [];
@@ -62,13 +62,35 @@ function framesThrough(gate: (now: number) => boolean, hz: number, seconds = 2):
   return through;
 }
 
-test('the touch gate runs about 30 frames a second at 60 and 120 Hz', () => {
-  for (const hz of [60, 120]) {
-    const n = framesThrough(frameGate(TOUCH_FRAME_MS), hz);
-    assert.ok(n >= 58 && n <= 62, `${n} frames in 2 s at ${hz} Hz`);
+test('the gate runs about 30 frames a second at 60, 120 and 144 Hz', () => {
+  for (const hz of [60, 120, 144]) {
+    const n = framesThrough(frameGate(FRAME_MS), hz);
+    assert.ok(n >= 56 && n <= 62, `${n} frames in 2 s at ${hz} Hz`);
   }
 });
 
 test('an open gate lets every frame through', () => {
   assert.equal(framesThrough(frameGate(0), 60), 120);
+});
+
+const quiet = () => new Uint8Array(128);
+const loud = () => new Uint8Array(128).fill(200);
+
+test('silence after a sound rests the speakers instead of faking a beat', () => {
+  const hear = createEar();
+  assert.ok(hear(loud(), 0, 120).bass > 0.5);
+  for (let t = 0; t < 2; t += 0.05) assert.deepEqual(hear(quiet(), t, 120), { bass: 0, level: 0 });
+});
+
+test('an analyser that has never carried a sound, or is not there, gets the stand-in pulse', () => {
+  for (const bins of [quiet(), null]) {
+    const hear = createEar();
+    let top = 0, low = 1;
+    for (let t = 0; t < 2; t += 0.03) {
+      const { bass } = hear(bins, t, 120);
+      top = Math.max(top, bass);
+      low = Math.min(low, bass);
+    }
+    assert.ok(top - low > 0.3, 'the pulse beats');
+  }
 });

@@ -11,6 +11,8 @@
 //   - a track planned for window facets too sends its staged path AND the
 //     stream URL, so the whole-file facets still read the whole file;
 //   - the answers land as loudness v2 + edges and the pass settles them;
+//   - an upgraded library is read once more for the 25 ms levels (#2691), and
+//     only by an analyzer that says it gives them, however many runs it takes;
 //   - the backfill is off with ANALYZE_WHOLE_FILE=0, and when on it is
 //     an ordinary facet plan over the tracks that need either facet.
 //
@@ -32,6 +34,8 @@ let maxInflight = 0;
 let wholeFileCapable: boolean | null = true;
 // Drop the sample peak from whole-file loudness answers (an incomplete set).
 let partialLoudness = false;
+// The 25 ms levels (loudness v3): null = an analyzer that predates them.
+let fineCapable: boolean | null = null;
 
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
@@ -39,6 +43,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     res.end(JSON.stringify({
       ok: true, engines: ['analyze'], analyze_audio_capable: false, analyze_vocal_capable: false,
       analyze_facets_capable: true, analyze_whole_file_concurrency: 8,
+      ...(fineCapable == null ? {} : { analyze_fine_levels_capable: fineCapable }),
       ...(wholeFileCapable == null ? {} : { analyze_whole_file_capable: wholeFileCapable, analyze_loudness_curve_capable: wholeFileCapable }),
     }));
     return;
@@ -48,6 +53,10 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const r = JSON.parse(body);
+      if (r.compare_librosa_tempos || r.score_librosa_pulse) {
+        res.end(JSON.stringify({ ok: false, error: 'BPM comparison unsupported' }));
+        return;
+      }
       requests.push(r);
       inflight += 1;
       maxInflight = Math.max(maxInflight, inflight);
@@ -59,6 +68,9 @@ function handler(req: IncomingMessage, res: ServerResponse) {
         },
         edges: { edge_lead_ms: 800, edge_tail_ms: 3100, decoded_duration_ms: 213_407 },
       };
+      if (fineCapable) Object.assign(ok.loudness as object, {
+        loudness_version: 3, fine_levels: { encoding: 'rms-u8', floorDb: -80, frameMs: 25, data: 'AAH/' },
+      });
       if (partialLoudness) delete (ok.loudness as Record<string, unknown>).sample_peak_db;
       const facets: Record<string, unknown> = {};
       for (const f of r.facets) facets[f] = { status: 'ok', data: ok[f] };
@@ -253,5 +265,38 @@ test('the backfill says whether the analyzer lacks the facets or has not said', 
     assert.equal(analyzer.wholeFileAvailable(), true);
   } finally {
     setWholeFile(false);
+  }
+});
+
+test('the upgrade re-read: held on an older analyzer, once on a newer one', async () => {
+  const run = async () => {
+    const before = requests.length;
+    const p = await wholeFileBackfillPlan();
+    if (p?.items.length) await runAnalysisPass({ plan: p });
+    return { n: requests.length - before, held: p?.byFacet[0]?.skipped['no-fine'] ?? 0 };
+  };
+  const levels = (id: string) => (db.requireDb().prepare('SELECT loudness_version AS v, fine_levels IS NOT NULL AS f FROM tracks WHERE id = ?').get(id));
+  setWholeFile(true);
+  try {
+    await run(); // whatever the tests above left to measure, on the older analyzer
+    const total = db.allTrackIdsOrdered().length;
+    assert.deepEqual(levels('a'), { v: 2, f: 0 });
+    // Every later run on it, and on one that says it cannot: nothing is read.
+    for (const cap of [null, false]) {
+      fineCapable = cap;
+      await analyzer.refreshCapabilities();
+      assert.deepEqual(await run(), { n: 0, held: total }, String(cap));
+    }
+    fineCapable = true;
+    await analyzer.refreshCapabilities();
+    const reads = requests.length;
+    assert.equal((await run()).n, total, 'each track once');
+    assert.ok(requests.slice(reads).every(r => (r.facets as string[]).join() === 'loudness'), 'for the loudness alone');
+    assert.deepEqual(levels('a'), { v: 3, f: 1 });
+    assert.deepEqual(await run(), { n: 0, held: 0 });
+  } finally {
+    setWholeFile(false);
+    fineCapable = null;
+    await analyzer.refreshCapabilities();
   }
 });

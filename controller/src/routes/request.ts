@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestedRecording, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -40,6 +40,14 @@ import * as requestLedger from '../broadcast/request-ledger.js';
 import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import type { RequestDedication, RequestReminder, RequestReminderConsent } from '../broadcast/request-ledger.js';
 import { requestsClosureNow } from '../util/requests-open.js';
+
+// Why the line is shut while listeners.djCallsAllowed() is false. Off air there
+// is no stream to tune in to, so tuning in is not what reopens it.
+function requestsPausedMessage(): string {
+  return listeners.isStreamOffAir()
+    ? 'The station is off air — requests reopen when it comes back.'
+    : "The DJ's on autopilot — requests reopen when someone's tuned in.";
+}
 
 export const router = express.Router();
 
@@ -285,7 +293,7 @@ function statusFromRecord(record: requestLedger.RequestLedgerRecord): ListenerRe
   };
 }
 
-export function getListenerRequestStatus(id: string): ListenerRequestStatus {
+function getListenerRequestStatus(id: string): ListenerRequestStatus {
   const entry = requests.get(id);
   if (entry) return statusFromEntry(entry);
   const record = requestLedger.get(id);
@@ -311,10 +319,11 @@ const heldBack = (song: any) => heldBackFromShow(song, settings.resolveActiveSho
 // The shortcut shares identity lookup. Seed/queued tracks are excluded; recent
 // plays retain the upstream soft two-hour preference.
 async function pickMoreByArtist(artistName: string, recentIds: Set<string>, seedId?: string | null) {
+  const repeats = queue.requestRepeats(2);
   const result = await resolveDirectRequest({ artist: artistName }, {
-    catalog: subsonic, recentIds: new Set<string>(), queuedIds: queue.queuedIds(), currentId: seedId, heldBack,
+    catalog: subsonic, recentIds: new Set<string>(), queuedIds: queue.queuedIds(), currentId: seedId, repeatOf: queue.requestRepeats(0), heldBack,
     choose: songs => {
-      const fresh = songs.filter(song => !recentIds.has(song.id));
+      const fresh = songs.filter(song => !recentIds.has(song.id) && !repeats(song));
       const pool = fresh.length ? fresh : songs;
       return pool[Math.floor(Math.random() * pool.length)] || null;
     },
@@ -331,8 +340,9 @@ async function pickSimilarToTrack(reference, recentIds: Set<string>) {
   if (!id) return null;
   const exclude = new Set(recentIds);
   exclude.add(id);
+  const repeats = queue.requestRepeats(2);
   const pickFresh = (songs) => {
-    const list = (songs || []).filter((s) => s?.id && !exclude.has(s.id) && !heldBack(s));
+    const list = (songs || []).filter((s) => s?.id && !exclude.has(s.id) && !repeats(s) && !heldBack(s));
     if (list.length === 0) return null;
     return list[Math.floor(Math.random() * list.length)];
   };
@@ -488,6 +498,11 @@ const EVIDENCE_MISS_REFUSAL = `I couldn't identify that song from the descriptio
 function requestCooldownIds(): Set<string> {
   const cooldownMin = Number(settings.get().requests.repeatCooldownMin ?? 120);
   return cooldownMin > 0 ? queue.recentlyPlayedIds(cooldownMin / 60) : new Set<string>();
+}
+
+// The same window for another source's copy of a song, which has its own id.
+function requestRepeatOf() {
+  return queue.requestRepeats(Number(settings.get().requests.repeatCooldownMin ?? 120) / 60);
 }
 
 // A bounded literal parser for hard-budget or failed interpretation calls.
@@ -676,7 +691,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     }
     if (pos === -1) {
       // A concurrent request already queued this track (#619).
-      const dupAck = queue.dedupAck(pick.id);
+      const dupAck = queue.dedupAck(pick);
       entry.pickSource = `${entry.pickSource}:already-queued`;
       // Nothing queued for THIS listener, so the one-pending hold must not key
       // on a track they didn't get (stillInFlight).
@@ -1061,6 +1076,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     recentIds: requestCooldownIds(),
     queuedIds: queue.queuedIds(),
     currentId: queue.current?.track?.id,
+    repeatOf: requestRepeatOf(),
     exactOnly,
     signal,
     heldBack,
@@ -1144,6 +1160,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     recentIds: requestCooldownIds(),
     queuedIds: queue.queuedIds(),
     currentId: queue.current?.track?.id,
+    repeatOf: requestRepeatOf(),
     signal,
     heldBack,
   }) : null;
@@ -1170,9 +1187,11 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // "by" keeps its credit behind a reading of search terms alone too, as it
   // does behind a title-only one: "Vertigo by Queen" read as ["Vertigo",
   // "Queen"] finds U2's "Vertigo", which is an alternative, never a match. The
-  // same track goes out; only its label changes.
+  // same track goes out; only its label changes. The recording their words name
+  // is one under a joint credit too.
   if (selection.outcome === 'matched' && selection.track && modelReadTermsOnly
-    && explicitNamedRequest && !literal.reversible && !carriesListenerCredit(literal.artist!, selection.track)) {
+    && explicitNamedRequest && !literal.reversible && !carriesListenerCredit(literal.artist!, selection.track)
+    && !requestedRecording(text)?.isExact(selection.track)) {
     selection = { ...selection, outcome: 'substituted' };
   }
   if (stopped()) return;
@@ -1228,7 +1247,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     entry.pick = pick;
     entry.pickSource = `${pickSource}:${selection.outcome}`;
     entry.refused = true;
-    const ack = selection.outcome === 'cooldown' ? queue.cooldownAck(pick.id, pick.title || '') : queue.dedupAck(pick.id);
+    const ack = selection.outcome === 'cooldown' ? queue.cooldownAck(pick, pick.title || '') : queue.dedupAck(pick);
     session.appendTurn({ role: 'dj', kind: 'request', text: ack, meta: { trackId: pick.id, requester } });
     return resolved({ ack, track: { title: pick.title, artist: pick.artist }, queuePosition: null });
   }
@@ -1309,7 +1328,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     return failed(sorryNoMatch(requester));
   }
   if (pos === -1) {
-    const dupAck = queue.dedupAck(pick.id);
+    const dupAck = queue.dedupAck(pick);
     entry.outcome = 'already-queued';
     entry.pickSource = `${pickSource}:already-queued`;
     entry.refused = true;
@@ -1425,7 +1444,7 @@ async function admitListenerRequest(input: ListenerRequestInput, replacementId?:
   if (!closure.open) return { accepted: false, statusCode: 503, message: closure.message };
   await listeners.refresh();
   if (!listeners.djCallsAllowed()) {
-    return { accepted: false, statusCode: 503, message: "The DJ's on autopilot — requests reopen when someone's tuned in." };
+    return { accepted: false, statusCode: 503, message: requestsPausedMessage() };
   }
   const reservedNames = ['dj', 'admin', 'host', 'mod', 'moderator', (settings.get() as any)?.station || ''];
   const requester = cleanRequesterName(input.name, reservedNames);
@@ -1769,7 +1788,7 @@ router.post('/request', validatePublicBody(listenerRequestSchema), async (req, r
   if (!listeners.djCallsAllowed()) {
     return res.status(503).json({
       success: false,
-      message: "The DJ's on autopilot — requests reopen when someone's tuned in.",
+      message: requestsPausedMessage(),
     });
   }
 

@@ -3,7 +3,7 @@ import { pageMeta } from '@/lib/seo';
 export const metadata = pageMeta({
   title: 'SUB/WAVE — Privacy Policy',
   description:
-    'How the SUB/WAVE player apps handle your data: no account, no analytics, no trackers. Stations are stored on your device; playback connects straight to the station you choose.',
+    'How the SUB/WAVE player apps handle your data: no account, no ads, no trackers. Stations are stored on your device; playback connects straight to the station you choose.',
   path: '/privacy',
   // Legal pages bind this operator, so they stay self-canonical even though
   // the text is identical everywhere — see PageScope in lib/seo.ts.
@@ -22,12 +22,11 @@ export default function PrivacyPage() {
         <h1>Privacy Policy</h1>
         <p className="bs-article-deck">
           SUB/WAVE is a player for SUB/WAVE internet radio stations, and it is
-          made to be boring about your data: no account, no sign-up, no
-          analytics, no ads, no third-party trackers. Here is the little that
-          does happen.
+          made to be boring about your data: no account, no sign-up, no ads, no
+          third-party trackers. Here is the little that does happen.
         </p>
         <p className="bs-article-byline">
-          <time dateTime="2026-10-30">Last updated 30 October 2026</time>
+          <time dateTime="2026-12-23">Last updated 23 December 2026</time>
         </p>
       </header>
 
@@ -77,6 +76,44 @@ export default function PrivacyPage() {
           any separate service.
         </p>
 
+        <p>
+          The first time you open a station after starting the app, the app
+          tells it so, and whether you use iOS or Android. The station counts its visits this
+          way, by day and by country, and works the country out from your IP
+          address. It keeps those totals for up to 60 days and does not save
+          your IP address with them. If you like a song, the station keeps the
+          like with a scrambled form of your IP address, so that each listener
+          counts once.
+        </p>
+
+        <h2>The Studio and your microphone</h2>
+        <p>
+          The Studio is the part of the app for people who run a station. To
+          use it you pair the app with your station or sign in to it. That login
+          is kept in your phone&apos;s secure storage and is sent only to your
+          station.
+        </p>
+        <p>
+          The app uses the microphone only in the Studio, and only after you
+          press Record or Arm the mic. Your phone asks for your permission
+          first. A recording stays on your phone, where you can listen back or
+          discard it, and goes to your station only when you send it to air. It
+          is deleted from the phone once the station has it. If you go live,
+          your voice is sent to your station as you speak, only while your mic
+          is open. It closes when you leave the app or lock the phone.
+        </p>
+        <p>
+          Your voice goes straight to the station you run and never to us.
+          Anyone listening can hear what you air, and if your station keeps
+          recordings of its broadcasts, your voice is in them.
+        </p>
+        <p>
+          The Studio is bought through the App Store or Google Play. They handle
+          the payment under their own privacy policies. The app asks the store
+          whether you own the Studio and keeps the answer on your phone. We never
+          see your card details, and the app sends us nothing about the purchase.
+        </p>
+
         <h2>Media controls</h2>
         <p>
           The app hands play/pause and now-playing details to your operating
@@ -87,7 +124,7 @@ export default function PrivacyPage() {
 
         <h2>What we don&apos;t do</h2>
         <ul>
-          <li>No accounts, no email collection, no passwords.</li>
+          <li>No accounts with us and no email collection.</li>
           <li>No analytics or usage-tracking SDKs.</li>
           <li>No advertising and no ad identifiers.</li>
           <li>

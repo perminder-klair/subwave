@@ -1,78 +1,57 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
-import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Disc3 } from 'lucide-react';
+import { AudioLines, AudioWaveform } from 'lucide-react';
 import { useStationFeed } from '../../../hooks/useStationFeed';
-import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
+import { adminResponse } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
-import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
+import { createColorProbe, mix, resolveCssColor, watchTheme, type Rgb } from '../../../lib/theme-rgb';
+import { useDial } from '../../skins/useDial';
+import { PlayheadGrip } from './PlayheadGrip';
 import styles from './NowPlayingWaveform.module.css';
-import { segmentOffsets, queuedTransition, shouldAutoExpandStemPreview, stemTransitionWindow, waveformSnapPosition } from './waveform-timeline';
+import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
+  storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
+import { DeskRecord } from './DeskRecord';
+import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
-import { MixingDeskStatusIcon } from './MixingDeskStatusIcon';
-import { stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
+import { EventMarkers, type PlacedMarker, type TimedMarker } from './EventMarkers';
+import { deskSwaps } from './desk-dial';
+import { SETTLE_WAIT_MS, incomingTint, lanesCloseAt, lanesOpenAt, lanesShown, plainChangeWords, settleTimes, spanZoom, stemChangeWords, type ViewPick } from './desk-view';
+import { Placed } from './Placed';
+import { useDeskNow } from './useDeskNow';
+import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemStyle, type StemName, type StemTransition } from './stem-preview';
+import { useVisualEvents, type VisualEvents } from './visual-events';
 
 const HISTORY_SECONDS = 30;
 const PLAYHEAD_START_SECONDS = 15;
-const WAVEFORM_HEIGHT = 44;
+/** With the 15 px of beat ticks over it, the height of `.viewport`. */
+const WAVEFORM_HEIGHT = 92;
+const VIEWPORT_HEIGHT = WAVEFORM_HEIGHT + 15;
 const SYNC_OFFSET_KEY = 'subwave.mixing-desk.sync-offset-ms';
 const SYNC_STEP_MS = 100;
 const MAX_SYNC_OFFSET_MS = 10_000;
-const DEFAULT_COLORS = { current: '#d94b2a', next: '#d94b2a' };
-type TimedMarker = { kind: 'speech' | 'jingle' | 'bed'; airedAt: number; durationMs: number; label: string; voiceId?: string; estimated?: boolean };
-type VisualEvents = {
-  preparedSpeech?: boolean;
-  speechPreparing?: boolean;
-  speechForecasts?: Array<{ voiceId: string; expectedAt: string; durationMs: number; text: string }>;
-  jingle?: { airedAt: string; durationMs: number } | null;
-  bed?: { airedAt: string; durationMs?: number } | null;
-  stemTransition?: StemTransition | null;
-  deckAudio?: Array<{ id: string; startedAt?: string; sourceIn: number; sourceOut?: number;
-    clip?: { file: string; seconds: number }; lead?: { file: string; seconds: number } }>;
-  stemStatus?: {
-    currentHeadGrid: boolean | null;
-    currentTailGrid: boolean | null;
-    regular: 'unavailable' | 'suitable' | 'verified' | 'unknown';
-    stemBeats: 'unavailable' | 'suitable' | 'verified' | 'unknown';
-  } | null;
-};
+/** The drag's own step: under a pixel of travel, so the playhead stays under the hand. */
+const SYNC_DRAG_STEP_MS = 10;
+/** `--desk-out` and `--desk-in` (globals.css) in Classic's dark, until they are read. */
+const DEFAULT_COLORS: { out: Rgb; in: Rgb } = { out: [111, 182, 239], in: [240, 202, 142] };
 const EMPTY_SPEECH_FORECASTS: NonNullable<VisualEvents['speechForecasts']> = [];
-type DeckTrack = { id: string; duration: number; startedAt: number; colorRole: 'accent' | 'accent2'; playedSeconds?: number };
+type DeckTrack = { id: string; duration: number; playbackSpan?: number; overlapAfterSec?: number;
+  startedAt: number; playedSeconds?: number };
 type TransitionMarker = { airedAt: number; label: string };
 type WaveformPeakResponse = {
   durationSec: number;
   peaks: number[];
+  scale?: string;
   beatsMs?: number[];
   downbeatsMs?: number[];
 };
 
-export function MixingDeskStatus() {
-  const { nowPlaying } = useStationFeed();
-  const { adminFetch, hydrated, needsAuth } = useAdminAuth();
-  const currentId = nowPlaying?.subsonic_id;
-  const visualEvents = useAdminQuery<VisualEvents>({
-    key: waveformKeys.events(currentId),
-    adminFetch,
-    enabled: !!currentId && hydrated && !needsAuth,
-    staleTime: 0,
-    refetchInterval: 1000,
-    placeholderData: previous => previous,
-    request: (fetcher, signal) => adminJson<VisualEvents>(fetcher,
-      `/now-playing/visual-events?id=${encodeURIComponent(currentId!)}`, undefined, signal),
-  });
-  const status = visualEvents.data?.stemStatus;
-  if (!currentId) return null;
-  return <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Current to next track stem status">
-    <MixingDeskStatusIcon icon={ArrowLeftToLine} grid label={`Current head grid: ${status?.currentHeadGrid == null ? 'waiting for grid data' : status.currentHeadGrid ? 'suitable for a stem window' : 'not suitable for a stem window'}`}
-      state={status?.currentHeadGrid == null ? 'unknown' : status.currentHeadGrid ? 'ready' : 'unavailable'} />
-    <MixingDeskStatusIcon icon={ArrowRightToLine} grid label={`Current tail grid: ${status?.currentTailGrid == null ? 'waiting for grid data' : status.currentTailGrid ? 'suitable for a stem window' : 'not suitable for a stem window'}`}
-      state={status?.currentTailGrid == null ? 'unknown' : status.currentTailGrid ? 'ready' : 'unavailable'} />
-    <MixingDeskStatusIcon icon={AudioLines} label={`Stem Blend: ${status?.regular ?? 'waiting for status'}`}
-      state={status?.regular ?? 'unknown'} />
-    <MixingDeskStatusIcon icon={Disc3} label={`Stem Beats: ${status?.stemBeats ?? 'waiting for status'}`}
-      state={status?.stemBeats ?? 'unknown'} />
-  </div>;
+type DeckAudio = NonNullable<VisualEvents['deckAudio']>[number];
+
+function audioPlaybackSpan(audio: DeckAudio | undefined, duration: number): number {
+  return Math.max(0, Math.min(duration || audio?.sourceOut || 0, audio?.sourceOut ?? Infinity) - (audio?.sourceIn ?? 0))
+    + (audio?.clip?.seconds ?? 0) + (audio?.lead?.seconds ?? 0);
 }
 
 function formatTime(seconds: number): string {
@@ -80,23 +59,32 @@ function formatTime(seconds: number): string {
   return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, '0')}`;
 }
 
+function formatOffset(ms: number): string {
+  return `${ms >= 0 ? '+' : '−'}${Math.abs(ms / 1000).toFixed(2)} s`;
+}
+
+function describeOffset(ms: number): string {
+  return `Timeline offset ${ms >= 0 ? 'later' : 'earlier'} by ${Math.abs(ms / 1000).toFixed(2)} seconds`;
+}
+
 function trackSpan(track: DeckTrack): number {
-  return track.playedSeconds ?? track.duration;
+  return track.playedSeconds ?? track.playbackSpan ?? track.duration;
 }
 
 function finishTrack(track: DeckTrack, endedAt: number): DeckTrack {
-  const playedSeconds = endedAt > track.startedAt && track.startedAt > 0
-    ? Math.min(track.duration, (endedAt - track.startedAt) / 1000)
-    : track.duration;
+  const playedSeconds = finishedTrackSpan(track.startedAt, endedAt,
+    track.playbackSpan ?? track.duration, track.overlapAfterSec);
   return { ...track, playedSeconds };
 }
 
-function cssRgb([r, g, b]: readonly number[]): string {
+function cssRgb([r, g, b]: Rgb): string {
   return `rgb(${r} ${g} ${b})`;
 }
 
-function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, playedSeconds, onDuration, onError,
-  sourceIn = 0, mixClip, clipRole }: {
+// Memoised: a playhead drag renders the desk on every move, and a track can
+// carry hundreds of beat ticks.
+const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, playedSeconds, onDuration, onError,
+  sourceIn = 0, mixClip, clipRole, mix }: {
   id: string;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
   color: string;
@@ -104,6 +92,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   expectedDuration: number;
   sourceIn?: number;
   mixClip?: string;
+  mix?: StemTransition;
   clipRole?: 'entry' | 'lead';
   playedSeconds?: number;
   onDuration: (id: string, seconds: number) => void;
@@ -112,6 +101,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   const host = useRef<HTMLDivElement>(null);
   const segment = useRef<HTMLDivElement>(null);
   const player = useRef<WaveSurfer | null>(null);
+  const waveformData = useRef<WaveformPeakResponse | null>(null);
   const [missingMix, setMissingMix] = useState(false);
   const [decodedDuration, setDecodedDuration] = useState<number | null>(null);
   const [beatGrid, setBeatGrid] = useState<{ beatsMs: number[]; downbeatsMs: number[] } | null>(null);
@@ -119,7 +109,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   const { fileStart, gridStart } = segmentOffsets(sourceIn, clipRole, expectedDuration);
   const width = Math.max(1, duration * pxPerSec);
   const visibleWidth = Math.max(1, (playedSeconds ?? Math.max(0, duration - fileStart)) * pxPerSec);
-  const renderOptions = useRef({ width, pxPerSec, color });
+  const renderOptions = useRef({ pxPerSec, color });
 
   useLayoutEffect(() => {
     segment.current?.style.setProperty('width', `${visibleWidth}px`);
@@ -128,9 +118,21 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   }, [width, visibleWidth, fileStart, pxPerSec]);
 
   useLayoutEffect(() => {
-    renderOptions.current = { width, pxPerSec, color };
-    player.current?.setOptions({ width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color });
-  }, [width, pxPerSec, color]);
+    renderOptions.current = { pxPerSec, color };
+    const data = waveformData.current;
+    const instance = player.current;
+    if (!instance) return;
+    instance.setOptions({ width: data ? Math.max(1, data.durationSec * pxPerSec) : width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color });
+    // setOptions redraws the previous buffer. Reload local peaks only if a
+    // wider layout has exhausted the samples available to the renderer.
+    const buffer = instance.getDecodedData();
+    if (storedWaveformScale(data?.scale) && data && buffer && buffer.length < Math.ceil(data.durationSec * pxPerSec / 5)) {
+      const peaks = displayWaveformPeaks(data.peaks, data.durationSec, pxPerSec);
+      void instance.load('', [peaks], data.durationSec).catch(() => {
+        if (player.current === instance) onError();
+      });
+    }
+  }, [width, pxPerSec, color, onError]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -140,7 +142,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
       try {
         // admin-query-imperative: now-playing-waveform-peaks
         const endpoint = mixClip ? `/now-playing/stem-mix-peaks?clip=${encodeURIComponent(mixClip)}`
-          : `/now-playing/waveform-peaks?id=${encodeURIComponent(id)}`;
+          : `/now-playing/waveform-peaks?decode=1&id=${encodeURIComponent(id)}`;
         const [response, gridResponse] = await Promise.all([
           adminResponse(adminFetch, endpoint, { signal: abort.signal }),
           mixClip
@@ -149,16 +151,21 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
             : Promise.resolve(null),
         ]);
         const waveform = await response.json() as WaveformPeakResponse;
+        if (!Array.isArray(waveform.peaks) || !(waveform.durationSec > 0)) {
+          setBeatGrid({ beatsMs: [], downbeatsMs: [] });
+          return;
+        }
         if (abort.signal.aborted || !host.current) return;
         const grid = mixClip ? gridResponse : waveform;
         if (grid) setBeatGrid({ beatsMs: grid.beatsMs ?? [], downbeatsMs: grid.downbeatsMs ?? [] });
         const { default: WaveSurfer } = await import('wavesurfer.js');
         if (abort.signal.aborted || !host.current) return;
         const options = renderOptions.current;
+        waveformData.current = waveform;
         instance = WaveSurfer.create({
           container: host.current,
           height: WAVEFORM_HEIGHT,
-          width: options.width,
+          width: Math.max(1, waveform.durationSec * options.pxPerSec),
           minPxPerSec: options.pxPerSec,
           fillParent: false,
           waveColor: options.color,
@@ -169,7 +176,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           barRadius: 2,
           interact: false,
           hideScrollbar: true,
-          peaks: [Float32Array.from(waveform.peaks)],
+          peaks: [storedWaveformScale(waveform.scale) ? displayWaveformPeaks(waveform.peaks, waveform.durationSec, options.pxPerSec) : Float32Array.from(waveform.peaks)],
           duration: waveform.durationSec,
         });
         player.current = instance;
@@ -177,7 +184,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           // Keep normal canvas sampling; the timeline moves in physical pixels.
           instance?.getWrapper().querySelectorAll('canvas').forEach(canvas => { canvas.style.imageRendering = 'auto'; });
         });
-        instance.on('ready', () => {
+        instance.once('ready', () => {
           const actual = instance?.getDuration() ?? 0;
           if (actual > 0) {
             setDecodedDuration(actual);
@@ -193,7 +200,10 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
     })();
     return () => {
       abort.abort();
-      if (player.current === instance) player.current = null;
+      if (player.current === instance) {
+        player.current = null;
+        waveformData.current = null;
+      }
       instance?.destroy();
     };
   }, [adminFetch, id, mixClip, onDuration, onError]);
@@ -204,25 +214,44 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
     {missingMix && <span className="text-muted">Stem transition</span>}
     <div ref={host} className={styles.waveformHost} />
     {beatGrid?.beatsMs.length ? <svg className={styles.beatOverlay}
-      viewBox={`0 0 ${Math.max(1, visibleWidth)} 59`} preserveAspectRatio="none" aria-hidden="true">
+      viewBox={`0 0 ${Math.max(1, visibleWidth)} ${VIEWPORT_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
       {beatGrid.beatsMs.map((at, index) => {
-        const x = (at / 1000 - gridStart) * pxPerSec;
+        let seconds = at / 1000 - gridStart;
+        if (mix?.timing && clipRole && !mix.timing.loop) {
+          const side = clipRole === 'entry' ? 'incoming' : 'outgoing';
+          const offset = side === 'incoming' ? mix.incomingAtSec : 0;
+          const sourceAt = (t: number) => stemSourceSeconds(mix, side, offset + t);
+          let low = 0, high = Math.min(expectedDuration, mix.durationSec - offset) - 1e-6;
+          const first = sourceAt(low), last = sourceAt(high);
+          if (first == null || last == null || at / 1000 < first || at / 1000 > last) return null;
+          // Invert the renderer's tempo ramp for this source beat.
+          for (let step = 0; step < 20; step++) {
+            const mid = (low + high) / 2;
+            if ((sourceAt(mid) ?? Infinity) < at / 1000) low = mid;
+            else high = mid;
+          }
+          seconds = high;
+        }
+        const x = seconds * pxPerSec;
         if (x < 0 || x > visibleWidth) return null;
         const downbeat = downbeats.has(at);
-        return <line key={`${at}-${index}`} className={downbeat ? styles.downbeatTick : styles.beatTick}
+        return <line key={`${at}-${index}`} data-downbeat={downbeat || undefined} className={downbeat ? styles.downbeatTick : styles.beatTick}
           x1={x} x2={x} y1="1" y2={downbeat ? 14 : 6} />;
       })}
     </svg> : null}
   </div>;
-}
+});
 
-export default function NowPlayingWaveform() {
+/** The desk on the song on air. `children` puts it on the tape, above the queue. */
+export default function NowPlayingWaveform({ children }: {
+  children: (onAir: ReactNode) => ReactNode;
+}) {
   const { nowPlaying, trackStartedAt, leadMs, session, state } = useStationFeed();
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
-  const viewport = useRef<HTMLDivElement>(null);
+  const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
   const waveformTimeline = useRef<HTMLDivElement>(null);
   const eventTimeline = useRef<HTMLDivElement>(null);
-  const stemsTimeline = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const leadingPadding = useRef<HTMLDivElement>(null);
   const trailingPadding = useRef<HTMLDivElement>(null);
@@ -234,26 +263,19 @@ export default function NowPlayingWaveform() {
   const [elapsed, setElapsed] = useState(0);
   const [observedTransitions, setObservedTransitions] = useState<TransitionMarker[]>([]);
   const [colors, setColors] = useState(DEFAULT_COLORS);
-  const [colorPhase, setColorPhase] = useState(false);
   const [historyTracks, setHistoryTracks] = useState<DeckTrack[]>([]);
   const [trimmedHistorySeconds, setTrimmedHistorySeconds] = useState(0);
   const [message, setMessage] = useState('');
-  const [expandedPair, setExpandedPair] = useState<string | null>(null);
-  const [autoPreview, setAutoPreview] = useState(false);
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
   const [syncReady, setSyncReady] = useState(false);
+  const [hotStem, setHotStem] = useState<StemName | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
+  /** The view the operator picked for one pair, over the desk's own timing. */
+  const [viewPick, setViewPick] = useState<ViewPick | null>(null);
   const currentId = nowPlaying?.subsonic_id;
-  const visualEvents = useAdminQuery<VisualEvents>({
-    key: [...waveformKeys.events(currentId), leadMs],
-    adminFetch,
-    enabled: !!currentId && hydrated && !needsAuth,
-    staleTime: 0,
-    refetchInterval: 1000,
-    placeholderData: previous => previous,
-    request: (fetcher, signal) => adminJson<VisualEvents>(fetcher,
-      `/now-playing/visual-events?id=${encodeURIComponent(currentId!)}&leadMs=${leadMs}`, undefined, signal),
-  });
-  const events = visualEvents.data;
+  const events = useVisualEvents().data;
+  const deckAudioRef = useRef(events?.deckAudio);
+  deckAudioRef.current = events?.deckAudio;
   const jingle = events?.jingle ?? null;
   const bed = events?.bed ?? null;
   const stemTransition = events?.stemTransition ?? null;
@@ -287,27 +309,48 @@ export default function NowPlayingWaveform() {
   const deckAudio = events?.deckAudio;
   const audioFor = (id: string | undefined) => deckAudio?.find(track => track.id === id);
   const currentAudio = audioFor(currentId);
-  const sourceSpan = (id: string | undefined, duration: number) => {
-    const audio = audioFor(id);
-    return Math.max(0, Math.min(duration || audio?.sourceOut || 0, audio?.sourceOut ?? Infinity) - (audio?.sourceIn ?? 0))
-      + (audio?.clip?.seconds ?? 0) + (audio?.lead?.seconds ?? 0);
-  };
+  const sourceSpan = (id: string | undefined, duration: number) => audioPlaybackSpan(audioFor(id), duration);
   const currentPlaybackSpan = currentAudio
     ? sourceSpan(currentId, currentDuration)
     : currentStartedAt > 0 && stemTransition?.outgoingId === currentId && stemWindow
       ? Math.max(0, (stemWindow.startAt - currentStartedAt) / 1000) : currentDuration;
+  const currentOverlapSec = currentAudio?.crossSec ?? 0;
   const previousPlayback = useRef({ currentId, nextId, transition });
   const sidePadding = viewportWidth / 2;
   const pxPerSec = viewportWidth / (HISTORY_SECONDS * 2);
   const timelineOrigin = sidePadding + PLAYHEAD_START_SECONDS * pxPerSec;
+  // The playhead is the sync control's handle: drag it onto what you hear. It
+  // keeps time while it is held, so it can be lined up against passing beats.
+  // No wheel: scrolling the dash past it must not change a saved setting.
+  const { props: syncHandle, turning: syncing } = useDial<HTMLDivElement>({
+    label: 'Timeline sync',
+    value: syncOffsetMs,
+    onChange: setSyncOffsetMs,
+    valueText: describeOffset(syncOffsetMs),
+    min: -MAX_SYNC_OFFSET_MS,
+    max: MAX_SYNC_OFFSET_MS,
+    step: SYNC_DRAG_STEP_MS,
+    keyStep: SYNC_STEP_MS,
+    pageStep: 1000,
+    axis: 'x',
+    dragPx: Math.max(0.01, pxPerSec * SYNC_DRAG_STEP_MS / 1000),
+    wheelPx: null,
+  });
+  const viewSeconds = useRef(0);
+  /** The timeline pixel at the left edge of the view. */
+  const viewLeft = useRef(0);
   const activeTrack = useRef<DeckTrack | null>(currentId ? {
-    id: currentId, duration: currentDuration, startedAt: currentStartedAt, colorRole: colorPhase ? 'accent2' : 'accent',
+    id: currentId, duration: currentDuration, playbackSpan: currentPlaybackSpan,
+    overlapAfterSec: currentOverlapSec, startedAt: currentStartedAt,
   } : null);
-  const phaseRole = colorPhase ? 'accent2' : 'accent';
-  const currentRole = activeTrack.current && activeTrack.current.id !== currentId
-    ? (activeTrack.current.colorRole === 'accent' ? 'accent2' : 'accent')
-    : phaseRole;
-  const nextRole = currentRole === 'accent' ? 'accent2' : 'accent';
+  if (activeTrack.current) {
+    const activeAudio = audioFor(activeTrack.current.id);
+    if (activeAudio) {
+      activeTrack.current.overlapAfterSec = activeAudio.crossSec ?? 0;
+      activeTrack.current.playbackSpan = activeTrack.current.id === currentId
+        ? currentPlaybackSpan : audioPlaybackSpan(activeAudio, activeTrack.current.duration);
+    }
+  }
   const outgoingTrack = activeTrack.current && activeTrack.current.id !== currentId
     ? finishTrack(activeTrack.current, currentStartedAt)
     : null;
@@ -324,15 +367,19 @@ export default function NowPlayingWaveform() {
 
   const updateTrackDuration = useMemo(() => (id: string, duration: number) => {
     sourceDurations.current.set(id,duration);
+    const playbackSpan = audioPlaybackSpan(deckAudioRef.current?.find(track => track.id === id), duration);
     if (currentIdRef.current === id) {
-      if (activeTrack.current?.id === id) activeTrack.current.duration = duration;
+      if (activeTrack.current?.id === id) {
+        activeTrack.current.duration = duration;
+        activeTrack.current.playbackSpan = playbackSpan;
+      }
       setCurrentDuration(duration);
     } else if (nextIdRef.current === id) {
       setNextDuration(duration);
     } else if (bufferedIdRef.current === id) {
       setBufferedDuration(duration);
     } else {
-      const updated = historyRef.current.map(track => track.id === id ? { ...track, duration } : track);
+      const updated = historyRef.current.map(track => track.id === id ? { ...track, duration, playbackSpan } : track);
       historyRef.current = updated;
       setHistoryTracks(updated);
     }
@@ -353,6 +400,8 @@ export default function NowPlayingWaveform() {
     if (!currentId) return;
     if (activeTrack.current?.id === currentId) {
       activeTrack.current.startedAt = currentStartedAt;
+      activeTrack.current.playbackSpan = currentPlaybackSpan;
+      activeTrack.current.overlapAfterSec = currentOverlapSec;
       return;
     }
     const previous = activeTrack.current ? finishTrack(activeTrack.current, currentStartedAt) : null;
@@ -361,19 +410,20 @@ export default function NowPlayingWaveform() {
       const candidates = [...historyRef.current, previous];
       const retained = candidates.filter(track => track.startedAt + trackSpan(track) * 1000 > cutoff);
       const trimmed = candidates.filter(track => track.startedAt + trackSpan(track) * 1000 <= cutoff);
-      const trimmedSeconds = trimmed.reduce((total, track) => total + trackSpan(track), 0);
+      const trimmedSeconds = trimmed.reduce((total, track) => total
+        + trackLayoutSpan(trackSpan(track), track.overlapAfterSec), 0);
       historyRef.current = retained;
       setHistoryTracks(retained);
       if (trimmedSeconds) setTrimmedHistorySeconds(value => value + trimmedSeconds);
-      setColorPhase(value => !value);
     }
     activeTrack.current = {
       id: currentId,
       duration: nowPlaying?.duration ?? 0,
+      playbackSpan: currentPlaybackSpan,
+      overlapAfterSec: currentOverlapSec,
       startedAt: currentStartedAt,
-      colorRole: previous ? (previous.colorRole === 'accent' ? 'accent2' : 'accent') : currentRole,
     };
-  }, [currentId, currentRole, currentStartedAt, nowPlaying?.duration]);
+  }, [currentId, currentStartedAt, currentPlaybackSpan, currentOverlapSec, nowPlaying?.duration]);
 
   useEffect(() => {
     const cutoff = Date.now() - HISTORY_SECONDS * 1000;
@@ -386,53 +436,60 @@ export default function NowPlayingWaveform() {
     const retained = historyRef.current.filter(track => track.startedAt + trackSpan(track) * 1000 > cutoff);
     historyRef.current = retained;
     setHistoryTracks(retained);
-    setTrimmedHistorySeconds(value => value + expired.reduce((total, track) => total + trackSpan(track), 0));
+    setTrimmedHistorySeconds(value => value + expired.reduce((total, track) => total
+      + trackLayoutSpan(trackSpan(track), track.overlapAfterSec), 0));
   }, [elapsed]);
 
-  const historySeconds = visibleHistoryTracks.reduce((total, track) => total + trackSpan(track), 0);
-  const totalTimelineSec = trimmedHistorySeconds + historySeconds + currentPlaybackSpan + sourceSpan(bufferedId, bufferedDuration) + sourceSpan(nextId, nextDuration);
+  const historySeconds = visibleHistoryTracks.reduce((total, track) => total
+    + trackLayoutSpan(trackSpan(track), track.overlapAfterSec), 0);
+  const bufferedSpan = sourceSpan(bufferedId, bufferedDuration);
+  const nextSpan = sourceSpan(nextId, nextDuration);
+  const totalTimelineSec = trimmedHistorySeconds + historySeconds
+    + trackLayoutSpan(currentPlaybackSpan, currentOverlapSec)
+    + trackLayoutSpan(bufferedSpan, audioFor(bufferedId)?.crossSec)
+    + trackLayoutSpan(nextSpan, audioFor(nextId)?.crossSec);
   const timelineWidth = Math.max(viewportWidth, sidePadding * 2 + (PLAYHEAD_START_SECONDS + totalTimelineSec) * pxPerSec);
   // One list keeps a preloaded WaveSurfer instance mounted as its role changes.
   const deckTracks = [...visibleHistoryTracks];
   if (currentId && hydrated && !needsAuth) deckTracks.push({ id: currentId, duration: currentDuration,
-    playedSeconds:currentPlaybackSpan,startedAt: currentStartedAt, colorRole: currentRole });
+    playbackSpan: currentPlaybackSpan, overlapAfterSec: currentOverlapSec,
+    playedSeconds: currentPlaybackSpan, startedAt: currentStartedAt });
   if (bufferedId && bufferedId !== currentId && bufferedId !== nextId && hydrated && !needsAuth)
-    deckTracks.push({ id: bufferedId, duration: bufferedDuration, startedAt: 0, colorRole: nextRole });
-  if (nextId && hydrated && !needsAuth) deckTracks.push({ id: nextId, duration: nextDuration, startedAt: 0, colorRole: bufferedId ? currentRole : nextRole });
+    deckTracks.push({ id: bufferedId, duration: bufferedDuration, playbackSpan: sourceSpan(bufferedId, bufferedDuration),
+      overlapAfterSec: audioFor(bufferedId)?.crossSec, startedAt: 0 });
+  if (nextId && hydrated && !needsAuth) deckTracks.push({ id: nextId, duration: nextDuration, playbackSpan: nextSpan,
+    overlapAfterSec: audioFor(nextId)?.crossSec, startedAt: 0 });
 
   useLayoutEffect(() => {
     waveformTimeline.current?.style.setProperty('width', `${timelineWidth}px`);
     eventTimeline.current?.style.setProperty('width', `${timelineWidth}px`);
-    stemsTimeline.current?.style.setProperty('width', `${timelineWidth}px`);
     leadingPadding.current?.style.setProperty('width', `${timelineOrigin + trimmedHistorySeconds * pxPerSec}px`);
     trailingPadding.current?.style.setProperty('width', `${sidePadding}px`);
   }, [timelineWidth, timelineOrigin, sidePadding, trimmedHistorySeconds, pxPerSec]);
 
   useEffect(() => {
     const probe = createColorProbe();
-    if (!probe) return;
+    if (!probe || !viewportElement) return;
+    // Read where the desk sits: the admin declares the two songs' colours.
     const update = () => {
-      const theme = readThemeRgb(document.documentElement, probe);
-      const current = cssRgb(theme.accent);
-      const secondary = theme.accent.every((channel, index) => channel === theme.accent2[index])
-        ? mix(theme.accent, theme.ink, 0.35)
-        : theme.accent2;
-      const next = cssRgb(secondary);
-      setColors(previous => previous.current === current && previous.next === next ? previous : { current, next });
+      const theme = getComputedStyle(viewportElement);
+      const read = (token: string, fallback: Rgb) => resolveCssColor(probe, theme.getPropertyValue(token).trim(), fallback);
+      const next = { out: read('--desk-out', DEFAULT_COLORS.out), in: read('--desk-in', DEFAULT_COLORS.in) };
+      setColors(previous => cssRgb(previous.out) === cssRgb(next.out) && cssRgb(previous.in) === cssRgb(next.in) ? previous : next);
     };
     update();
     return watchTheme(update);
-  }, []);
+  }, [viewportElement]);
 
   useEffect(() => {
-    if (!viewport.current) return;
-    const element = viewport.current;
+    if (!viewportElement) return;
+    const element = viewportElement;
     const resize = () => setViewportWidth(element.clientWidth);
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [viewportElement]);
 
   useEffect(() => {
     setCurrentDuration(sourceDurations.current.get(currentId ?? '') ?? nowPlaying?.duration ?? 0);
@@ -453,22 +510,24 @@ export default function NowPlayingWaveform() {
   }, [currentDuration, currentStartedAt]);
 
   useEffect(() => {
-    const element = viewport.current;
+    const element = viewportElement;
     if (!element || !viewportWidth) return;
     let frame = 0;
     const maxScroll = Math.max(0, timelineWidth - viewportWidth);
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let lastTransform = '';
     const tick = () => {
-      const liveElapsed = currentStartedAt ? Math.max(0, (Date.now() - currentStartedAt + syncOffsetMs) / 1000) : 0;
-      const displayElapsed = motionPreference.matches ? Math.floor(liveElapsed) : liveElapsed;
-      const { snappedSeconds, playheadPercent } = waveformSnapPosition(displayElapsed);
+      // The offset goes on after the reduced-motion step, or a drag would move a second at a time.
+      const liveElapsed = currentStartedAt
+        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, motionPreference.matches) + syncOffsetMs / 1000 : 0;
+      const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined);
+      viewSeconds.current = snappedSeconds;
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
+      viewLeft.current = scrollLeft;
       const transform = `translate3d(${-scrollLeft}px, 0, 0)`;
       if (lastTransform !== transform) {
         waveformTimeline.current?.style.setProperty('transform', transform);
         eventTimeline.current?.style.setProperty('transform', transform);
-        stemsTimeline.current?.style.setProperty('transform', transform);
         lastTransform = transform;
       }
       playhead.current?.style.setProperty('left', `${playheadPercent}%`);
@@ -476,7 +535,7 @@ export default function NowPlayingWaveform() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [currentStartedAt, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs]);
+  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing]);
 
   const markers = useMemo(() => {
     if (!currentStartedAt || !currentDuration) return [];
@@ -504,181 +563,225 @@ export default function NowPlayingWaveform() {
     return [...speech, ...forecasts, ...jingles, ...beds].filter(marker => Number.isFinite(marker.airedAt) && (marker.kind === 'bed' || marker.durationMs > 0));
   }, [bed, currentDuration, currentStartedAt, jingle, leadMs, session.messages, speechForecasts]);
 
-  const eventMarkers = markers.map((marker, index) => {
+  const timelineX = (at: number) => timelineOrigin + (trimmedHistorySeconds + historySeconds + (at - currentStartedAt) / 1000) * pxPerSec;
+  const placedMarkers = markers.flatMap((marker): PlacedMarker[] => {
     const timelineStart = currentStartedAt - (trimmedHistorySeconds + historySeconds) * 1000;
     const timelineEnd = currentStartedAt + (currentDuration + bufferedDuration + nextDuration) * 1000;
-    if (marker.airedAt < timelineStart || marker.airedAt > timelineEnd) return null;
+    if (marker.airedAt < timelineStart || marker.airedAt > timelineEnd) return [];
     const start = Math.max(timelineStart, marker.airedAt);
     const end = marker.airedAt + marker.durationMs;
-    if (marker.kind !== 'bed' && end <= start) return null;
-    const left = timelineOrigin + (trimmedHistorySeconds + historySeconds + (start - currentStartedAt) / 1000) * pxPerSec;
-    const width = marker.kind === 'bed' && marker.durationMs <= 0
-      ? 2
-      : Math.max(2, ((end - start) / 1000) * pxPerSec);
-    const label = marker.kind === 'speech' ? (marker.estimated ? 'Estimated speech' : 'Speech') : marker.kind === 'jingle' ? 'Jingle' : 'Bed';
-    return <span key={`${marker.kind}-${marker.voiceId ?? marker.airedAt}-${index}`} title={`${label}: ${marker.label}${marker.estimated ? ' · timing may change' : ''}`}
-      className={`${styles.eventMarker} ${marker.estimated ? styles.estimatedSpeechMarker : ''}`} data-event-kind={marker.kind} data-estimated={marker.estimated || undefined}
+    if (marker.kind !== 'bed' && end <= start) return [];
+    const left = timelineX(start);
+    return [{ ...marker, left, width: Math.max(2, end > start ? timelineX(end) - left : 2) }];
+  });
+
+  const crossSec = visibleHistoryTracks.at(-1)?.overlapAfterSec ?? 0;
+  const stemComesIn = !!stemTransition && !!currentId && stemTransition.incomingId === currentId;
+  // The change the song on air is part of ends here, and its colours settle after
+  // it. The latest end seen for this song is kept: the station forgets a clip
+  // while its song is still in the incoming colour.
+  const changeEnd = useRef<{ id: string | undefined; at: number }>({ id: undefined, at: 0 });
+  const endsAt = Math.max(currentStartedAt > 0 ? currentStartedAt + crossSec * 1000 : 0, stemComesIn && stemWindow ? stemWindow.endAt : 0);
+  changeEnd.current = { id: currentId, at: changeEnd.current.id === currentId ? Math.max(changeEnd.current.at, endsAt) : endsAt };
+  const settleFrom = changeEnd.current.at + SETTLE_WAIT_MS;
+  const openAt = stemWindow ? lanesOpenAt(stemWindow.startAt) : 0;
+  const closeAt = stemWindow ? lanesCloseAt(stemWindow.endAt) : 0;
+  const now = useDeskNow([openAt, stemWindow?.startAt ?? 0, stemWindow?.endAt ?? 0, closeAt, ...settleTimes(settleFrom)], syncOffsetMs, stemWindow?.startAt);
+
+  const tint = currentStartedAt > 0 ? incomingTint(now, settleFrom) : 0;
+  const songColors = useMemo(() => ({ out: cssRgb(colors.out), in: cssRgb(colors.in), onAir: cssRgb(mix(colors.out, colors.in, tint)) }), [colors, tint]);
+  const colorOf = (track: DeckTrack) => track.id === currentId ? songColors.onAir
+    : track.id === nextId || track.id === bufferedId ? songColors.in : songColors.out;
+
+  const detailVisible = !!stemTransition && stemDetailVisible(stemTransition, currentId, visibleHistoryTracks, now, HISTORY_SECONDS, stemWindow);
+  // The stem change this song is part of: going out in it, or come in by it and not yet settled.
+  const recordStem = stemTransition && (stemTransition.outgoingId === currentId || (stemComesIn && now < settleFrom)) ? stemTransition : null;
+  const swaps = useMemo(() => stemTransition && deskSwaps(stemTransition), [stemTransition]);
+  const pairKey = stemTransition ? stemPairKey(stemTransition) : null;
+  const lanesReady = detailVisible && !!recordStem && !!pairKey && !!stemWindow && now < closeAt;
+  // By itself, but never out from under an operator who is syncing by ear.
+  const lanesOpen = lanesReady && lanesShown(viewPick, pairKey, now, openAt, syncing || syncOpen);
+  const blending = !!stemWindow && stemStartConfirmed && now >= stemWindow.startAt && now < stemWindow.endAt;
+
+  // Just before the views change places, aim the zoom at the blend, so the
+  // waveform grows into its parts and the parts shrink back into the waveform.
+  const blendLeft = stemWindow && currentStartedAt > 0 ? timelineX(stemWindow.startAt) : null;
+  const blendWidth = stemTransition ? stemTransition.durationSec * pxPerSec : 0;
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const { scale, origin } = blendLeft == null || !viewportWidth ? spanZoom(0, 0)
+      : spanZoom((blendLeft - viewLeft.current) / viewportWidth, blendWidth / viewportWidth);
+    // The hidden view takes its new aim at once, before either one moves.
+    element.toggleAttribute('data-aiming', true);
+    element.style.setProperty('--zoom', String(scale));
+    element.style.setProperty('--zoom-origin', `${origin * 100}%`);
+    void element.offsetWidth;
+    element.toggleAttribute('data-aiming', false);
+    element.toggleAttribute('data-lanes', lanesOpen);
+    // Only as the view changes: a zoom under way keeps the aim it started with. And
+    // on a new element: the queue card moves the desk once its seam read lands
+    // (SeamCard), and the new stage has to be told which view is showing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lanesOpen, viewportElement]);
+
+  const pairTracks = [state.current, ...state.history, ...state.upcoming, nowPlaying];
+  const songOf = (id: string | undefined) => pairTracks.find(track => track?.subsonic_id === id);
+  const nameOf = (track: { title?: string; artist?: string } | null | undefined) => [track?.title, track?.artist].filter(Boolean).join(' — ');
+  // For one listener buffer /state is already a song ahead, and the seam into
+  // that song has left it. Keep the last thing it said about that seam.
+  const seam = useRef<{ id: string | undefined; label: string | null; at: number | null }>({ id: undefined, label: null, at: null });
+  const comingId = queuedCurrent ? queuedCurrent.subsonic_id : nextId;
+  if (transition) seam.current = { id: comingId, label: transition.armed ? transition.label : null, at: transition.airedAt };
+  const known = seam.current.id === comingId ? seam.current : null;
+  const incomingSong = songOf(recordStem?.incomingId);
+  const change = recordStem && now < (stemWindow?.endAt ?? Infinity)
+    ? stemChangeWords(recordStem, stemWindow && currentStartedAt > 0 ? (now - stemWindow.startAt) / 1000 : null, stemStartConfirmed,
+      songOf(recordStem.outgoingId)?.title || 'The last song', nameOf(incomingSong) || 'the next song')
+    : plainChangeWords(comingId ? nameOf(songOf(comingId)) || 'the next song' : null, known?.label ?? null, known?.at ? (known.at - now) / 1000 : null);
+
+  const onError = useMemo(() => () => setMessage('Could not load one of the current queue recordings.'), [setMessage]);
+  let trackOffsetSeconds = 0;
+  // A queue promotion and history expiry both change the array index.
+  // Keep the most recent occurrence mounted through both changes.
+  const trackSegments = deckTracks.flatMap((track, trackIndex) => {
+    const repeat = deckTracks.slice(trackIndex + 1).filter(other => other.id === track.id).length;
+    const audio = audioFor(track.id);
+    const clip = audio?.clip;
+    const color = colorOf(track);
+    const span = track.playedSeconds ?? sourceSpan(track.id, track.duration);
+    const overlapAfterSec = Math.min(span, track.overlapAfterSec ?? audio?.crossSec ?? 0);
+    const left = timelineOrigin + (trimmedHistorySeconds + trackOffsetSeconds) * pxPerSec;
+    trackOffsetSeconds += trackLayoutSpan(span, overlapAfterSec);
+    const clipSpan = Math.min(span, clip?.seconds ?? 0);
+    const nativeSpan = Math.max(0, sourceSpan(track.id, track.duration) - (clip?.seconds ?? 0) - (audio?.lead?.seconds ?? 0));
+    const sourceSeconds = Math.min(span - clipSpan, nativeSpan);
+    const leadSpan = Math.min(Math.max(0, span - clipSpan - sourceSeconds), audio?.lead?.seconds ?? 0);
+    const segmentWidth = Math.max(0, clipSpan + sourceSeconds + leadSpan) * pxPerSec;
+    const segments = [
+      ...(clip && clipSpan > 0 ? [<DeckSegment key={clip.file} id={track.id} mixClip={clip.file} clipRole="entry"
+        mix={stemTransition?.incomingId === track.id ? stemTransition : undefined}
+        adminFetch={adminFetch} color={color} pxPerSec={pxPerSec} expectedDuration={clip.seconds}
+        playedSeconds={clipSpan} sourceIn={audio?.sourceIn}
+        onDuration={updateTrackDuration} onError={onError} />] : []),
+      <DeckSegment key={track.id} id={track.id} adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
+        expectedDuration={track.duration} playedSeconds={sourceSeconds}
+        sourceIn={audio?.sourceIn} onDuration={updateTrackDuration} onError={onError} />,
+      ...(audio?.lead && leadSpan > 0 ? [<DeckSegment key={audio.lead.file} id={track.id}
+        mixClip={audio.lead.file} clipRole="lead" mix={stemTransition?.outgoingId === track.id ? stemTransition : undefined} adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
+        expectedDuration={audio.lead.seconds} playedSeconds={leadSpan} sourceIn={audio.sourceIn + nativeSpan}
+        onDuration={updateTrackDuration} onError={onError} />] : []),
+    ];
+    return [<div key={`${track.id}-${repeat}`} className={styles.trackSegments}
       ref={element => {
         if (!element) return;
         element.style.left = `${left}px`;
-        element.style.width = `${width}px`;
-        const color = marker.kind === 'speech' ? colors.current : marker.kind === 'jingle' ? colors.next : 'var(--ink)';
-        element.style.setProperty('--marker-color', color);
-        if (marker.estimated) element.style.removeProperty('background-color');
-        else element.style.backgroundColor = color;
-      }} />;
+        element.style.width = `${segmentWidth}px`;
+      }}>
+      {segments}
+    </div>];
   });
 
-  const clockMs = currentStartedAt + elapsed * 1000 + syncOffsetMs;
-  const detailVisible = !!stemTransition && stemDetailVisible(stemTransition,currentId,visibleHistoryTracks,clockMs,HISTORY_SECONDS,stemWindow);
-  const pairKey = stemTransition ? stemPairKey(stemTransition) : null;
-  const mixPosition = currentStartedAt > 0 && confirmedStemStartAt != null ? (clockMs-confirmedStemStartAt)/1000 : null;
-  const mixActive = mixPosition != null && mixPosition >= 0 && mixPosition < (stemTransition?.durationSec ?? 0);
-  const autoPreviewVisible = autoPreview && shouldAutoExpandStemPreview(clockMs, stemWindow?.startAt, stemTransition?.durationSec ?? 0);
-  const expanded = detailVisible && (expandedPair === pairKey || autoPreviewVisible);
-  const showMix = detailVisible || mixActive;
-  const pairTracks = [state.current,...state.history,...state.upcoming];
-  const trackLabel = (id: string | undefined) => {
-    const track = pairTracks.find(track => track?.subsonic_id === id);
-    return track ? [track.title,track.artist].filter(Boolean).join(' — ') : 'Track';
-  };
-  const outgoingRole = currentId === stemTransition?.incomingId ? nextRole : currentRole;
-  const stemColors = outgoingRole === 'accent' ? colors : {current:colors.next,next:colors.current};
-  const stemBar = stemWindow && stemTransition && currentStartedAt > 0
-    && (currentId === stemTransition.outgoingId || currentId === stemTransition.incomingId)
-    ? (() => {
-      const duration = stemTransition.durationSec;
-      const startAt = stemWindow.startAt;
-      const left = timelineOrigin + (trimmedHistorySeconds + historySeconds + (startAt - currentStartedAt) / 1000) * pxPerSec;
-      const width = duration * pxPerSec;
-      const incomingAt = Math.max(0, Math.min(duration, stemTransition.incomingAtSec));
-      const outgoingUntil = Math.max(incomingAt, Math.min(duration, stemTransition.outgoingUntilSec));
-      const observed = currentId === stemTransition.incomingId;
-      return <div className={styles.stemMarker} role="img"
-        aria-label={`${observed ? 'Observed' : 'Planned'} ${stemStyle(stemTransition)} stem transition`}
-        title={`${observed ? 'Observed' : 'Planned'} ${stemStyle(stemTransition)} stem transition · ${duration.toFixed(1)} seconds`}
-        ref={element => {
-          if (!element) return;
-          element.style.left = `${left}px`;
-          element.style.width = `${width}px`;
-          element.style.setProperty('--out-width', `${incomingAt / duration * 100}%`);
-          element.style.setProperty('--overlap-width', `${(outgoingUntil - incomingAt) / duration * 100}%`);
-          element.style.setProperty('--outgoing-color', stemColors.current);
-          element.style.setProperty('--incoming-color', stemColors.next);
-        }}><span>{stemTransition.kind === 'stem-beats' ? 'Stem Beats' : stemStyle(stemTransition)}</span></div>;
-    })()
-    : null;
+  const blendBand = blendLeft != null && stemTransition && (currentId === stemTransition.outgoingId || stemComesIn)
+    && <Placed as="div" className={styles.blendBand} role="img" left={`${blendLeft}px`} width={`${blendWidth}px`}
+      aria-label={`${stemStartConfirmed ? 'Observed' : 'Planned'} ${stemStyle(stemTransition)} stem transition`}
+      title={`${stemStyle(stemTransition)} · ${stemTransition.durationSec.toFixed(1)} seconds`} />;
 
-  const onError = useMemo(() => () => setMessage('Could not load one of the current queue recordings.'), [setMessage]);
+  return children(<section className={desk.frame} aria-label="On Air waveform and timeline">
+    <div className={desk.row}>
+      <DeskRecord onAirId={currentId} onAirAt={currentStartedAt} crossSec={crossSec} settleFrom={settleFrom}
+        stem={recordStem} swaps={swaps} startAt={currentStartedAt > 0 ? stemWindow?.startAt ?? null : null} sure={stemStartConfirmed}
+        incoming={incomingSong?.title || 'the next song'} syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />
+      <div className="min-w-0 space-y-2">
+        <div className="flex h-5 min-w-0 items-baseline justify-between gap-3 whitespace-nowrap">
+          <span className="min-w-0 truncate text-[13px] text-ink">
+            <span className="mr-1 text-[11px] font-bold text-vermilion">On air</span>{' '}
+            <Placed as="strong" color={`color-mix(in oklab, var(--desk-in-name) ${tint * 100}%, var(--desk-out-name))`}>{nowPlaying?.title || '—'}</Placed>{nowPlaying?.artist ? <span className="text-muted"> — {nowPlaying.artist}</span> : null}
+          </span>
+          {lanesOpen
+            ? <span className="max-w-1/2 min-w-0 truncate text-[11px]">
+              <span className={styles.outgoingName}>{songOf(stemTransition?.outgoingId)?.title || 'Last song'} above</span>
+              {/* A phone has room for one; the sentence under it names the other in its colour. */}
+              <span className="max-sm:hidden"><span className="text-muted"> · </span>
+                <span className={styles.incomingName}>{incomingSong?.title || 'next song'} below</span></span>
+            </span>
+            : <span className="shrink-0 text-[11px] text-muted tabular-nums" aria-label="Listener playback time"
+              title="Playback includes the station’s listener buffer. The Queue shows station time.">
+              {formatTime(elapsed)}{sourceDurations.current.has(currentId ?? '') && ` of ${formatTime(currentDuration)}`}
+            </span>}
+        </div>
 
-  return <section className="space-y-2" aria-label="Station waveform">
-    <div aria-label="Speech, jingle and bed timeline">
-      <div className={styles.eventLegend}>
-        <span ref={element => { if (element) element.style.color = colors.current; }}>Speech</span>
-        <span ref={element => { if (element) element.style.color = colors.next; }}>Jingles</span>
-        <span className="text-ink">Beds</span>
-        <span className={styles.estimatedLegend}><i aria-hidden="true" ref={element => {
-          if (element) element.style.setProperty('--marker-color', colors.current);
-        }} />Estimated speech</span>
-        {preparedSpeech && <span className={styles.preparedSpeech} title="Prepared speech can still be dropped before it airs." role="status">Speech ready</span>}
-        {speechPreparing && <span className={styles.preparedSpeech} role="status">Speech preparing</span>}
-        <span className={styles.trackTime} aria-label="Listener playback time"
-          title="Playback includes the station’s listener buffer. The Queue shows station time.">
-          Playback {formatTime(elapsed)}{sourceDurations.current.has(currentId ?? '') && ` · Source ${formatTime(currentDuration)}`}
-        </span>
-      </div>
-      <div className={styles.eventsViewport} role="img" aria-label="Speech, jingle and bed events">
-        <div ref={eventTimeline} className={styles.eventsTimeline}>
-          <div className={styles.eventLane}>{eventMarkers}</div>
-        </div>
-      </div>
-    </div>
-    <div className={styles.deck}>
-      <div ref={viewport} className={styles.viewport} aria-label="Scrolling current and next track waveforms">
-        <div ref={waveformTimeline} className={styles.timeline}>
-          <div ref={leadingPadding} className="shrink-0" aria-hidden="true" />
-          {deckTracks.flatMap(track => {
-            const audio = audioFor(track.id);
-            const clip = audio?.clip;
-            const color = colors[track.colorRole === 'accent' ? 'current' : 'next'];
-            const span = track.playedSeconds ?? sourceSpan(track.id, track.duration);
-            const clipSpan = Math.min(span, clip?.seconds ?? 0);
-            const nativeSpan = Math.max(0, sourceSpan(track.id, track.duration) - (clip?.seconds ?? 0) - (audio?.lead?.seconds ?? 0));
-            const sourceSeconds = Math.min(span - clipSpan, nativeSpan);
-            const leadSpan = Math.min(Math.max(0, span - clipSpan - sourceSeconds), audio?.lead?.seconds ?? 0);
-            return [
-              ...(clip && clipSpan > 0 ? [<DeckSegment key={clip.file} id={track.id} mixClip={clip.file} clipRole="entry"
-                adminFetch={adminFetch} color={color} pxPerSec={pxPerSec} expectedDuration={clip.seconds}
-                playedSeconds={clipSpan} sourceIn={audio?.sourceIn}
-                onDuration={updateTrackDuration} onError={onError} />] : []),
-              <DeckSegment key={track.id} id={track.id} adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
-                expectedDuration={track.duration} playedSeconds={sourceSeconds}
-                sourceIn={audio?.sourceIn} onDuration={updateTrackDuration} onError={onError} />,
-              ...(audio?.lead && leadSpan > 0 ? [<DeckSegment key={audio.lead.file} id={track.id}
-                mixClip={audio.lead.file} clipRole="lead" adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
-                expectedDuration={audio.lead.seconds} playedSeconds={leadSpan} sourceIn={audio.sourceIn + nativeSpan}
-                onDuration={updateTrackDuration} onError={onError} />] : []),
-            ];
-          })}
-          <div ref={trailingPadding} className="shrink-0" aria-hidden="true" />
-          {observedTransitions.map(marker => <div key={marker.airedAt} className={`${styles.transitionMarker} ${styles.observedTransitionMarker}`} role="img"
-            aria-label={`Observed incoming entry: ${marker.label}`} title={`Observed incoming entry: ${marker.label}`} data-observed="true"
-            ref={element => {
-              if (!element) return;
-              element.style.left = `${timelineOrigin + (trimmedHistorySeconds + historySeconds + (marker.airedAt - currentStartedAt) / 1000) * pxPerSec}px`;
-            }}>
-            <span className={styles.transitionLabel}>{marker.label}</span>
-          </div>)}
-          {transition && currentStartedAt > 0 && <div className={styles.transitionMarker} role="img"
-            aria-label={`Estimated incoming entry: ${transition.label}`} title={`Estimated incoming entry: ${transition.label}. Timing may change before it airs.`}
-            data-transition-armed={transition.armed}
-            ref={element => {
-              if (!element) return;
-              element.style.left = `${timelineOrigin + (trimmedHistorySeconds + historySeconds + (transition.airedAt - currentStartedAt) / 1000) * pxPerSec}px`;
-            }}>
-            <span className={styles.transitionLabel}>{transition.label} · est.</span>
-          </div>}
-        </div>
-      </div>
-      <div ref={playhead} className={styles.playhead} aria-hidden="true" />
-    </div>
-    <div aria-label="Stem transition timeline">
-      <div className={styles.eventsViewport} role="img" aria-label="Stem transition">
-        <div ref={stemsTimeline} className={styles.eventsTimeline}>
-          <div className={`${styles.eventLane} ${styles.stemLane}`}>{stemBar}</div>
-        </div>
-      </div>
-      <div className={styles.stemFooter}>
-        <div className={styles.laneLabel}>Stems</div>
-        {showMix && stemTransition && <div className={styles.stemDescription} role="status">
-          <strong>{stemStyle(stemTransition)}</strong><span>{stemStartConfirmed ? stemPhase(stemTransition,mixPosition) : 'Planned · awaiting mixer start'}</span>
-        </div>}
-        <div className={styles.stemActions}>
-          <div className={styles.syncControls} role="group" aria-label="Timeline audio sync">
-            <span className="hidden sm:inline">Timeline sync</span>
-            <button type="button" aria-label="Move timeline earlier by 0.10 seconds"
-              disabled={syncOffsetMs <= -MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.max(-MAX_SYNC_OFFSET_MS, value - SYNC_STEP_MS))}>−</button>
-            <output aria-live="polite" aria-label={`Timeline offset ${syncOffsetMs >= 0 ? 'later' : 'earlier'} by ${Math.abs(syncOffsetMs / 1000).toFixed(2)} seconds`}>
-              {syncOffsetMs >= 0 ? '+' : '−'}{Math.abs(syncOffsetMs / 1000).toFixed(2)} s
-            </output>
-            <button type="button" aria-label="Move timeline later by 0.10 seconds"
-              disabled={syncOffsetMs >= MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.min(MAX_SYNC_OFFSET_MS, value + SYNC_STEP_MS))}>+</button>
-            <button type="button" className={styles.syncReset} disabled={syncOffsetMs === 0} onClick={() => setSyncOffsetMs(0)}>Reset</button>
+        {/* One box of a fixed height for both views: they change places inside
+            it, so nothing on the page moves when a blend opens by itself. */}
+        <div ref={stage} className={styles.stage}>
+          <div className={styles.waves} inert={lanesOpen}>
+            <div className={styles.eventsViewport} role="img" aria-label="Speech, jingle and bed timeline">
+              <div ref={eventTimeline} className={styles.eventsTimeline}>
+                <div className={styles.eventLane}><EventMarkers markers={placedMarkers} unit="px" length={timelineWidth} /></div>
+              </div>
+            </div>
+            <div className={styles.deck}>
+              <div ref={setViewportElement} className={styles.viewport} aria-label="Scrolling current and next track waveforms">
+                <div ref={waveformTimeline} className={styles.timeline}>
+                  <div ref={leadingPadding} className="shrink-0" aria-hidden="true" />
+                  {trackSegments}
+                  <div ref={trailingPadding} className="shrink-0" aria-hidden="true" />
+                  {blendBand}
+                  {observedTransitions.map(marker => <Placed as="div" key={marker.airedAt} className={`${styles.transitionMarker} ${styles.observedTransitionMarker}`} role="img"
+                    aria-label={`Observed incoming entry: ${marker.label}`} title={`Observed incoming entry: ${marker.label}`} data-observed="true"
+                    left={`${timelineX(marker.airedAt)}px`}>
+                    <span className={styles.transitionLabel}>{marker.label}</span>
+                  </Placed>)}
+                  {transition && !blendBand && currentStartedAt > 0 && <Placed as="div" className={styles.transitionMarker} role="img"
+                    aria-label={`Estimated incoming entry: ${transition.label}`} title={`Estimated incoming entry: ${transition.label}. Timing may change before it airs.`}
+                    data-transition-armed={transition.armed} left={`${timelineX(transition.airedAt)}px`} />}
+                </div>
+              </div>
+              <div ref={playhead} className={styles.playhead} data-playhead="" data-syncing={syncing || undefined}>
+                <span className={styles.playheadNeedle} aria-hidden="true" />
+                <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline">
+                  <PlayheadGrip syncing={syncing} />
+                </div>
+                {syncing && <span className={styles.playheadReadout} aria-hidden="true">{formatOffset(syncOffsetMs)}</span>}
+              </div>
+            </div>
+            <div className={styles.syncControls} role="group" aria-label="Timeline audio sync">
+              {preparedSpeech ? <span className={styles.speechStatus} title="Prepared speech can still be dropped before it airs." role="status">Speech ready</span>
+                : speechPreparing && <span className={styles.speechStatus} role="status">Preparing speech</span>}
+              {syncOpen && <>
+                <button type="button" aria-label="Move timeline earlier by 0.10 seconds"
+                  disabled={syncOffsetMs <= -MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.max(-MAX_SYNC_OFFSET_MS, value - SYNC_STEP_MS))}>−</button>
+                {/* The handle speaks for itself while it moves. */}
+                <output aria-live={syncing ? 'off' : 'polite'} aria-label={describeOffset(syncOffsetMs)}>
+                  {formatOffset(syncOffsetMs)}
+                </output>
+                <button type="button" aria-label="Move timeline later by 0.10 seconds"
+                  disabled={syncOffsetMs >= MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.min(MAX_SYNC_OFFSET_MS, value + SYNC_STEP_MS))}>+</button>
+                <button type="button" disabled={syncOffsetMs === 0} onClick={() => setSyncOffsetMs(0)}>Reset</button>
+              </>}
+              <button type="button" className={styles.syncToggle} aria-expanded={syncOpen} onClick={() => setSyncOpen(value => !value)}>
+                {syncOpen ? 'Done' : syncOffsetMs ? `Synced ${formatOffset(syncOffsetMs)}` : 'Sync to what I hear'}
+              </button>
+            </div>
           </div>
-          <button type="button" className={`${styles.expandButton} ${autoPreview ? styles.autoEnabled : ''}`}
-            aria-pressed={autoPreview} title="Automatically show the live stem preview during each transition"
-            onClick={() => setAutoPreview(value => !value)}>Auto</button>
-          {detailVisible && stemTransition?.outgoingId && stemTransition.incomingId && <button type="button" className={styles.expandButton} aria-expanded={expanded}
-            onClick={() => {
-              if (expanded) { setExpandedPair(null); if (autoPreview) setAutoPreview(false); }
-              else setExpandedPair(pairKey);
-            }}>{expanded ? 'Collapse' : 'Expand'}</button>}
+          <div className={styles.parts} inert={!lanesOpen}>
+            {detailVisible && stemTransition && stemWindow && <LiveStemPreview key={pairKey} transition={stemTransition}
+              startAt={confirmedStemStartAt} active={blending} syncOffsetMs={syncOffsetMs} adminFetch={adminFetch}
+              events={markers} eventsFrom={stemWindow.startAt} hot={hotStem} onHot={setHotStem} />}
+          </div>
         </div>
       </div>
-      {expanded && stemTransition && <LiveStemPreview key={pairKey}
-        transition={stemTransition} startAt={confirmedStemStartAt} nowMs={clockMs} syncOffsetMs={syncOffsetMs} adminFetch={adminFetch} colors={stemColors}
-        outgoing={trackLabel(stemTransition.outgoingId)} incoming={trackLabel(stemTransition.incomingId)} />}
     </div>
-    {message && <p className="text-xs text-muted" role="status">{message}</p>}
-  </section>;
+    <div className={styles.change}>
+      <div className="min-w-0 flex-1">
+        <p className={styles.changeLead}>{change.lead} {change.song && <strong className={styles.incomingName}>{change.song}</strong>}</p>
+        <p className={styles.changeDetail}>{message || change.detail}</p>
+      </div>
+      {lanesReady && pairKey && <button type="button" className={styles.viewToggle} aria-label={lanesOpen ? 'Show waveform' : 'Show parts'}
+        onClick={() => setViewPick({ pair: pairKey, lanes: !lanesOpen, early: now < openAt })}>
+        {lanesOpen ? <AudioLines size={15} aria-hidden="true" /> : <AudioWaveform size={15} aria-hidden="true" />}
+        <span className="max-sm:hidden">{lanesOpen ? 'Show waveform' : 'Show parts'}</span>
+      </button>}
+    </div>
+  </section>);
 }

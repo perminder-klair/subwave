@@ -19,7 +19,7 @@ export const HOST = process.env.ROUTER_HOST || '0.0.0.0';
 
 // Container default first; a native run from a checkout falls back to the
 // repo's state dir, matching the controller's STATE_DIR fallback.
-export const ROUTER_DIR = resolve(
+const ROUTER_DIR = resolve(
   process.env.ROUTER_DIR ||
     (existsSync('/var/sub-wave-router') ? '/var/sub-wave-router' : resolve(HERE, '../../state/router')),
 );
@@ -37,7 +37,7 @@ export const sourceEntrySchema = z.object({
   rawIds: z.boolean().optional(),
 });
 
-export const routerConfigSchema = z.object({
+const routerConfigSchema = z.object({
   version: z.literal(1),
   auth: z
     .object({
@@ -52,7 +52,7 @@ export const routerConfigSchema = z.object({
 export type SourceEntry = z.infer<typeof sourceEntrySchema>;
 export type RouterConfig = z.infer<typeof routerConfigSchema>;
 
-export const EMPTY_CONFIG: RouterConfig = { version: 1, merge: false, sources: [] };
+const EMPTY_CONFIG: RouterConfig = { version: 1, merge: false, sources: [] };
 
 export interface ConfigRead {
   config: RouterConfig;

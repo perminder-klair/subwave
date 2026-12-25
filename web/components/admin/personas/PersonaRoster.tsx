@@ -9,6 +9,7 @@ import { PERSONA_SORTS, PERSONA_SORT_LABELS } from './roster-order';
 import { cn } from '../../../lib/cn';
 import { useRosterView } from '../../../lib/adminView';
 import { Btn, Pill, MetaChip } from '../ui';
+import FoldChips from '../FoldChips';
 import PersonaTable from './PersonaTable';
 import RosterViewToggle from '../RosterViewToggle';
 import RosterToolbar from '../RosterToolbar';
@@ -67,8 +68,12 @@ export function PersonaRoster({
         <span className="caption">
           roster · {total} / {PERSONA_MAX} · on air first · then {PERSONA_SORT_LABELS[sort].toLowerCase()}
         </span>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          {total <= 5 && <RosterViewToggle view={view} onChange={setView} />}
+        <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
+          {total <= 5 && (
+            <span className="max-sm:order-last max-sm:col-span-2 max-sm:justify-self-end">
+              <RosterViewToggle view={view} onChange={setView} />
+            </span>
+          )}
           <Btn
             className="min-h-9 sm:min-h-0"
             onClick={onCommunity}
@@ -199,7 +204,7 @@ export function PersonaRoster({
               </span>
 
               <div className="flex min-w-0 flex-1 items-start gap-3">
-                <div className="grid min-w-0 flex-1 gap-2.5">
+                <div className="grid min-w-0 flex-1 grid-cols-1 gap-2.5">
                   <div className="min-w-0">
                     {(isOnAir || isDefault) && (
                       <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -212,17 +217,18 @@ export function PersonaRoster({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1">
+                  <FoldChips small limit={4} noun="details">
                     {(p.tags || []).map(t => (
                       <MetaChip key={`tag-${t}`} accent>#{t}</MetaChip>
                     ))}
+                    {p.djMode && <MetaChip accent>DJ mode</MetaChip>}
                     <MetaChip>{p.frequency}</MetaChip>
                     {p.scriptLength !== 'concise' && <MetaChip>{p.scriptLength}</MetaChip>}
                     <MetaChip>{engineChipLabel(p.tts.engine)}</MetaChip>
                     {p.tts.engine !== 'piper' && !isInheritEngine(p.tts.engine) && p.tts.voice.trim() && (
-                      <MetaChip className="max-w-[140px] truncate">{p.tts.voice.trim()}</MetaChip>
+                      <MetaChip className="max-w-[140px]">{p.tts.voice.trim()}</MetaChip>
                     )}
-                  </div>
+                  </FoldChips>
 
                   <p className="line-clamp-2 text-[12px] leading-[1.55] text-muted italic">
                     {p.tagline.trim() || 'no tagline'}

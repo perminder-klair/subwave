@@ -73,13 +73,13 @@ export function seamLabel(row: Pick<SeamItem, 'seamIn' | 'sent'>): string {
   return row.sent ? 'Crossfade' : 'Not armed yet';
 }
 
-/** Who decided each side, in words ("in: you · out: DJ"). Empty when neither. */
-export function askedByText(row: Pick<SeamItem, 'askedBy'>): string {
-  const who = (a?: string) => (a === 'operator' ? 'you' : a === 'dj' ? 'DJ' : null);
-  return [
-    who(row.askedBy?.entry) ? `in: ${who(row.askedBy?.entry)}` : null,
-    who(row.askedBy?.exit) ? `out: ${who(row.askedBy?.exit)}` : null,
-  ].filter(Boolean).join(' · ');
+/** Which rendered stem clip a track arrives through, or null for any other
+ *  seam. `stemSeam` marks every rendered arrival, Stem Beats included, so it
+ *  never names the kind alone: the clip before it does (a queue row's
+ *  `stemBeatsIn`, or the seam read's `stemBeats` on the track before). */
+export function stemArrival(stemSeam: boolean | undefined, beats: boolean | undefined): 'Stem Beats' | 'Stem Blend' | null {
+  if (!stemSeam) return null;
+  return beats ? 'Stem Beats' : 'Stem Blend';
 }
 
 /** The gestures the drain took off a seam, and why, one line each. */
@@ -169,20 +169,14 @@ export function tempoText(from: Pick<SeamItem, 'bpm'> | null, to: Pick<SeamItem,
  *  or null when it can't be placed. `now` is the station's now (asOf plus the
  *  time since the read landed). */
 export function onAirProgress(
-  current: { startedAt?: number; heardAt?: number; durationSec?: number } | null,
+  current: { startedAt?: number; heardAt?: number; durationSec?: number; onAirSec?: number } | null,
   now: number,
 ): number | null {
   const from = current?.heardAt ?? current?.startedAt;
-  if (!from || !current?.durationSec || current.durationSec <= 0) return null;
-  return Math.min(1, Math.max(0, (now - from) / (current.durationSec * 1000)));
-}
-
-/** "1:42" until `at`, or null once it has passed or is not known. */
-export function countdownText(at: number | undefined, now: number): string | null {
-  if (!at) return null;
-  const left = Math.round((at - now) / 1000);
-  if (left <= 0) return null;
-  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  // Stem clips keep a track on air longer than its own file's span.
+  const length = current?.onAirSec ?? current?.durationSec;
+  if (!from || !length || length <= 0) return null;
+  return Math.min(1, Math.max(0, (now - from) / (length * 1000)));
 }
 
 /** Who decided the two sides of one join ("out: DJ · in: you"): the exit of

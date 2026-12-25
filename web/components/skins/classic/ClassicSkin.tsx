@@ -11,9 +11,11 @@ import { CalendarClock, History, Mic } from 'lucide-react';
 import TopBar from './TopBar';
 import CenterStage from './CenterStage';
 import Waveform from './Waveform';
+import { useVolumeNudge } from '../sharedHooks';
 import TransportBar from './TransportBar';
 import TuneInOverlay from './TuneInOverlay';
 import DotRail from './DotRail';
+import RecordStage from './RecordStage';
 import CoverAmbient from './CoverAmbient';
 import CoverZoom from './CoverZoom';
 import { coverZoomDismissed, skinShortcutsDisabled } from './coverZoomPolicy';
@@ -45,6 +47,9 @@ const DRAWER_TITLES: Record<PlayerDrawer, string> = {
   schedule: 'Schedule',
 };
 
+
+/** Focus mode is a listener's own preference, remembered per browser. */
+const FOCUS_KEY = 'subwave:classic-focus';
 
 // Hoisted so the DotRail counts memo below keeps stable element references —
 // recreating these per render would defeat DotRail's React.memo.
@@ -154,11 +159,28 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
     } catch {}
   }, []);
 
+  // Focus mode (RecordStage), hydrated the same way.
+  const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(FOCUS_KEY) === '1') setFocus(true);
+    } catch {}
+  }, []);
+  const toggleFocus = useCallback(() => {
+    const next = !focus;
+    setFocus(next);
+    try { localStorage.setItem(FOCUS_KEY, next ? '1' : '0'); } catch {}
+  }, [focus]);
+
+  // One set of bars, two canvases: the band, and the glow inside the deck.
+  const underglowRef = useRef<HTMLCanvasElement | null>(null);
+
   // Increments only on keyboard-driven adjusts (TransportBar pulses off it).
   // Knob drags must NOT tick it: the cells track the finger during a drag.
   const [volumePulse, setVolumePulse] = useState(0);
+  const nudgeVolume = useVolumeNudge();
   const adjustVolume = (delta: number) => {
-    setVolume(v => Math.min(1, Math.max(0, Math.round((v + delta) * 100) / 100)));
+    nudgeVolume(delta);
     setVolumePulse(n => n + 1);
   };
 
@@ -176,6 +198,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
       '3': () => setDrawer('request'),
       '4': () => setDrawer('schedule'),
       ...(lyricsOn ? { l: toggleLyrics } : {}),
+      f: toggleFocus,
       r: () => setDrawer('request'),
       '?': () => setShortcutsOpen(true),
       'mod+k': () => setPaletteOpen(o => !o),
@@ -212,28 +235,43 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         activeShow={activeShow}
         onOpenSchedule={openSchedule}
         lyricsLive={showLyrics && lyricsPresent}
+        focus={focus}
+        onToggleFocus={toggleFocus}
       />
 
-      <CenterStage
-        nowPlaying={nowPlaying}
-        trackStartedAt={trackStartedAt}
-        llmTokens={llmTokens}
-        feed={boothFeed}
-        djLineOn={tickerOn}
-        boothBuddyOn={state.ui?.boothBuddy === true}
-        offline={offline}
-        upNext={upNext}
-        lyricsShown={showLyrics && lyricsPresent}
-        lyrics={stageLyrics}
-        onOpenBooth={openBooth}
-        onOpenTimeline={openTimeline}
-        onOpenCover={openCover}
-      />
+      {focus ? (
+        <RecordStage
+          nowPlaying={nowPlaying}
+          trackStartedAt={trackStartedAt}
+          tunedIn={tunedIn}
+          offline={offline}
+          coverSrc={coverSrc}
+          djName={activeShow?.persona?.name || (typeof dj?.name === 'string' ? dj.name : undefined)}
+          lyricsShown={showLyrics && lyricsPresent}
+        />
+      ) : (
+        <CenterStage
+          nowPlaying={nowPlaying}
+          trackStartedAt={trackStartedAt}
+          llmTokens={llmTokens}
+          feed={boothFeed}
+          djLineOn={tickerOn}
+          boothBuddyOn={state.ui?.boothBuddy === true}
+          offline={offline}
+          upNext={upNext}
+          lyricsShown={showLyrics && lyricsPresent}
+          lyrics={stageLyrics}
+          onOpenBooth={openBooth}
+          onOpenTimeline={openTimeline}
+          onOpenCover={openCover}
+        />
+      )}
 
       {showLyrics && (
         <AmbientLyrics
           track={lyricsTrack}
           trackStartedAt={trackStartedAt}
+          focus={focus}
           onPresenceChange={setLyricsPresent}
         />
       )}
@@ -243,9 +281,11 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         tunedIn={tunedIn}
         trackStartedAt={trackStartedAt}
         duration={nowPlaying?.duration ?? 0}
+        underglowRef={underglowRef}
+        hidden={focus}
       />
 
-      <DotRail counts={dotRailCounts} active={drawer} onSelect={setDrawer} />
+      {!focus && <DotRail counts={dotRailCounts} active={drawer} onSelect={setDrawer} />}
 
       <TransportBar
         tunedIn={tunedIn}
@@ -260,6 +300,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         latencyMs={signal.latencyMs}
         signalQuality={signal.quality}
         listeners={listenerCount}
+        underglowRef={underglowRef}
       />
 
       <Sheet
@@ -318,6 +359,8 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         lyrics={lyricsOn}
         lyricsShown={lyricsPref.shown}
         onToggleLyrics={toggleLyrics}
+        focus={focus}
+        onToggleFocus={toggleFocus}
       />
 
       <ShortcutsDialog

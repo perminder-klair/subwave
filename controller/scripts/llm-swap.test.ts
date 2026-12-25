@@ -37,7 +37,7 @@ delete process.env.EMBEDDING_API_KEY;
 const settings = await import('../src/settings.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 const { applyLlmLegPatch, EMBEDDING_API_KEY_MAX } = await import('../src/settings/vocab.js');
-const { buildLlmSwapPatch, planLlmSwap, LLM_LEG_FIELDS, LlmSwapError } = await import('../src/settings/llm-swap.js');
+const { planLlmSwap, LLM_LEG_FIELDS, LlmSwapError } = await import('../src/settings/llm-swap.js');
 const { resolveEmbeddingCfg, embeddingInfoOf, embeddingBaseUrl } = await import('../src/llm/provider.js');
 
 const PRIMARY = {
@@ -86,7 +86,7 @@ async function reset(extra: Record<string, unknown> = {}) {
 }
 
 async function swap() {
-  const patch = buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg(), !!process.env.EMBEDDING_API_KEY);
+  const { patch } = planLlmSwap(settings.get(), resolveEmbeddingCfg(), !!process.env.EMBEDDING_API_KEY);
   return (await settings.update(patch)).saved;
 }
 
@@ -170,7 +170,7 @@ test('an embedding leg set in the Library tagger is untouched', async () => {
 test('no enabled backup refuses to build a swap', async () => {
   await reset();
   await settings.update({ llm: { fallback: { enabled: false } } });
-  assert.throws(() => buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()), LlmSwapError);
+  assert.throws(() => planLlmSwap(settings.get(), resolveEmbeddingCfg()), LlmSwapError);
 });
 
 // The backup (an openai-compatible gateway) made primary, with an inline key

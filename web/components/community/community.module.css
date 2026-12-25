@@ -262,11 +262,6 @@
 
 /* ---- Meters ------------------------------------------------------------- */
 
-.meters {
-    display: grid;
-    gap: 6px;
-    margin: 0;
-}
 .meterRow {
     display: grid;
     grid-template-columns: 88px minmax(0, 1fr);

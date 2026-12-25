@@ -21,7 +21,8 @@
 # reports the reason on /health rather than degrading silently.
 #
 # Every build includes the ~10 MB Beat This! ONNX model. ANALYZE_DOWNBEATS=beat-this
-# opts in to CPU inference for window and whole-track grids.
+# opts in to CPU inference for the head and tail window grids; whole-track grids
+# are the audio.wholeTrackBeatGrids setting's.
 
 FROM python:3.11-slim-bookworm
 
@@ -48,6 +49,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # nvidia-*-cu12 deps. WITH_CUDA=1 defaults to cu128; publish-images.yml passes
 # each build's cuda_family as TORCH_CUDA.
 # Chatterbox's separate venv keeps its own upstream torch pin.
+#
+# onnxruntime (Beat This) follows the build: the CUDA 12 onnxruntime-gpu wheel
+# on cu128, onnxruntime-gpu 1.20.2 on cu124, the CPU wheel otherwise, and a
+# CUDA build fails unless CUDAExecutionProvider is there and the CPU wheel is
+# not. `npm run check:publish-matrix` fails when these installs and the AIO's
+# differ (#2567).
 ARG WITH_CLAP=0
 ARG WITH_DEMUCS=0
 ARG WITH_CUDA=0
@@ -93,14 +100,15 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
       /opt/analyzer/venv/bin/python -c "import torch, torchaudio, demucs" ; \
     fi && \
     if [ "$WITH_CUDA" = "1" ]; then \
-      /opt/analyzer/venv/bin/python -c "import torch; torch.cuda.is_available(); import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()"; \
+      /opt/analyzer/venv/bin/python -c "import torch; torch.cuda.is_available(); import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()" && \
+      /opt/analyzer/venv/bin/python -c "import importlib.metadata as m; assert 'onnxruntime' not in {(d.metadata['Name'] or '').lower() for d in m.distributions()}, 'CPU onnxruntime installed beside onnxruntime-gpu'"; \
     else \
       /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"; \
     fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
 
-# Checksum-pinned small0 export. Keep this asset and the CPU onnxruntime pin
-# in lockstep with docker/Dockerfile.aio. See tools/beat-this/README.md.
+# Checksum-pinned small0 export. Keep this asset and the onnxruntime pins in
+# lockstep with docker/Dockerfile.aio. See tools/beat-this/README.md.
 RUN mkdir -p /opt/analyzer/models && \
     curl -fsSL --retry 3 -o /opt/analyzer/models/beat_this-small0.onnx \
       https://github.com/perminder-klair/subwave/releases/download/beat-this-small0-v1/beat_this-small0.onnx && \
@@ -122,12 +130,14 @@ WORKDIR /app
 COPY docker/analyzer/server.py /app/server.py
 # The SAME worker the controller runs in-process — single source of truth.
 COPY controller/scripts/analyze_worker.py /app/workers/analyze_worker.py
+COPY controller/scripts/bpm_pulse.py controller/scripts/bpm_pulse_model.json /app/workers/
 COPY controller/scripts/beat_this_grid.py /app/workers/beat_this_grid.py
 COPY controller/scripts/stem_beats_cues.py /app/workers/stem_beats_cues.py
 COPY controller/scripts/stem_beats_audition.py /app/workers/stem_beats_audition.py
 # The clip verifier the three stem renders call, log only (#2636, #2640).
 # Missing, a render answers without `qa`, never fails.
 COPY controller/scripts/clip_qa.py /app/workers/clip_qa.py
+COPY controller/scripts/stem_handover.py /app/workers/stem_handover.py
 
 # Shared state mount — the controller pre-fetches tracks into
 # /var/sub-wave/analyze-tmp. mkdir'd here so the image runs standalone too.

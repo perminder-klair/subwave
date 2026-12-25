@@ -174,7 +174,7 @@ interface PluginFile {
 }
 
 /** The plugin's files out of a repository archive: plain files under the plugin's folder, `.git` left behind. */
-export function pluginFilesFromZip(zipBytes: Buffer, subdir: string | undefined): PluginFile[] {
+function pluginFilesFromZip(zipBytes: Buffer, subdir: string | undefined): PluginFile[] {
   let zip: AdmZip;
   try {
     zip = new AdmZip(zipBytes);

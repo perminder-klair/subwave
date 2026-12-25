@@ -245,47 +245,26 @@ export default function Concepts() {
 
       <section className="bs-section">
         <p className="bs-eyebrow">DISK FOR SEAMS</p>
-        <h2>The stem cache, and what it buys.</h2>
+        <h2>Stem mixes, and what they cost.</h2>
         <p>
-          A stem-blend transition mixes two tracks <em>by instrument</em>{' '}rather than
-          fading two finished mixes together: the outgoing drums duck out under the
-          incoming bass, and the vocals clear before the new vocal enters. Doing that
-          needs the four separated stems &mdash; drums, bass, other, vocals &mdash; for
-          both sides of the seam.
+          New to stems? <em>Library &rarr; Stems</em>{' '}in the admin plays a short demo of what
+          they are, and says whether your station can use them.
         </p>
         <p>
-          Separating them takes far longer than the gap between two songs, so it
-          can&rsquo;t happen at the seam. The analyzer does it during{' '}
-          <Link href="/manual/analysis" className="bs-link">acoustic analysis</Link>{' '}
-          instead, keeping the first forty seconds and the last twenty of each track. A
-          transition is then a fast mix of files already on disk.
+          A stem mix joins two tracks <em>by instrument</em>{' '}rather than fading two finished
+          mixes together: the drums can change songs before the vocals do. The station matches
+          the tempo of each pair, and a pair that doesn&rsquo;t suit a mix gets the normal
+          crossfade. That isn&rsquo;t a fault, just the ordinary behaviour.
         </p>
         <p>
-          Which makes the trade a simple one: <strong>the cost is disk, and only
-          disk</strong>. The separation is paid for during analysis whether you keep the
-          output or not. Budget 13&ndash;25&nbsp;MB per track; the default 15&nbsp;GB
-          budget holds somewhere between six hundred and twelve hundred of them. Once
-          you&rsquo;re over, a sweep evicts the tracks with the least to gain from a
-          blend first &mdash; the ones the station never plays, and the ones whose
-          analysis found no beat grid to align a seam on.
+          The analyzer splits only the parts of a track a mix needs, while the track waits its
+          turn, so <strong>the cost is processing, not disk</strong>. It needs the heavy analyzer,
+          a presenter in DJ mode, and whole-track beat grids, which turning Stem mixes on turns on
+          for you. You can keep the split parts for reuse, within a disk budget.
         </p>
-        <div className="bs-callout">
-          <div className="bs-eyebrow">THE PART THAT SURPRISES PEOPLE</div>
-          <p>
-            A blend needs stems on <strong>both</strong>{' '}tracks of a pair. With half your
-            library cached, far fewer than half your seams will blend &mdash; most fall
-            back to a plain crossfade, which isn&rsquo;t a failure, just the ordinary
-            behaviour. So the reason to raise the budget is coverage of <em>pairs</em>,
-            not coverage of tracks. DJ Doc says this outright, with the track count your
-            current budget actually holds.
-          </p>
-        </div>
         <p className="text-muted">
-          Small library? Raise the budget until it covers the lot and let the analysis
-          pass backfill. Tens of thousands of tracks? The budget will always bind, and
-          blends land wherever the cache happens to be warm. Short on disk? Turn the cache
-          off &mdash; every seam becomes a crossfade and nothing else changes. The dial is
-          under Settings &rarr; Transitions.
+          One switch, under Settings &rarr; Stems. Did your station use the older Legacy blends?
+          It has moved over, and the same page can delete the stems it saved for them.
         </p>
       </section>
 

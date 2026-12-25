@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict';
 import {
   remainingSec, drainAction, shouldDeadlinePick, introRenderBudgetSec, cueProbeBudgetMs, mountCheckBudgetMs,
-  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC,
+  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC, STEM_BEATS_PICK_AHEAD_SEC, shouldPickAhead,
   DRAIN_COMMIT_RESERVE_SEC, MIN_PRERENDER_BUDGET_SEC, CUE_PROBE_TIMEOUT_MS, MOUNT_CHECK_TIMEOUT_MS,
 } from '../src/broadcast/drain-policy.js';
+import { stemBeatsRenderBudgetMs } from '../src/broadcast/stem-beats-prep-policy.js';
 
 // ── remainingSec ─────────────────────────────────────────────────────────────
 
@@ -100,8 +101,27 @@ assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC), true, 'window includes the h
 assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC - 1), false, 'past hard deadline → no pick');
 assert.equal(shouldDeadlinePick(-5), false, 'expired → no pick');
 assert.equal(shouldDeadlinePick(200, STEM_BEATS_PICK_LEAD_SEC), true, 'Stem Beats has time to prepare before the ordinary window');
-assert.equal(shouldDeadlinePick(240, STEM_BEATS_PICK_LEAD_SEC), false, 'the earlier window starts below 240 seconds');
+assert.equal(shouldDeadlinePick(360, STEM_BEATS_PICK_LEAD_SEC), true, 'long tracks give Stem Beats more preparation time');
+assert.equal(shouldDeadlinePick(STEM_BEATS_PICK_LEAD_SEC, STEM_BEATS_PICK_LEAD_SEC), false);
 assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC - 1, STEM_BEATS_PICK_LEAD_SEC), false, 'Stem Beats respects the same hard cutoff');
+
+// ── shouldPickAhead ──────────────────────────────────────────────────────────
+
+// The held tail airs in 200s and plays 180s; the look-ahead is 120s, so a show
+// change has to be more than 500s away.
+const ahead = (over: Partial<Parameters<typeof shouldPickAhead>[0]> = {}) => shouldPickAhead({
+  untilTailSec: 200, tailSec: 180, nowMs: T0, boundaryMs: () => null, lookaheadSec: 120, ...over,
+});
+assert.equal(ahead(), true, 'inside the lead, no show change in sight');
+assert.equal(ahead({ untilTailSec: STEM_BEATS_PICK_AHEAD_SEC }), false, 'never sooner than the render needs');
+assert.equal(ahead({ untilTailSec: HARD_DEADLINE_SEC - 1 }), false, 'the hard deadline still owns the endgame');
+assert.equal(ahead({ untilTailSec: null }), false, 'unknown clock');
+assert.equal(ahead({ tailSec: null }), false, 'a tail of unknown length could reach any show change');
+assert.equal(ahead({ boundaryMs: () => T0 + 501_000 }), true, 'a show change past the tail and its look-ahead');
+assert.equal(ahead({ boundaryMs: () => T0 + 500_000 }), false, 'a show change the pick could reach');
+ahead({ untilTailSec: 300, boundaryMs: () => assert.fail('the schedule was walked before it was needed') });
+// What the lead is for: the evidence, the longest render seen and the reserve.
+assert.ok(stemBeatsRenderBudgetMs(STEM_BEATS_PICK_AHEAD_SEC - 5 - 20) >= 115_000);
 
 // The two deadlines must leave a real pick+render window between them.
 assert.ok(DRAIN_DEADLINE_SEC - HARD_DEADLINE_SEC >= 60, 'pick window is at least a minute');

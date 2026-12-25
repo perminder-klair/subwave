@@ -165,9 +165,7 @@ class StdioWorker:
         # Monotonic time of the last completed request of any kind. The recycle
         # clock: a lean bpm/key pass loads no models but still leaves ~500MB of
         # librosa/numba scratch resident, and only a respawn returns it. Every
-        # op counts, render-transition included, so a worker serving stem
-        # blends is not recycled between them (its respawn re-pays the torch
-        # import, which would land on a live transition render).
+        # op counts.
         self.last_use: float | None = None
         self.models_resident = False
         self.recycles = 0
@@ -379,8 +377,7 @@ class StdioWorker:
     @staticmethod
     def _wants_models(payload: dict[str, Any]) -> bool:
         """Whether this request can load/use CLAP or Demucs. Texts always force
-        CLAP; a render_transition mixes already-cached stems (no model); an
-        analyze counts when it opts in per-request OR the worker's env default
+        CLAP; an analyze counts when it opts in per-request OR the worker's env default
         flags opt every request in."""
         if payload.get("texts") is not None:
             return True
@@ -389,25 +386,24 @@ class StdioWorker:
         facets = payload.get("facets")
         if isinstance(facets, list):
             # A facet request loads exactly the models its facets name.
-            return any(f in ("clap", "vocal", "stems") for f in facets)
+            return any(f in ("clap", "vocal") for f in facets)
         return bool(
-            payload.get("embed") or payload.get("vocal") or payload.get("stems_dir")
+            payload.get("embed") or payload.get("vocal")
             or EMBED_DEFAULT or VOCAL_DEFAULT
         )
 
     @staticmethod
     def _used_models(msg: dict[str, Any]) -> bool:
         """Whether a response proves model use (flat or facet shape)."""
-        if any(k in msg for k in ("audio_embedding", "vocal_ranges", "stems_cached")):
+        if any(k in msg for k in ("audio_embedding", "vocal_ranges")):
             return True
         facets = msg.get("facets")
         if isinstance(facets, dict):
             return any(
-                # Failed model facets reached a loaded model too, including
-                # a stems cache publication error after successful separation.
+                # Failed model facets reached a loaded model too.
                 # Missing/failed model loads answer unavailable instead.
                 isinstance(facets.get(f), dict) and facets[f].get("status") in ("ok", "failed")
-                for f in ("clap", "vocal", "stems")
+                for f in ("clap", "vocal")
             )
         return False
 
@@ -450,8 +446,7 @@ class StdioWorker:
         claims the worker, new requests route to another available member — or,
         when this IS the only member (the ANALYZE_CONCURRENCY=1 default), queue
         in _acquire_worker until the respawn re-readies it. Either way a racing
-        request runs against the new worker instead of 500ing, which is what
-        holding the request lock across the respawn used to buy."""
+        request runs against the new worker instead of 500ing."""
         while True:
             await asyncio.sleep(60)
             if not self.ready or not self._idle_expired(idle_s):
@@ -555,11 +550,8 @@ class AnalyzerWorkerPool:
         selectable → it depends on why: a member that is merely RECYCLING is
         being respawned and will re-ready (or time out) within recycle_loop's
         own 180s budget, and its `finally` always clears the claim, so waiting
-        here is bounded and the request is served by the fresh worker. This is
-        what the single worker's request lock used to do implicitly — it was
-        held across the respawn precisely so a racing request queued and then
-        ran against the new worker instead of 500ing, and at the default
-        ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
+        here is bounded and the request is served by the fresh worker. At the
+        default ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
 
         Nothing ready and nothing recycling is the boot/crash case, where
         blocking would help no one: fail fast so the controller falls through
@@ -595,7 +587,7 @@ class AnalyzerWorkerPool:
                 # Selection itself failing (worker is still None) is the pool's
                 # considered verdict that nothing is ready and nothing is coming
                 # back — retrying would spin on the same answer, so it rides out
-                # to the caller as the single worker's "not ready" always did.
+                # to the caller.
                 if worker is None:
                     raise
                 # Past selection, readiness can still change before the worker
@@ -743,6 +735,9 @@ async def health():
         # Whole-file loudness answers carry the short-term loudness curve
         # (`loudness_curve`). None on older workers, which never emit the key.
         "analyze_loudness_curve_capable": analyzer_pool.capability("loudness_curve_capable", "whole_file"),
+        # They also carry the 25 ms level series (`fine_levels`, loudness v3).
+        # None on older workers, which never emit the key.
+        "analyze_fine_levels_capable": analyzer_pool.capability("fine_levels_capable", "whole_file"),
         # Tail answers carry the tail's short-term loudness curve (tail v3).
         # None on older workers, which never emit the key.
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
@@ -782,6 +777,13 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
+    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
+    compare_librosa_tempos: bool = False
+    include_pulse_evidence: bool = False
+    include_legacy_fallback: bool = False
+    score_librosa_pulse: bool = False
+    pulse_evidence: str | None = Field(default=None, max_length=700000)
+    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -791,20 +793,14 @@ class AnalyzeRequest(BaseModel):
     # truncated file's "tail" is mid-song audio); None = unknown, the worker's
     # decode-length check guards.
     complete: bool | None = None
-    # Stem-cache target dir (stem-blend transitions). When set, the worker
-    # persists the Demucs stems it already computes as FLAC into this dir —
-    # implies the separation pass even when `vocal` wasn't requested.
-    stems_dir: str | None = None
     stem_cache_gate: str | None = None
-    # Write stems only when the stems root (stems_dir's parent) carries the
-    # .subwave-stems marker, so an unmounted share on this machine is not
-    # written to as if it were the cache.
-    stems_require_marker: bool | None = None
     # CLAP backfill for a track whose baseline analysis is already current.
     # Skips every non-embedding feature in the worker.
     embedding_only: bool = False
+    # The Library obtains its authoritative Track BPM from the tempo comparison.
+    skip_track_bpm: bool = False
     # Per-facet request: compute ONLY these facets (head, loudness, tail,
-    # clap, vocal, stems, edges) and answer {"facets": {...}, "source": {...}}.
+    # clap, vocal, edges) and answer {"facets": {...}, "source": {...}}.
     # Absent = the flat response above, unchanged. embed / vocal /
     # embedding_only are ignored when this is set: the facets say it all.
     facets: list[str] | None = None
@@ -817,7 +813,7 @@ class AnalyzeRequest(BaseModel):
     stem_beats_window: dict[str, Any] | None = None
     # Render or audition from already extracted stem windows.
     stem_beats_audition: dict[str, Any] | None = None
-    # Facet requests only: a tail measured without the vocal/stems facets also
+    # Facet requests only: a tail measured without the vocal facet also
     # carries the outro's vocal ranges (Demucs on the tail window only).
     tail_vocals: bool = False
     # Facet requests only: the music server's stream URL the whole-file facets
@@ -828,17 +824,7 @@ class AnalyzeRequest(BaseModel):
     # the stored edges), so the tail window ends there instead of at the end
     # of the file. Passed through as is; the worker validates it.
     tail_window: dict[str, Any] | None = None
-    # Facet requests only: which windows the `stems` facet separates ("head",
-    # "tail"). Absent = both. Pick-time stems asks for the tail alone when the
-    # head is cached (#2253); a worker that predates the field separates both.
-    # Untyped here: the worker's parse_stems_windows judges it, and a malformed
-    # value separates both windows there rather than a 422 refusing the request.
-    stems_windows: Any = None
     stems_device: Literal["cpu"] | None = None
-    # With stems_dir: the library's size for the file, which the worker stamps
-    # on the stem windows it writes (#2238). Untyped like stems_windows: the
-    # worker judges it, and a bad value stamps unknown rather than a 422.
-    source_size: Any = None
 
 
 @app.post("/analyze")
@@ -865,22 +851,28 @@ async def analyze(req: AnalyzeRequest):
         payload = {"id": "1"}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
+    if req.compare_librosa_tempos:
+        payload["compare_librosa_tempos"] = True
+        if req.include_pulse_evidence:
+            payload["include_pulse_evidence"] = True
+        if req.include_legacy_fallback:
+            payload["include_legacy_fallback"] = True
+    if req.score_librosa_pulse:
+        payload["score_librosa_pulse"] = True
+        payload["pulse_evidence"] = req.pulse_evidence
+        payload["pulse_context"] = req.pulse_context
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
         payload["vocal"] = req.vocal
     if req.complete is not None:
         payload["complete"] = req.complete
-    if req.stems_dir is not None:
-        payload["stems_dir"] = req.stems_dir
     if req.stem_cache_gate is not None:
         payload["stem_cache_gate"] = req.stem_cache_gate
-    if req.stems_require_marker is not None:
-        payload["stems_require_marker"] = req.stems_require_marker
-    if req.stems_dir is not None and req.source_size is not None:
-        payload["source_size"] = req.source_size
     if req.embedding_only:
         payload["embedding_only"] = True
+    if req.skip_track_bpm:
+        payload["skip_track_bpm"] = True
     # A placed tail window (flat and facet requests alike) and the stream URL
     # the worker reads it from when the staged copy cannot prove it reaches it.
     if req.tail_window is not None:
@@ -907,8 +899,6 @@ async def analyze(req: AnalyzeRequest):
             payload["stream_url"] = req.stream_url
         if req.stems_device is not None:
             payload["stems_device"] = req.stems_device
-        if req.stems_windows is not None:
-            payload["stems_windows"] = req.stems_windows
     if facets and all(f in WHOLE_FILE_FACETS for f in facets):
         msg = await run_whole_file_once(payload)
     else:
@@ -928,78 +918,15 @@ async def analyze(req: AnalyzeRequest):
     # the client maps omissions to null.
     for k in (
         "loudness_lufs", "peak_db", "sections", "vocal_ranges",
-        "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
-        "tail_stems_landed",
+        "pace_curve", "beats", "bars", "key_ranges", "outro",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_score",
     ):
         if k in msg:
             out[k] = msg[k]
     if "audio_embedding" in msg:
         out["audio_embedding"] = msg["audio_embedding"]
     return out
-
-
-class RenderTransitionRequest(BaseModel):
-    # Stem-blend transition render. The controller supplies per-track
-    # alignment data straight from library.db — the worker never re-detects.
-    # Cache-hit-only: missing stems → ok=false.
-    out: dict[str, Any]
-    in_: dict[str, Any] = Field(alias="in")
-    out_dir: str
-    clip_name: str | None = None
-    target_lufs: float | None = None
-    stem_cache_gate: str | None = None
-    # The controller's own timeout for this render: the clip verifier spends
-    # only what is left of it (clip_qa.budget_for), and nothing without it.
-    answer_within_ms: float | None = None
-
-    model_config = {"populate_by_name": True}
-
-
-@app.post("/render-transition")
-async def render_transition(req: RenderTransitionRequest):
-    """Mix a pre-rendered transition WAV from two tracks' cached stems onto
-    the shared volume. Fast (a mix, not a separation) and bounded by the same
-    pool, so an idle member can serve it without waiting behind every bulk job."""
-    payload: dict[str, Any] = {
-        "id": "1",
-        "op": "render_transition",
-        "out": req.out,
-        "in": req.in_,
-        "out_dir": req.out_dir,
-    }
-    if req.clip_name is not None:
-        payload["clip_name"] = req.clip_name
-    if req.target_lufs is not None:
-        payload["target_lufs"] = req.target_lufs
-    if req.stem_cache_gate is not None:
-        payload["stem_cache_gate"] = req.stem_cache_gate
-    if req.answer_within_ms is not None:
-        payload["answer_within_ms"] = req.answer_within_ms
-    msg = await analyzer_pool.request(payload)
-    if not msg.get("ok"):
-        # A clean miss (stems absent, degenerate grids) is an expected
-        # outcome, not a server fault — pass the reason through as 200 so the
-        # controller can distinguish fallback from failure.
-        return {"ok": False, "error": msg.get("error") or "render failed"}
-    # The clip verifier's reading (#2636, log only) passes through as the
-    # worker wrote it, and only when it wrote one: absent means not measured,
-    # never a null the controller would have to tell from a reading.
-    qa = {"qa": msg["qa"]} if isinstance(msg.get("qa"), dict) else {}
-    return {
-        **qa,
-        "ok": True,
-        "path": msg.get("path"),
-        "blend_start_sec": msg.get("blend_start_sec"),
-        "in_cue_sec": msg.get("in_cue_sec"),
-        "clip_sec": msg.get("clip_sec"),
-        "outgoing_drums_fade_start_sec": msg.get("outgoing_drums_fade_start_sec"),
-        "incoming_drums_at_sec": msg.get("incoming_drums_at_sec"),
-        "outgoing_drum_loop_start_sec": msg.get("outgoing_drum_loop_start_sec"),
-        "outgoing_drum_loop_end_sec": msg.get("outgoing_drum_loop_end_sec"),
-        "gains_db": msg.get("gains_db"),
-    }
 
 
 class EmbedTextRequest(BaseModel):

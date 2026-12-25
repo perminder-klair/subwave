@@ -132,7 +132,7 @@ export interface SoundHit {
 }
 // The controller's own deadline for the CLAP text embed is 20 s.
 export const SOUND_SEARCH_TIMEOUT_MS = 30_000;
-export const SOUND_SEARCH_LIMIT = 60;
+const SOUND_SEARCH_LIMIT = 60;
 
 export async function fetchSoundSearch(fetcher: AdminFetch, q: string, signal: AbortSignal): Promise<SoundHit[]> {
   const qs = new URLSearchParams({ q, limit: String(SOUND_SEARCH_LIMIT) });
@@ -148,6 +148,7 @@ export async function fetchSoundSearch(fetcher: AdminFetch, q: string, signal: A
 export interface PlaylistSummary {
   id: string;
   name: string;
+  source?: string;
   songCount: number;
 }
 

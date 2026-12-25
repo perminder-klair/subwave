@@ -141,7 +141,7 @@ const PAYLOADS: PayloadDoc[] = [
   },
   {
     event: 'voice.end',
-    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer.',
+    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer. If the operator stops the line it fires at once, with `cut: true` and the length that aired.',
     json: `{
   "event": "voice.end",
   "t": "2026-06-02T19:08:01.190Z",
@@ -534,7 +534,7 @@ export default function WebhooksPanel() {
             <code> controller/src/routes/webhooks.ts </code> for the payload shapes.
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-3 bg-bar p-3.5">
           <span className="caption">{fields.length} hook{fields.length === 1 ? '' : 's'}</span>
           <span className="caption text-vermilion">
             {form.watch('webhooks').filter(h => h.enabled).length} enabled

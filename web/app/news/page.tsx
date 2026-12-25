@@ -74,7 +74,8 @@ export default function NewsIndex() {
           The SUB<i>/</i>WAVE Dispatch
         </h1>
         <p className={s.motto}>
-          News, fixes and short how-tos from the SUB/WAVE desk: what changed, and how to use it.
+          News, fixes and short how-tos from the SUB/WAVE desk: what changed, and how to use it. Every
+          change is in the <Link href="/changelog">changelog</Link>.
         </p>
         <p className={s.folio}>
           <span>{lead ? longDate(lead.date) : 'No edition yet'}</span>

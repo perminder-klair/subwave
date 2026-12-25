@@ -6,7 +6,9 @@ import { PRESS_RUN_PLATES } from '@/lib/press-run-plates';
 import Record from '../art/Record';
 import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
+import DoctorDemo from './DoctorDemo';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
+import PartSwap from './PartSwap';
 import PlayerShowcase from './PlayerShowcase';
 import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
@@ -115,6 +117,22 @@ export function TheDJ() {
   );
 }
 
+// The stem dial: the DJ's hands, after its voice. On the accent, so the metal
+// of the record is what stands out.
+export function SongChanges() {
+  return (
+    <section id="changes" className={cn(styles.sec, styles.hot)}>
+      <PartSwap>
+        <h2 className={styles.h2}>It changes songs one part at a time.</h2>
+        <p className={styles.lede}>
+          A song is drums, bass, vocals and the rest. With stems on, the DJ can pull two songs
+          apart and hand them over part by part, so the singers don&rsquo;t compete.
+        </p>
+      </PartSwap>
+    </section>
+  );
+}
+
 export function Galaxy() {
   return (
     <Ink id="observatory" rule>
@@ -200,8 +218,8 @@ export function Requests() {
 
 // The console's pages that have a capture in public/screenshots.
 const CONSOLE: DeckPlate[] = [
-  ['dash', 'Dash', 'The live desk: listeners, the queue, the booth log, and a button for every segment.'],
-  ['shows', 'Shows', 'Paint a week of shows one hour at a time. Empty hours run themselves.'],
+  ['dash', 'Dash', 'The live desk: the song on air, the next one, the booth log, and a button for every segment.'],
+  ['shows', 'Shows', 'Each show: its host, its brief and its sound. Empty hours run themselves.'],
   ['personas', 'Personas', 'Each host: a name, a soul, a voice, and how much they talk.'],
   ['skills', 'Skills', 'The segments the DJ can run on air, and the ones you add.'],
   ['library', 'Library', 'Every track the DJ knows, and what it knows about each one.'],
@@ -305,6 +323,23 @@ export function TheBox() {
   );
 }
 
+// The engineer in the box: DJ Doc, checking a sample station.
+export function TheDoctor() {
+  return (
+    <section id="doctor" className={styles.sec}>
+      <div className={styles.stack}>
+        <div className={styles.split}>
+          <h2 className={styles.h2}>And a doctor in the booth.</h2>
+          <p className={cn(styles.lede, styles.ledeNarrow, styles.soft)}>
+            DJ Doc checks the whole rig, tells you straight what&rsquo;s wrong, and names the one
+            thing to fix first. Safe fixes are one click.
+          </p>
+        </div>
+        <DoctorDemo />
+      </div>
+    </section>
+  );
+}
 
 // The close: three ways in, and under them the three apps standing in a row,
 // cut off by the bottom of the section. The screens are real captures of each

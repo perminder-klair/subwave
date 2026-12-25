@@ -11,6 +11,7 @@ import { Btn } from '../ui';
 import { beatGridsQueryKey as queryKey, settingsKeys } from '../settings/queries';
 import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
+import { StemsJob, jobShownOnLibrary } from '../stems/StemsJob';
 
 const endpoint = '/library/beat-grids';
 const number = new Intl.NumberFormat();
@@ -23,6 +24,7 @@ type Status = {
   pickTimeDevice: 'cpu' | 'gpu';
   counts: { total: number; whole: number; legacy: number; blendOutgoing?: number } | null;
   job: {
+    startedAt: number;
     kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
     status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
     total: number;
@@ -37,6 +39,8 @@ type Status = {
     cueSkipped: number;
     cueFailed: number;
     cueError: string | null;
+    lastGridMs?: number | null;
+    lastCueMs?: number | null;
     waiting: boolean;
     paused: boolean;
     device: 'cpu' | 'gpu' | null;
@@ -129,17 +133,19 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   );
 }
 
+// The preparation job on the Library page is the Stems page's own card
+// (stems/StemsJob.tsx), so both pages show one job the same way. It shows while
+// a job runs and after one fails, so a failure and its error stay in sight. The
+// poll stays here: the job board reads its counts (JobBoard.tsx).
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  const { data, action } = useBeatGrids(adminFetch, ready);
-  return <>
-    <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
-      onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
-    {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
-  </>;
+  const { data, refetch } = useBeatGrids(adminFetch, ready);
+  const job = data?.job;
+  if (!job || !jobShownOnLibrary(job)) return null;
+  return <StemsJob job={job} adminFetch={adminFetch} onChanged={() => refetch()} />;
 }
 
-export function BeatGridProgress({ job, onPause, onCancel, pending }: {
+function BeatGridProgress({ job, onPause, onCancel, pending }: {
   job: Status['job'] | undefined; onPause: (paused: boolean) => void; onCancel: () => void; pending: boolean;
 }) {
   if (!job) return null;
@@ -150,7 +156,7 @@ export function BeatGridProgress({ job, onPause, onCancel, pending }: {
     ? 'Retagged-track refresh'
     : job.kind === 'stem-beats'
     ? 'Stem Beats cue prep'
-    : transitionJob ? 'New Style transition prep' : 'Beat grid run';
+    : transitionJob ? 'Stem mix prep' : 'Beat grid run';
   const statusLabel = (() => {
     if (job.status === 'running') {
       if (job.paused) return job.waiting ? 'Paused before the next track' : 'Pausing after this track';
@@ -159,7 +165,7 @@ export function BeatGridProgress({ job, onPause, onCancel, pending }: {
       if (job.kind === 'retagged-refresh') return 'Refreshing retagged tracks';
       if (job.kind === 'stem-beats') return 'Preparing Stem Beats cues';
       if (job.kind === 'stem-beats-selection') return 'Preparing selected transition data';
-      return transitionJob ? 'Preparing New Style transition data' : 'Preparing beat grids';
+      return transitionJob ? 'Preparing stem mix data' : 'Preparing beat grids';
     }
     if (job.status === 'cancelling') return 'Cancelling after this track';
     if (job.status === 'complete') return `${jobLabel} complete`;
@@ -172,9 +178,12 @@ export function BeatGridProgress({ job, onPause, onCancel, pending }: {
         <b>{statusLabel}</b>
         {job.kind === 'stem-beats'
           ? <span>{job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed} / {job.total} · {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} skipped · {job.cueFailed} failed</span>
-          : <span>{finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
-        {job.prepareCues && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+          : <span>Grids: {finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
+        {job.prepareCues && job.kind !== 'stem-beats' && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+        {job.status === 'complete' && job.total === 0 && <span>No eligible tracks were found for this job.</span>}
         {job.prepareBlend && <span>Stem Blend uses the shared grid and existing Acoustic Analysis outro cue; pair checks and extraction are at pick time</span>}
+        {job.lastGridMs != null && <span>Last grid prep {(job.lastGridMs / 1000).toFixed(1)}s</span>}
+        {job.lastCueMs != null && <span>Last cue fit {(job.lastCueMs / 1000).toFixed(1)}s</span>}
         {job.device && <span>Last measured on {job.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
         {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
         {job.cueError && <span>Stem Beats cue preparation paused · {job.cueError}</span>}
@@ -237,7 +246,7 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
         open={confirmOff}
         onOpenChange={setConfirmOff}
         title="Turn off whole-track Beat This grids?"
-        description="The station goes back to Legacy grids. Saved grids and prepared Stem Beats cues are kept, and are used again when you turn grids back on. While they are off, New Style Stems stand down and seams use the normal transition."
+        description="The station goes back to Legacy grids. Saved grids and prepared Stem Beats cues are kept, and are used again when you turn grids back on. While they are off, stem mixes stop and song changes use the normal transition."
         confirmLabel="Turn off grids"
         onConfirm={() => action.mutate({ method: 'PATCH', body: { enabled: false } })}
       />
@@ -278,11 +287,11 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         <legend className="mb-2 font-semibold">Preparation job</legend>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={!selectedRefresh} onChange={() => setRefresh(false)} />
-          <span><b>{transitionPrep ? 'Prepare New Style transition data' : 'Prepare beat grids'}</b><br /><span className="text-muted">Fill missing or outdated grids{data?.prepareCues ? ' and fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}{transitionPrep ? '.' : ' in whole-track coverage.'}</span></span>
+          <span><b>{transitionPrep ? 'Prepare stem mix data' : 'Prepare beat grids'}</b><br /><span className="text-muted">Fill missing or outdated grids{data?.prepareCues ? ' and fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}{transitionPrep ? '.' : ' in whole-track coverage.'}</span></span>
         </label>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={selectedRefresh} onChange={() => setRefresh(true)} />
-          <span><b>{transitionPrep ? 'Re-scan New Style transition data' : 'Re-measure beat grids'}</b><br /><span className="text-muted">Refresh existing whole-track results{data?.prepareCues ? ' and re-fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}.</span></span>
+          <span><b>{transitionPrep ? 'Re-scan stem mix data' : 'Re-measure beat grids'}</b><br /><span className="text-muted">Refresh existing whole-track results{data?.prepareCues ? ' and re-fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}.</span></span>
         </label>
       </fieldset>}
       {!retaggedRefresh && data?.prepareBlend && data.counts && <p className="text-muted">

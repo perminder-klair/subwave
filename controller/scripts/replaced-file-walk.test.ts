@@ -392,7 +392,7 @@ test('a single-facet write or a failed attempt does not hide a held candidate', 
   await reconcile();
   // What each leaves behind: the CLAP-only fast path, a facet plan, a failed try.
   db.upsertTrackAudioVector('s0', new Float32Array(db.AUDIO_EMBEDDING_DIM).fill(0.1));
-  db.writeFacetResults('s1', { source: 'url', stems: { attempted: true } });
+  db.writeFacetResults('s1', { source: 'url', edges: { leadMs: 0, tailMs: 0, durationMs: 200_000 } });
   db.recordAnalysisFailure('s2', 'decoder error');
 
   await reconcile('--confirm-replaced');

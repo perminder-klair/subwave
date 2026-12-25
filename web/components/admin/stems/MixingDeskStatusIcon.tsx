@@ -22,6 +22,13 @@ export function pairStatusLabel(name: 'Stem Blend' | 'Stem Beats', state: Mixing
   return `${name}: ${result}`;
 }
 
+/** Whether a pair's edge icons show Stem Beats cues rather than beat grids:
+ *  when Stem Beats is armed for the pair, or suits it and Stem Blend is not
+ *  armed. The desk header and each queue row read it. */
+export function showsStemBeatsCues(blend: MixingDeskStatus | undefined, stemBeats: MixingDeskStatus | undefined): boolean {
+  return stemBeats === 'verified' || (blend !== 'verified' && stemBeats === 'suitable');
+}
+
 export function MixingDeskStatusIcon({ icon: Icon, label, state, grid = false, cue = false, small = false }: {
   icon: LucideIcon;
   label: string;

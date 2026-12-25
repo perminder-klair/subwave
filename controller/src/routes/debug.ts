@@ -53,6 +53,7 @@ import { djPick } from '../broadcast/dj-agent/shortlist-pick.js';
 import { SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import { icecastDebugSnapshot, type IcecastSource, type IcecastStats } from './debug-icecast.js';
 import { createSessionArchiveReader } from '../util/session-archives.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { sessionArchivePageQuery } from '../schemas/session-archives.js';
 
 export const router = express.Router();
@@ -75,7 +76,7 @@ function discoveryBenchDisabled(res: express.Response): boolean {
 }
 
 async function discoveryBench() {
-  const { scope } = await livePickerScope(queue, { context: await getFullContext() });
+  const { scope } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
   const { tools } = buildPickerTools(scope);
   return { scope, tools };
 }
@@ -126,7 +127,7 @@ router.post('/debug/discovery/tool/:tool', requireAdmin, async (req, res) => {
 router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
   if (discoveryBenchDisabled(res)) return;
   try {
-    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext() });
+    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
     const current = queue.current?.track ?? null;
     const agentStarted = performance.now();
     // The live pick's messages, steer included, so the dry run sees what a pick would.
@@ -146,7 +147,7 @@ router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
       eras: activeShow?.eras,
       dominantMood: pickContext?.dominantMood,
       searches, explore,
-      transitionTarget: current ? library.bpmKeyFor(current) : null,
+      transitionTarget: current ? library.bpmKeyFor(current, 'tail') : null,
     });
     const shortlistSelection = shortlist.candidates.length
       ? await djPick({
@@ -282,7 +283,7 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
   // (one status-json fetch, not two).
   let icecastSources: IcecastSource[] = [];
   try {
-    const r = await fetch(config.icecast.statusUrl);
+    const r = await fetchWithTimeout(config.icecast.statusUrl, { timeoutMs: 3000, bodyDeadline: true });
     const ic = (await r.json() as { icestats: IcecastStats }).icestats;
     const snapshot = icecastDebugSnapshot(ic);
     icecastSources = snapshot.sources;

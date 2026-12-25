@@ -8,14 +8,14 @@ import type { Song } from '../../sdk/types.js';
 
 const SR = 44100;
 
-// A 16-bit mono PCM WAV: a soft pentatonic arpeggio with a per-song base note
-// and tempo, faded out over the last 2.5s (which gives the acoustic analyzer a
-// real "fade ending" to find). Range requests are not honoured — generated
-// audio has no seekable bytes — so the response is always the whole file.
 export function wavLength(song: Song): number {
   return 44 + Math.max(5, Math.round(song.duration ?? 0)) * SR * 2;
 }
 
+// A 16-bit mono PCM WAV: a soft pentatonic arpeggio with a per-song base note
+// and tempo, faded out over the last 2.5s (which gives the acoustic analyzer a
+// real "fade ending" to find). Range requests are not honoured — generated
+// audio has no seekable bytes — so the response is always the whole file.
 export async function* songWav(song: Song): AsyncIterable<Uint8Array> {
   const seconds = Math.max(5, Math.round(song.duration ?? 0));
   const totalSamples = seconds * SR;
@@ -131,7 +131,7 @@ export function coverPng(id: string, sizeParam?: number): Buffer {
   for (let y = 0; y < size; y++) {
     const row = y * stride;
     raw[row] = 0; // filter: none
-    const f = size === 1 ? 0 : y / (size - 1);
+    const f = y / (size - 1);
     for (let x = 0; x < size; x++) {
       let r = r1 + (r2 - r1) * f;
       let g = g1 + (g2 - g1) * f;

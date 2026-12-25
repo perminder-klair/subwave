@@ -21,7 +21,7 @@
 #     analyzer ignores the field and its answer stays v1.
 #   * Every timestamp stays ABSOLUTE, the trailing-silence fields come from the
 #     edges (the placed window holds no trailing silence by construction), and
-#     the Demucs tail (vocals, stems, tail meta) uses the same placed window.
+#     the Demucs tail vocals uses the same placed window.
 #   * A local copy that cannot prove it reaches the window (the controller's
 #     byte-capped download) no longer makes the tail unmeasurable: the worker
 #     decodes just the window from the stream URL. MP3 and unknown formats
@@ -148,7 +148,7 @@ class Detector:
 
     # `mix_floor` is keyword-only and required, as in the worker (#2312): the
     # tail is judged at the tail's own floor. Recorded so a test can check it.
-    def detect(self, y, sr, librosa, *, mix_floor, min_loud=None, stems=None):
+    def detect(self, y, sr, librosa, *, mix_floor, min_loud=None):
         self.calls.append(("floor", mix_floor))
         return [{"startMs": 1000, "endMs": 3000}]
 
@@ -210,20 +210,17 @@ def t_an_unplaced_tail_is_not_marked():
     assert "tail_window" not in out["tail"]["data"], out
 
 
-def t_placed_tail_vocals_and_stems_use_the_placed_window():
-    calls, written = [], []
+def t_placed_tail_vocals_use_the_placed_window():
+    calls = []
     y = tone(20.0)
     src = PlacedSource(y)
     with Patched(get_vocal_detector=lambda force=False: Detector(calls), measure_loudness=fixed_loudness,
-                 write_stems=lambda stems, window, d: written.append(window),
-                 write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append(("meta", round(off, 3), round(dur, 3))),
                  log=lambda *_a: None):
-        out = aw.analyze_facets(FakeLibrosa, src, ["tail", "vocal", "stems"], stems_dir="/x",
+        out = aw.analyze_facets(FakeLibrosa, src, ["tail", "vocal"],
                                 tail_window={"end_ms": 180_000, "duration_ms": 200_000})
     start = 180.0 - aw.OUTRO_SECONDS
     # Demucs read the placed window through the tail loader, not the file end.
     assert ("tail", aw.DEMUCS_SR, start, aw.OUTRO_SECONDS) in src.loads, src.loads
-    assert ("meta", start, 200.0) in written, written
     # The placed tail is judged at the tail's own mix floor, not the head's.
     assert ("floor", aw.TAIL_VOCAL_MIX_FLOOR) in calls, calls
     shift = int(start * 1000)
@@ -521,9 +518,9 @@ def t_real_ffmpeg_window_lands_on_the_sample():
 
 
 def t_the_flat_analysis_places_the_tail_too():
-    # The regular analysis pass (vocal/stem backfills, new tracks) uses the
+    # The regular analysis pass (vocal backfill, new tracks) uses the
     # flat request, not the facet protocol: it must place the window as well.
-    calls, written, loads = [], [], []
+    calls, loads = [], []
 
     def fake_load(_librosa, path, **kw):
         loads.append((path, round(kw.get("offset", 0.0), 3), kw.get("duration")))
@@ -537,11 +534,8 @@ def t_the_flat_analysis_places_the_tail_too():
     with Patched(load_audio=fake_load, ensure_fast_decode=lambda p, complete=None: (p, None),
                  get_embedder=lambda force=False: None, get_vocal_detector=lambda force=False: Detector(calls),
                  measure_loudness=fixed_loudness, log=lambda *_a: None,
-                 facet_head=lambda y, sr, librosa: {"bpm": 120.0, "key": "Am", "intro_ms": 0, "confidence": 1.0},
-                 write_stems=lambda stems, window, d: written.append(window),
-                 write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append(("meta", round(off, 3), round(dur, 3))),
-                 stems_dir_to_write=lambda d, req=False: d):
-        out = aw.analyze(Lib, path="/staged/x.flac", complete=True, vocal=True, stems_dir="/x",
+                 facet_head=lambda y, sr, librosa: {"bpm": 120.0, "key": "Am", "intro_ms": 0, "confidence": 1.0}):
+        out = aw.analyze(Lib, path="/staged/x.flac", complete=True, vocal=True,
                          tail_window={"end_ms": 180_000, "duration_ms": 200_000},
                          stream_url="http://nd/rest/stream?id=1")
     start = 180.0 - aw.OUTRO_SECONDS
@@ -551,7 +545,6 @@ def t_the_flat_analysis_places_the_tail_too():
     shift = int(start * 1000)
     assert out["outro"]["vocalRanges"] == [{"startMs": shift + 1000, "endMs": shift + 3000}], out
     assert ("/staged/x.flac", start, aw.OUTRO_SECONDS) in loads, loads
-    assert ("meta", start, 200.0) in written, written
 
 
 def t_the_flat_analysis_without_a_placement_is_unchanged():
@@ -598,8 +591,8 @@ test("an edges answer gives the placement", t_edges_answer_gives_the_placement)
 test("a placed tail ends at the music: cold ending, silence from the edges, marked",
      t_a_placed_tail_ends_at_the_music_and_reads_a_cold_ending)
 test("an unplaced tail is not marked as placed", t_an_unplaced_tail_is_not_marked)
-test("Demucs tail vocals, stems and tail meta use the placed window",
-     t_placed_tail_vocals_and_stems_use_the_placed_window)
+test("Demucs tail vocals use the placed window",
+     t_placed_tail_vocals_use_the_placed_window)
 test("a vocal-only answer names the window its tail vocals describe", t_vocal_only_answer_names_its_window)
 test("a tail-only request's vocals use the placed window", t_tail_only_vocals_use_the_placed_window)
 test("edges measured in the same request place the tail", t_edges_measured_in_the_same_request_place_the_tail)
@@ -616,7 +609,7 @@ test("a complete copy whose seeks read short counts decoded samples", t_a_comple
 test("a placed window that reads silent is unmeasurable", t_a_placed_window_that_reads_silent_is_unmeasurable)
 test("real ffmpeg: the window lands on the sample (FLAC input seek, MP3 output seek)",
      t_real_ffmpeg_window_lands_on_the_sample)
-test("the flat analysis places the tail too (vocals, stems, meta)", t_the_flat_analysis_places_the_tail_too)
+test("the flat analysis places the tail too (vocals)", t_the_flat_analysis_places_the_tail_too)
 test("the flat analysis without a placement is unchanged", t_the_flat_analysis_without_a_placement_is_unchanged)
 test("the request hands the placement and the stream URL to the source",
      t_the_request_hands_the_placement_and_the_stream_to_the_source)
