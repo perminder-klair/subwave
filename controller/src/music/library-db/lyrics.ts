@@ -48,7 +48,7 @@ export function getExternalLyrics(trackId: string): ExternalLyrics | null {
   if (!trackId) return null;
   const row = requireDb()
     .prepare(`SELECT source, synced_lrc, plain_text, instrumental, external_id, checked_at
-              FROM lyrics_external WHERE track_id = ?`)
+              FROM lyrics_external WHERE track_id = ? AND checked_at <> ''`)
     .get(trackId) as {
       source: string; synced_lrc: string | null; plain_text: string | null;
       instrumental: number; external_id: string | null; checked_at: string;
@@ -84,4 +84,34 @@ export function setExternalLyrics(trackId: string, answer: Omit<ExternalLyrics, 
     answer.externalId,
     checkedAt.toISOString(),
   );
+}
+
+export interface VerifiedLyricEvidence {
+  recordingKey: string;
+  checkedAt: number;
+  sample: string;
+  instrumental: boolean;
+}
+
+export function getVerifiedLyricEvidence(trackId: string, recordingKey: string): VerifiedLyricEvidence | null {
+  const row = requireDb().prepare('SELECT verified_recording_json FROM lyrics_external WHERE track_id = ?')
+    .get(trackId) as { verified_recording_json: string | null } | undefined;
+  if (!row?.verified_recording_json) return null;
+  try {
+    const evidence = JSON.parse(row.verified_recording_json) as Partial<VerifiedLyricEvidence> | null;
+    return evidence?.recordingKey === recordingKey && typeof evidence.checkedAt === 'number'
+      && Number.isFinite(evidence.checkedAt) && typeof evidence.sample === 'string'
+      && typeof evidence.instrumental === 'boolean' ? evidence as VerifiedLyricEvidence : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setVerifiedLyricEvidence(trackId: string, evidence: VerifiedLyricEvidence): void {
+  // The tagger's strict lookup may miss a recording the player would accept.
+  // The empty player timestamp represents no answer for that consumer.
+  requireDb().prepare(`INSERT INTO lyrics_external (track_id, source, checked_at, verified_recording_json)
+    VALUES (?, 'lrclib', '', ?)
+    ON CONFLICT(track_id) DO UPDATE SET verified_recording_json = excluded.verified_recording_json`)
+    .run(trackId, JSON.stringify(evidence));
 }

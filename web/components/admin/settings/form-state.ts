@@ -333,6 +333,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
         discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
+        lrclibLanguage: v.embedding?.enrichment?.lrclibLanguage === true,
         originalYearRetryDays: String(v.embedding?.enrichment?.originalYearRetryDays ?? ORIGINAL_YEAR_RETRY_DAYS_DEFAULT),
       },
     },

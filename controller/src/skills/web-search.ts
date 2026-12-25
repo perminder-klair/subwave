@@ -22,6 +22,7 @@ const KEENABLE_ENDPOINT = 'https://api.keenable.ai/v1/search';
 const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/search';
 const OUTCRAWL_ENDPOINT = 'https://api.outcrawl.ai/v1/search';
 const SPECSTREAM_ENDPOINT = 'https://api.specstream.ai/v1/web-search';
+export type { SearchResponse, SearchResult } from './search-snippet.js';
 
 export type WebSearchFailureReason = 'timeout' | 'rate-limit' | 'captcha' | 'malformed' | 'unavailable';
 

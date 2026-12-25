@@ -919,10 +919,17 @@ for (const [title, artist] of [['A Day in the Life', 'The Beatles'], ['Your Hand
   });
 }
 
-test('review: an unknown literal language cannot silently fall back to another language', async () => {
+test('review: a valid but unavailable language cannot silently fall back to another language', async () => {
   modelError = true;
   const result = await submit('Bohemian Rhapsody by Queen in Klingon');
-  assert.equal(result.outcome, 'unsupported');
+  assert.equal(result.outcome, 'no-match');
+  assert.equal(queue.upcoming.length, 0);
+});
+
+test('review: an unknown literal language cannot silently fall back to another language', async () => {
+  modelError = true;
+  const result = await submit('Bohemian Rhapsody by Queen in Klingonish');
+  assert.equal(result.outcome, 'no-match');
   assert.equal(queue.upcoming.length, 0);
 });
 
@@ -973,6 +980,14 @@ test('Punjabi request accepts ISO language metadata and Punjabi genre tags', asy
   assert.equal(queue.upcoming[0].track.id, punjabi.id);
 });
 
+test('Punjabi genre alone cannot satisfy a language request', async () => {
+  const genreOnly = { ...exact, id: 'genre-only', title: 'Punjabi Song', artist: 'Punjabi Artist', genre: 'Punjabi Pop', language: undefined };
+  catalogueSongs = [genreOnly];
+  modelOutput = { title: genreOnly.title, artist: genreOnly.artist, language: 'Punjabi' };
+  const result = await submit(`play ${genreOnly.title} by ${genreOnly.artist} in Punjabi`);
+  assert.equal(result.outcome, 'no-match');
+  assert.equal(queue.upcoming.length, 0);
+});
 for (const [text, genre] of [['Play some hiphop', 'Hip Hop'], ['Play some hip hop', 'HipHop']]) {
   test(`canonical genre spelling cannot relax an explicit requirement: ${text}`, async () => {
     modelOutput = { genre, title: null, artist: null, search_terms: [] };
@@ -2070,7 +2085,7 @@ for (const word of ['help', 'sorry', 'why', 'wow', 'stop', 'more', 'next', 'agai
   });
 }
 
-test('an explicit language is read, and the genre naming it is a match', async () => {
+test('an explicit language is hard-filtered by stored metadata, not a matching genre label', async () => {
   const punjabi = { id: 'punjabi', title: 'Punjabi Fixture', artist: 'Fixture Artist', genre: 'Punjabi Pop', duration: 200 };
   catalogueSongs = [filler];
   searchEmpty = true;
@@ -2078,8 +2093,8 @@ test('an explicit language is read, and the genre naming it is a match', async (
   modelOutput = read({ language: 'Punjabi' });
   const result = await submit('play something in Punjabi');
   assert.equal(bodies.length, 1);
-  assert.equal(result.outcome, 'matched');
-  assert.equal(requestLog.snapshot(1)[0].pickSource, 'language-genre:Punjabi Pop');
+  assert.equal(result.outcome, 'no-match');
+  assert.equal(queue.upcoming.length, 0);
 });
 
 // A comma, dash or "by" is a parse for the catalogue to try, never an identity

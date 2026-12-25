@@ -444,6 +444,7 @@ test('a console that stops answering pings is closed as disconnected', async () 
   await until(() => _micSessionForTests() === null, 2_000);
   // The session clears before the mixer is told, so the cancel is waited for too (#2702).
   await until(() => commands.includes(`mic_hold_cancel ${holdId}`), 2_000);
+  assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
   assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
 
   // A console that does answer has its pongs counted: the deadline moves on.

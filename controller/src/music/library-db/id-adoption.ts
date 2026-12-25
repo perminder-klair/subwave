@@ -25,7 +25,7 @@ const NEVER_WRITTEN = ['id', 'genre'];
 // adoption carries tags onto it), so the next search re-keys it from the merged
 // sources. Carrying them could leave old keys marked fresh.
 const WALK_OWNED = [
-  'title', 'artist', 'album', 'album_id', 'artist_id', 'album_artist_id', 'year',
+  'title', 'artist', 'album', 'musicbrainz_id', 'album_id', 'artist_id', 'album_artist_id', 'year',
   'genres', 'duration_sec', 'is_compilation', 'era_untrusted',
   'explicit_status',
   ...SEARCH_KEY_DDL.columns,
@@ -44,7 +44,7 @@ const WALK_OWNED = [
 const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   // lastfm_track_tags_at describes lastfm_tags, so the two move together: a
   // stamp carried onto a new row's own artist-only list would falsely mark it done.
-  { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'enriched_at'] },
+  { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'lyrics_language', 'enriched_at'] },
   // The Discogs answer is one record: list, source and stamp move together.
   { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at', 'discogs_via', 'discogs_due'] },
   // untaggable_key (#2283) is the tagger's answer for an untagged row, so it
@@ -54,6 +54,11 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
     anchor: 'moods',
     cols: ['moods', 'energy', 'source', 'confidence', 'tagger_version', 'prompt_hash', 'model', 'tagged_at',
       'untaggable_key', 'tagged_measured'],
+  },
+  {
+    anchor: 'language_checked_at',
+    cols: ['language_primary', 'languages', 'language_mode', 'language_source',
+      'language_confidence', 'language_checked_at', 'language_model', 'language_contract_version'],
   },
   {
     anchor: 'analysis_version',
@@ -159,6 +164,26 @@ function mergeRow(plan: ColumnPlan, oldRow: Row, newRow: Row, movedTextVector: b
     const take = newRow[g.anchor] == null;
     for (const c of g.cols) merged[c] = take ? oldRow[c] : newRow[c];
   }
+  // Manual language evidence is an operator decision, not a cache. A newly
+  // walked row must not displace it merely because the replacement id already
+  // received an automatic answer in the same reconcile.
+  if (oldRow.language_source === 'manual' && newRow.language_source !== 'manual') {
+    for (const c of ['language_primary', 'languages', 'language_mode', 'language_source',
+      'language_confidence', 'language_checked_at', 'language_model', 'language_contract_version']) {
+      if (plan.all.includes(c)) merged[c] = oldRow[c];
+    }
+  }
+  // A rotated id can point at a recording with a different MusicBrainz
+  // identity. Do not carry automatic language evidence from the old recording
+  // into the new one; a manual override remains protected above.
+  const mbidChanged = plan.all.includes('musicbrainz_id')
+    && oldRow.musicbrainz_id !== newRow.musicbrainz_id;
+  if (mbidChanged && oldRow.language_source !== 'manual' && newRow.language_source == null) {
+    for (const c of ['language_primary', 'languages', 'language_mode', 'language_source',
+      'language_confidence', 'language_checked_at', 'language_model', 'language_contract_version']) {
+      if (plan.all.includes(c)) merged[c] = null;
+    }
+  }
   for (const c of plan.coalesced) merged[c] = newRow[c] ?? oldRow[c];
 
   // Mirror upsertTrackMeta's precedence: a per-track looked-up ('musicbrainz',
@@ -255,9 +280,20 @@ export function adoptRotatedIds(
   // wins when it already has one (the `new ?? old` rule the columns follow).
   const moveLyricOffset = d.prepare('UPDATE OR IGNORE lyric_offsets SET track_id = ? WHERE track_id = ?');
   const dropLyricOffset = d.prepare('DELETE FROM lyric_offsets WHERE track_id = ?');
-  // LRCLIB's stored answer follows too, by the same rule, so a rotation does
-  // not cost a second lookup.
-  const moveExternalLyrics = d.prepare('UPDATE OR IGNORE lyrics_external SET track_id = ? WHERE track_id = ?');
+  // The player answer and verified tagger sample each prefer the new ID's
+  // own data. A tagger-only row has an empty player timestamp.
+  const moveExternalLyrics = d.prepare(`INSERT INTO lyrics_external
+    (track_id, source, synced_lrc, plain_text, instrumental, external_id, checked_at, verified_recording_json)
+    SELECT ?, source, synced_lrc, plain_text, instrumental, external_id, checked_at, verified_recording_json
+      FROM lyrics_external WHERE track_id = ?
+    ON CONFLICT(track_id) DO UPDATE SET
+      source = CASE WHEN lyrics_external.checked_at = '' THEN excluded.source ELSE lyrics_external.source END,
+      synced_lrc = CASE WHEN lyrics_external.checked_at = '' THEN excluded.synced_lrc ELSE lyrics_external.synced_lrc END,
+      plain_text = CASE WHEN lyrics_external.checked_at = '' THEN excluded.plain_text ELSE lyrics_external.plain_text END,
+      instrumental = CASE WHEN lyrics_external.checked_at = '' THEN excluded.instrumental ELSE lyrics_external.instrumental END,
+      external_id = CASE WHEN lyrics_external.checked_at = '' THEN excluded.external_id ELSE lyrics_external.external_id END,
+      checked_at = COALESCE(NULLIF(lyrics_external.checked_at, ''), excluded.checked_at),
+      verified_recording_json = COALESCE(lyrics_external.verified_recording_json, excluded.verified_recording_json)`);
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');

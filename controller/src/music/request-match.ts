@@ -12,6 +12,8 @@ import {
   languageDisplayName,
   resolveLanguageCode,
   canonicalLanguage,
+  requestLanguageCodes,
+  findRequestLanguageSpan,
   resolveRequestGenre as resolveRequestGenreAlias,
   resolveRequestMood,
   looksLikeLyricRequest,
@@ -33,7 +35,10 @@ export interface RequestMatch {
   artist?: string | null;
   genre?: string | null;
   language?: string | null;
+  languageCodes?: string[];
+  unresolvedLanguage?: string | null;
   mood?: string | null;
+  era?: { from: number; to: number; label: string } | null;
   sort?: string | null;
   scope?: string;
   search_terms?: string[];
@@ -367,12 +372,10 @@ function requestLanguageTerms(name: string): string[] {
   return languageTerms(name);
 }
 
-// Navidrome installations do not agree on where language metadata lives. A
-// tag may be an ISO-639 code (`pa`), a language name (`Punjabi`), or a style
-// tag that carries the language (`Punjabi Pop`). Treat those as equivalent
-// only when the requested language is a recognised language name or code. This
-// keeps unknown words strict while allowing real-world library metadata to
-// satisfy an explicit language request.
+// Navidrome installations do not agree on whether language metadata is stored
+// as an ISO code (`pan`) or a language name (`Punjabi`). Both are accepted,
+// but genre/title/artist text is never language evidence. Language requests
+// must use the dedicated stored language fields only.
 function requestLanguageTagMatches(want: string, got: string): boolean {
   const code = resolveLanguageCode(want);
   const canonicalWant = canonicalLanguage(want);
@@ -382,13 +385,7 @@ function requestLanguageTagMatches(want: string, got: string): boolean {
   const tag = requestName(got);
   const exact = terms.some(term => tag === requestName(term));
   if (exact) return true;
-  // Only recognised languages may use a language-bearing genre tag as
-  // evidence. Unknown words stay exact-only, so an arbitrary genre such as
-  // "Klingon Rock" cannot silently satisfy a language requirement.
-  return !!code && terms.some(term => {
-    const normalized = requestName(term);
-    return !!normalized && requestGenreMatches(normalized, tag);
-  });
+  return false;
 }
 
 export function explicitRequestAttribute(text: string, match: RequestMatch, value: string | null | undefined): boolean {
@@ -969,6 +966,9 @@ const ATTRIBUTE_CONNECTORS = new Set([
   'कुछ', 'संगीत', 'गाना', 'गाने', 'गीत', 'बजाओ', 'चलाओ', 'सुनाओ', 'लगाओ',
   'ਕੁਝ', 'ਸੰਗੀਤ', 'ਗਾਣਾ', 'ਗਾਣੇ', 'ਗੀਤ', 'ਚਲਾਓ', 'ਸੁਣਾਓ', 'ਲਗਾਓ',
 ].map(requestName));
+for (const connector of ['music', 'música', 'musique', 'musica', 'song', 'songs', 'track', 'tracks', 'from', 'during', 'the', 'era', 'year', 'released']) {
+  ATTRIBUTE_CONNECTORS.add(requestName(connector));
+}
 
 function knownAttributeToken(token: string): boolean {
   return !!(resolveRequestMood(token)
@@ -1025,12 +1025,28 @@ export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): b
     && literal.kind === 'track'
     && Boolean(literal.title?.trim())
     && !literal.artist && !literal.album
-    && !literal.genre && !literal.language && !literal.mood
+    && !literal.genre && !literal.language && !literal.mood && !literal.era
     && /^(?:please\s+)?(?:play|queue|request|put\s+on)\b/iu.test(text)
     && !hasUnspacedNativeScript(text)
     && !LYRIC_CUE.test(text)
-    && !/\b(?:album|artist|genre|language|mood)\b/iu.test(text)
+    && !/\b(?:album|artist|genre|language|mood|era|year)\b/iu.test(text)
+    && !/^(?:please\s+)?(?:play|queue|request|put\s+on)\s+(?:some|something|anything|music|a\s+song|a\s+track)\b/iu.test(text)
     && !asksForKindOfMusic(text);
+}
+
+export function parseRequestEra(value: string): { from: number; to: number; label: string } | null {
+  const text = requestName(value);
+  const decade = text.match(/\b((?:19|20)\d)0s\b/u);
+  if (decade) {
+    const from = Number(`${decade[1]}0`);
+    return { from, to: from + 9, label: `${from}s` };
+  }
+  const year = text.match(/\b((?:19|20)\d{2})\b/u);
+  if (year && /\b(?:from|during|in|year|released)\b/u.test(text)) {
+    const numeric = Number(year[1]);
+    return { from: numeric, to: numeric, label: String(numeric) };
+  }
+  return null;
 }
 
 export function modelFreeRequest(text: string): RequestMatch {
@@ -1085,38 +1101,76 @@ export function modelFreeRequest(text: string): RequestMatch {
       intent: `Wants something similar to ${namedSimilarity[1].trim()}.`, ack: '', bareName: wholeWording,
     };
   }
-  // Parse a trailing language condition before resolving the other attributes,
-  // so "energetic in Punjabi" and "rock in Punjabi" retain both constraints.
+  // Claim a language span before resolving the other attributes. The span is
+  // removed from the residual descriptor, so an overlapping word such as
+  // "Punjabi" cannot become both the language and a genre. The longest
+  // registry-backed span wins, which also handles endonyms and multi-word
+  // language names without a per-language special case.
   const languagePhrase = attributeBody.match(/(?:^|\s+)(?:in|en|de|में|ਵਿੱਚ)\s+([\p{L}][\p{L} -]*?)[.!?]*$/iu);
-  const attributeCore = languagePhrase ? attributeBody.slice(0, languagePhrase.index).trim() : attributeBody;
+  // When a request uses an explicit language preposition, resolve only the
+  // phrase after it. Scanning the whole request first lets a genre such as
+  // "pop" win as the ISO code `pop` before the actual unresolved language
+  // after "in" is considered.
+  // A bare one-word request is ambiguous with a recording title. Require
+  // language framing before a registry name can claim that word; combined
+  // descriptors such as "Punjabi pop" still provide enough context through
+  // their genre/mood/era term. This keeps native-script titles such as "가나"
+  // and "Мат" on the named-recording path without narrowing framed language
+  // requests.
+  const explicitLanguageContext = Boolean(languagePhrase)
+    || /\b(?:language|languages|sung|spoken|vocals?)\b/iu.test(cleaned);
+  const genericMusicContext = /(?:\b(?:music|songs?|tracks?)\b|संगीत|गाना|गाने|गीत|बजाओ|चलाओ|सुनाओ|लगाओ|ਸੰਗੀਤ|ਗਾਣਾ|ਗਾਣੇ|ਗੀਤ|ਚਲਾਓ|ਸੁਣਾਓ|ਲਗਾਓ)/iu.test(cleaned);
+  const otherAttributeContext = Boolean(resolveRequestGenreAlias(attributeBody)
+    || resolveRequestMood(attributeBody) || parseRequestEra(attributeBody));
+  const languageContext = explicitLanguageContext || genericMusicContext || otherAttributeContext;
+  const languageSpan = languageContext
+    ? findRequestLanguageSpan(languagePhrase?.[1] || attributeBody, {
+      allowBareCode: Boolean(languagePhrase),
+      allowFuzzy: languageContext,
+      allowShortFuzzy: explicitLanguageContext || otherAttributeContext,
+    })
+    : null;
+  const unresolvedLanguage = languagePhrase && !languageSpan
+    ? languagePhrase[1].trim()
+    : null;
+  const languageCode = languageSpan?.code || null;
+  const languageValue = languageSpan
+    ? (languageDisplayName(languageSpan.code) || languageSpan.value)
+    : null;
+  // Generic "something from Artist" is an artist frame. Its year-like artist
+  // name (for example, The 1975) must not become an era constraint.
+  const genericFromFrame = /^(?:some|something|anything|music|a\s+song|a\s+track)\s+(?:by|from)\s+/iu.test(cleaned);
+  // A decade after "from" is an era request; a four-digit proper name such
+  // as "The 1975" remains an artist frame.
+  const genericEraFrame = /^(?:some|something|anything|music|a\s+song|a\s+track)\s+from\s+(?:(?:the\s+)?(?:19|20)\d0s\b|(?:19|20)\d{2}\b)/iu.test(cleaned);
+  const genericArtistFrame = genericFromFrame && !genericEraFrame;
+  const inferredEra = !lyricLike && !genericArtistFrame ? parseRequestEra(attributeBody) : null;
+  const normalizedAttributeBody = requestName(attributeBody);
+  const withoutLanguage = languageSpan
+    ? normalizedAttributeBody.replace(new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${languageSpan.value.replace(/ /g, '[^\\p{L}\\p{N}\\p{M}]+')}(?![\\p{L}\\p{N}\\p{M}])`, 'iu'), ' ').replace(/\\s+/gu, ' ').trim()
+    : normalizedAttributeBody;
+  const attributeCore = inferredEra
+    ? withoutLanguage.replace(/\b(?:from|during|in|the|era|year|released)?\s*(?:19|20)\d0s\b|\b(?:from|during|in|the|era|year|released)?\s*(?:19|20)\d{2}\b/iu, ' ').replace(/\s+/gu, ' ').trim()
+    : withoutLanguage;
   const inferredMood = !lyricLike ? resolveRequestMood(attributeCore) : null;
   const inferredGenre = !lyricLike ? resolveRequestGenreAlias(attributeCore) : null;
-  // A recognised genre name is not automatically a language. If the same
-  // value is also an unambiguous language name ("Punjabi music"), preserve
-  // both interpretations so a language-aware library can enforce it while a
-  // genre-only library can still satisfy it through its Punjabi tag.
-  const explicitLanguageCue = Boolean(languagePhrase)
-    || /\b(?:language|language[s]?|sung|spoken|vocals?)\b/iu.test(attributeBody);
-  const nativeScriptCue = /[^\u0000-\u007f]/u.test(attributeBody);
-  const genreLanguage = inferredGenre && requestLanguageCode(inferredGenre)
-    ? languageDisplayName(inferredGenre)
-    : null;
-  const inferredLanguage = !lyricLike && (explicitLanguageCue || nativeScriptCue || !inferredGenre)
-    ? (requestLanguageCode(languagePhrase?.[1] || attributeBody) ? languageDisplayName(languagePhrase?.[1] || attributeBody) : null) || genreLanguage
-    : !lyricLike && genreLanguage
-      ? genreLanguage
-    : null;
-  if ((inferredMood || inferredGenre || inferredLanguage)
+  // A language span is authoritative. Do not infer a language from the
+  // residual genre: common genre names can also be ISO language codes (for
+  // example, "pop"), but that does not make a genre-only request language
+  // constrained. The explicit span is still allowed to coexist with a
+  // separate residual genre such as "Punjabi pop".
+  const inferredLanguage = !lyricLike ? languageValue : null;
+  if ((inferredMood || inferredGenre || inferredLanguage || inferredEra || unresolvedLanguage)
     && isAttributeOnlyRequest(attributeBody, languagePhrase, [
-      inferredMood, inferredGenre, inferredLanguage,
+      inferredMood, inferredGenre, inferredLanguage, inferredEra?.label,
     ])
-    && !/\s+(?:by|from)\s+/iu.test(cleaned)
+    && !/\s+by\s+/iu.test(cleaned)
+    && (!/\s+from\s+/iu.test(cleaned) || !!inferredEra)
     && !/[\u0000,]|\s[-–—]\s/u.test(cleaned)
     // A quoted word is a name, whatever else it could mean.
     && !/^["'“‘]/u.test(cleaned)
     && cleaned.split(/\s+/u).length <= 12) {
-    const languageRequested = !!inferredLanguage && (explicitLanguageCue || nativeScriptCue || !!genreLanguage || !inferredGenre)
-      && !/\b(?:genre|style)\b/iu.test(cleaned);
+    const languageRequested = !!inferredLanguage && !/\b(?:genre|style)\b/iu.test(cleaned);
     const conditions = [
       inferredMood ? `Wants ${inferredMood} music.` : '',
       inferredGenre ? `Wants ${inferredGenre} music.` : '',
@@ -1126,18 +1180,32 @@ export function modelFreeRequest(text: string): RequestMatch {
       kind: 'track', title: null, album: null, artist: null,
       genre: inferredGenre,
       language: languageRequested ? inferredLanguage : null,
+      languageCodes: languageRequested && languageCode ? requestLanguageCodes(languageCode) : [],
+      unresolvedLanguage,
+      era: inferredEra,
       mood: inferredMood, sort: null, scope: 'song', search_terms: [],
       unsupported: [], intent: conditions.join(' '), ack: '', bareName: wholeWording,
     };
   }
   // A trailing language condition stays explicit even without interpretation.
-  const languageHint = cleaned.match(/\s+in\s+([\p{L}][\p{L} -]*?)[.!?]*$/iu);
+  const languageHintCandidate = cleaned.match(/\s+in\s+([\p{L}][\p{L} -]*?)[.!?]*$/iu);
+  // The final `in ...` span can begin inside a legitimate title such as
+  // "A Day in the Life by The Beatles". A relationship word inside the
+  // candidate proves that the regex consumed the title's artist tail, not a
+  // language condition.
+  const languageHint = languageHintCandidate && !/\b(?:by|from|for)\b/iu.test(languageHintCandidate[1])
+    ? languageHintCandidate
+    : null;
   // Only split an unambiguous, familiar language after a name-pair delimiter.
   // Other "in" phrases stay in the literal name and need catalogue proof;
   // e.g. A Day in the Life and Explosions in the Sky are names, not languages.
   const language = languageHint && /\sby\s|,\s|\s[-–—]\s/i.test(cleaned.slice(0, languageHint.index))
     && requestLanguageCode(languageHint[1]) ? languageHint : null;
-  const unverifiedConditions = languageHint && !language ? ['unparsed language condition'] : [];
+  const hasNamePairBeforeLanguage = !!languageHint
+    && /\sby\s|,\s|\s[-–—]\s/i.test(cleaned.slice(0, languageHint.index));
+  const unverifiedConditions = hasNamePairBeforeLanguage && !language
+    ? ['unparsed language condition']
+    : [];
   const query = language ? cleaned.slice(0, language.index) : cleaned;
   // Keep offsets into the original text, but never split a quoted name on its
   // own "by", comma or spaced dash.
@@ -1539,6 +1607,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   // otherwise refuse before any stand-in pool is tried.
   const unverifiedConditions = [...new Set([...(match.unverifiedConditions || []),
     ...(deps.text === undefined || match.kind === 'chat' ? [] : directRequestUnsupported(deps.text))])];
+  // An explicit but unresolved language is a hard identity constraint. It is
+  // not an unsupported request shape, so settle it as an honest no-match
+  // before any title, genre, or fallback lookup can widen the request.
+  if (unverifiedConditions.includes('unparsed language condition')) {
+    return { track: null, source: 'language-unresolved', outcome: 'no-match', errors, required: ['language'] };
+  }
   const safe = async <T>(source: string, run: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await run(); } catch (err) {
       if (deps.signal?.aborted) throw err;
@@ -1599,11 +1673,10 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   // outside recognised names are hard requirements; guesses stay preferences.
   if (match.genre) genre = await safe('genre resolution', () => resolveRequestGenre(catalog, match.genre!, deps.signal), null);
   const languageMatches = (song: RequestSong) => !match.language
-    || [song.language, ...(song.languages || []), ...tags(song)].some(value => requestLanguageTagMatches(match.language!, String(value ?? '')));
-  // Some language names are also commonly emitted as broad style tags (for
-  // example, "Punjabi music"). When the parser records both interpretations,
-  // first-class language metadata is the stronger evidence and must satisfy
-  // the overlapping genre condition even if the library has no genre column.
+    || [song.language, ...(song.languages || [])].some(value => requestLanguageTagMatches(match.language!, String(value ?? '')));
+  // A language-style genre can overlap the language field. For that overlap,
+  // dedicated stored language metadata satisfies the preference; it never
+  // supplies language evidence itself, and the language constraint stays hard.
   const overlappingLanguageGenre = Boolean(match.genre && match.language
     && canonicalLanguage(match.genre) && canonicalLanguage(match.genre) === canonicalLanguage(match.language));
   const genreMatches = (song: RequestSong) => !match.genre

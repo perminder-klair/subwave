@@ -1325,6 +1325,7 @@ export async function load() {
           typeof stored.embedding?.enrichment?.lyrics === 'boolean'
             ? stored.embedding.enrichment.lyrics
             : DEFAULTS.embedding.enrichment.lyrics,
+        lrclibLanguage: stored.embedding?.enrichment?.lrclibLanguage === true,
         originalYear:
           typeof stored.embedding?.enrichment?.originalYear === 'boolean'
             ? stored.embedding.enrichment.originalYear
@@ -2625,6 +2626,10 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.lyrics !== undefined) {
         next.embedding.enrichment.lyrics = !!en.lyrics;
+      }
+      if (en.lrclibLanguage !== undefined) {
+        if (typeof en.lrclibLanguage !== 'boolean') throw new Error('embedding.enrichment.lrclibLanguage must be true or false');
+        next.embedding.enrichment.lrclibLanguage = en.lrclibLanguage;
       }
       if (en.originalYear !== undefined) {
         next.embedding.enrichment.originalYear = !!en.originalYear;

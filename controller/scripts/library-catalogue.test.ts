@@ -225,7 +225,7 @@ test('an album page lists the record in its running order: disc, then track', as
   assert.deepEqual(b2, {
     id: 'b2', title: 'One Love', artist: 'Massive feat. Horace', album: 'Blue Lines', year: 1991,
     originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
-    genres: ['trip hop'], genre: 'trip hop', duration: 280, moods: ['dark'], energy: null, source: null,
+    genres: ['trip hop'], genre: 'trip hop', language: null, duration: 280, moods: ['dark'], energy: null, source: null,
     taggedAt: T('2026-01-05'), bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
     instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
     discNumber: 1, trackNumber: 1, likeCount: 0, likedByOperator: false,
@@ -241,7 +241,7 @@ test('an album page lists the record in its running order: disc, then track', as
   assert.deepEqual(fresh, {
     id: 'b-new', title: 'Brand New', artist: 'Massive', album: 'Blue Lines', year: 1991,
     originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
-    genres: ['trip hop'], genre: 'trip hop', duration: 150, moods: [], energy: null, source: null,
+    genres: ['trip hop'], genre: 'trip hop', language: null, duration: 150, moods: [], energy: null, source: null,
     taggedAt: null, bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
     instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
     discNumber: null, trackNumber: 3, likeCount: 0, likedByOperator: false,

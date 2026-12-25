@@ -547,7 +547,7 @@ test('artist, genre and language requirements are combined before a broad pick',
   assert.equal(r.outcome, 'matched');
 });
 
-test('a Punjabi genre tag can satisfy the overlapping Punjabi language request', async () => {
+test('stored Punjabi language metadata can satisfy an overlapping Punjabi genre request', async () => {
   const punjabi = { ...filler, id: 'punjabi-pop', genre: 'Punjabi Pop', language: 'pa' };
   const f = fixture({
     getGenres: async () => [{ value: 'Punjabi Pop', songCount: 1 }],
@@ -807,13 +807,71 @@ test('model-free artist requests do not invent a song title', () => {
   assert.equal(modelFreeRequest('play the song by Taylor Swift').artist, 'Taylor Swift');
 });
 
-test('model-free requests recognise multilingual genre, language, and mood forms', () => {
-  assert.equal(modelFreeRequest('play some Punjabi music').genre, 'punjabi');
+test('model-free requests recognise multilingual language, genre, and mood forms', () => {
+  assert.equal(modelFreeRequest('play some Punjabi music').genre, null);
   assert.equal(modelFreeRequest('play some Punjabi music').language, 'Punjabi');
   assert.equal(modelFreeRequest('play some rock music').genre, 'rock');
   assert.equal(modelFreeRequest('play something chill').mood, 'calm');
   assert.equal(modelFreeRequest('कुछ शांत संगीत बजाओ').mood, 'calm');
   assert.equal(modelFreeRequest('ਪੰਜਾਬੀ ਸੰਗੀਤ ਚਲਾਓ').language, 'Punjabi');
+});
+
+test('model-free language and genre attributes are order-independent and owned once', () => {
+  for (const text of ['play Punjabi pop music', 'play pop Punjabi music', 'play pop music in Punjabi']) {
+    const match = modelFreeRequest(text);
+    assert.equal(match.language, 'Punjabi', text);
+    assert.equal(match.genre, 'pop', text);
+    assert.deepEqual(match.search_terms, [], text);
+    assert.equal(looksLikeLyricRequest(text), false, text);
+    assert.equal(isLyricOrFilmDescription(text), false, text);
+  }
+  const languageOnly = modelFreeRequest('play Punjabi song');
+  assert.equal(languageOnly.language, 'Punjabi');
+  assert.equal(languageOnly.genre, null);
+
+  const localized = modelFreeRequest('play música en español');
+  assert.equal(localized.language, 'Spanish');
+  assert.equal(localized.title, null);
+
+  const unresolved = modelFreeRequest('play music in Pungabix');
+  assert.equal(unresolved.language, null);
+  assert.equal(unresolved.unresolvedLanguage, 'Pungabix');
+  assert.equal(modelFreeRequest('play music in Urdi').language, 'Urdu', 'explicit language framing keeps short typo support');
+});
+
+test('language aliases, endonyms, and bounded typos resolve without genre evidence', () => {
+  for (const text of ['play Panjabi music', 'play ਪੰਜਾਬੀ music', 'play Hindii music']) {
+    const match = modelFreeRequest(text);
+    assert.ok(match.language, text);
+    assert.equal(match.genre, null, text);
+  }
+  const title = modelFreeRequest('play Spanish Eyes');
+  assert.equal(title.language, null);
+  assert.equal(title.title, 'Spanish Eyes');
+  const shortTitle = modelFreeRequest('play Seed Song');
+  assert.equal(shortTitle.language, null);
+  assert.equal(shortTitle.title, 'Seed Song');
+  assert.equal(modelFreeRequest('play something like Seed Song').similarTo?.title, 'Seed Song');
+});
+
+test('fuzzy language resolution does not consume known genre or mood words', () => {
+  const metal = modelFreeRequest('play metal');
+  assert.equal(metal.genre, 'metal');
+  assert.equal(metal.language, null);
+  const calm = modelFreeRequest('play calm music');
+  assert.equal(calm.mood, 'calm');
+  assert.equal(calm.language, null);
+  const combined = modelFreeRequest('play Hindii pop');
+  assert.equal(combined.language, 'Hindi');
+  assert.equal(combined.genre, 'pop');
+});
+
+test('era remains a soft preference alongside language', () => {
+  const match = modelFreeRequest('play music from the 1990s in Hindi');
+  assert.equal(match.language, 'Hindi');
+  assert.deepEqual(match.era, { from: 1990, to: 1999, label: '1990s' });
+  assert.equal(isLyricOrFilmDescription('play music from the 1990s in Hindi'), false);
+  assert.equal(isLyricOrFilmDescription('play Punjabi music from the 2000s'), false);
 });
 
 test('from remains part of a title unless a generic artist frame owns it', () => {
@@ -1061,6 +1119,14 @@ test('a transliteration bridges only a Latin spelling and another script', () =>
   }
   assert.equal(requestArtistMatches('Мат', { id: 'act', artist: 'Мать' }), false);
   assert.equal(requestArtistMatches('Мать', { id: 'act', artist: 'Мать' }), true);
+});
+
+test('a bare non-Latin name is not inferred as a language without request framing', () => {
+  for (const [text, title] of [['play 가나', '가나'], ['play Мат', 'Мат']]) {
+    const match = modelFreeRequest(text);
+    assert.equal(match.language, null, text);
+    assert.equal(match.title, title, text);
+  }
 });
 
 test('two Hangul titles that read alike are a near title, never a match', async () => {
