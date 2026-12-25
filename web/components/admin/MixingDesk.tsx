@@ -15,7 +15,6 @@ type DeskEvent = { airedAt: string; durationMs?: number; text?: string };
 type DeskTransition = {
   phase: 'upcoming' | 'active';
   kind: 'stem-beats' | 'stem-blend';
-  mode: 'legacy' | 'new-style';
   outgoingId: string;
   incomingId: string;
   clipSec: number;
@@ -180,7 +179,7 @@ function formatCueTime(seconds: number) {
 
 function transitionName(transition: DeskTransition | null | undefined) {
   if (transition?.kind === 'stem-beats') return 'Stem Beats';
-  if (transition?.kind === 'stem-blend') return transition.mode === 'new-style' ? 'Stem Blend' : 'Legacy Stem Blend';
+  if (transition?.kind === 'stem-blend') return 'Stem Blend';
   return 'Track change';
 }
 

@@ -111,9 +111,6 @@ export const config = {
     // (every tail read before its edges) is spread over runs instead of
     // queueing thousands at once. The run's own limit, when lower, wins.
     tailRetakePerRun: envInt('ANALYZE_TAIL_RETAKE_PER_RUN', 100, { min: 1, max: 100_000 }),
-    // Shorter deadline for transition renders: they run inside the pair-drain
-    // window and must lose the race to the drain's fallback crossfade.
-    renderTimeoutMs: envInt('ANALYZE_RENDER_TIMEOUT_MS', 60_000),
     // How long a "no backend at all" answer is cached before re-probing. Only
     // the MISS is timed; a backend that answered is remembered for the process
     // lifetime. 0 disables the caching.

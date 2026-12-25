@@ -25,9 +25,7 @@ def _measure(label, inputs, req, started):
     """The clip verifier over a clip ALREADY written, log only (#2636 step 1,
     #2640 step 5): its `qa` dict or None, never an exception. `inputs` builds
     measure_clip's keywords on the verifier's thread; the budget is what is
-    left of the caller's `answer_within_ms` since `started`. See
-    analyze_worker.measure_rendered_clip; this is the same call for the two
-    renders in this file, which do not import the worker."""
+    left of the caller's `answer_within_ms` since `started`."""
     try:
         import clip_qa
         answer_within_ms = req.get("answer_within_ms")

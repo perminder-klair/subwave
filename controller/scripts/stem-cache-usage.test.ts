@@ -33,10 +33,6 @@ import { join } from 'node:path';
 import { listen } from './test-utils/http.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
-// Imported late: settings binds its paths to STATE_DIR when it loads.
-const updateReplacedStems: typeof import('./test-utils/legacy-stems.js').updateReplacedStems =
-  async patch => (await import('./test-utils/legacy-stems.js')).updateReplacedStems(patch);
-
 const stateDir = createTempDir(join(tmpdir(), 'subwave-stem-usage-'));
 after(async () => { await removeTempDir(stateDir); });
 process.env.STATE_DIR = stateDir;
@@ -115,33 +111,6 @@ test('GET /stem-cache/usage: the stored size and the budget in force', async () 
   const none = await (await fetch(`${s.url}/stem-cache/usage`)).json() as { usage: unknown };
   assert.equal(none.usage, null);
   await s.close();
-});
-
-test('GET /stem-cache/usage: with pick-time stems on, how far over its budget the cache may run', async () => {
-  const policy = await import('../src/broadcast/pick-stems-policy.js');
-  writeSnap({ bytes: 16 * GB, dirs: 1000 });
-  const app = express();
-  app.use(router);
-  const s = await listen(app);
-  s.server.unref();
-  type Body = { usage: { bytes: number; estTrackBytes: number } | null; budgetBytes: number; pickTimeOvershootBytes?: number };
-  const read = async () => (await (await fetch(`${s.url}/stem-cache/usage`)).json()) as Body;
-  try {
-    const off = await read();
-    assert.equal('pickTimeOvershootBytes' in off, false, 'off: the answer is unchanged');
-    await updateReplacedStems({ transitions: { pickTimeStems: true } });
-    const on = await read();
-    assert.equal(on.pickTimeOvershootBytes,
-      policy.designedOvershootBytes(on.budgetBytes, on.usage!.estTrackBytes),
-      'the allowance plus the one separation admitted under it');
-    assert.ok(on.pickTimeOvershootBytes! > 0);
-    rmSync(snapFile, { force: true });
-    assert.equal('pickTimeOvershootBytes' in (await read()), false, 'nothing measured: nothing to size it by');
-  } finally {
-    await updateReplacedStems({ transitions: { pickTimeStems: false } });
-    rmSync(snapFile, { force: true });
-    await s.close();
-  }
 });
 
 test('stems dropped for a replaced file come off the stored size, and the next read needs no walk', async () => {
@@ -631,8 +600,8 @@ test('a walk that a drop of stems lands in never stores a trusted figure that co
 // lands in that time (the hourly sweep) counts the part written so far and
 // stores it as a new measurement; the settle's full growth on top of that
 // counted the part twice and stayed trusted. The settle now counts against
-// the measurement read before the write began (beginTrackWrite).
-test('a pick-time settle never adds growth a walk mid-separation already counted', async () => {
+// the measurement read before the write began (StemDirWrites.touch).
+test('a settle never adds growth a walk mid-separation already counted', async () => {
   try {
     rmSync(root, { recursive: true, force: true });
     mkdirSync(root, { recursive: true });
@@ -643,7 +612,8 @@ test('a pick-time settle never adds growth a walk mid-separation already counted
     }
     rmSync(snapFile, { force: true });
     await stemCache.usage(); // a trusted measurement of the two dirs
-    const base = await stemCache.beginTrackWrite('separating');
+    const writes = new stemCache.StemDirWrites();
+    await writes.touch('separating');
     // Half the set is written when the sweep's walk lands, and it stores what it found.
     mkdirSync(stemCache.dirFor('separating'), { recursive: true });
     writeFileSync(join(stemCache.dirFor('separating'), 'head-drums.flac'), 'x'.repeat(1000));
@@ -651,7 +621,7 @@ test('a pick-time settle never adds growth a walk mid-separation already counted
     await stemCache.sweep(100 * GB, { force: true });
     assert.equal(JSON.parse(readFileSync(snapFile, 'utf8')).dirs, 3, 'the walk counted the half-written dir');
     writeFileSync(join(stemCache.dirFor('separating'), 'head-vocals.flac'), 'x'.repeat(1000));
-    await stemCache.settleTrackWrite('separating', base);
+    await writes.settle();
 
     const snap = JSON.parse(readFileSync(snapFile, 'utf8'));
     if (stemCache.snapshotVerdict({ snap, root, nowMs: Date.now(), pendingAlive: false }) === 'use') {

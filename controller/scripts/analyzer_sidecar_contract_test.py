@@ -587,47 +587,6 @@ async def test_source_size_contract():
     assert "source_size" not in worker_calls[2], worker_calls
 
 
-async def test_render_transition_qa_contract():
-    """#2636 step 1: the clip verifier's `qa` passes through /render-transition
-    as the worker wrote it, and is absent (never null) when the worker wrote
-    none or something that is not an object (an older worker, a failed
-    measurement)."""
-    answers = [
-        {"ok": True, "path": "/t/a.wav", "blend_start_sec": 1.0, "in_cue_sec": 2.0, "clip_sec": 3.0,
-         "qa": {"peak_dbfs": -1.2, "kick_drift_ms": 4.0}},
-        {"ok": True, "path": "/t/b.wav", "blend_start_sec": 1.0, "in_cue_sec": 2.0, "clip_sec": 3.0},
-        {"ok": True, "path": "/t/c.wav", "blend_start_sec": 1.0, "in_cue_sec": 2.0, "clip_sec": 3.0, "qa": None},
-        {"ok": True, "path": "/t/d.wav", "blend_start_sec": 1.0, "in_cue_sec": 2.0, "clip_sec": 3.0, "qa": "bad"},
-    ]
-    sent = []
-
-    async def worker_request(payload):
-        sent.append(payload)
-        return answers[len(sent) - 1]
-
-    saved_request = server.analyzer_pool.request
-    server.analyzer_pool.request = worker_request
-    try:
-        bodies = []
-        for index, _ in enumerate(answers):
-            bodies.append(await server.render_transition(server.RenderTransitionRequest(
-                out={"stems_dir": "/s/o"}, in_={"stems_dir": "/s/i", "beats_per_bar": 4},
-                out_dir="/t", clip_name=None, target_lufs=None, stem_cache_gate=None,
-                answer_within_ms=None if index else 9000,
-            )))
-    finally:
-        server.analyzer_pool.request = saved_request
-    assert bodies[0]["qa"] == {"peak_dbfs": -1.2, "kick_drift_ms": 4.0}, bodies[0]
-    for body in bodies[1:]:
-        assert "qa" not in body, body
-        assert body["ok"] is True and body["clip_sec"] == 3.0, body
-    # The metre and the deadline the controller sends for the verifier reach
-    # the worker; an absent deadline is never invented.
-    assert sent[0]["in"]["beats_per_bar"] == 4, sent[0]
-    assert sent[0]["answer_within_ms"] == 9000, sent[0]
-    assert "answer_within_ms" not in sent[1], sent[1]
-
-
 async def main():
     test_concurrency_env_validation()
     test_whole_file_timeout_env_matches_the_worker()
@@ -644,7 +603,6 @@ async def main():
     await test_facet_contract()
     await test_stems_windows_and_pool_size_contract()
     await test_source_size_contract()
-    await test_render_transition_qa_contract()
 
 
 asyncio.run(main())

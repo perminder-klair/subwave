@@ -1,9 +1,7 @@
 // The facet request's deadline on the LOCAL worker (ANALYZE_PYTHON), the path
-// the AIO image runs. analyzeFacets takes its own `timeoutMs` (a pick-time
-// separation passes 300 s, broadcast/pick-stems-policy.ts requestDeadlineMs)
-// and must thread it through facetRequest into localRequestRaw; omitted, the
-// pass's ANALYZE_REQUEST_TIMEOUT_MS still applies. The sidecar half is pinned
-// by scripts/pick-stems.test.ts ("the request outlives the pass's deadline").
+// the AIO image runs. analyzeFacets takes its own `timeoutMs` and
+// must thread it through facetRequest into localRequestRaw; omitted, the
+// pass's ANALYZE_REQUEST_TIMEOUT_MS still applies.
 //
 // The worker is a stand-in speaking the stdio line protocol, run by this very
 // node binary: ANALYZE_PYTHON only names the interpreter the controller spawns.

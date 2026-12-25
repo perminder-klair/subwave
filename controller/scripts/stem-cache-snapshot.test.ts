@@ -205,9 +205,10 @@ test('usage() cleans the stored unevictable figure; every writer cleans it again
   // A writer that shrinks the total cleans the figure against the new one.
   makeDir('shrink', 9 * MB);
   writeSnap({ bytes: 10 * MB, dirs: 2, unevictableBytes: 8 * MB });
-  const writes = await stemCache.beginTrackWrite('shrink');
+  const writes = new stemCache.StemDirWrites();
+  await writes.touch('shrink');
   makeDir('shrink', 5 * MB); // the dir went from 9 MB to 5
-  await stemCache.settleTrackWrite('shrink', writes);
+  await writes.settle();
   assert.deepEqual([readSnap().bytes, readSnap().unevictableBytes], [6 * MB, 6 * MB]);
   // A malformed figure is dropped, not carried.
   writeSnap({ bytes: 10 * MB, dirs: 2, unevictableBytes: 'x' });
