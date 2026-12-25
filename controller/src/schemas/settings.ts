@@ -502,6 +502,10 @@ export const SEARCH_PROVIDER_CATALOG = [
     hint: 'Parallel web search via its anonymous MCP endpoint. No signup or key needed; free-tier rate limits apply. SUB/WAVE caches every search for 30 minutes.',
   },
   {
+    id: 'webrouter', group: 'keyless', label: 'WebRouter (no key needed)', key: 'none',
+    hint: 'WebRouter, an open-source search router: with no key it tries free web search services in turn until one answers, so no signup or key is needed; their free-tier limits apply. Installed in the Docker images; elsewhere set WEBROUTER_BIN. SUB/WAVE caches every search for 30 minutes.',
+  },
+  {
     id: 'firecrawl', group: 'keyed', label: 'Firecrawl (API key)', key: 'required',
     keyName: 'Firecrawl', keyPlaceholder: 'fc-…', keyUrl: 'https://www.firecrawl.dev/app/api-keys',
     hint: 'Firecrawl web search: real web results for artist queries. Needs an API key. SUB/WAVE caches every search for 30 minutes.',

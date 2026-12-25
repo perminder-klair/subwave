@@ -547,7 +547,7 @@ identical footing. It's read-mostly (no settings writes, no secrets):
 
 | call | what it does |
 |---|---|
-| `services.searchWeb(query, opts?)` | web search via the configured provider (DuckDuckGo / Tavily / Brave / SearXNG / Keenable / Parallel / Firecrawl / Outcrawl / SpecStream). `opts.recency` (`'day'`, `'week'` or `'month'`) narrows to recent pages where the provider can. `opts.objective` is a sentence or two on what the search is for, which only Keenable reads (to rank results) and Keenable logs: write it from facts your tool already holds, never from a listener's words |
+| `services.searchWeb(query, opts?)` | web search via the configured provider (DuckDuckGo / Tavily / Brave / SearXNG / Keenable / Parallel / WebRouter / Firecrawl / Outcrawl / SpecStream). `opts.recency` (`'day'`, `'week'` or `'month'`) narrows to recent pages where the provider can. `opts.objective` is a sentence or two on what the search is for, which only Keenable reads (to rank results) and Keenable logs: write it from facts your tool already holds, never from a listener's words |
 | `services.searchReady()` | `true` when a search provider is usable |
 | `services.nowPlaying()` | the track on air — `{ artist, title, album, year, id }` or `null` |
 | `services.recentPlays(hours)` | play-log dedup sets `{ ids, keys }` over the last *hours* |

@@ -1223,6 +1223,10 @@ export function skillCatalog() {
         requiresKey = null;
         keyUrl = null;
         hint = 'Parallel web search, keyless via MCP. Free-tier rate limits apply.';
+      } else if (searchProvider === 'webrouter') {
+        requiresKey = null;
+        keyUrl = null;
+        hint = 'WebRouter web search, keyless: its command line tries free search services in turn. Installed in the Docker images; elsewhere set WEBROUTER_BIN.';
       } else if (searchProvider === 'keenable') {
         requiresKey = null;
         keyUrl = null;
