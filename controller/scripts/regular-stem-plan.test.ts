@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
+import { handoverAffordable } from '../src/broadcast/stem-handover-plan.js';
 import { gridBpm } from '../src/music/bar-metre.js';
 import { beatThisModelSha256, type WholeTrackBeatGrid } from '../src/schemas/beat-grid.js';
 
@@ -227,4 +228,40 @@ test('the tempos in the log are a grid\'s overall ones, folded to half and doubl
   assert.equal(tempoGapText(140, 70.7), '140.0 into 70.7 BPM, 1.0% apart at double time');
   assert.equal(tempoGapText(70, 141.4), '70.0 into 141.4 BPM, 1.0% apart at half time');
   assert.equal(tempoGapText(null, 120), 'unknown into 120.0 BPM');
+});
+
+test('a plan offers the renderer the bar lines a handover may use, each on the fitted beat', () => {
+  const plan = matched(framed(122.4), framed(120));
+  assert.ok(plan?.handover);
+  const { outgoing, incoming, outgoingLines, incomingLines } = plan.handover;
+  const near = (a: number, b: number, within: number) => assert.ok(Math.abs(a - b) <= within * plan.sampleRate, `${a} ${b}`);
+  // Nine bars before the planned end, and the four sung before those.
+  assert.ok(outgoing.startSample < plan.outgoing.startSample && outgoing.endSample >= plan.outgoing.endSample);
+  assert.equal(outgoing.endSample, outgoingLines.at(-1)!.at);
+  assert.equal(outgoingLines.filter(line => line.at < plan.outgoing.endSample - 0.05 * plan.sampleRate).length, 13);
+  near(incoming.startSample, plan.incoming.startSample, 0.01);
+  assert.equal(incomingLines.length, 14);
+  for (const [lines, bpm] of [[outgoingLines, 122.4], [incomingLines, 120]] as const) {
+    for (const line of lines.slice(4, -4)) near(line.beat!, 60 * plan.sampleRate / bpm, 0.002);
+    // On the true beat, though the grid is rounded to 20 ms.
+    for (const line of lines.filter(({ beat }) => beat !== null)) {
+      const bars = (line.at / plan.sampleRate - 0.4) / (240 / bpm);
+      near(bars * 240 / bpm * plan.sampleRate, Math.round(bars) * 240 / bpm * plan.sampleRate, 0.008);
+    }
+  }
+});
+
+test('no handover is offered where its beats cannot be counted, and the plain blend stands', () => {
+  // Three beats to a bar, and half time into full.
+  for (const plan of [matched(framed(120, { metre: 3 }), framed(120, { metre: 3 })), matched(framed(140), framed(70))]) {
+    assert.ok(plan);
+    assert.equal(plan.handover, undefined);
+  }
+});
+
+test('listening for the singers is only asked for when separating that much leaves room', () => {
+  assert.equal(handoverAffordable(130_000, 70, null), true);
+  assert.equal(handoverAffordable(100_000, 70, null), false);
+  assert.equal(handoverAffordable(68_000, 70, 0.4), true);
+  assert.equal(handoverAffordable(65_000, 70, 0.4), false);
 });

@@ -35,6 +35,7 @@ const SUITES = [
   'clip_qa_test.py', // clip verifier core: one defect per synthetic clip, absent is not zero (#2636)
   'clip_qa_wiring_test.py', // the verifier in the three stem renders, log only, bytes unchanged (#2640 step 5); skips without soundfile
   'stem_tempo_match_test.py', // the New Style tempo match on real audio: kicks stay together, the opening is untouched; skips without soundfile and rubberband
+  'stem_handover_test.py', // the Stem Blend handover on real audio: one singer, sixteen beats, the next; else the plain blend's own bytes; skips like the one above
   'analyzer_beat_test.py', // main beat tracking is best-effort (#1647)
   'analyzer_downbeat_test.py', // ANALYZE_DOWNBEATS: off is today's grid, every fallback too; the real-model case skips here
   'analyzer_facets_test.py', // facet functions are pure; path wrappers = decode + facet
