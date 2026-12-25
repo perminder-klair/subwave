@@ -218,7 +218,7 @@ export function useTrackLike(): TrackLike {
     let cancelled = false;
     setState({ songId, liked: false, count: 0 });
     if (!songId) return;
-    likeStatus().then(st => {
+    likeStatus(songId).then(st => {
       if (cancelled || !st) return;
       setEnabled(st.enabled !== false);
       // Only apply if the answer is about the track we asked for; a status
