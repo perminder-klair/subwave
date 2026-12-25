@@ -6,7 +6,8 @@
 // now-playing card on display glass, and the dimmed glass before tune-in is
 // the gate. Focus
 // mode (desktop, F) folds the column away and hands the now-playing card to the
-// open dust cover, lit as a screen (screen.ts lays it out).
+// open dust cover, lit as a screen (screen.ts lays it out), which gives the
+// card's place to the words while a song with timed lyrics is being sung.
 // Desktop and mobile are two trees switched by CSS rather than a JS media
 // query, so SSR paints the right one first. Each tree has a drawing of its own
 // (a portrait tablet's mobile tree draws the desk scene), but once hydrated
@@ -14,9 +15,11 @@
 // loop, and the skin re-renders every second.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { PanelLeftClose, PanelLeftOpen, Play, X } from 'lucide-react';
+import { Captions, CaptionsOff, PanelLeftClose, PanelLeftOpen, Play, X } from 'lucide-react';
 import styles from './Axo.module.css';
+import AxoLyrics from './AxoLyrics';
 import AxoScene, { type AxoSceneProps } from './AxoScene';
+import type { LidLyric } from './lidLyric';
 import type { LidScreenInfo } from './screen';
 import {
   usePlayerActions,
@@ -28,6 +31,7 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 import { useDynamicStyle } from '@/hooks/useDynamicStyle';
 import { useElapsed } from '@/hooks/useElapsed';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -47,6 +51,8 @@ import {
   tuningStatus,
   turnClock,
 } from '../shared';
+import { useLyricsPreference, useTrackLyrics } from '../lyrics';
+import LyricsSettings, { usePopoverDismiss } from '../LyricsSettings';
 import { CAP_CENTRE, CAP_CENTRE_16 } from '../capCentre';
 import {
   useDjOnAir,
@@ -122,6 +128,7 @@ export default function AxoSkin(_props: SkinProps) {
   const powered = isPowered(phase);
   const talk = live && onMic && !!voice;
   const calm = useSkinCalm();
+  const cover = useCoverSrc(offline ? null : nowPlaying?.subsonic_id);
 
   const title = offline ? '— off air —' : (nowPlaying?.title ?? 'Scanning the dial…');
   const artist = offline ? '' : (nowPlaying?.artist ?? '');
@@ -176,6 +183,26 @@ export default function AxoSkin(_props: SkinProps) {
     });
   };
 
+  // Focus mode is drawn on the desktop tree alone. Off it, F would save a mode
+  // nobody can see, and Escape would spend itself undoing one.
+  const layout = useLayout();
+  const shows = (l: Layout) => layout == null || layout === l;
+  const desk = layout === 'desk';
+  const focusOn = desk && focus;
+
+  // Lyrics live on the focus screen, so the station is asked only there. L
+  // shows or hides them; the header's button opens their settings.
+  const lyricsOn = state.lyrics?.enabled === true && focusOn;
+  const lyricsPref = useLyricsPreference();
+  const showLyrics = lyricsOn && lyricsPref.shown && !offline;
+  const lyricsTrack = useTrackLyrics(showLyrics ? nowPlaying?.subsonic_id : null);
+  const [lyric, setLyric] = useState<LidLyric | null>(null);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const lyricsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lyricsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const closeLyrics = useCallback(() => setLyricsOpen(false), []);
+  usePopoverDismiss(lyricsOpen, closeLyrics, lyricsPopoverRef, lyricsButtonRef);
+
   useKeyboardShortcuts({
     space: handleTune,
     k: handleTune,
@@ -183,14 +210,12 @@ export default function AxoSkin(_props: SkinProps) {
     arrowdown: () => adjustVolume(-0.05),
     m: toggleMute,
     r: () => { if (!showTuneIn) setReqOpen(true); },
-    f: toggleFocus,
+    f: desk ? toggleFocus : undefined,
+    l: lyricsOn ? () => void lyricsPref.toggle() : undefined,
     // Only while the card is up or focus is on, so Escape still reaches
     // menus otherwise. The card closes first.
-    escape: reqOpen ? closeReq : focus ? toggleFocus : undefined,
+    escape: reqOpen ? closeReq : focusOn ? toggleFocus : undefined,
   });
-
-  const layout = useLayout();
-  const shows = (l: Layout) => layout == null || layout === l;
 
   // The scene is memoised, so all it's handed must hold still between ticks.
   // The tune-in gate's handlers are new every render, so it gets fixed ones
@@ -219,6 +244,7 @@ export default function AxoSkin(_props: SkinProps) {
     tapeLabel: fit((artist || stationName).toUpperCase(), 22),
     djName,
     bpm: typeof nowPlaying?.bpm === 'number' ? nowPlaying.bpm : null,
+    cover,
     calm,
     audioRef,
     like: likeState,
@@ -250,6 +276,7 @@ export default function AxoSkin(_props: SkinProps) {
             : next
               ? { kind: 'next', text: [next.title ?? '—', next.artist].filter(Boolean).join(' — ') }
               : null,
+        lyric: talk || offline ? null : lyric,
       }
     : null;
 
@@ -318,6 +345,26 @@ export default function AxoSkin(_props: SkinProps) {
                 <span className="max-w-[22vw] truncate border-l border-soft-border pl-3 text-muted">{contextLine(context)}</span>
               )}
             </div>
+            {lyricsOn && (
+              <button
+                ref={lyricsButtonRef}
+                type="button"
+                onClick={() => setLyricsOpen(open => !open)}
+                aria-expanded={lyricsOpen}
+                aria-haspopup="dialog"
+                aria-label="Lyrics settings"
+                title="Lyrics (L shows or hides them)"
+                className={cn(
+                  'v3-focus inline-flex shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 leading-none hover:text-ink',
+                  CAP_CENTRE_16,
+                  lyricsPref.shown || lyricsOpen ? 'text-ink' : 'text-muted',
+                )}
+              >
+                {lyricsPref.shown
+                  ? <Captions className="size-4" aria-hidden="true" />
+                  : <CaptionsOff className="size-4" aria-hidden="true" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleFocus}
@@ -348,7 +395,18 @@ export default function AxoSkin(_props: SkinProps) {
               focusMoved && styles.sideMoves,
             )}
           >
-            <div className="flex h-full w-[clamp(380px,32vw,460px)] flex-col gap-[26px] overflow-hidden px-6 pt-8 pb-6">
+            {/* A short window can't hold every bay, so the plate scrolls. A
+                browser makes a scrolling box a tab stop by itself; folded away
+                it is still here for a screen reader, but must not be one. */}
+            <div
+              tabIndex={focus ? -1 : undefined}
+              role="group"
+              aria-label="Now playing, booth and queue"
+              className={cn(
+                'v3-focus flex h-full w-[clamp(380px,32vw,460px)] flex-col gap-[26px] overflow-x-hidden overflow-y-auto overscroll-contain px-6 pt-8 pb-6',
+                styles.sideScroll,
+              )}
+            >
               <div className={cn(styles.bay, styles.glassBay, !powered && styles.dimGlass, 'flex flex-none flex-col gap-2.5 px-5 pt-6 pb-5')}>
                 <span className={styles.legend}>Display</span>
                 {eyebrowEl}
@@ -455,6 +513,7 @@ export default function AxoSkin(_props: SkinProps) {
             <div className="absolute inset-x-4 top-9 bottom-3">
               {shows('desk') && <AxoScene variant="desk" {...scene} screen={screen} />}
             </div>
+            {showLyrics && <AxoLyrics track={lyricsTrack} trackStartedAt={trackStartedAt} onLyric={setLyric} />}
             {reqOpen && (
               <div className="absolute right-6 bottom-6 flex w-[360px] flex-col border border-ink bg-bg shadow-drawer">
                 <RequestCard slip={slip} onClose={closeReq} layout="desk" />
@@ -464,6 +523,17 @@ export default function AxoSkin(_props: SkinProps) {
         </div>
 
         {statusBar('px-6 py-3')}
+
+        {lyricsOn && lyricsOpen && (
+          <div
+            ref={lyricsPopoverRef}
+            role="dialog"
+            aria-label="Lyrics settings"
+            className="absolute top-12 right-6 z-30 w-[340px] border border-ink bg-bg p-4 shadow-drawer"
+          >
+            <LyricsSettings shown={lyricsPref.shown} onToggle={lyricsPref.toggle} track={lyricsTrack} />
+          </div>
+        )}
       </div>
 
       {/* ── Mobile ──────────────────────────────────────────────── */}

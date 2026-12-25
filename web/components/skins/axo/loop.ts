@@ -2,8 +2,9 @@
 // pinned by tests. WebKit never composites an SVG child: any attribute or
 // style write repaints the node's box on the CPU, a write of the value
 // already there included, and a frame's many small boxes merge into one
-// large one. So the loop writes only what changed, and where every iPhone
-// and iPad browser is WebKit it paints every other frame.
+// large one. So the loop writes only what changed, where every iPhone and
+// iPad browser is WebKit it paints every other frame, and nowhere does it
+// paint faster than about 60 a second, whatever the display's rate.
 
 /** The DOM calls the loop makes on a node. */
 export interface LoopNode {
@@ -54,8 +55,25 @@ export function createWriter(): Writer {
  *  60 Hz display clears it through rAF's jitter. */
 export const TOUCH_FRAME_MS = 30;
 
+/** The spacing everywhere else: every frame of a 60 Hz display, every other
+ *  one of a 120 or 144 Hz display. The drawing moves too slowly for more to
+ *  show, and each frame costs the same again. */
+export const DESK_FRAME_MS = 12.5;
+
+/** The midrange, 0..1, from one getByteFrequencyData frame: the band between
+ *  the low end `levelsFromBins` calls bass and about 3 kHz, where the voice
+ *  is. It moves the mid drivers, so a singer never pumps the woofers. */
+export function midFromBins(bins: Uint8Array): number {
+  const from = bins.length >> 5;
+  const to = bins.length >> 3;
+  if (to <= from) return 0;
+  let sum = 0;
+  for (let i = from; i < to; i++) sum += bins[i] ?? 0;
+  return Math.min(1, (sum / ((to - from) * 255)) * 1.4);
+}
+
 /** Lets a frame through once `minMs` has passed since the last one it let
- *  through; 0 lets every frame through. */
+ *  through. */
 export function frameGate(minMs: number): (now: number) => boolean {
   let last = -Infinity;
   return now => {

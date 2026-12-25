@@ -5,6 +5,7 @@
 // Pure data, no React.
 
 import { round2 } from '@/components/iso/geometry';
+import type { LidLyric } from './lidLyric';
 
 /** What the screen shows: the column's facts, already worded by the skin. */
 export interface LidScreenInfo {
@@ -21,6 +22,9 @@ export interface LidScreenInfo {
   ratio: number | null;
   /** The bottom row: what's cued next, or the DJ's words while they talk. */
   foot: { kind: 'next' | 'quote'; text: string } | null;
+  /** The words being sung. While there are any they take the card's place,
+   *  and the song moves up into the eyebrow. */
+  lyric?: LidLyric | null;
 }
 
 /** The window the card is laid out in, in sheet units: inside the strips the
@@ -36,15 +40,26 @@ export const ROW = {
   time: { size: 6.5, tracking: 0.06 },
   next: { size: 6.5, tracking: 0.08 },
   quote: { size: 7.5, tracking: 0 },
+  after: { size: 8.5, tracking: 0 },
 } as const;
 
 /** The title's sizes, largest first: one big line when it fits, two smaller
  *  lines when it doesn't, and smaller still, cut short, past that. */
-const TITLE_FITS = [
+const TITLE_FITS: readonly Fit[] = [
   { size: 24, lines: 1 },
   { size: 18, lines: 2 },
   { size: 14, lines: 2 },
-] as const;
+];
+
+/** A sung line's sizes, on the same terms: it has the title's room, the
+ *  artist's and the album's. */
+const LYRIC_FITS: readonly Fit[] = [
+  { size: 20, lines: 2 },
+  { size: 16, lines: 3 },
+  { size: 13, lines: 4 },
+];
+
+interface Fit { size: number; lines: number }
 
 /** Progress segments in the bar. */
 export const SEGMENTS = 36;
@@ -85,21 +100,28 @@ export function wrapLines(text: string, maxChars: number, maxLines = Infinity): 
   return kept;
 }
 
-/** The largest title size whose wrap fits its line budget. */
-export function titleFit(title: string): { size: number; lines: string[] } {
-  for (const fit of TITLE_FITS.slice(0, -1)) {
-    const lines = wrapLines(title, charsAt(fit.size, DISPLAY_EM));
+/** The largest of `fits` whose wrap keeps to its line budget. */
+function largestFit(text: string, fits: readonly Fit[]): { size: number; lines: string[] } {
+  for (const fit of fits.slice(0, -1)) {
+    const lines = wrapLines(text, charsAt(fit.size, DISPLAY_EM));
     if (lines.length <= fit.lines) return { size: fit.size, lines };
   }
-  const last = TITLE_FITS[TITLE_FITS.length - 1]!;
-  return { size: last.size, lines: wrapLines(title, charsAt(last.size, DISPLAY_EM), last.lines) };
+  const last = fits[fits.length - 1]!;
+  return { size: last.size, lines: wrapLines(text, charsAt(last.size, DISPLAY_EM), last.lines) };
 }
+
+/** The largest title size whose wrap fits its line budget. */
+export const titleFit = (title: string) => largestFit(title, TITLE_FITS);
 
 export interface ScreenRow { text: string; y: number }
 
 export interface ScreenLayout {
   eyebrow: ScreenRow;
-  title: { size: number; rows: ScreenRow[] };
+  /** The big rows: the title, or the line being sung. `dim` while the line
+   *  there is still to come. */
+  title: { size: number; rows: ScreenRow[]; dim: boolean };
+  /** The lyric after the one being sung. */
+  after: ScreenRow | null;
   artist: ScreenRow | null;
   detail: ScreenRow | null;
   /** The progress segments' box, between the elapsed and length readings. */
@@ -117,7 +139,10 @@ export function screenLayout(info: LidScreenInfo): ScreenLayout {
   const bottom = y + h;
 
   const eyebrowY = y + ROW.eyebrow.size;
-  const fit = titleFit(info.title);
+  // Words being sung have the glass. The DJ's own words outrank them, and the
+  // skin sends none while the DJ talks.
+  const lyric = info.lyric ?? null;
+  const fit = lyric ? largestFit(lyric.line || lyric.next, LYRIC_FITS) : titleFit(info.title);
   // First baseline sits an ascent below the eyebrow; the rest a line apart.
   const titleRows = fit.lines.map((text, i) => ({
     text,
@@ -125,14 +150,18 @@ export function screenLayout(info: LidScreenInfo): ScreenLayout {
   }));
   const titleEnd = titleRows[titleRows.length - 1]?.y ?? eyebrowY;
   const artistY = round2(titleEnd + 6 + ROW.artist.size);
-  const artist = info.artist
+  const artist = info.artist && !lyric
     ? { text: clip(info.artist.toUpperCase(), monoChars(ROW.artist)), y: artistY }
     : null;
-  const detail = info.detail
+  const detail = info.detail && !lyric
     ? { text: clip(info.detail.toUpperCase(), monoChars(ROW.detail)), y: round2((artist ? artistY : titleEnd) + 4 + ROW.detail.size) }
     : null;
 
-  const foot = info.foot
+  const after = lyric?.line && lyric.next
+    ? { text: clip(lyric.next, charsAt(ROW.after.size, DISPLAY_EM)), y: round2(titleEnd + 7 + ROW.after.size) }
+    : null;
+
+  const foot = info.foot && !lyric
     ? {
         kind: info.foot.kind,
         y: bottom - 1,
@@ -151,9 +180,12 @@ export function screenLayout(info: LidScreenInfo): ScreenLayout {
   // Centred on the readings' capitals.
   const bar = { x: SCREEN.x + inset, y: round2(timeY - 4.3), w: round2(SCREEN.w - inset * 2), h: 4 };
 
+  const eyebrow = lyric ? [info.title, info.artist].filter(Boolean).join(' — ') : info.eyebrow;
+
   return {
-    eyebrow: { text: clip(info.eyebrow.toUpperCase(), monoChars(ROW.eyebrow) - (info.onAir ? 2 : 0)), y: eyebrowY },
-    title: { size: fit.size, rows: titleRows },
+    eyebrow: { text: clip(eyebrow.toUpperCase(), monoChars(ROW.eyebrow) - (info.onAir ? 2 : 0)), y: eyebrowY },
+    title: { size: fit.size, rows: titleRows, dim: !!lyric && !lyric.line },
+    after,
     artist,
     detail,
     bar,

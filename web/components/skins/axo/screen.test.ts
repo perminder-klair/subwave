@@ -84,3 +84,23 @@ test('missing facts drop their rows rather than printing blanks', () => {
   assert.equal(L.detail, null);
   assert.equal(L.foot, null);
 });
+
+test('a sung line takes the card, inside the window and clear of the bar', () => {
+  const lines = ['Hey', 'Waiting for a car', 'Waiting for the ride in the dark, drinking in the lights, following the neon signs', 'na '.repeat(60).trim()];
+  for (const line of lines) {
+    const L = screenLayout({ ...base, lyric: { line, next: 'The city is my church, it wraps me in its blinding twilight' } });
+    assert.match(L.eyebrow.text, /^WILDLY SEXY — HIGHMAS/);
+    assert.equal(L.artist ?? L.detail ?? L.foot, null);
+    assert.equal(L.title.dim, false);
+    assert.ok(L.after && L.after.y + 3 <= L.bar.y, `"${line}" pushes the next line into the bar`);
+    assert.ok(L.after.y > L.title.rows[L.title.rows.length - 1]!.y);
+  }
+});
+
+test('a line still to come stands faint where it will be sung', () => {
+  const soon = screenLayout({ ...base, lyric: { line: '', next: 'Waiting for a car' } });
+  const sung = screenLayout({ ...base, lyric: { line: 'Waiting for a car', next: '' } });
+  assert.equal(soon.title.dim, true);
+  assert.deepEqual(soon.title.rows, sung.title.rows);
+  assert.equal(soon.after, null);
+});

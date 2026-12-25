@@ -23,8 +23,9 @@ import { useAnalyser } from '@/lib/hooks';
 import { isIOSDevice } from '@/lib/platform';
 import { round2 } from '@/components/iso/geometry';
 import { AXO, LID_SHEET, VIEWBOX, arcOpacity, arcPath, armAngle, knobAngle, type DrawnBlock, type RackLevel } from './geometry';
-import { TOUCH_FRAME_MS, createWriter, frameGate } from './loop';
+import { DESK_FRAME_MS, TOUCH_FRAME_MS, createWriter, frameGate, midFromBins } from './loop';
 import { ROW, SCREEN, SEGMENTS, screenLayout, type LidScreenInfo } from './screen';
+import { ease as easeRate, levelsFromBins, restPulse, stepPulse, syntheticLevels } from '../levels';
 import { foldBpm, isPowered, type ListenPhase } from '../shared';
 import { useSvgTextFit } from '../sharedHooks';
 import { useVolumeDial } from '../useDial';
@@ -47,6 +48,8 @@ export interface AxoSceneProps {
   tapeLabel: string;
   djName: string;
   bpm: number | null;
+  /** The song's cover, printed on the record's label; null for a plain one. */
+  cover: string | null;
   /** Lite or reduced motion: paint a still frame, run no loop. */
   calm: boolean;
   audioRef: RefObject<HTMLAudioElement | null>;
@@ -124,14 +127,14 @@ function AxoScene(props: AxoSceneProps) {
   const uid = `axo-${useId().replace(/[^\w-]/g, '')}`;
   const paint = useMemo(() => paintIds(uid), [uid]);
   const screenIds = useMemo<ScreenIds>(() => ({
-    clip: `${uid}-scrclip`, scan: `${uid}-scan`, bloom: `${uid}-bloom`, sweep: `${uid}-sweep`,
+    clip: `${uid}-scrclip`, scan: `${uid}-scan`, bloom: `${uid}-bloom`, clockBloom: `${uid}-clockbloom`, sweep: `${uid}-sweep`,
   }), [uid]);
 
   // The screen's rows are laid out by character budget; once drawn, any
   // still overflowing its window is squeezed. Its clock is never squeezed,
   // so a tick of it doesn't refit the rest.
   const screenText = screen
-    ? [screen.eyebrow, screen.title, screen.artist, screen.detail, screen.foot?.text ?? ''].join('\n')
+    ? [screen.eyebrow, screen.title, screen.artist, screen.detail, screen.foot?.text, screen.lyric?.line, screen.lyric?.next].join('\n')
     : '';
   useSvgTextFit(rootRef, screenText);
 
@@ -149,13 +152,10 @@ function AxoScene(props: AxoSceneProps) {
     const root = rootRef.current;
     if (calm || !root) return;
     // Every iPhone and iPad browser is WebKit, which repaints SVG on the CPU:
-    // there the loop runs every other frame, and the platter's strobe ring
-    // holds still.
+    // there the loop runs every other frame.
     const touch = isIOSDevice();
     const all = <E extends Element>(sel: string) => Array.from(root.querySelectorAll<E>(sel));
-    const spin = all<SVGGElement>('[data-spin]')
-      .filter(el => !(touch && el.dataset.touchStill != null))
-      .map(el => ({ el, v: Number(el.dataset.spin) }));
+    const spin = all<SVGGElement>('[data-spin]').map(el => ({ el, v: Number(el.dataset.spin) }));
     const cones = all<SVGGElement>('[data-cone]').map(el => ({ el, big: el.dataset.cone === 'big' }));
     const arcs = all<SVGPathElement>('[data-arc]').map(el => {
       const [s, k] = (el.dataset.arc ?? '0:0').split(':').map(Number);
@@ -165,9 +165,8 @@ function AxoScene(props: AxoSceneProps) {
     const needles = all<SVGLineElement>('[data-needle]');
     const lcds = all<SVGTextElement>('[data-lcd]');
     const marquees = lcds.map(el => ({ el, text: '', len: 0, measured: -Infinity, t0: 0 }));
-    const pulses = all<SVGCircleElement>('[data-pulse]');
     const w = createWriter();
-    const due = frameGate(touch ? TOUCH_FRAME_MS : 0);
+    const due = frameGate(touch ? TOUCH_FRAME_MS : DESK_FRAME_MS);
 
     let visible = true;
     const io = 'IntersectionObserver' in window
@@ -181,6 +180,8 @@ function AxoScene(props: AxoSceneProps) {
     let arm = armAngle('rest', null);
     let lv = 0;
     let vo = 0;
+    let mid = 0;
+    const pulse = restPulse();
     let raf = 0;
 
     const tick = (now: number) => {
@@ -203,8 +204,9 @@ function AxoScene(props: AxoSceneProps) {
       const kick = Math.exp(-((t / beatSeconds(p.bpm)) % 1) * 5);
       let target = 0;
       let real: number | null = null;
+      let bins: Uint8Array | null = null;
       if (loud) {
-        const bins = analyser.current.ready ? analyser.current.read() : null;
+        bins = analyser.current.ready ? analyser.current.read() : null;
         if (bins && bins.length) {
           const span = Math.max(4, Math.floor(bins.length / 8));
           let sum = 0;
@@ -219,8 +221,12 @@ function AxoScene(props: AxoSceneProps) {
         }
       }
       lv += (target - lv) * ease(target > lv ? 0.55 : 0.12);
-      // A real signal already pumps; the simulated one needs the kick shape.
-      const excite = loud ? (real != null ? lv : kick * lv) : 0;
+      // The woofers jump on the kick, the mid drivers on what's sung over it.
+      const heard = real != null ? bins : null;
+      stepPulse(pulse, !loud
+        ? { bass: 0, level: 0 }
+        : heard ? levelsFromBins(heard) : syntheticLevels(t, foldBpm(p.bpm, 70, 150)), dt);
+      mid = easeRate(mid, !loud ? 0 : heard ? midFromBins(heard) : lv, 20, dt);
       const vt = isTalk
         ? Math.abs(Math.sin(t * 8.5)) * (0.55 + 0.45 * Math.sin(t * 1.9)) * (0.7 + Math.random() * 0.3)
         : 0;
@@ -239,7 +245,7 @@ function AxoScene(props: AxoSceneProps) {
       for (const el of arms) w.attr(el, 'transform', armAt);
 
       for (const c of cones) {
-        w.attr(c.el, 'transform', `scale(${(1 + excite * (c.big ? 0.1 : 0.05)).toFixed(3)})`);
+        w.attr(c.el, 'transform', `scale(${(1 + (c.big ? pulse.kick * 0.1 : mid * 0.05)).toFixed(3)})`);
       }
 
       // An unlit line keeps its old shape: nobody sees it.
@@ -276,19 +282,6 @@ function AxoScene(props: AxoSceneProps) {
         const x = u < MARQUEE_HOLD ? 0 : Math.min(over, (u - MARQUEE_HOLD) * MARQUEE_SPEED);
         w.attr(m.el, 'transform', `translate(${(-x).toFixed(1)} 0)`);
       }
-
-      for (const el of pulses) {
-        if (p.phase === 'standby') {
-          const ph = (t % 1.6) / 1.6;
-          w.attr(el, 'r', (10 + ph * 12).toFixed(1));
-          w.style(el, 'opacity', ((1 - ph) * 0.9).toFixed(2));
-        } else if (p.phase === 'connecting') {
-          w.attr(el, 'r', '12');
-          w.style(el, 'opacity', (0.25 + 0.75 * Math.abs(Math.cos(t * Math.PI))).toFixed(2));
-        } else {
-          w.style(el, 'opacity', '0');
-        }
-      }
     };
     raf = requestAnimationFrame(tick);
 
@@ -303,7 +296,6 @@ function AxoScene(props: AxoSceneProps) {
         el.style.removeProperty('opacity');
         el.removeAttribute('transform');
       }
-      for (const el of pulses) el.style.removeProperty('opacity');
     };
   }, [calm]);
 
@@ -332,7 +324,7 @@ type StackProps = Omit<AxoSceneProps, 'ratio' | 'counter' | 'screen'> & {
 /** The drawing and the hit areas over its controls. */
 const Stack = memo(function Stack(props: StackProps) {
   const {
-    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, calm, like,
+    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, cover, calm, like,
     gateTap, onGateTap, onPower, onMute, onVolume, onRequest, onLike, rootRef, uid, paint, screenIds, focus,
   } = props;
   const mob = variant === 'mobile';
@@ -374,6 +366,7 @@ const Stack = memo(function Stack(props: StackProps) {
       >
         <defs>
           <Paints ids={paint} />
+          <clipPath id={`${uid}-label`}><circle r="17" /></clipPath>
           {focus && <ScreenDefs ids={screenIds} />}
         </defs>
 
@@ -420,15 +413,19 @@ const Stack = memo(function Stack(props: StackProps) {
               <Lamp cx={90} cy={72.4} r={2.2} lit={live} />
               <text x="95" y="74" fontSize={4.5} fontWeight={700} letterSpacing="0.16em" className={cn(styles.tx, styles.mono)}>STEREO</text>
 
-              <circle
-                data-pulse=""
-                cx="142"
-                cy="24"
-                r={calm ? (standby ? 13 : 12) : undefined}
-                opacity={calm ? (standby || connecting ? 0.8 : 0) : undefined}
-                strokeWidth={1.3}
-                className={cn(styles.fNone, styles.sAcc, styles.solid)}
-              />
+              {/* The ring asking for a press, then waiting on the stream. CSS
+                  moves it, a few times a second: the loop resized it every
+                  frame, which was most of what standby cost. */}
+              {(standby || connecting) && (
+                <circle
+                  cx="142"
+                  cy="24"
+                  r={standby ? 13 : 12}
+                  opacity={0.8}
+                  strokeWidth={1.3}
+                  className={cn(styles.fNone, styles.sAcc, styles.solid, standby ? styles.ringCall : styles.ringWait)}
+                />
+              )}
               <Boss on="L" cx={142} cy={24} r={9} t={3} className={styles.fW}>
                 <path
                   d="M-3.18 -3.18A4.5 4.5 0 1 0 3.18 -3.18M0 -6V-0.5"
@@ -552,13 +549,11 @@ const Stack = memo(function Stack(props: StackProps) {
               {/* The platter stands proud of the plinth and the record lies on
                   it. Only what looks different turned is turned (WebKit
                   repaints a turning node on the CPU every frame): the cylinder
-                  sides, the grooves and the label stay put. On iOS so do the
-                  strobe dots round the platter's rim, as a strobe's do at
-                  speed; turning, they repainted the whole platter. */}
+                  sides and the grooves stay put. So do the strobe dots round
+                  the platter's rim, as a strobe's do at speed; turning, they
+                  repainted the whole platter, the dearest thing here. */}
               <Boss on="T" cx={96} cy={66} r={58} t={5} className={styles.fW}>
-                <g data-spin={SPIN_PLATTER} data-touch-still="">
-                  <circle r="56.5" strokeWidth={1.6} strokeDasharray="0.8 2.6" strokeLinecap="butt" />
-                </g>
+                <circle r="56.5" strokeWidth={1.6} strokeDasharray="0.8 2.6" strokeLinecap="butt" />
               </Boss>
               <Boss on="T" cx={91} cy={61} r={53} t={1.5} className={styles.fL}>
                 <circle r="49" strokeWidth={0.35} />
@@ -569,7 +564,22 @@ const Stack = memo(function Stack(props: StackProps) {
                 <circle r="23" strokeWidth={0.35} />
                 <circle r="18" className={cn(styles.fAcc, styles.ns)} />
                 <g data-spin={SPIN_PLATTER}>
-                  <line x1="0" y1="-17" x2="0" y2="-7" strokeWidth={1.8} className={cn(styles.sBg, styles.solid)} />
+                  {/* A cover that never loads draws nothing, and the plain
+                      label under it shows. */}
+                  {cover
+                    ? (
+                      <image
+                        key={cover}
+                        href={cover}
+                        x="-17"
+                        y="-17"
+                        width="34"
+                        height="34"
+                        preserveAspectRatio="xMidYMid slice"
+                        clipPath={url(`${uid}-label`)}
+                      />
+                    )
+                    : <line x1="0" y1="-17" x2="0" y2="-7" strokeWidth={1.8} className={cn(styles.sBg, styles.solid)} />}
                   <line x1="0" y1="-53" x2="0" y2="-45" strokeWidth={1.4} className={styles.solid} />
                 </g>
                 <circle r="2" className={cn(styles.fInk, styles.ns)} />
@@ -990,7 +1000,7 @@ function DustCover({ powered, ids }: { powered: boolean; ids: ScreenIds }) {
 }
 
 /** Ids of the screen's clip, scanlines, bloom and sweep, unique per scene. */
-interface ScreenIds { clip: string; scan: string; bloom: string; sweep: string }
+interface ScreenIds { clip: string; scan: string; bloom: string; clockBloom: string; sweep: string }
 
 /** The glass the screen lights: the sheet's clear part, a hair inside the
  *  walls. The card itself keeps to SCREEN, within it. */
@@ -1026,16 +1036,24 @@ function ScreenDefs({ ids }: { ids: ScreenIds }) {
       {/* The bloom is an accent halo behind each legend, not a blur of the
           legend itself: a halo of the ink would read as a smudge on a pale
           theme, where one of the accent reads as light. */}
-      <filter id={ids.bloom} x="-5%" y="-20%" width="110%" height="140%">
-        <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
-        <feFlood className={styles.bloomFlood} result="tint" />
-        <feComposite in="tint" in2="blur" operator="in" result="halo" />
-        <feMerge>
-          <feMergeNode in="halo" />
-          <feMergeNode in="SourceGraphic" />
-        </feMerge>
-      </filter>
+      <Bloom id={ids.bloom} y="-20%" height="140%" />
+      {/* The clock's row is a few units tall, so the halo needs more of it. */}
+      <Bloom id={ids.clockBloom} y="-60%" height="220%" />
     </>
+  );
+}
+
+function Bloom({ id, y, height }: { id: string; y: string; height: string }) {
+  return (
+    <filter id={id} x="-5%" y={y} width="110%" height={height}>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
+      <feFlood className={styles.bloomFlood} result="tint" />
+      <feComposite in="tint" in2="blur" operator="in" result="halo" />
+      <feMerge>
+        <feMergeNode in="halo" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
   );
 }
 
@@ -1050,6 +1068,8 @@ function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: b
   const right = x + w;
   const pitch = L.bar.w / SEGMENTS;
   const lit = screen.ratio == null ? 0 : Math.round(screen.ratio * SEGMENTS);
+  // A line teased, then sung, is one line lighting up: the same key.
+  const sung = screen.lyric ? screen.lyric.line || screen.lyric.next : null;
   return (
     <g transform={LID_SHEET.transform}>
       <g clipPath={`url(#${ids.clip})`}>
@@ -1065,60 +1085,89 @@ function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: b
         {/* Keyed by the song, so a new one flickers on rather than swapping.
             The flicker rides a group round the bloom, not the bloomed group
             itself: restyling a filtered node re-runs its filter in WebKit,
-            and the group's opacity lands after the filter either way. */}
+            and the group's opacity lands after the filter either way. The
+            clock has a bloom of its own, so a new lyric can fade in the same
+            way without the clock fading with it. */}
         <g key={screen.title} className={styles.screenIn}>
-          <g filter={powered ? `url(#${ids.bloom})` : undefined}>
-            {screen.onAir && <circle cx={x + 2.2} cy={L.eyebrow.y - 2.3} r={2.2} className={cn(styles.fAcc, styles.ns)} />}
-            <text
-              data-fit={screen.onAir ? w - 7 : w}
-              x={screen.onAir ? x + 7 : x}
-              y={L.eyebrow.y}
-              fontSize={ROW.eyebrow.size}
-              fontWeight={700}
-              letterSpacing={`${ROW.eyebrow.tracking}em`}
-              className={cn(styles.txAcc, styles.mono)}
-            >
-              {L.eyebrow.text}
-            </text>
-            {L.title.rows.map(r => (
+          <g key={sung ?? 'card'} className={sung != null ? styles.lineIn : undefined}>
+            <g filter={powered ? url(ids.bloom) : undefined}>
+              {screen.onAir && <circle cx={x + 2.2} cy={L.eyebrow.y - 2.3} r={2.2} className={cn(styles.fAcc, styles.ns)} />}
               <text
-                key={r.y}
-                data-fit={w}
-                x={x}
-                y={r.y}
-                fontSize={L.title.size}
-                fontWeight={800}
-                className={cn(styles.tx, styles.display)}
-              >
-                {r.text}
-              </text>
-            ))}
-            {L.artist && (
-              <text
-                data-fit={w}
-                x={x}
-                y={L.artist.y}
-                fontSize={ROW.artist.size}
+                data-fit={screen.onAir ? w - 7 : w}
+                x={screen.onAir ? x + 7 : x}
+                y={L.eyebrow.y}
+                fontSize={ROW.eyebrow.size}
                 fontWeight={700}
-                letterSpacing={`${ROW.artist.tracking}em`}
-                className={cn(styles.tx, styles.mono)}
+                letterSpacing={`${ROW.eyebrow.tracking}em`}
+                className={cn(styles.txAcc, styles.mono)}
               >
-                {L.artist.text}
+                {L.eyebrow.text}
               </text>
-            )}
-            {L.detail && (
-              <text
-                data-fit={w}
-                x={x}
-                y={L.detail.y}
-                fontSize={ROW.detail.size}
-                fontWeight={500}
-                letterSpacing={`${ROW.detail.tracking}em`}
-                className={cn(styles.txMuted, styles.mono)}
-              >
-                {L.detail.text}
-              </text>
-            )}
+              {L.title.rows.map(r => (
+                <text
+                  key={r.y}
+                  data-fit={w}
+                  x={x}
+                  y={r.y}
+                  fontSize={L.title.size}
+                  fontWeight={800}
+                  className={cn(L.title.dim ? styles.txMuted : styles.tx, styles.display)}
+                >
+                  {r.text}
+                </text>
+              ))}
+              {L.after && (
+                <text data-fit={w} x={x} y={L.after.y} fontSize={ROW.after.size} fontWeight={500} className={cn(styles.txMuted, styles.display)}>
+                  {L.after.text}
+                </text>
+              )}
+              {L.artist && (
+                <text
+                  data-fit={w}
+                  x={x}
+                  y={L.artist.y}
+                  fontSize={ROW.artist.size}
+                  fontWeight={700}
+                  letterSpacing={`${ROW.artist.tracking}em`}
+                  className={cn(styles.tx, styles.mono)}
+                >
+                  {L.artist.text}
+                </text>
+              )}
+              {L.detail && (
+                <text
+                  data-fit={w}
+                  x={x}
+                  y={L.detail.y}
+                  fontSize={ROW.detail.size}
+                  fontWeight={500}
+                  letterSpacing={`${ROW.detail.tracking}em`}
+                  className={cn(styles.txMuted, styles.mono)}
+                >
+                  {L.detail.text}
+                </text>
+              )}
+              {L.foot?.kind === 'next' && (
+                <text
+                  data-fit={w}
+                  x={x}
+                  y={L.foot.y}
+                  fontSize={ROW.next.size}
+                  letterSpacing={`${ROW.next.tracking}em`}
+                  className={styles.mono}
+                >
+                  <tspan fontWeight={700} className={styles.txAcc}>NEXT</tspan>
+                  <tspan dx="4" fontWeight={500} className={styles.tx}>{L.foot.text}</tspan>
+                </text>
+              )}
+              {L.foot?.kind === 'quote' && (
+                <text data-fit={w} x={x} y={L.foot.y} fontSize={ROW.quote.size} fontWeight={500} className={cn(styles.tx, styles.display)}>
+                  {L.foot.text}
+                </text>
+              )}
+            </g>
+          </g>
+          <g filter={powered ? url(ids.clockBloom) : undefined}>
             {Array.from({ length: SEGMENTS }, (_, i) => (
               <rect
                 key={i}
@@ -1150,24 +1199,6 @@ function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: b
             >
               {screen.duration.toUpperCase()}
             </text>
-            {L.foot?.kind === 'next' && (
-              <text
-                data-fit={w}
-                x={x}
-                y={L.foot.y}
-                fontSize={ROW.next.size}
-                letterSpacing={`${ROW.next.tracking}em`}
-                className={styles.mono}
-              >
-                <tspan fontWeight={700} className={styles.txAcc}>NEXT</tspan>
-                <tspan dx="4" fontWeight={500} className={styles.tx}>{L.foot.text}</tspan>
-              </text>
-            )}
-            {L.foot?.kind === 'quote' && (
-              <text data-fit={w} x={x} y={L.foot.y} fontSize={ROW.quote.size} fontWeight={500} className={cn(styles.tx, styles.display)}>
-                {L.foot.text}
-              </text>
-            )}
           </g>
         </g>
       </g>
