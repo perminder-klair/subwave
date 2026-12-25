@@ -221,7 +221,7 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
   // A chosen but ungrounded subject, while the plan is still pending (#2321).
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}\n` +
-    `Welcome listeners in, introduce the show clearly (e.g. «шоу „${show.name}“» or «программа „${show.name}“»), and set up what this hour is about naturally. Producer's notes, skill/rubric labels (like «досье», «рубрика», «маршрут по сценам»), and brief bullet points are INTERNAL cues — never read them aloud verbatim as buzzwords. Do not claim the playlist is made of holiday/Christmas singles unless such tracks are actually supplied. ${lengthPhrase('link', speaker)}. Warm and in character — a real FM host starting their show, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
+    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Keep it grounded and human: do NOT explain the show's format with slogans, do NOT promise a specific studio breakdown or case study in advance, and NEVER read internal producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
