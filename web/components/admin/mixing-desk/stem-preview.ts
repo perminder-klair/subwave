@@ -5,7 +5,7 @@ export const STEM_NAMES = ['vocals', 'drums', 'bass', 'other'] as const;
 export type StemName = typeof STEM_NAMES[number];
 export type StemLanes = Record<StemName, { outgoing: number[]; incoming: number[] }>;
 export type StemTransition = {
-  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number };
+  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number; bassSwapSec?: number };
   version?: 1 | 2; transitionId?: string;
   kind: 'stem-blend' | 'stem-beats'; durationSec: number; incomingAtSec: number;
   clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number; outgoingUntilSec: number; outgoingId?: string; incomingId?: string;
@@ -63,6 +63,7 @@ export function stemStages(transition: StemTransition) {
     const delay = transition.regular.style === 'vocals-late' ? .75 : .5;
     const swap = transition.regular.vocalSwapSec;
     if (swap != null) stages.push({at:swap,label:'Singers swap'});
+    if (transition.regular.bassSwapSec != null) stages.push({at:transition.regular.bassSwapSec,label:'Bass swaps'});
     if (swap == null || transition.regular.style !== 'vocals-late')
       stages.push({at:delay*transition.durationSec,label:transition.regular.style === 'vocals-late'
         ? 'Incoming vocals enter' : transition.regular.style === 'rhythm-late' ? 'Incoming rhythm enters' : 'Incoming drums enter'});
@@ -94,6 +95,7 @@ export function stemHandoverMarkers(transition: StemTransition) {
     const style = transition.regular.style;
     const swap = transition.regular.vocalSwapSec;
     if (swap != null) markers.push({ at: swap, label: 'Singers swap' });
+    if (transition.regular.bassSwapSec != null) markers.push({ at: transition.regular.bassSwapSec, label: 'Bass swaps' });
     if (swap == null || style !== 'vocals-late') markers.push({ at: transition.durationSec * (style === 'vocals-late' ? .75 : .5),
       label: style === 'vocals-late' ? 'Vocals enter' : style === 'rhythm-late' ? 'Rhythm enters' : 'Drums enter' });
   }
@@ -146,6 +148,12 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
       incoming = Math.sin(clamp((position-delay)/(1-delay))*Math.PI/2)*edge;
       // One singer at a time, each at full level, on the renderer's own two fades (stem_beats_audition.py).
       if (swap != null) { outgoing = clamp((swap-seconds)/.3)*edge; incoming = clamp((seconds-swap)/.1)*edge; }
+      // One bassline at a time: both move over 140 ms and are done 10 ms before the bar line.
+      const bassSwap = stem === 'bass' ? transition.regular.bassSwapSec : undefined;
+      if (bassSwap != null) {
+        const turn = clamp((seconds-bassSwap+.01)/.14+1)*Math.PI/2;
+        outgoing = Math.cos(turn)*edge; incoming = Math.sin(turn)*edge;
+      }
     } else if (timing) {
       const sr = timing.sampleRate;
       const arrival = timing.handoverFrame/sr;

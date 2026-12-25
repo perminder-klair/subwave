@@ -83,16 +83,16 @@ function crossing(volumes: Volumes, stem: StemName, duration: number): number {
  *  together: on a tie they take neighbouring beats, or half a second apart when
  *  the songs share no beat (`beat` null). So a ring can go a beat or so from its
  *  fader; the meter line is the exact one. */
-export function swapTimes(volumes: Volumes, { duration, handover = 0, beat = null, vocalsFirst = false }: {
+export function swapTimes(volumes: Volumes, { duration, handover = 0, beat = null, planned = [] }: {
   duration: number; handover?: number; beat?: number | null;
-  /** The singers swap at a planned moment, so on a tie the other parts move. */
-  vocalsFirst?: boolean;
+  /** Parts that swap at a planned moment, so on a tie the others move. */
+  planned?: StemName[];
 }): Record<StemName, number> {
   const gap = beat ?? 0.5;
   const taken: number[] = [];
   const free = (at: number) => at >= 0 && at <= duration && !taken.some(t => Math.abs(t - at) < gap - 0.001);
   const out = {} as Record<StemName, number>;
-  for (const stem of vocalsFirst ? ['vocals', 'drums', 'other', 'bass'] as const : SWAP_ORDER) {
+  for (const stem of [...planned, ...SWAP_ORDER.filter(s => !planned.includes(s))]) {
     const at = crossing(volumes, stem, duration);
     const near = beat ? handover + Math.round((at - handover) / beat) * beat : at;
     const step = [0, -1, 1, -2, 2, -3, 3].find(n => free(near + n * gap)) ?? 0;

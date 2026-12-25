@@ -100,7 +100,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_audition: { status: 'ok', data: {
           stem_beats_audition: {
-            path: output, clip_sec: (span.endSample - span.startSample) / 44100, ...(stretch ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48 } : {}),
+            path: output, clip_sec: (span.endSample - span.startSample) / 44100, ...(stretch ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -260,8 +260,9 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     const said: string[] = [];
     const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log: line => said.push(line) });
     assert.ok(clip);
-    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s\)/);
+    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s, bass swaps at 8\.0s\)/);
     assert.equal(clip.regular?.vocalSwapSec, 7.48);
+    assert.equal(clip.regular?.bassSwapSec, 8);
     assert.equal(clip.clipSec, 15.68);
     assert.equal(clip.inCueSec, 15.38);
     const sent = seen.analyze.at(-1)!.stem_beats_audition!;

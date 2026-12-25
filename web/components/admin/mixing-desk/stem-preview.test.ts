@@ -35,3 +35,14 @@ test('a singer swap draws one vocal at a time, whatever the style, and leaves th
     assert.equal(stemStages(swapped).filter(s => s.label === 'Incoming vocals enter').length, 0);
   }
 });
+
+test('a bass swap draws one bassline either side of the bar line, and leaves the other stems alone', () => {
+  const plain = blend();
+  const swapped: StemTransition = { ...plain, regular: { ...plain.regular!, style: 'rhythm-late', bassSwapSec: 8 } };
+  assert.deepEqual(stemVolumes(swapped, 'bass', 7.8), { outgoing: 1, incoming: 0 });
+  const after = stemVolumes(swapped, 'bass', 8);
+  assert.ok(after.outgoing < 1e-9 && after.incoming === 1);
+  assert.deepEqual(stemVolumes(swapped, 'other', 7), stemVolumes(plain, 'other', 7));
+  assert.ok(stemHandoverMarkers(swapped).some(m => m.at === 8 && m.label === 'Bass swaps'));
+  assert.ok(stemStages(swapped).some(s => s.at === 8 && s.label === 'Bass swaps'));
+});
