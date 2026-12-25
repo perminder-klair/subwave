@@ -63,6 +63,8 @@ function writeStems(dir: string, window: 'head' | 'tail'): void {
   if (window === 'head') writeFileSync(path.join(dir, 'head-meta.json'), JSON.stringify({ file_size: null, duration_sec: null }));
 }
 
+// What the renderer answers as `handover_sec`.
+let handoverSec: unknown;
 const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   req.on('error', () => {});
   res.on('error', () => {});
@@ -104,6 +106,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
         stem_beats_audition: { status: 'ok', data: {
           stem_beats_audition: {
             path: output, clip_sec: (timing?.clipFrames ?? span.endSample - span.startSample) / 44100, ...(stretch || timing ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
+            ...(timing ? { handover_sec: handoverSec } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -406,8 +409,24 @@ test('a pair too far apart for a Stem Blend renders as Stem Beats, with its sing
   const inn = add('beats-in', 129, { incoming: [{ ...cue, sourceSeconds: 24, bpm: 129, reason: 'opening' }] });
   assert.equal(stemBlend.stemBlendSuits(out, inn), false);
   const booth: string[] = [];
-  const clip = await stemBeats.maybeRenderStemBeats(out, inn, 300, (_kind, message) => booth.push(message));
+  const render = () => stemBeats.maybeRenderStemBeats(out, inn, 300, (_kind, message) => booth.push(message));
+  const clip = await render();
   assert.ok(clip, booth.join('\n'));
   assert.equal(clip.beatsPlayback.vocalSwapSec, 7.48);
   assert.match(booth.at(-1)!, /Stem Beats render ready: .*singers swap at 7\.5s/);
+  assert.equal(clip.beatsPlayback.handoverSec, undefined, 'an older analyzer names no handover');
+  assert.doesNotMatch(booth.at(-1)!, /hands over early/);
+  // A handover the renderer moved is published beside the plan, which stays as it was made.
+  const { timing } = clip.beatsPlayback;
+  const planned = timing.handoverFrame / timing.sampleRate;
+  handoverSec = planned - 4;
+  const early = await render();
+  assert.equal(early?.beatsPlayback.handoverSec, planned - 4);
+  assert.deepEqual(early?.beatsPlayback.timing, timing);
+  assert.match(booth.at(-1)!, /hands over early at [\d.]+s, planned [\d.]+s/);
+  // One outside the overlap is not believed.
+  for (const wrong of [planned + 1, timing.incomingEntryFrame / timing.sampleRate, 'x']) {
+    handoverSec = wrong;
+    assert.equal((await render())?.beatsPlayback.handoverSec, undefined, String(wrong));
+  }
 });

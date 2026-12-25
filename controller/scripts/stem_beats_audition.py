@@ -1,4 +1,5 @@
 """Render a short audition from two source-verified Stem Beats windows."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -481,11 +482,48 @@ def _render_regular(req):
             **({"qa": qa} if qa is not None else {})}
 
 
+# The incoming rhythm and bass wait for the planned handover, so a song whose
+# music stops well before it leaves a hole, and they come in on an earlier bar line.
+# Only when that saves more than a bar of it: a one-bar gap is an ordinary break,
+# and moving for it was no better by ear. Music this far under the song's own
+# level has stopped.
+MUSIC_STOPPED = 10 ** (-12 / 20)
+
+
+def _handover(outgoing, timing):
+    """The clip second the incoming rhythm and bass take over: the planned one,
+    or the bar line before it that leaves the least time without the outgoing
+    drums, bass and melody, each second of them it cuts short counted against it."""
+    import clip_qa
+
+    planned, entry, end = (timing[k] / SR for k in ("handoverFrame", "incomingEntryFrame", "outgoingEndFrame"))
+    beat = timing["tempoPeriodSeconds"]
+    hop, frame = .05, .4  # long enough to span the gap between two hits
+    music = clip_qa._frame_rms(_mono(sum(outgoing[name] for name in ("drums", "bass", "other"))), SR, frame, hop)
+    playing = clip_qa._gate(music, music)
+    if not playing.any():
+        return planned
+    playing = music >= np.median(music[playing]) * MUSIC_STOPPED
+    at = np.arange(music.size) * hop + frame / 2
+    shared = (at >= entry) & (at < end)
+
+    def cost(line):
+        return hop * (np.count_nonzero(shared & ~playing & (at < line)) + np.count_nonzero(shared & playing & (at >= line)))
+
+    # Four beats of the incoming opening first, for its drums to rise over.
+    lines = np.arange(planned, entry + 4 * beat - 1e-6, -4 * beat)
+    if not lines.size:
+        return planned
+    best = min(lines, key=cost)
+    return float(best) if cost(planned) - cost(best) > 4 * beat else planned
+
+
 def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=None):
     """The live Stem Beats envelopes, on the planned render clock. `placed`,
     a dict, collects each side's QA_STEMS as mono full-clip arrays for the
-    verifier; it never changes the mix. Returns the mix and the clip frame the
-    singers swap at, or None when they barely meet."""
+    verifier; it never changes the mix. Returns the mix, the clip frame the
+    singers swap at (None when they barely meet) and the clip second of the
+    handover when it moved off the plan, else None."""
     if style not in ("long-blend", "short-exchange", "bass-swap", "drums-first"):
         raise ValueError("Unknown Stem Beats mix style")
     frames = timing["clipFrames"]
@@ -495,6 +533,13 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
     period = timing.get("tempoPeriodSeconds")
     if not isinstance(period, (int, float)) or not np.isfinite(period) or period <= 0:
         raise ValueError("Invalid Stem Beats beat period")
+    moved = None
+    try:
+        early = _handover(outgoing, timing)
+        if early < arrival:
+            arrival = moved = early
+    except Exception as e:  # noqa: BLE001 - the planned handover stands
+        _log(f"Stem Beats: handover left where it was planned ({e})")
     time_sec = np.arange(frames) / SR
     cross_start = max(entry / SR, arrival - (32 if style == "drums-first" else 4) * period)
     rhythm = np.clip((time_sec - cross_start) / (arrival - cross_start), 0, 1)
@@ -536,7 +581,7 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=No
                 placed["failed"] = True
     if not np.isfinite(mix).all() or float(np.max(np.abs(mix))) < 1e-8:
         raise ValueError("Stem Beats render contains no usable audio")
-    return mix, swap
+    return mix, swap, moved
 
 
 def _apply_brightness(outgoing, out_end, period):
@@ -647,8 +692,13 @@ def render(req):
     incoming = _read(in_spec["directory"], "head", resume)
     out_level, in_level = _levels(req)
     deadline = time.monotonic() + 90
-    with tempfile.TemporaryDirectory(prefix="stembeats-render-") as temp:
-        scratch = Path(temp)
+    # The two stretches are most of the render and share nothing, so they run at
+    # once, each in its own folder. The pool closes before the folder goes.
+    with (tempfile.TemporaryDirectory(prefix="stembeats-render-") as temp,
+          ThreadPoolExecutor(max_workers=1) as pool):
+        out_scratch, in_scratch = Path(temp) / "outgoing", Path(temp) / "incoming"
+        out_scratch.mkdir()
+        in_scratch.mkdir()
         if out_ramp:
             start, finish, rate = (out_ramp.get(k) for k in ("startFrame", "endFrame", "rate"))
             if (type(start) is not int or type(finish) is not int or not isinstance(rate, (int, float))
@@ -661,13 +711,7 @@ def render(req):
                        for t in targets if prefix < t < out_end - 1]
             anchors.append((out_source - prefix - 1, out_end - prefix - 1))
             sliced = {name: data[:, prefix:] for name, data in outgoing.items()}
-            warped = _stretch(sliced, out_end - prefix, anchors, scratch, deadline)
-            seam = min(round(.05 * SR), start - prefix)
-            blend = np.linspace(0, 1, seam, dtype=np.float32)
-            for name in STEMS:
-                warped[name][:, :seam] = sliced[name][:, :seam] * (1 - blend) + warped[name][:, :seam] * blend
-            outgoing = {name: np.concatenate((data[:, :prefix], warped[name]), axis=1)
-                        for name, data in outgoing.items()}
+            stretching = pool.submit(_stretch, sliced, out_end - prefix, anchors, out_scratch, deadline)
         incoming_frames = frames - entry
         release_start = timing.get("releaseStartFrame") - entry
         release_end = timing.get("releaseEndFrame") - entry
@@ -689,13 +733,21 @@ def render(req):
                 source += max(0, target - release_end)
                 anchors.append((round(source), target))
             anchors[-1] = (resume - 1, incoming_frames - 1)
-            warped_in = _stretch(incoming, incoming_frames, anchors, scratch, deadline)
+            warped_in = _stretch(incoming, incoming_frames, anchors, in_scratch, deadline)
+        if out_ramp:
+            warped = stretching.result()
+            seam = min(round(.05 * SR), start - prefix)
+            blend = np.linspace(0, 1, seam, dtype=np.float32)
+            for name in STEMS:
+                warped[name][:, :seam] = sliced[name][:, :seam] * (1 - blend) + warped[name][:, :seam] * blend
+            outgoing = {name: np.concatenate((data[:, :prefix], warped[name]), axis=1)
+                        for name, data in outgoing.items()}
         if any(outgoing[name].shape[1] != out_end for name in STEMS):
             raise ValueError("Outgoing Stem Beats window differs from the planned render clock")
         if req.get("brightness") is True:
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
         placed = {}
-        mix, swap = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
+        mix, swap, handed_over = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
         unfitted = mix
         mix = _fit_beats_peak(mix, timing)
@@ -728,6 +780,7 @@ def render(req):
             )
         qa = _measure("Stem Beats", qa_inputs, req, started)
     return {"ok": True, "path": output, "clip_sec": frames / SR,
+            **({"handover_sec": round(handed_over, 3)} if handed_over is not None else {}),
             **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
             **({"qa": qa} if qa is not None else {})}
 
