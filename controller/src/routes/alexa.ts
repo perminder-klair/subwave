@@ -67,6 +67,7 @@ import {
   type AlexaReminderClient,
 } from '../alexa/reminders.js';
 import { logEvent } from '../observability/events.js';
+import { configuredSiteUrl } from '../stations/identity.js';
 import { BoundedKeyMap } from '../util/bounded-key-map.js';
 import { LIMITER_MAX_KEYS } from '../middleware/ratelimit.js';
 
@@ -157,10 +158,6 @@ export interface AlexaConnectionTestDraft {
   skillId: string;
   streamMount: string;
   tokenTtlHours?: number;
-}
-
-function configuredSiteUrl(): string {
-  return (process.env.SITE_URL || '').trim().replace(/\/+$/, '');
 }
 
 function defaultRuntime(): AlexaRuntime {

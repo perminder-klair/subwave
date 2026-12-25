@@ -51,7 +51,7 @@ function blank(events: WebhookEvent[]): WebhookRow & { id: string } {
 }
 
 // Every payload below mirrors what broadcast/webhooks.ts actually POSTs. All
-// carry `event` + `t` (ISO timestamp); the rest is event-specific.
+// carry `event`, `t` (ISO timestamp) and `station`; the rest is event-specific.
 
 interface PayloadDoc {
   event: string;
@@ -72,7 +72,8 @@ const PAYLOADS: PayloadDoc[] = [
   "sourceTrackId": "4f2c1a9b8e3d",
   "source": "auto",
   "requestedBy": null,
-  "listeners": 1
+  "listeners": 1,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -87,7 +88,8 @@ const PAYLOADS: PayloadDoc[] = [
   "channel": "intro",
   "durationMs": 6200,
   "airedAt": "2026-06-02T19:07:54.980Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -102,7 +104,8 @@ const PAYLOADS: PayloadDoc[] = [
   "channel": "say",
   "durationMs": 4100,
   "airedAt": "2026-06-02T20:00:01.260Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -119,7 +122,8 @@ const PAYLOADS: PayloadDoc[] = [
   "estimatedAirInMs": 1300,
   "expectedAirAt": "2026-06-02T19:07:55.000Z",
   "estimated": true,
-  "streamBufferSeconds": 22
+  "streamBufferSeconds": 22,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -136,7 +140,8 @@ const PAYLOADS: PayloadDoc[] = [
   "airedAt": "2026-06-02T19:07:54.980Z",
   "endsAt": "2026-06-02T19:08:01.180Z",
   "estimated": false,
-  "streamBufferSeconds": 22
+  "streamBufferSeconds": 22,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -151,7 +156,8 @@ const PAYLOADS: PayloadDoc[] = [
   "durationMs": 6200,
   "airedAt": "2026-06-02T19:07:54.980Z",
   "endedAt": "2026-06-02T19:08:01.180Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -161,7 +167,8 @@ const PAYLOADS: PayloadDoc[] = [
   "event": "request.received",
   "t": "2026-06-02T19:10:33.412Z",
   "requestedBy": "ada",
-  "text": "something by Aphex Twin please"
+  "text": "something by Aphex Twin please",
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -175,7 +182,8 @@ const PAYLOADS: PayloadDoc[] = [
   "album": "Mezzanine",
   "sourceTrackId": "4f2c1a9b8e3d",
   "via": "listener",
-  "count": 3
+  "count": 3,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -184,7 +192,8 @@ const PAYLOADS: PayloadDoc[] = [
     json: `{
   "event": "test",
   "t": "2026-06-02T19:00:00.000Z",
-  "note": "sub-wave webhook test fire"
+  "note": "sub-wave webhook test fire",
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
 ];
@@ -389,7 +398,10 @@ function ExamplesSection() {
       sub="reference: what each event sends, and how to wire it"
     >
       <div className="text-[12px] leading-[1.6] text-muted">
-        Every payload is JSON, fire-and-forget, with <code>event</code> and an ISO <code>t</code> timestamp.
+        Every payload is JSON, fire-and-forget, with <code>event</code>, an ISO <code>t</code> timestamp
+        and the <code>station</code> that sent it. To tell separate installs apart, match on
+        its <code>url</code> (your <code>SITE_URL</code>, or null when unset): the name can be edited,
+        and <code>id</code> is null unless one install runs several stations.
         Most targets want a different shape than sub-wave emits, so point hooks at a relay that reshapes
         the body. The examples below do exactly that.
       </div>
