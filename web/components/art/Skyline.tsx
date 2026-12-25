@@ -8,8 +8,8 @@ import a from './art.module.css';
 // files used as a mask over a block of theme colour, so the town is the
 // theme's ink on its paper with its accent, in every theme. Behind it, in the
 // open sky over the low middle of the town, a sun in the accent sends out rings.
-// As the band scrolls into view the sun comes up and the far town rises a
-// little behind the near one (art.module.css); without scroll-driven
+// As the band scrolls into view the sun comes up and the two towns rise in front
+// of it, each at its own pace (art.module.css); without scroll-driven
 // animations, or with reduced motion, it is the finished picture. Decoration,
 // hidden from a screen reader.
 

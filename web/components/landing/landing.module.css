@@ -571,14 +571,18 @@
 .poster > :not(.posterRecord) {
   position: relative;
 }
-/* The band the skyline stands in (components/art/Skyline.tsx): bare paper
-   above it for sky, and no gap under it, so the town stands on the edge of
-   the section that follows. */
+/* The band the skyline stands in (components/art/Skyline.tsx), with no gap
+   under it, so the town stands on the edge of the section that follows. It is
+   tucked up into the foot of the section before it, and the sun's rings, taller
+   than the band, run on up behind that section, which is lifted in front of
+   them. So the band is cut at the sides and the foot only, never at its top. */
 .skyBand {
-  padding-top: clamp(48px, 7vw, 112px);
-  background: var(--bg);
+  margin-top: clamp(-72px, -4vw, -20px);
   line-height: 0;
-  overflow: hidden;
+  clip-path: inset(-100vw 0 0);
+}
+.sec:has(+ .skyBand) {
+  z-index: 1;
 }
 .hot {
   background: var(--accent);
