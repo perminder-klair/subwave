@@ -81,11 +81,15 @@ export type HotMixCurvePoint = { at: number; bpm: number };
 // (music/phrase-ready-policy.ts). A show that turns Hot Mix on gets the whole
 // feature: both are on, and an absent key reads as on. A transition whose
 // tracks have no usable structure is searched for instead.
+// `stemMixes` lets a stem mix join a pair the show can't beat-match, instead of
+// its safe transition (broadcast/regular-stem-mode.ts stemMixesAllowedIn). Off
+// by default and stored only when on, so an earlier block keeps its bytes.
 export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
 export const HOT_MIX_PHRASE_BARS_DEFAULT = 16;
 export type HotMixConfig = {
   enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
   phraseBars: number; phraseMix: boolean; preferPhraseReady: boolean;
+  stemMixes?: true;
 };
 
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
@@ -339,7 +343,9 @@ const hotMixField = z.preprocess(
       ),
       phraseMix: onUnlessFalse(),
       preferPhraseReady: onUnlessFalse(),
+      stemMixes: z.preprocess((v) => (v === true ? true : undefined), z.literal(true).optional()),
     })
+    .transform(({ stemMixes, ...rest }) => ({ ...rest, ...(stemMixes ? { stemMixes } : {}) }))
     .optional(),
 );
 
@@ -700,6 +706,7 @@ export function repairHotMix(raw: unknown): HotMixConfig {
     phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
     phraseMix: rec.phraseMix !== false,
     preferPhraseReady: rec.preferPhraseReady !== false,
+    ...(rec.stemMixes === true ? { stemMixes: true as const } : {}),
   };
 }
 

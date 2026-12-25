@@ -28,6 +28,7 @@ type HotMixPayload = {
   phraseBars: number | string;
   phraseMix: boolean;
   preferPhraseReady: boolean;
+  stemMixes?: true;
 };
 
 // The Hot Mix block as the controller stores it: sent while the switch is on,
@@ -46,8 +47,8 @@ export function hotMixPayload(hm: Show['hotMix']): { hotMix?: HotMixPayload } {
   const phraseMix = hm.phraseMix !== false;
   const preferPhraseReady = hm.preferPhraseReady !== false;
   if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT && !curve.length && closeRequests
-    && phraseBars === HOT_MIX_PHRASE_BARS_DEFAULT && phraseMix && preferPhraseReady) return {};
-  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests, phraseBars, phraseMix, preferPhraseReady } };
+    && phraseBars === HOT_MIX_PHRASE_BARS_DEFAULT && phraseMix && preferPhraseReady && hm.stemMixes !== true) return {};
+  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests, phraseBars, phraseMix, preferPhraseReady, ...(hm.stemMixes === true ? { stemMixes: true as const } : {}) } };
 }
 
 export function clientMintId() {

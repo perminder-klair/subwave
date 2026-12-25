@@ -172,7 +172,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { newStyleStandDown, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, stemBeatsEnabled, stemMixesAllowedIn } from './regular-stem-mode.js';
 import type {
   DjGestures,
   DjLogEntry,
@@ -3465,7 +3465,7 @@ class Queue {
                 boundaryCueSec,
               });
             }
-            if (stemBeatsEnabled() && !item.mixOut && item.track.id && successor.track.id
+            if (stemBeatsEnabled() && !item.mixOut && stemMixesAllowedIn(this.selectionShow(successor)) && item.track.id && successor.track.id
               && !cappedExit && boundaryCueSec == null) {
               try {
                 const proposal = planStemBeatsPair(item.track.id, successor.track.id);
@@ -3491,9 +3491,10 @@ class Queue {
               // successor's untrimmed head. A tail trim is checked against the
               // actual outgoing splice before extracting windows.
               const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
-              // A beat-matched Hot Mix seam owns this seam: no clip is rendered
+              // A beat-matched Hot Mix seam owns this seam, and so does every
+              // seam into a Hot Mix show without stem mixes: no clip is rendered
               // for it, and the render clocks are the mixer's need, not the air.
-              const hotMixOwns = !!item.mixOut;
+              const hotMixOwns = !!item.mixOut || !stemMixesAllowedIn(this.selectionShow(successor));
               const remainingSec = this.remainingUntilItemNeeded(item);
               const seamVeto = stemBeatsSeamVeto({
                 cappedExit, boundaryCut: boundaryCueSec != null, incomingTrimmed: inTrim.cueInSec != null,

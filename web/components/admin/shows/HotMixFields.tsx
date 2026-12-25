@@ -148,6 +148,13 @@ export function HotMixFields({ control, index, adminFetch }: { control: Control<
             disabled={!enabled || !phraseMix}
             description="Offers the DJ the tracks a phrase mix can place first; nothing is left out."
           />
+          <SwitchField
+            control={control}
+            name={`${base}.stemMixes`}
+            label="Allow stem mixes"
+            disabled={!enabled}
+            description="When two tracks can't be beat-matched, lets a stem mix join them instead of the safe transition. Needs Stem mixes on (Settings → Stems)."
+          />
           <ShowFieldHelp title="Which transitions it changes">
             It needs the bar structure of both tracks (Library → Beat grids, &ldquo;Place bar lines and
             measure bar structure&rdquo;) and at least eight bars before the incoming track&apos;s first hard kick; a

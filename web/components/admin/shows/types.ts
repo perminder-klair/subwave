@@ -113,6 +113,8 @@ export interface Show {
     maxStepPct: number | string;
     curve?: Array<{ at: number | string; bpm: number | string }>;
     closeRequests?: boolean;
+    /** Stem mixes for the pairs it can't beat-match; stored only when on. */
+    stemMixes?: boolean;
   };
   /** The show airs as a produced episode: intro, feature segment, sign-off. */
   programme: boolean;

@@ -73,6 +73,14 @@ test('turning Hot Mix on gives the whole feature, and each part can be changed',
   }
 });
 
+test('stem mixes: kept when on, even with Hot Mix off, and absent otherwise', () => {
+  const show = fromDisk({ enabled: true, stemMixes: true });
+  assert.deepEqual(show.hotMix, { ...ON, stemMixes: true });
+  assert.deepEqual(schema.parse(showPayload(show)).hotMix, { ...ON, stemMixes: true });
+  assert.deepEqual(hotMixPayload({ enabled: false, maxStepPct: 3, stemMixes: true }), { hotMix: { ...ON, enabled: false, stemMixes: true } });
+  assert.deepEqual(hotMixPayload({ enabled: true, maxStepPct: 3, stemMixes: false }), { hotMix: ON });
+});
+
 test('the payload orders the curve and sends typed numbers; the schema refuses a point out of bounds', () => {
   const show = fromDisk({ enabled: true });
   show.hotMix!.curve = [{ at: '80', bpm: 126 }, { at: 10, bpm: '120' }];
