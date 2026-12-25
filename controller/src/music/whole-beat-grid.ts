@@ -323,7 +323,7 @@ export async function prepareQueuedWholeBeatGrid(
 
 /** Fill only missing evidence for the selected pair before attempting a stem
  *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
- *  (asked once the grids are in) skips for a pair Stem Blend can mix. */
+ *  (asked once the grids are in) skips for a pair left to Stem Blend. */
 export async function prepareStemPairEvidence(
   tracks: readonly QueuedBeatGridTrack[],
   deadlineMs: number,

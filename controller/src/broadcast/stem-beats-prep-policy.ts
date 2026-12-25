@@ -36,6 +36,27 @@ export function stemBeatsEvidenceBudgetMs(remainingSec: number | null): number {
   return Math.min(EVIDENCE_MAX_MS, Math.floor(((remainingSec ?? 0) - EVIDENCE_RESERVE_SEC) * 1000));
 }
 
+// The render time a Stem Beats mix is allowed for when it is tried ahead of a
+// Stem Blend that would also do. The longest of 17 on a live station took 97 s,
+// and all five that ran out of time had been given 113 s or less.
+export const STEM_BEATS_FULL_RENDER_SEC = 115;
+
+// Whether a pair gets Stem Beats before Stem Blend. A pair Stem Blend can't mix
+// always does. One that suits both does only where the operator asked for it
+// (transitions.stemMixFirst), and only with a whole render's time left: nothing
+// can stop a render that is running late, and it holds the analyzer until the
+// time for a Stem Blend has gone too. Short of that the pair gets the Stem Blend
+// it could have had.
+export function stemBeatsGoFirst(facts: {
+  blendSuits: () => boolean;
+  preferred: boolean;
+  remainingSec: number | null;
+}): boolean {
+  const roomFor = facts.remainingSec != null
+    && facts.remainingSec >= STEM_BEATS_RENDER_RESERVE_SEC + STEM_BEATS_FULL_RENDER_SEC;
+  return (facts.preferred && roomFor) || !facts.blendSuits();
+}
+
 type Occurrence = { track: { id?: string | null }; queuedAt?: string };
 
 // One queued occurrence of the pair, which keeps the same recipe across render

@@ -797,6 +797,9 @@ export const DEFAULTS = {
     // The one stem switch. The station picks the mix for each pair
     // (settings/stem-mixes.ts).
     stemMixes: false,
+    // The mix tried first for a pair that suits both, 'blend' or 'beats'
+    // (broadcast/stem-beats-prep-policy.ts stemBeatsGoFirst).
+    stemMixFirst: 'blend' as 'blend' | 'beats',
     // The admin's note to a station the upgrade moved off Legacy blends, until
     // it is dismissed.
     stemMixesNotice: false,

@@ -105,9 +105,9 @@ function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndS
   };
 }
 
-/** Whether Stem Blend can mix this pair, asked without rendering it. Stem Beats
- *  is prepared only for a pair this turns down, so it is the backup, never the
- *  rival. False says nothing about whether a render would finish in time. */
+/** Whether Stem Blend can mix this pair, asked without rendering it. Which mix
+ *  such a pair gets is stem-beats-prep-policy.ts `stemBeatsGoFirst`. True says
+ *  nothing about whether a render would finish in time. */
 export function stemBlendSuits(
   outTrack: BlendTrack, inTrack: BlendTrack, opts: Pick<BlendOptions, 'outTrimEndSec'> = {},
 ): boolean {
