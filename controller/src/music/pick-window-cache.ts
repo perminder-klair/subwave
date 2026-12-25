@@ -33,7 +33,7 @@ export function windowCacheDigest(key: WindowCacheKey): string {
 
 export function pickWindowCacheEnabled(): boolean {
   const transitions = settings.get().transitions;
-  return transitions.stemsEnabled && transitions.stemsStyle === 'new-style' && transitions.cacheNewStyleStems;
+  return transitions.stemMixes && transitions.cacheNewStyleStems;
 }
 
 export function pickWindowRootIdentity(): Promise<string> {

@@ -112,7 +112,7 @@ async function seed(pairDrain: boolean) {
     personas: settings.get().personas.map((p, i) => (i === 0 ? { ...p, djMode: true } : p)),
     maxTrackSeconds: 0,
     transitions: {
-      pairDrain, stemBlends: false, pickTimeStems: false,
+      pairDrain, stemMixes: false,
       effects: Object.fromEntries(TRANSITION_EFFECTS.map(k => [k, true])),
     },
   });

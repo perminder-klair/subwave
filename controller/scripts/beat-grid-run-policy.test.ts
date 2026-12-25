@@ -48,10 +48,9 @@ test('the run says how many new tracks it takes, and how many older ones it leav
   assert.match(waitingLine('paused', 3), /paused\. 3 new tracks wait for a later run$/);
 });
 
-test('with New Style Stem Beats or Blends on, the button is the one on the Stems page', () => {
-  const stems = { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true };
-  assert.match(gridJobButton({ transitions: stems }), /“Prepare transition data” on the Stems page/);
-  for (const off of [{ stemsEnabled: false }, { stemsStyle: 'legacy' }, { newStyleStemBlends: false }]) {
-    assert.match(gridJobButton({ transitions: { ...stems, ...off } }), /“Prepare beat grids” on the Library page/);
+test('with stem mixes on, the button is the one on the Stems page', () => {
+  assert.match(gridJobButton({ transitions: { stemMixes: true } }), /“Prepare transition data” on the Stems page/);
+  for (const off of [{ stemMixes: false }, {}, null]) {
+    assert.match(gridJobButton({ transitions: off }), /“Prepare beat grids” on the Library page/);
   }
 });

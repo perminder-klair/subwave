@@ -414,7 +414,7 @@ test('ui.skin is DROPPED when invalid, and stringifies non-strings', () => {
 
 test('the never-throwing blocks still never throw', () => {
   // ui, transitions and webhooksPolicy have no refusal path at all today.
-  for (const v of [{ pairDrain: 'x' }, { stemBlends: 0 }, 'nonsense', null, []]) {
+  for (const v of [{ pairDrain: 'x' }, { equalPowerCrossfade: 0 }, 'nonsense', null, []]) {
     assert.equal(transitionsPatchSchema.safeParse(v).success, true);
   }
   for (const v of [{ trackPlayListenerGated: 'x' }, 'nonsense', null]) {

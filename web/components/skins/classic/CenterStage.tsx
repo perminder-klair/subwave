@@ -50,7 +50,7 @@ function buildMoodPhrase(t: NowPlayingTrack | null): string {
 
 /** The like heart (#991). Renders nothing when likes are disabled or nothing
  *  likeable is on air. */
-function LikeHeart() {
+export function LikeHeart() {
   const { available, liked, pending, count, like } = useTrackLike();
   if (!available) return null;
   return (

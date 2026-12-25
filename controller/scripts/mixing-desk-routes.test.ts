@@ -64,6 +64,25 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
   }
 });
 
+test('the desk draws a Stem Beats mix with the handover it was rendered with', async () => {
+  const { current, upcoming } = queue;
+  const timing = { sampleRate: 1000, incomingEntryFrame: 33_000, handoverFrame: 43_000, outgoingEndFrame: 43_000 };
+  const drawn = async (handoverSec?: number) => {
+    queue.current = { track: { id: 'a', crossSec: 6 }, stemBlend: { kind: 'stem-beats', incomingTrackId: 'b', clipSec: 72,
+      clipPath: '/x.wav', beatsPlayback: { timing, style: 'short-exchange', handoverSec } } } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, stemSeam: true }] as unknown as typeof queue.upcoming;
+    const body = await (await get('visual-events?id=a')).json() as { stemTransition: { timing: typeof timing } };
+    return body.stemTransition.timing;
+  };
+  try {
+    assert.deepEqual(await drawn(), timing);
+    assert.deepEqual(await drawn(38.42), { ...timing, handoverFrame: 38_420 });
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
 test('queue readiness answers only for pairs still adjacent, and only an armed clip stays verified', async () => {
   for (const id of ['qa', 'qb', 'qc']) db.upsertTrackMeta(id, { title: id });
   const current = queue.current;

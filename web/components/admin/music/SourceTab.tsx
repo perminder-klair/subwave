@@ -45,6 +45,7 @@ import { SourceFields } from './SourceFields';
 import { PluginInstall } from './PluginInstall';
 import { SourcePicker } from './SourcePicker';
 import { TestResultLine } from './TestResultLine';
+import { readingText, testSource } from './testSource';
 import { MUSIC_RELINK_KEY, MUSIC_SOURCE_KEY, type MusicSaveResponse, type MusicSourceView } from './queries';
 import {
   ADVANCED,
@@ -62,7 +63,6 @@ import {
   selectablePlugins,
   selectionLabel,
   selectionPayload,
-  sentConfig,
   sourceOptions,
   storedSource,
   withAddedSource,
@@ -128,41 +128,6 @@ interface Draft {
   combined: boolean;
   sources: DraftSource[];
 }
-
-// A source reading its library for the first time (a long playlist, a server
-// mid-scan) answers the router's probe with `reading`. That is not a failure:
-// ask again until it is ready, for about three minutes.
-const READ_WAIT_MS = 4_000;
-const READ_TRIES = 12;
-
-/** Test one draft source, waiting out a first read. `onReading` gets the tracks read so far. */
-async function testSource(
-  adminFetch: AdminFetch,
-  source: DraftSource,
-  plugin: MusicPluginInfo | undefined,
-  onReading: (count: number | null) => void,
-  alive: () => boolean,
-): Promise<RouterTestResult> {
-  for (let i = 0; ; i++) {
-    let r: RouterTestResult;
-    try {
-      r = await adminJson<RouterTestResult>(adminFetch, '/settings/music-source/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plugin: source.plugin, config: sentConfig(source, plugin) }),
-      });
-    } catch (err) {
-      return { ok: false, state: 'error', error: errorMessage(err) };
-    }
-    if (!r.reading || !alive()) return r;
-    if (i >= READ_TRIES) return { ...r, error: `${r.error ?? 'still reading its library'}. It is taking a while: try again in a minute.` };
-    onReading(r.readCount ?? null);
-    await new Promise((ok) => setTimeout(ok, READ_WAIT_MS));
-  }
-}
-
-const readingText = (count: number | null) =>
-  `Reading the library for the first time${count !== null ? ` (${num(count)} tracks so far)` : ''}. This can take a minute.`;
 
 function useAlive(): () => boolean {
   const ref = useRef(true);

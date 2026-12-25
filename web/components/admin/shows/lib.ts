@@ -1,6 +1,6 @@
 
 import type { ShowFacet, ShowRow } from './ShowsTable';
-import { SHOW_COLORS } from '../schedule/lib';
+import { showColorAt } from '../schedule/lib';
 import { eraLabelOf } from './types';
 import type { Persona, PlaylistIndexStatus, Schedule, Show } from './types';
 import {
@@ -285,7 +285,7 @@ export function showRow(
     id: s.id,
     index,
     name: s.name.trim(),
-    colour: SHOW_COLORS[index % SHOW_COLORS.length] ?? '#000',
+    colour: showColorAt(index),
     programme: !!s.programme,
     skillPin: s.programme && s.segmentSkill ? s.segmentSkill : '',
     banter: !!s.banter,

@@ -198,23 +198,25 @@ async function enumerate(
 
 const sweep = () => stemCache.sweep(100 * GB, { force: true });
 const read = () => stemCache.usage();
-// A pick-time separation of a new dir, written in two steps (head, then tail).
+// A writer adding a new dir, written in two steps (head, then tail).
 const separate = (id = 'p', steps = 2) => async () => {
-  const writes = await stemCache.beginTrackWrite(id);
+  const writes = new stemCache.StemDirWrites();
+  await writes.touch(id);
   await gate('p:head');
   writeFile(id, 'head-drums.flac', 700);
   if (steps > 1) {
     await gate('p:tail');
     writeFile(id, 'tail-drums.flac', 300);
   }
-  await stemCache.settleTrackWrite(id, writes);
+  await writes.settle();
 };
 // A separation that grows an existing dir (a head-only dir gaining its tail).
 const grow = (id: string) => async () => {
-  const writes = await stemCache.beginTrackWrite(id);
+  const writes = new stemCache.StemDirWrites();
+  await writes.touch(id);
   await gate('p:tail');
   writeFile(id, 'tail-drums.flac', 500);
-  await stemCache.settleTrackWrite(id, writes);
+  await writes.settle();
 };
 const drop = (id: string) => () => stemCache.forgetStems([id]);
 // What moveStemDirs does for one id rotation: both names opened, one rename.

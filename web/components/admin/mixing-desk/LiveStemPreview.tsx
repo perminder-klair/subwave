@@ -1,60 +1,82 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+// A blend's four parts, in the waveform's own place: one lane a part, the song
+// going out above its line and the song coming in below it. The height is the
+// predicted volume, not a meter.
+
+import { useEffect, useMemo, useRef } from 'react';
 import { type AdminFetch } from '../../../lib/admin-query';
-import { STEM_NAMES, stemHandoverMarkers, stemStages, type StemTransition } from './stem-preview';
+import { EventMarkers, type TimedMarker } from './EventMarkers';
+import { Placed } from './Placed';
+import { STEM_NAMES, stemMoments, type StemName, type StemTransition } from './stem-preview';
 import { StemWaveformRow } from './StemWaveformRow';
 import styles from './NowPlayingWaveform.module.css';
 
-export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, adminFetch, colors, outgoing, incoming}: {
-  transition: StemTransition; startAt: number | null; nowMs: number; syncOffsetMs: number; adminFetch: AdminFetch;
-  colors: {current:string;next:string}; outgoing: string; incoming: string;
+export function LiveStemPreview({ transition, startAt, active, syncOffsetMs, adminFetch, events, eventsFrom, hot, onHot }: {
+  transition: StemTransition;
+  /** When the clip was seen to start, for this listener; null before. */
+  startAt: number | null;
+  active: boolean;
+  syncOffsetMs: number;
+  adminFetch: AdminFetch;
+  events: TimedMarker[];
+  /** The clip's start, forecast included: what the events are placed from. */
+  eventsFrom: number;
+  /** The part picked out here and on the record. */
+  hot: StemName | null; onHot: (stem: StemName | null) => void;
 }) {
-  const chart = useRef<HTMLDivElement>(null);
+  const plot = useRef<HTMLDivElement>(null);
   const duration = transition.durationSec;
-  const markers = stemStages(transition).filter(stage => stage.label !== 'Outgoing lead');
-  const handovers = stemHandoverMarkers(transition);
-  const position = startAt == null ? null : (nowMs-startAt)/1000;
-  const active = position != null && position >= 0 && position < duration;
+  const moments = useMemo(() => stemMoments(transition).filter(moment => moment.at > 0 && moment.at < duration), [transition, duration]);
+  const handovers = moments.filter(moment => moment.handover);
   useEffect(() => {
-    if (startAt == null) return;
+    if (startAt == null || !active) return;
     let frame = 0;
     const tick = () => {
-      chart.current?.style.setProperty('--stem-progress',`${Math.max(0,Math.min(100,(Date.now()+syncOffsetMs-startAt)/1000/duration*100))}%`);
+      plot.current?.style.setProperty('--stem-progress', `${Math.max(0, Math.min(100, (Date.now() + syncOffsetMs - startAt) / 1000 / duration * 100))}%`);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  },[startAt,duration,syncOffsetMs]);
+  }, [startAt, active, duration, syncOffsetMs]);
 
-  const gain = (side: 'outgoing' | 'incoming') => {
-    const db = transition.gainsDb?.[side === 'outgoing' ? 0 : 1]
-      ?? (side === 'outgoing' ? transition.outgoingGainDb : transition.incomingGainDb);
-    return db == null ? '' : ` · ${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
-  };
-  return <div className={styles.expandedLanes} ref={element => {
-    element?.style.setProperty('--outgoing-color',colors.current);
-    element?.style.setProperty('--incoming-color',colors.next);
-  }}>
-    <div className={styles.expandedLegend}>
-      <span className={styles.outgoingLegend}>Outgoing · upper lane · {outgoing}{gain('outgoing')}</span>
-      <span className={styles.incomingLegend}>Incoming · lower lane · {incoming}{gain('incoming')}</span>
-      <span className={styles.expandedDuration}>{position == null ? '' : position < 0 ? 'Prepared · '
-        : position >= duration ? 'Completed · ' : `${position.toFixed(0)}s / `}{duration.toFixed(1)}s</span>
-    </div>
-    <div className={styles.stageLegend}>
-      {markers.filter(stage => !handovers.some(marker => Math.abs(marker.at - stage.at) < .01)).map(stage => <span key={stage.label}>{stage.at.toFixed(1)}s {stage.label}</span>)}
-      {handovers.map(marker => <span key={marker.label} className={styles.handoverLabel}>
-        {marker.at.toFixed(1)}s {marker.label}
-      </span>)}
-    </div>
-    <div ref={chart} className={styles.expandedPlot} data-active={active}>
-      <div className={styles.stemRuler} aria-label="Seconds from mix start">
-        {[0,.25,.5,.75,1].map(fraction => <span key={fraction}>{(fraction*duration).toFixed(1)}s</span>)}
-      </div>
-      {STEM_NAMES.map(stem => <StemWaveformRow key={stem} stem={stem} transition={transition}
-        adminFetch={adminFetch} markers={markers} handovers={handovers} styles={styles} />)}
-    </div>
+  const placed = events.flatMap(marker => {
+    const left = (marker.airedAt - eventsFrom) / 1000 / duration * 100;
+    const end = Math.min(100, left + marker.durationMs / 1000 / duration * 100);
+    return end <= 0 || left >= 100 ? [] : [{ ...marker, left: Math.max(0, left), width: Math.max(0.4, end - Math.max(0, left)) }];
+  });
+  const percent = (at: number) => `${at / duration * 100}%`;
+  // The exchanges keep their exact second; a round one too close to them goes.
+  const ticks = [.25, .5, .75].map(share => share * duration)
+    .filter(at => !handovers.some(moment => Math.abs(moment.at - at) < duration * .08));
+  const second = (at: number) => String(Number(at.toFixed(1)));
 
+  return <div className={styles.lanes}>
+    <div className={`${styles.eventLane} ${styles.lanesTop}`} role="img" aria-label="Speech, jingles and beds during the blend">
+      <EventMarkers markers={placed} unit="%" length={100} />
+    </div>
+    <div className={styles.moments}>
+      {handovers.map((moment, index) => <Placed key={`${moment.at}-${moment.label}`} title={`${moment.label} at ${second(moment.at)} s`}
+        left={percent(moment.at)} width={percent((handovers[index + 1]?.at ?? duration) - moment.at)}>{moment.label}</Placed>)}
+    </div>
+    <div className={styles.laneNames}>
+      {STEM_NAMES.map(stem => <span key={stem} data-dimmed={(hot && hot !== stem) || undefined}>{stem}</span>)}
+    </div>
+    <div ref={plot} className={styles.lanesPlot} data-active={active || undefined}>
+      {STEM_NAMES.map(stem => <div key={stem} className={styles.lane} data-dimmed={(hot && hot !== stem) || undefined}
+        onPointerEnter={e => { if (e.pointerType === 'mouse') onHot(stem); }} onPointerLeave={() => onHot(null)}>
+        <StemWaveformRow stem={stem} transition={transition} adminFetch={adminFetch} />
+      </div>)}
+      {moments.map(moment => <Placed as="i" key={`${moment.at}-${moment.label}`} className={styles.moment} data-handover={moment.handover || undefined}
+        left={percent(moment.at)} title={`${second(moment.at)} s ${moment.label}`} />)}
+      <i className={styles.lanesPlayed} />
+      <i className={styles.lanesPlayhead} />
+    </div>
+    <div className={styles.lanesRuler} aria-hidden="true">
+      <span>0 s</span>
+      {ticks.map(at => <Placed key={at} left={percent(at)}>{second(at)}</Placed>)}
+      {handovers.map(moment => <Placed key={`${moment.at}-${moment.label}`} data-exact="" left={percent(moment.at)}>{second(moment.at)}</Placed>)}
+      <span>{second(duration)} s</span>
+    </div>
   </div>;
 }

@@ -19,8 +19,8 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type { GlassOptics } from '@/components/liquid-glass/glass-layer';
 import { usePlayerAudio } from '@/components/player/PlayerCore';
 import { useAnalyser } from '@/lib/hooks';
-import { ease, levelsFromBins, syntheticLevels } from '../levels';
-import { diveLens, kickOptics, lensTarget, restPulse, stepPulse, wanderPoint, type Point } from './motion';
+import { ease, levelsFromBins, restPulse, stepPulse, syntheticLevels } from '../levels';
+import { diveLens, kickOptics, lensTarget, wanderPoint, type Point } from './motion';
 
 const VARS = ['--kick', '--level', '--lx', '--ly'] as const;
 

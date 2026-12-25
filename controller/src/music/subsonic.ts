@@ -300,11 +300,10 @@ function probeRestUrl(target: { url: string; user: string; pass: string; client:
   return u;
 }
 
-/** How many tracks the server at `target` holds, from its scan status, for
- * the setup wizard to show after a connection test. Null when the server
- * doesn't say (not every Subsonic server counts) or doesn't answer in 4 s:
- * the count is a courtesy, never a reason for a test to fail. */
-export async function trackCountWith(target: { url: string; user: string; pass: string; client?: string }): Promise<number | null> {
+/** How many tracks the server at `target` holds, from its scan status. Null
+ * when the server doesn't say (not every Subsonic server counts) or doesn't
+ * answer in 4 s: the count is a courtesy, never a reason for a test to fail. */
+async function trackCountWith(target: { url: string; user: string; pass: string; client?: string }): Promise<number | null> {
   try {
     const res = await fetch(probeRestUrl({ ...target, client: target.client ?? 'sub-wave-admin' }, 'getScanStatus').toString(), {
       signal: AbortSignal.timeout(4000),
@@ -317,6 +316,34 @@ export async function trackCountWith(target: { url: string; user: string; pass: 
   } catch {
     return null;
   }
+}
+
+/** Whether this login can reach any song, by asking for one. Null when the
+ * server doesn't say, or doesn't answer in 4 s. */
+async function hasSongsWith(target: { url: string; user: string; pass: string; client?: string }): Promise<boolean | null> {
+  try {
+    const u = probeRestUrl({ ...target, client: target.client ?? 'sub-wave-admin' }, 'getRandomSongs');
+    u.searchParams.set('size', '1');
+    subLog.recordHttpAttempt('getRandomSongs', 'connection-test');
+    const res = await fetch(u.toString(), { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const sub = body?.['subsonic-response'];
+    if (sub?.status !== 'ok' || !sub.randomSongs) return null;
+    return [sub.randomSongs.song ?? []].flat().length > 0;
+  } catch {
+    return null;
+  }
+}
+
+/** What is behind a connection that passed its test: the track count, when
+ * the server says, or `empty` when this login gets no song at all. The count
+ * alone never says empty: it covers the whole server, not the libraries this
+ * user may open, and a server that counts only while scanning says 0. */
+export async function libraryWith(target: { url: string; user: string; pass: string; client?: string }): Promise<{ tracks?: number; empty?: true }> {
+  const [tracks, songs] = await Promise.all([trackCountWith(target), hasSongsWith(target)]);
+  if (songs === false) return { empty: true };
+  return tracks ? { tracks } : {};
 }
 
 // Station-archive guard: the station's own hourly mixdowns

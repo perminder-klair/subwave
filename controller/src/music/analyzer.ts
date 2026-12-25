@@ -19,9 +19,8 @@ import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
-import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
+import { Mp4IndexProbe, stagingLimit } from './mp4-index.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -50,6 +49,7 @@ export interface KeyRange {
 // must read null as "no signal, behave as today", which is what keeps a lean
 // backend byte-identical.
 export interface AnalysisResult {
+  trackBpm?: number | null;
   bpm: number | null;
   musicalKey: string | null;
   introMs: number | null;
@@ -75,15 +75,6 @@ export interface AnalysisResult {
   audioEmbedding: number[] | null;
   // Tail features, measured off the END of a COMPLETE file only.
   outro: OutroInfo | null;
-  // true when head stems were written to the requested stems_dir. null = none
-  // requested / backend predates the feature.
-  stemsCached: boolean | null;
-  // Whether the tail stems (and their meta) landed (`tail_stems_landed`), said
-  // only when the tail was proven and asked for: false = a tail that could
-  // have landed did not (stem-stamp-policy.ts retries it). null/absent = no
-  // tail to cut, or an analyzer from before #2238. Not the facet's older
-  // `tail_stems`, which an older analyzer also sends false for an unproven tail.
-  tailStemsLanded?: boolean | null;
   // Dead-air gaps at the file's edges (ms), measured against an ABSOLUTE dBFS
   // floor — never the relative gates behind introMs / outro.startMs, which ask
   // where the MUSIC starts and would read a quiet intro as silence. The tail is
@@ -287,6 +278,7 @@ interface WorkerMessage {
   ready?: boolean;
   fatal?: boolean;
   error?: string;
+  track_bpm?: number | null;
   // Ready-line capability flags (find_spec probes, no model load); the sidecar
   // surfaces the same fields via /health.
   audio_embedding_capable?: boolean;
@@ -356,21 +348,7 @@ interface WorkerMessage {
   lead_silence_ms?: unknown;
   tail_silence_ms?: unknown;
   tail_start_ms?: unknown;
-  stems_cached?: boolean;
-  tail_stems_landed?: boolean;
   text_embeddings?: unknown;
-  // render_transition op fields
-  path?: string;
-  blend_start_sec?: number;
-  in_cue_sec?: number;
-  clip_sec?: number;
-  outgoing_drums_fade_start_sec?: number;
-  incoming_drums_at_sec?: number;
-  outgoing_drum_loop_start_sec?: number;
-  outgoing_drum_loop_end_sec?: number;
-  gains_db?: unknown;
-  // The clip verifier's reading (clip_qa.py), parsed by clipQaFromWire.
-  qa?: unknown;
 }
 
 // `worker` is the process the request line was written to: only that worker's
@@ -552,21 +530,9 @@ export interface AnalyzeRequestOpts {
   // Whether the handed-over `path` holds the COMPLETE file; false vetoes outro
   // analysis. Omitted on the url path: the backend's own fetch decides.
   complete?: boolean;
-  // Stem-cache target dir on the shared volume; implies the Demucs separation
-  // even without `vocal`.
-  stems_dir?: string;
-  stem_cache_gate?: string;
-  // Write stems only if the stems root (the parent of stems_dir) carries the
-  // `.subwave-stems` marker (music/stem-cache.ts). Lets an analyzer on another
-  // machine refuse to write into its own unmounted share; an older backend
-  // ignores the field.
-  stems_require_marker?: boolean;
-  // The library's size for the file (tracks.file_size), set with stems_dir by
-  // withStemSource, never by a caller: the stamp the worker writes beside the
-  // stems (#2238). An older backend ignores it.
-  source_size?: number;
   // Baseline analysis is already current; compute only the CLAP vector.
   embedding_only?: boolean;
+  skip_track_bpm?: boolean;
   // Where the music stops (from the stored edges): the tail window ends there.
   // `stream_url` is what the worker decodes that window from when the staged
   // copy cannot prove it reaches it. Both from flatTailOpts().
@@ -588,7 +554,7 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
   const fine = msg.fine_levels == null ? null : parseFineLevels(msg.fine_levels);
   const outro = parseOutro(msg.outro);
   return {
-          bpm: msg.bpm ?? null,
+          bpm: msg.bpm ?? null, trackBpm: parseFinite(msg.track_bpm),
           musicalKey: msg.key ?? null,
           introMs: msg.intro_ms ?? null,
           confidence: msg.confidence ?? null,
@@ -606,8 +572,6 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
           leadSilenceMs: parseSilenceMs(msg.lead_silence_ms),
           tailSilenceMs: parseSilenceMs(msg.tail_silence_ms),
           tailStartMs: parseSilenceMs(msg.tail_start_ms),
-          stemsCached: typeof msg.stems_cached === 'boolean' ? msg.stems_cached : null,
-          tailStemsLanded: typeof msg.tail_stems_landed === 'boolean' ? msg.tail_stems_landed : null,
           loudnessVersion: parseFinite(msg.loudness_version),
           samplePeakDb: parseFinite(msg.sample_peak_db),
           loudnessRangeLu: parseFinite(msg.lra_lu),
@@ -720,9 +684,6 @@ let _sidecarFineLevelsCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
 let _sidecarBarStructureCapable = false;
 let _sidecarWholeFileConcurrency: number | null = null;
-// The sidecar's analysis pool size (ANALYZE_CONCURRENCY); null on a sidecar
-// that predates the field.
-let _sidecarConcurrency: number | null = null;
 // The CLAP TEXT tower (embed-text).
 let _sidecarTextCapable: boolean | null = null;
 // Why a capability is false, when the cause is a failed model load rather than
@@ -770,8 +731,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarBarStructureCapable = body.analyze_bar_structure_capable === true;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
         ? (body.analyze_whole_file_concurrency as number) : null;
-      _sidecarConcurrency = Number.isInteger(body.analyze_concurrency) && (body.analyze_concurrency as number) > 0
-        ? (body.analyze_concurrency as number) : null;
       _sidecarTextCapable = typeof body.analyze_text_capable === 'boolean' ? body.analyze_text_capable : null;
       _sidecarAudioError = typeof body.analyze_audio_error === 'string' ? body.analyze_audio_error : null;
       _sidecarVocalError = typeof body.analyze_vocal_error === 'string' ? body.analyze_vocal_error : null;
@@ -835,7 +794,7 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
   if (!resBody.ok) throw new Error(resBody.error || 'analysis failed');
   const outro = parseOutro(resBody.outro);
   return {
-    bpm: resBody.bpm ?? null,
+    bpm: resBody.bpm ?? null, trackBpm: parseFinite(resBody.track_bpm),
     musicalKey: resBody.key ?? null,
     introMs: resBody.intro_ms ?? null,
     confidence: resBody.confidence ?? null,
@@ -853,8 +812,6 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
     leadSilenceMs: parseSilenceMs(resBody.lead_silence_ms),
     tailSilenceMs: parseSilenceMs(resBody.tail_silence_ms),
     tailStartMs: parseSilenceMs(resBody.tail_start_ms),
-    stemsCached: typeof resBody.stems_cached === 'boolean' ? resBody.stems_cached : null,
-    tailStemsLanded: typeof resBody.tail_stems_landed === 'boolean' ? resBody.tail_stems_landed : null,
     tailPlaced: resBody.tail_window === 'edges',
     tailCurveUnavailable: tailCurveUnavailableOf(resBody.outro, outro, resBody.tail_curve_unavailable),
   };
@@ -986,12 +943,6 @@ export function tailRetakeSupport(): boolean | null {
 // null = not advertised (local backend, or an older sidecar).
 export function wholeFileConcurrency(): number | null {
   return _backend === 'sidecar' ? _sidecarWholeFileConcurrency : null;
-}
-
-// How many analysis workers the sidecar's pool holds (its ANALYZE_CONCURRENCY).
-// null = not advertised (local backend, or a sidecar that predates the field).
-export function sidecarConcurrency(): number | null {
-  return _backend === 'sidecar' ? _sidecarConcurrency : null;
 }
 
 export function tailVocalAvailable(): boolean | null {
@@ -1142,156 +1093,13 @@ export async function embedTexts(
   }
 }
 
-// What the stem-blend render op needs to align and mix — straight from
-// library.db, the worker never re-detects. Wire-shaped (snake keys pass through
-// verbatim). `gain_db` is the dB the station itself would apply to that side
-// (music/loudness.ts) and is what the worker mixes with; `lufs` is the
-// pre-#1240 input, kept so an older analyzer image still renders.
-export interface RenderTransitionPayload {
-  out: {
-    stems_dir: string;
-    duration_s: number; // tagged duration, advisory — tail alignment comes from the stems' tail-meta.json
-    outro: { start_ms: number; bars: number[]; lufs?: number | null };
-    gain_db?: number | null;
-    lufs?: number | null;
-  };
-  in: {
-    stems_dir: string;
-    bars: number[];
-    // The incoming grid's metre (music/bar-metre.ts), for the clip verifier's
-    // kick readings only; absent, they are absent.
-    beats_per_bar?: number | null;
-    gain_db?: number | null;
-    lufs?: number | null;
-  };
-  out_dir: string;
-  clip_name: string;
-  target_lufs?: number | null;
-  stem_cache_gate?: string;
-  // This request's own timeout: the worker's clip verifier spends only what
-  // is left of it, so it can never make a render answer late. Set by
-  // renderTransition.
-  answer_within_ms?: number;
-}
-
-export interface RenderTransitionResult {
-  path: string;
-  blendStartSec: number; // absolute in the OUTGOING track — where the clip's first sample continues it
-  inCueSec: number;      // absolute in the INCOMING track — where the clip's last sample reaches it
-  // (the stamped liq_cue_out / liq_cue_in sit one seam overlap outside these:
-  // broadcast/stem-seam.ts)
-  clipSec: number;
-  legacyTiming?: {
-    outgoingDrumsFadeStartSec: number;
-    incomingDrumsAtSec: number;
-    outgoingDrumLoopStartSec: number;
-    outgoingDrumLoopEndSec: number;
-    gainsDb: [number, number];
-  };
-  // The clip verifier's reading (#2636 step 1, log only). Absent: not
-  // measured (an older analyzer image, a verifier that failed or ran out of
-  // time), never a failure.
-  qa?: ClipQa;
-}
-
-// Mix a pre-rendered transition WAV from two tracks' cached stems. Returns null
-// on ANY miss or failure — the caller falls back to a plain pair-aware
-// crossfade. Needs only numpy+soundfile, so it works on the lean image as long
-// as a heavy backend cached the stems earlier.
-export async function renderTransition(
-  payload: RenderTransitionPayload,
-  opts: { timeoutMs?: number } = {},
-): Promise<RenderTransitionResult | null> {
-  const timeoutMs = opts.timeoutMs ?? config.analyzer.renderTimeoutMs;
-  payload = { ...payload, stem_cache_gate: stemCacheGatePath, answer_within_ms: timeoutMs };
-  const backend = await resolveBackend();
-  if (!backend) return null;
-  if (backend === 'sidecar') {
-    try {
-      const res = await fetchWithTimeout(`${_sidecarBase}/render-transition`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        timeoutMs,
-        bodyDeadline: true,
-        retryStaleSocket: true,
-      });
-      if (!res.ok) return null; // 404 = pre-render sidecar — silently no blend
-      const body = (await res.json()) as WorkerMessage & { ok?: boolean };
-      return coerceRenderResult(body);
-    } catch {
-      return null;
-    }
-  }
-  try {
-    if (!ready) await startWorker();
-    return await localRenderTransition(payload, timeoutMs);
-  } catch {
-    return null;
-  }
-}
-
-function coerceRenderResult(msg: WorkerMessage & { ok?: boolean }): RenderTransitionResult | null {
-  if (!msg?.ok || typeof msg.path !== 'string') return null;
-  const blendStartSec = parseFinite(msg.blend_start_sec);
-  const inCueSec = parseFinite(msg.in_cue_sec);
-  const clipSec = parseFinite(msg.clip_sec);
-  if (blendStartSec == null || inCueSec == null || clipSec == null) return null;
-  const outgoingDrumsFadeStartSec = parseFinite(msg.outgoing_drums_fade_start_sec);
-  const incomingDrumsAtSec = parseFinite(msg.incoming_drums_at_sec);
-  const outgoingDrumLoopStartSec = parseFinite(msg.outgoing_drum_loop_start_sec);
-  const outgoingDrumLoopEndSec = parseFinite(msg.outgoing_drum_loop_end_sec);
-  const gainsDb = Array.isArray(msg.gains_db) ? msg.gains_db.map(parseFinite) : [];
-  const legacyTiming = outgoingDrumsFadeStartSec != null && incomingDrumsAtSec != null
-    && outgoingDrumLoopStartSec != null && outgoingDrumLoopEndSec != null
-    && gainsDb.length === 2 && gainsDb[0] != null && gainsDb[1] != null
-    ? { outgoingDrumsFadeStartSec, incomingDrumsAtSec, outgoingDrumLoopStartSec, outgoingDrumLoopEndSec,
-      gainsDb: [gainsDb[0], gainsDb[1]] as [number, number] }
-    : undefined;
-  const qa = clipQaFromWire(msg.qa);
-  return { path: msg.path, blendStartSec, inCueSec, clipSec, ...(legacyTiming ? { legacyTiming } : {}), ...(qa ? { qa } : {}) };
-}
-
-function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: number): Promise<RenderTransitionResult | null> {
-  const id = `a${++reqSeq}`;
-  return new Promise<RenderTransitionResult | null>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('render-transition request timed out'));
-    }, timeoutMs);
-    pending.set(id, {
-      resolve: (msg: WorkerMessage) => resolve(coerceRenderResult({ ...msg, ok: true })),
-      reject, // a worker {ok:false} rejects here — caller maps to null
-      timer,
-      worker: proc,
-    });
-    proc?.stdin.write(JSON.stringify({ id, op: 'render_transition', ...payload }) + '\n');
-  });
-}
-
 // Analyse one track by id over the URL path (the backend fetches the audio).
 // Throws on failure — the caller leaves the row NULL and retries next run.
-// Stem provenance (#2238): a request that writes stems carries the library's
-// size for the file, which the worker stamps on each window it writes
-// (head-meta.json/tail-meta.json) and stem-cache.hasWindow checks against the
-// row. The raw stream's bytes are the file, so this is the size even when the
-// worker only holds a capped prefix (most lossless files) or cuts a placed
-// tail from the stream, where it could not measure one itself. Unknown (no
-// row size, no library open) sends nothing, and the worker falls back to what
-// it can prove.
-// One place, keyed on the song id, so no request path can leave it out.
-function withStemSource<T extends { stems_dir?: string }>(songId: string, opts: T): T & { source_size?: number; stem_cache_gate?: string } {
-  if (!opts.stems_dir) return opts;
-  const size = getDb() ? trackFileSize(songId) : null;
-  return { ...opts, ...(size != null ? { source_size: size } : {}), stem_cache_gate: stemCacheGatePath };
-}
-
 export async function analyze(songId: string, opts: AnalyzeRequestOpts = {}): Promise<AnalysisResult> {
   const backend = await resolveBackend();
   if (!backend) throw new Error('no analysis backend available');
   const url = subsonic.getRawStreamUrl(songId);
-  const req = withStemSource(songId, opts);
-  return backend === 'sidecar' ? analyzeViaSidecar(url, req) : analyzeViaLocal(url, req);
+  return backend === 'sidecar' ? analyzeViaSidecar(url, opts) : analyzeViaLocal(url, opts);
 }
 
 // Navidrome answers a request for a file missing on disk with an HTTP 200
@@ -1319,8 +1127,10 @@ function subsonicErrorMessage(body: string): string {
 
 // Download a track's audio to a capped temp file on the shared state volume,
 // ahead of the backend's compute so the fetch overlaps its DSP. `complete` is
-// false when the cap truncated the file, which vetoes outro analysis. Throws on
-// any error; the caller falls back to the url path for that one track.
+// false when the cap truncated the file, which vetoes outro analysis. An MP4
+// whose index lies past the cap is read on to its end instead: its prefix
+// cannot be opened (mp4-index.ts, #2782). Throws on any error; the caller falls
+// back to the url path for that one track.
 export async function downloadCapped(
   songId: string,
 ): Promise<{ path: string; complete: boolean }> {
@@ -1351,11 +1161,18 @@ export async function downloadCapped(
     // alongside pipeline flips the web-backed Readable into flowing mode and
     // deadlocks every download.
     let read = 0;
+    let limit = ANALYZE_MAX_BYTES;
+    const index = new Mp4IndexProbe();
+    const declared = parseInt(res.headers.get('content-length') || '', 10);
     async function* capped() {
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
         read += chunk.length;
+        index.push(chunk);
         yield chunk;
-        if (read >= ANALYZE_MAX_BYTES) return; // enough audio for the window
+        if (read < limit) continue;
+        const further = stagingLimit(limit, index.needs(), Number.isFinite(declared) ? declared : null);
+        if (read >= further) return; // enough audio for the window
+        limit = further;
       }
     }
     await pipeline(capped(), createWriteStream(dest));
@@ -1373,7 +1190,7 @@ export async function downloadCapped(
     // A read that hit the cap stopped early, so the tail is missing. Exactly
     // cap bytes counts as incomplete too: that only skips outro analysis,
     // never mis-measures it.
-    return { path: dest, complete: read < ANALYZE_MAX_BYTES };
+    return { path: dest, complete: read < limit };
   } catch (err) {
     // Drop the staging file on every failure: createWriteStream truncates
     // `dest` into existence, and only the success path hands a path back for
@@ -1399,8 +1216,8 @@ let pathFallbackWarned = false;
 // Prefer the shared-path handoff, degrading a sidecar that cannot see the
 // controller's state mount to the URL input. Only the machine-readable
 // path-unavailable response earns the retry; a decode/model failure must not be
-// doubled. `complete` and `stems_dir` are dropped: neither is valid when the
-// sidecar downloads its own copy.
+// doubled. `complete` is dropped: it is not valid when the sidecar downloads
+// its own copy.
 export async function analyzePathWithUrlFallback(
   songId: string,
   localPath: string,
@@ -1410,23 +1227,20 @@ export async function analyzePathWithUrlFallback(
   onUrlFallback?: () => void,
 ): Promise<AnalysisResult> {
   try {
-    return await analyzePath(localPath, withStemSource(songId, opts));
+    return await analyzePath(localPath, opts);
   } catch (err) {
     if (!(err instanceof AnalyzerPathUnavailableError)) throw err;
     if (!pathFallbackWarned) {
       pathFallbackWarned = true;
       console.error(
         '[analyze] analyzer cannot read controller staging paths; using URL downloads ' +
-        '(slower, and stem caching still requires shared state)',
+        '(slower)',
       );
     }
     const urlOpts = { ...opts };
     // The url input IS the stream; the placement still applies.
     delete urlOpts.stream_url;
     delete urlOpts.complete;
-    delete urlOpts.stems_dir;
-    delete urlOpts.stems_require_marker;
-    delete urlOpts.source_size;
     onUrlFallback?.();
     return analyze(songId, urlOpts);
   }
@@ -1438,7 +1252,7 @@ export async function analyzePathWithUrlFallback(
 // the backend advertises it; callers fall back to the flat request otherwise.
 // ---------------------------------------------------------------------------
 
-export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges';
+export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'edges';
 // Read off one decode of the WHOLE file (the stream URL, or a staged copy
 // known to be complete), not the analysis windows.
 const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
@@ -1494,12 +1308,12 @@ export interface TailWindow {
 }
 
 // The facets the worker reads the tail window for: the tail itself, and the
-// Demucs tail pass behind vocal (tail vocal ranges) and stems (tail stems),
-// which separates that same window. A vocal- or stems-only request without the
+// Demucs tail pass behind vocal (tail vocal ranges), which separates that same
+// window. A vocal-only request without the
 // placement had the worker find the end on its own copy: on a capped download
 // it never reached it, no tail vocals came back, and the vocal row stayed
 // head-only, re-planned on every run.
-const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
+const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal'];
 export const usesTailWindow = (facets: readonly string[]): boolean =>
   facets.some(f => (TAIL_WINDOW_FACETS as readonly string[]).includes(f));
 
@@ -1519,23 +1333,15 @@ export function pickTimeStemDevice(): 'cpu' | undefined {
   return getSettings().audio.beatGridPickTimeDevice === 'cpu' ? 'cpu' : undefined;
 }
 
-export type StemWindow = 'head' | 'tail';
-
 export interface FacetRequestOpts {
+  skipTrackBpm?: boolean;
   facets: FacetName[];
   // Tail facet: place the window from the stored edges.
   tailWindow?: TailWindow | null;
   // Tail facet also carries the outro's vocal ranges (Demucs on the tail only).
   tailVocals?: boolean;
-  stems_dir?: string;
-  // Which windows the stems facet separates; omitted = both. Only sent with a
-  // stems_dir. A worker that predates it separates both (pick-stems-policy.ts
-  // stemsWindowsFor).
-  stems_windows?: StemWindow[];
-  stems_device?: 'cpu';
   complete?: boolean;
-  // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS. A
-  // pick-time separation passes its own longer one (pick-stems-policy.ts).
+  // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS.
   timeoutMs?: number;
 }
 
@@ -1653,6 +1459,66 @@ async function rawFacetRequest(
 
 async function facetRequest(body: Record<string, unknown>, timeoutMs?: number): Promise<FacetAnalysis> {
   return parseFacetAnswer(await rawFacetRequest(body, { timeoutMs }));
+}
+
+export interface LibrosaTempos {
+  legacy_head?: number;
+  exit_pulse?: { fit: number; peak: number };
+  stale_tail_window?: boolean;
+  duration_reconciled?: boolean;
+  pulse_evidence?: string;
+  reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
+  head?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  tail?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  vanilla_full?: number;
+  track?: { bpm: number | null; median: number | null; support: number; supporting?: number | null; accent?: number; sections: [number, number, number][] };
+  windows?: { headEnd: number; tailStart: number; tailEnd: number };
+}
+
+// Optional BPM refinement must not hold ordinary analysis for minutes.
+const LIBROSA_COMPARE_TIMEOUT_MS = 30_000;
+const LIBROSA_PULSE_TIMEOUT_MS = 10_000;
+
+export async function compareLibrosaTempos(
+  songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
+  includeLegacyFallback = false,
+): Promise<LibrosaTempos> {
+  const msg = await rawFacetRequest({
+    ...(completePath ? { path: completePath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    compare_librosa_tempos: true, embed: false, vocal: false,
+    ...(includePulseEvidence && { include_pulse_evidence: true }),
+    ...(includeLegacyFallback && { include_legacy_fallback: true }),
+    ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
+  }, { deadlineMs: Date.now() + LIBROSA_COMPARE_TIMEOUT_MS });
+  const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;
+  if (!result) throw new Error('Analyzer does not support librosa tempo comparison');
+  return result;
+}
+
+export interface PulseScore {
+  scores?: [number, number][];
+  version: 'librosa-pulse-v1'; bpm: number; margin: number; switched: boolean;
+}
+
+export interface PulseScoreContext {
+  base: number; stored: number | null; head: number | null; tail: number | null; vanilla: number | null;
+  support: number; headAccent: number; tailAccent: number;
+}
+
+// The second request scores the transient onset bands. The worker never fetches
+// or decodes the recording again for this operation.
+export async function scoreLibrosaPulse(
+  songId: string, evidence: string, context: PulseScoreContext,
+): Promise<PulseScore> {
+  const msg = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
+    pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
+  }, { deadlineMs: Date.now() + LIBROSA_PULSE_TIMEOUT_MS });
+  const score = (msg as unknown as { pulse_score?: PulseScore }).pulse_score;
+  if (!score || score.version !== 'librosa-pulse-v1' || !Number.isFinite(score.bpm)
+    || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)
+    || typeof score.switched !== 'boolean') throw new Error('Pulse score unavailable');
+  return score;
 }
 
 export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
@@ -1786,30 +1652,21 @@ export async function requestStemBeatsAudition(request: Record<string, unknown>,
 
 // Facet request for one track. A pre-fetched `localPath` is preferred, with
 // the same url retry as the flat path when the sidecar can't see the
-// controller's staging dir. A stems target always travels with
-// stems_require_marker, as on the flat path, so an unmounted share on the
-// analyzer's machine is never written to as if it were the cache.
+// controller's staging dir.
 export async function analyzeFacets(
   songId: string,
   opts: FacetRequestOpts,
   localPath?: string,
 ): Promise<FacetAnalysis> {
   const body: Record<string, unknown> = { facets: opts.facets };
+  if (opts.skipTrackBpm) body.skip_track_bpm = true;
   if (opts.tailVocals) body.tail_vocals = true;
   if (opts.tailWindow && usesTailWindow(opts.facets)) {
     body.tail_window = { end_ms: opts.tailWindow.endMs, duration_ms: opts.tailWindow.durationMs };
   }
-  const stems = opts.stems_dir
-    ? withStemSource(songId, {
-        stems_dir: opts.stems_dir,
-        stems_require_marker: true,
-        ...(opts.stems_device ? { stems_device: opts.stems_device } : {}),
-        ...(opts.stems_windows?.length ? { stems_windows: opts.stems_windows } : {}),
-      })
-    : {};
   const url = subsonic.getRawStreamUrl(songId);
   const timeoutMs = opts.timeoutMs; // undefined: facetRequest's default
-  if (!localPath) return facetRequest({ url, ...body, ...stems }, timeoutMs);
+  if (!localPath) return facetRequest({ url, ...body }, timeoutMs);
   try {
     return await facetRequest({
       path: localPath,
@@ -1818,14 +1675,10 @@ export async function analyzeFacets(
       // The whole-file facets read the stream URL unless the staged copy is
       // known to be complete; the worker decides, never the sidecar.
       ...(readsStream(body) ? { stream_url: url } : {}),
-      ...stems,
     }, timeoutMs);
   } catch (err) {
     if (!(err instanceof AnalyzerPathUnavailableError)) throw err;
-    // Same degrade as analyzePathWithUrlFallback: no stems without shared state.
-    const facets = opts.facets.filter(f => f !== 'stems');
-    return facets.length ? facetRequest({ url, ...body, facets }, timeoutMs)
-      : { facets: {}, source: { kind: 'unknown', durationS: null, complete: null } };
+    return facetRequest({ url, ...body }, timeoutMs);
   }
 }
 

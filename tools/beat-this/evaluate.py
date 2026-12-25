@@ -20,7 +20,7 @@ reports, per genre and overall:
   downF      downbeat F-measure, mir_eval.beat.f_measure, ±70 ms, first 5 s
              trimmed (mir_eval's default, as upstream's paper metrics do)
   barPrec    share of emitted bars within 70 ms of a true downbeat (untrimmed)
-  cueHit     render_transition's two cue bars, bars[CARRY_BARS] and
+  cueHit     the retired beat-carry blend's two cue bars, bars[CARRY_BARS] and
              bars[CARRY_BARS + TAIL_FULL_BARS], BOTH within 70 ms of a true
              downbeat; a grid too short to cue counts as a miss
   beatF      beat F-measure, same settings as downF
@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "controller", "scripts"))
 WORKER = os.path.join(HERE, "..", "..", "controller", "scripts", "analyze_worker.py")
 
 TOL = 0.07
-CARRY_BARS = 4       # render_transition's constants
+CARRY_BARS = 4       # the retired beat-carry blend's constants
 TAIL_FULL_BARS = 2
 SYSTEMS = (("a", "a_beats", "a_bars"), ("small0", "small0_beats", "small0_down"),
            ("final0", "final0_beats", "final0_down"))
@@ -214,7 +214,7 @@ def score(args):
                 continue
             truth = a["down"]
             prec = float(np.mean([near(t, truth) for t in bars])) if len(bars) else 0.0
-            in_bars = [b for b in bars if 0.0 <= b <= window_s - 1.0]  # render_transition's filter
+            in_bars = [b for b in bars if 0.0 <= b <= window_s - 1.0]  # the retired blend's filter
             usable = len(in_bars) >= CARRY_BARS + TAIL_FULL_BARS + 1
             hit = usable and near(in_bars[CARRY_BARS], truth) and near(in_bars[CARRY_BARS + TAIL_FULL_BARS], truth)
             for g in groups:

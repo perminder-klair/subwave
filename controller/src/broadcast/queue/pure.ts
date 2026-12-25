@@ -429,10 +429,11 @@ export function sleep(ms: number) {
 }
 
 // Do two track refs point at the same song? Used by the stale back-announce
-// guard. Prefer the Subsonic id when both carry one (the reliable key); fall
-// back to a normalised title match for auto-playlist tracks that reach the
-// watcher without an id.
-function sameTrack(
+// guard, and by the held track-tied segment's (segment-position-policy.ts).
+// Prefer the Subsonic id when both carry one (the reliable key); fall back to a
+// normalised title match for auto-playlist tracks that reach the watcher
+// without an id.
+export function sameTrack(
   a: { id?: string | null; title?: string | null } | null,
   b: { id?: string | null; title?: string | null } | null,
 ): boolean {

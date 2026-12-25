@@ -159,7 +159,11 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
     return json({ ok: true, engines: ['analyze'], analyze_audio_capable: true, analyze_text_capable: false });
   }
   if (url.pathname === '/analyze') {
-    const r = requestSchema.parse(JSON.parse(raw));
+    const payload = JSON.parse(raw);
+    if (payload.compare_librosa_tempos || payload.score_librosa_pulse) {
+      return json({ ok: false, error: 'BPM comparison unsupported' });
+    }
+    const r = requestSchema.parse(payload);
     const id = trackIdOf(r);
     if (r.facets) {
       facetsAsked.push(id);

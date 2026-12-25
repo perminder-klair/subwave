@@ -25,7 +25,7 @@ import { analysisRetryAllowed } from './analyze-capability.js';
 type SavedSettings = {
   shows?: unknown;
   audio?: { wholeTrackBeatGrids?: unknown; beatGridBackgroundPaused?: unknown } | null;
-  transitions?: { stemsEnabled?: unknown; stemsStyle?: unknown; newStyleStemBeats?: unknown; newStyleStemBlends?: unknown } | null;
+  transitions?: { stemMixes?: unknown } | null;
 } | null | undefined;
 
 // `why` is absent when there is nothing to say: no show uses Hot Mix.
@@ -75,11 +75,11 @@ export function waitingLine(why: string, waiting: number): string {
     (waiting ? `. ${n(waiting)} new track${waiting === 1 ? ' waits' : 's wait'} for a later run` : '');
 }
 
-// The button that fills missing grids: with New Style Stem Beats or Blends on,
-// the job is the Stems page's (BeatGridControls.tsx).
+// The button that fills missing grids: with stem mixes on, the
+// job is the Stems page's (BeatGridControls.tsx).
 export function gridJobButton(s: SavedSettings): string {
   const t = s?.transitions;
-  const stems = t?.stemsEnabled !== false && t?.stemsStyle === 'new-style' && (t.newStyleStemBeats === true || t.newStyleStemBlends === true);
+  const stems = t?.stemMixes === true;
   return stems ? '“Prepare transition data” on the Stems page' : '“Prepare beat grids” on the Library page';
 }
 

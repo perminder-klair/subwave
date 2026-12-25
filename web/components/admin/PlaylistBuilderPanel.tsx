@@ -56,6 +56,7 @@ import type { z } from 'zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { AdminResponseError, adminJson, useAdminMutation } from '../../lib/admin-query';
+import { isTyping } from '../../lib/isTyping';
 import { notify } from '../../lib/notify';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { Button } from '../ui/button';
@@ -146,10 +147,6 @@ function playlistWriteError(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-const isTyping = (el: EventTarget | null): boolean => {
-  const node = el as HTMLElement | null;
-  return !!node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.isContentEditable);
-};
 
 export default function PlaylistBuilderPanel() {
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();

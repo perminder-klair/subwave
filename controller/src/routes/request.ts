@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestedRecording, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -1178,9 +1178,11 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // "by" keeps its credit behind a reading of search terms alone too, as it
   // does behind a title-only one: "Vertigo by Queen" read as ["Vertigo",
   // "Queen"] finds U2's "Vertigo", which is an alternative, never a match. The
-  // same track goes out; only its label changes.
+  // same track goes out; only its label changes. The recording their words name
+  // is one under a joint credit too.
   if (selection.outcome === 'matched' && selection.track && modelReadTermsOnly
-    && explicitNamedRequest && !literal.reversible && !carriesListenerCredit(literal.artist!, selection.track)) {
+    && explicitNamedRequest && !literal.reversible && !carriesListenerCredit(literal.artist!, selection.track)
+    && !requestedRecording(text)?.isExact(selection.track)) {
     selection = { ...selection, outcome: 'substituted' };
   }
   if (stopped()) return;

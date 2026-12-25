@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adminLockedUntil, lockRemaining } from './admin-lock';
+import { adminLockedUntil, attemptsLeft, lockRemaining, wrongPasswordCopy } from './admin-lock';
 
 const NOW = 1_000_000;
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -38,4 +38,19 @@ test('the countdown rounds up and never goes negative', () => {
   assert.equal(lockRemaining(NOW + 59_000, NOW), '59s');
   assert.equal(lockRemaining(NOW + 1, NOW), '1s');
   assert.equal(lockRemaining(NOW - 5_000, NOW), '0s');
+});
+
+test('reads the tries left only when the controller states them', () => {
+  const refused = (left?: string) => json(401, {}, left == null ? {} : { 'X-Admin-Attempts-Remaining': left });
+  assert.equal(attemptsLeft(refused('3')), 3);
+  assert.equal(attemptsLeft(refused('0')), 0);
+  assert.equal(attemptsLeft(refused()), null);
+  assert.equal(attemptsLeft(refused('')), null);
+  assert.equal(attemptsLeft(refused('soon')), null);
+});
+
+test('warns about the lock only when a count came back', () => {
+  assert.equal(wrongPasswordCopy(null), 'Wrong username or password.');
+  assert.match(wrongPasswordCopy(2), /2\stries left before a 15-minute lockout/);
+  assert.match(wrongPasswordCopy(1), /1\stry left/);
 });

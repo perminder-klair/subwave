@@ -112,7 +112,7 @@ async function maybeAttachJourney(rs: RunState, current: any, totalSteps: number
 // only id/title/artist). library.bpmKeyFor prefers the analyzer's numbers and
 // treats Navidrome's ID3-derived `bpm: 0` as unknown (#862).
 function analysisOf(track: any): { bpm: number | null; key: string | null } {
-  return library.bpmKeyFor(track);
+  return library.bpmKeyFor(track, 'tail');
 }
 
 // Resolve a track's measured intro runway (ms), for the talk-within-the-intro

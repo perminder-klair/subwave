@@ -46,7 +46,7 @@ test('retention is opt-in, shares the byte budget and stays out of Legacy evicti
   await retainPickWindows(windows, identity, () => true);
   assert.deepEqual(await entries(), []);
 
-  await settings.update({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', cacheNewStyleStems: true },
+  await settings.update({ transitions: { stemMixes: true, cacheNewStyleStems: true },
     audio: { stemCacheGb: 1 } });
   await retainPickWindows(windows, 'a different mount', () => true);
   assert.deepEqual(await entries(), []);
@@ -54,7 +54,6 @@ test('retention is opt-in, shares the byte budget and stays out of Legacy evicti
   const [retained] = await entries();
   assert.ok(retained?.includes(windowCacheDigest(key)));
   assert.equal((await cache.usage()).bytes, await cache.measuredDirBytes(join(root, retained)));
-  assert.deepEqual([...await cache.cachedTrackIdSet()], []);
 
   const relocated = `${root}-original`;
   cache._usageStepsForTests(async step => {

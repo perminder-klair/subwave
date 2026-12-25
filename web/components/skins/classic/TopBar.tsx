@@ -1,9 +1,10 @@
 'use client';
 
 import { memo } from 'react';
-import { Play } from 'lucide-react';
+import { Disc3, Play } from 'lucide-react';
 import { buildTagline } from '@/lib/tagline';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
+import { cn } from '@/lib/cn';
 import type { ActiveShow, StationContext } from '@/lib/types';
 
 export interface TopBarProps {
@@ -17,6 +18,10 @@ export interface TopBarProps {
   onOpenSchedule?: () => void;
   /** The stage is split for lyrics (AmbientLyrics); the bar says so from lg. */
   lyricsLive?: boolean;
+  /** Focus mode (RecordStage) is on. */
+  focus?: boolean;
+  /** Turns it on and off; without it there is no button. */
+  onToggleFocus?: () => void;
 }
 
 export default memo(function TopBar({
@@ -27,6 +32,8 @@ export default memo(function TopBar({
   activeShow,
   onOpenSchedule,
   lyricsLive = false,
+  focus = false,
+  onToggleFocus,
 }: TopBarProps) {
   const tagline = buildTagline(context);
   const showName = activeShow?.name || null;
@@ -99,6 +106,21 @@ export default memo(function TopBar({
               <span aria-hidden="true" className="size-1.5 bg-vermilion" />
               Lyrics
             </span>
+          )}
+          {onToggleFocus && (
+            <button
+              type="button"
+              onClick={onToggleFocus}
+              aria-pressed={focus}
+              aria-label="Focus mode"
+              title={focus ? 'Leave focus mode (F)' : 'Focus mode (F)'}
+              className={cn(
+                'v3-focus relative mr-3 inline-flex cursor-pointer items-center border-0 bg-transparent p-0 before:absolute before:-inset-2.5 before:content-[""]',
+                focus ? 'text-vermilion' : 'text-muted hover:text-ink',
+              )}
+            >
+              <Disc3 size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
           )}
           <ThemeSwitcher variant="player" />
         </div>

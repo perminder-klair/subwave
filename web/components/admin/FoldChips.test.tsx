@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FoldChips, foldedPositions } from './FoldChips';
+import { FoldChips, foldedPositions, overflowPositions } from './FoldChips';
 
 const chips = (n: number) => Array.from({ length: n }, (_, i) => createElement('b', { key: `c${i}` }, `chip-${i}`));
 const hiddenCount = (html: string) => html.match(/max-sm:hidden/g)?.length ?? 0;
@@ -33,4 +33,23 @@ test('a short list has no button, and empty children do not count', () => {
   const html = renderToStaticMarkup(createElement(FoldChips, { limit: 4 }, chips(3), null, false));
   assert.doesNotMatch(html, /<button/);
   assert.equal(hiddenCount(html), 0);
+});
+
+test('one row: pills that all fit stay, with no room lost to a button', () => {
+  assert.deepEqual([...overflowPositions([100, 100, 100], 10, 320)], []);
+});
+
+test('one row: the first pill that overflows folds with everything after it', () => {
+  // 400 less 78 for the button leaves 322: two 110s, and a later narrow one stays folded.
+  assert.deepEqual([...overflowPositions([100, 100, 200, 20], 10, 400)], [2, 3]);
+});
+
+test('one row: a kept pill is paid for first', () => {
+  assert.deepEqual([...overflowPositions([100, 100, 100, 100], 10, 320, i => i === 3)], [1, 2]);
+});
+
+test('one row: before it is measured nothing folds from sm up, and the phone fold stands', () => {
+  const html = renderToStaticMarkup(createElement(FoldChips, { limit: 4, oneRow: true, noun: 'shows' }, chips(9)));
+  assert.equal(hiddenCount(html), 5 + 1); // five pills, and the wide layout's own count
+  assert.match(html, /\+5 more/);
 });

@@ -1,5 +1,6 @@
 import { VOICE_KINDS, DEDUPE_KINDS } from './queue/kinds.js';
 import { stripDateSentences } from './date-phrases.js';
+import { stripClockSentences } from './clock-phrases.js';
 
 // Pure selection policy for the speech memory injected into DJ prompts. The
 // booth log is station-wide; editorial continuity belongs to the current
@@ -91,7 +92,8 @@ export interface PromptMemoryEntry {
   standIn?: true;
 }
 
-// The recap's line for an hourly check whose every sentence stated the date.
+// The recap's line for an hourly check whose every sentence stated the date
+// or the time.
 export const HOURLY_CHECK_STRIPPED = '(the top-of-the-hour time check aired here; its words are withheld)';
 
 // `personaId` is the session's OWN persona. A foreign speaker is either the
@@ -112,10 +114,10 @@ export function promptMemoryEntries(
     // not turn into a 500.
     const aired = typeof turn.text === 'string' ? turn.text.trim() : '';
     let text = promptMemoryText(aired);
-    // An hourly check that only stated the date strips to nothing, but that it
-    // aired is still news to the next prompt (the recap's "[hourly]" line says
-    // the time check is done). A stand-in line keeps that, marked so the
-    // openers list never offers it as a way a line began.
+    // An hourly check that only stated the date or the time strips to
+    // nothing, but that it aired is still news to the next prompt (the recap's
+    // "[hourly]" line says the time check is done). A stand-in line keeps
+    // that, marked so the openers list never offers it as a way a line began.
     const stoodIn = !text && Boolean(aired) && turn.kind === 'hourly-check';
     if (stoodIn) text = HOURLY_CHECK_STRIPPED;
     if (!text) continue;
@@ -167,9 +169,12 @@ export function promptRecapEntries(
 // An aired line as prompt memory may replay it: every sentence that states a
 // calendar date gone (date-phrases.ts), because only the hourly check is
 // handed the date (date-policy.ts) and a model copies a date it is shown word
-// for word. The one strip both prompt readers apply: promptMemoryEntries()
-// above (so the recap and the openers lists) and session.windowMessages().
-// '' when nothing is left; the caller drops the line.
+// for word; and every sentence that states a clock time (clock-phrases.ts),
+// because a time replayed from an earlier line is stale and a model copies it
+// over the reading it was given, or the ban it was given (#2763). The one
+// strip both prompt readers apply: promptMemoryEntries() above (so the recap
+// and the openers lists) and session.windowMessages(). '' when nothing is
+// left; the caller drops the line.
 export function promptMemoryText(text: string): string {
-  return stripDateSentences(text);
+  return stripClockSentences(stripDateSentences(text));
 }

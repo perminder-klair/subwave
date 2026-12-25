@@ -777,13 +777,9 @@ export const DEFAULTS = {
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
-    // Keep the Demucs stems the analysis pass already computes (head + tail
-    // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
-    // mix instead of a fresh separation. Needs the demucs stack like
-    // vocalActivity; ~13-25 MB per track (#1257), swept to stemCacheGb by the
-    // music/stem-priority.ts ranking (lowest value out first, mtime to break
-    // ties) — the same order the backfill scans in.
-    stemCache: false,
+    // Space for stems on disk: the windows Stem mixes keep for reuse, and the
+    // per-track folders an older version saved, swept to this by the
+    // music/stem-priority.ts ranking (lowest value out first, mtime to break ties).
     stemCacheGb: 15,
     // Daily orphan stem-dir purge (quarantine, then delete after a week).
     // Off by default — deleting operator files is opt-in (#1570 discipline).
@@ -798,30 +794,18 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
-    // Umbrella switch and path selector. Existing installs stay on the
-    // upstream path; the defaults preserve existing stem settings behavior.
-    stemsEnabled: true,
-    stemsStyle: 'legacy' as 'legacy' | 'new-style',
-    newStyleStemBlends: false,
-    // Stretch the outgoing side of a New Style Stem Blend onto the incoming
-    // tempo, and blend no pair it cannot lock (broadcast/stem-tempo-match.ts).
-    // Off until it has been heard on real music.
-    newStyleTempoMatch: false,
+    // The one stem switch. The station picks the mix for each pair
+    // (settings/stem-mixes.ts).
+    stemMixes: false,
+    // The admin's note to a station the upgrade moved off Legacy blends, until
+    // it is dismissed.
+    stemMixesNotice: false,
     cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
     // stem-blend clips — can be sized for the actual pair (#749). Kill-switch: off
     // reverts to the eager drain.
     pairDrain: true, // retained for older settings clients
-    // Needs the heavy analyzer with a warmed legacy stem cache.
-    stemBlends: false,
-    newStyleStemBeats: false,
-    // Separate a picked track's missing stem windows while it is held behind
-    // the on-air one (broadcast/pick-stems.ts, #2197), so the cache fills with
-    // what the station plays instead of waiting for the bulk backfill. Off
-    // until its load on the mixer has been measured: it runs Demucs during
-    // the broadcast, on the same worker as the blend render.
-    pickTimeStems: false,
     // Fade curve for PLAIN song-to-song crossfades: false = linear (two
     // different songs dip ~3 dB mid-fade), true = equal-power (cos out, sin^1.5
     // in, level held within 0.7 dB). Effects, stem-blend clip seams, jingles

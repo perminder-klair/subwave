@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Stem-seam render harness, Python half (driven by scripts/stem-seam-test.sh).
 
-  stem-seam-test.py prepare <work-dir> <repo-dir>
-      Writes synthetic 120 BPM tracks (P, X, Y) as FLAC, fakes the stem cache
-      for X's tail and Y's head, and renders the blend clip with the REAL
-      worker (controller/scripts/analyze_worker.py render_transition). Prints
-      the worker's blend_start_sec / in_cue_sec / clip_sec as JSON.
+  stem-seam-test.py prepare <work-dir>
+      Writes synthetic 120 BPM tracks (P, X, Y) as FLAC and a clip that joins
+      X to Y on one beat grid. Prints its blend_start_sec / in_cue_sec /
+      clip_sec as JSON.
 
   stem-seam-test.py predecessor <work-dir> <trim-samples>
       Rewrites P shortened by <trim-samples> at its end, so X starts (and so
@@ -33,7 +32,7 @@
 Why clicks: the script cannot hear a stutter, but a stutter on a beat grid is
 an interval that is not one beat (a bar shortened by the seam overlap, a beat
 played twice or not at all). Every source here — X's drums, the borrowed loop
-the worker builds from them, Y's drums — sits on ONE continuous 0.5 s grid
+the clip carries, Y's drums — sits on ONE continuous 0.5 s grid
 when the seams are right, so any interval off 0.5 s is the seam's fault.
 """
 
@@ -50,9 +49,9 @@ BEAT = 0.5          # 120 BPM
 BAR = 4 * BEAT
 X_DUR = 60.0
 Y_DUR = 60.0
-OUTRO_SECONDS = 20.0  # analyze_worker default: tail window = decoded dur - 20 s
-HEAD_SECONDS = 40.0   # analyze_worker default ANALYZE_SECONDS
-WIND_DOWN = 54.0      # X's outro "wind-down" start: the last usable bar ends here
+WIND_DOWN = 54.0      # where X hands out to the clip, a bar line
+CARRY_BARS = 4        # X's clicks under Y's opening
+HANDOFF_BARS = 6      # where the clip hands over to Y
 
 # P's length in samples, less this trim (STEM_SEAM_P_TRIM). A predecessor of
 # exactly 60 s ends on a frame boundary, and so does every seam after it; a
@@ -105,13 +104,7 @@ def stereo(x):
     return np.stack([x, x], axis=1)
 
 
-def write_stems(dirpath, window, stems):
-    os.makedirs(dirpath, exist_ok=True)
-    for name, data in stems.items():
-        sf.write(os.path.join(dirpath, f"{window}-{name}.flac"), stereo(data), SR, subtype="PCM_16", format="FLAC")
-
-
-def prepare(work, repo):
+def prepare(work):
     os.makedirs(work, exist_ok=True)
     # Full tracks = sum of their stems, exactly what the station would decode.
     x_st = {"drums": click_train(X_DUR), "other": pad(X_DUR, 110.0),
@@ -122,32 +115,19 @@ def prepare(work, repo):
     sf.write(os.path.join(work, "p.flac"), stereo(sum(x_st.values())), SR, subtype="PCM_16", format="FLAC")
     sf.write(os.path.join(work, "y.flac"), stereo(sum(y_st.values())), SR, subtype="PCM_16", format="FLAC")
 
-    tail_start = X_DUR - OUTRO_SECONDS
-    a = int(tail_start * SR)
-    write_stems(os.path.join(work, "stems-x"), "tail", {k: v[a:] for k, v in x_st.items()})
-    with open(os.path.join(work, "stems-x", "tail-meta.json"), "w") as f:
-        json.dump({"tail_start_sec": tail_start, "duration_sec": X_DUR}, f)
-    h = int(HEAD_SECONDS * SR)
-    write_stems(os.path.join(work, "stems-y"), "head", {k: v[:h] for k, v in y_st.items()})
-
-    sys.path.insert(0, os.path.join(repo, "controller", "scripts"))
-    import analyze_worker  # noqa: E402 — stdlib-only at import; numpy/soundfile inside the op
-
-    out_bars = [int(round(b * 1000)) for b in np.arange(tail_start, X_DUR + 1e-9, BAR)]
-    in_bars = [int(round(b * 1000)) for b in np.arange(0.0, HEAD_SECONDS - 1.0, BAR)]
-    res = analyze_worker.render_transition({
-        "out": {"stems_dir": os.path.join(work, "stems-x"), "duration_s": X_DUR,
-                "outro": {"start_ms": int(WIND_DOWN * 1000), "bars": out_bars, "lufs": None},
-                "gain_db": 0.0},
-        "in": {"stems_dir": os.path.join(work, "stems-y"), "bars": in_bars, "gain_db": 0.0},
-        "out_dir": work,
-        "clip_name": "clip.wav",
-        "target_lufs": -14,
-    })
-    if not res.get("ok"):
-        print(json.dumps(res))
-        sys.exit(1)
-    print(json.dumps({k: res[k] for k in ("blend_start_sec", "in_cue_sec", "clip_sec")}))
+    # The clip, on the same beat grid: X's last bar of clicks before WIND_DOWN
+    # carries on under Y's opening for four bars, Y's own clicks come in on bar
+    # five, and two bars later the clip hands over to Y.
+    bar = int(BAR * SR)
+    n = HANDOFF_BARS * bar
+    end = int(WIND_DOWN * SR)
+    loop = x_st["drums"][end - bar:end]
+    clip = y_st["other"][:n].copy()
+    clip[CARRY_BARS * bar:] += y_st["drums"][CARRY_BARS * bar:n]
+    for k in range(CARRY_BARS):
+        clip[k * bar:(k + 1) * bar] += loop * 0.7
+    sf.write(os.path.join(work, "clip.wav"), stereo(clip), SR, subtype="PCM_16", format="WAV")
+    print(json.dumps({"blend_start_sec": WIND_DOWN, "in_cue_sec": HANDOFF_BARS * BAR, "clip_sec": n / SR}))
 
 
 def y_format(work, fmt):
@@ -652,7 +632,7 @@ def cuein_analyse(work, predictions_path, liq_label):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "prepare":
-        prepare(sys.argv[2], sys.argv[3])
+        prepare(sys.argv[2])
     elif cmd == "y-format":
         y_format(sys.argv[2], sys.argv[3])
     elif cmd == "predecessor":

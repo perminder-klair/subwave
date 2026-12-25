@@ -50,6 +50,7 @@ export type ShortlistPlanningContext = {
   // the expected predecessor's measured analysis. Orders the finished
   // shortlist (orderByTransitionFit); absent, the plan's order stands.
   transitionTarget?: Analysis | null;
+  programmeTarget?: boolean;
   // queue.neighbourArtistRoots(artistVarietyWindow): the acts just played or
   // already queued. Absent (a prepared episode, the Discovery Bench), the
   // list is offered without spacing.
@@ -377,7 +378,7 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
   const order = (facts: HotMixFacts | null) => {
     // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
     const fit = target ? orderByTransitionFit(result.candidates, target, (candidate) => {
-      const analysis = library.pickAnalysisFor(candidate, false);
+      const analysis = library.bpmKeyFor(candidate, context.programmeTarget ? 'track' : 'head');
       return hotMix ? { ...analysis, bpm: facts!.tempoOf(candidate) } : analysis;
     }, offers) : result.candidates;
     // Then, with the show's phrase-ready preference, the tracks a phrase mix

@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { AdminResponseError, adminJson, useAdminMutation } from '../../../lib/admin-query';
 import { BOARD_HOUR_PX, useBoardDensity } from '../../../lib/adminView';
+import { isTyping } from '../../../lib/isTyping';
 import { notify, errorMessage } from '../../../lib/notify';
 import { fmtClock, normalizeStationLocale, zonedDayHour } from '../../../lib/format';
 import type { StationLocale } from '../../../lib/types';
@@ -23,11 +24,13 @@ import SaveBar from './SaveBar';
 import EditorBand, { LineEditor } from './EditorBand';
 import type { EditorLine, Suggestion } from './EditorBand';
 import { ColorChip, Mu } from './bits';
+import type { WeekHistory } from './history';
+import { commitWeek, redoWeek, savedWeek, startHistory, undoWeek } from './history';
 import type { Block, DragPlan, Schedule, ScheduleShow } from './lib';
 import {
-  DAYS, SHOW_COLORS, applyRunDrag, blockAhead, blockAt, bookedHours, cloneWeek, dayBlocks,
-  dayName, diffCells, diffRanges, emptyWeek, fillDayToggle, fillHourToggle,
-  hhmm, resizeBlock, setRange, showHours, weekOrders,
+  DAYS, applyRunDrag, blockAhead, blockAt, bookedHours, cloneWeek, copyDay, dayBlocks,
+  dayName, daysLabel, diffCells, diffRanges, emptyWeek, fillDayToggle, fillHourToggle,
+  hhmm, occupants, resizeBlock, setRange, showColorAt, showHours, toggleDay, weekOrders,
 } from './lib';
 import { settingsKeys, useSettingsQuery } from '../settings/queries';
 import { scheduleKeys, useScheduleOverrideQuery } from './queries';
@@ -84,7 +87,8 @@ export default function SchedulePanel() {
   const router = useRouter();
   const [shows, setShows] = useState<ScheduleShow[]>([]);
   const [personas, setPersonas] = useState<Persona[]>([]);
-  const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [history, setHistory] = useState<WeekHistory | null>(null);
+  const schedule = history?.week ?? null;
   const [serverSchedule, setServerSchedule] = useState<Schedule | null>(null);
   const [tz, setTz] = useState<string | undefined>(undefined);
   const [locale, setLocale] = useState<StationLocale>(normalizeStationLocale(undefined));
@@ -139,7 +143,7 @@ export default function SchedulePanel() {
       setPersonas(j.values?.personas || []);
       setTz(j.values?.timezone || j.serverTimezone);
       setLocale(normalizeStationLocale(j.values?.locale));
-      setSchedule(week);
+      setHistory(startHistory(week));
       setServerSchedule(cloneWeek(week));
       const { dow, hour } = zonedDayHour(new Date(), j.values?.timezone || j.serverTimezone);
       const b = blockAt(week, dow, hour);
@@ -175,10 +179,8 @@ export default function SchedulePanel() {
     }
   }, [now, tz]);
 
-  const colorOf = (id: string | null | undefined): string => {
-    const idx = id ? shows.findIndex(s => s.id === id) : -1;
-    return idx >= 0 ? (SHOW_COLORS[idx % SHOW_COLORS.length] ?? 'transparent') : 'transparent';
-  };
+  const colorOf = (id: string | null | undefined): string =>
+    showColorAt(id ? shows.findIndex(s => s.id === id) : -1);
   const showById = (id: string | null) => shows.find(s => s.id === id) ?? null;
   const personaName = (id: string) => personas.find(p => p.id === id)?.name || '—';
   // Bare values only — "Saaya · night · low", no field labels.
@@ -224,27 +226,31 @@ export default function SchedulePanel() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [armedId]);
 
+  /** Every edit to the week goes through here, named, so undo can say what it takes
+   *  back. The toast is the live region, so it confirms too. */
+  const editWeek = (next: Schedule, label: string) => {
+    setHistory(cur => (cur ? commitWeek(cur, next, label) : cur));
+    const saved = serverSchedule !== null && diffCells(serverSchedule, next) === 0;
+    notify.ok(saved ? `${label} — the week is as saved.` : `${label} — unsaved until you save the week.`);
+  };
+
   /** Day header with a show armed: all 24 hours, or clear when the day already
    *  runs nothing else, so a second click undoes the first. */
   const fillDay = (day: number) => {
     if (!schedule || !armedShow) return;
     const next = fillDayToggle(schedule, day, armedShow.id);
-    setSchedule(next);
     const cleared = (next[day] ?? []).every(c => c == null);
-    notify.ok(cleared
-      ? `${dayName(day)} cleared — unsaved until you save the week.`
-      : `“${armedShow.name}” across ${dayName(day)} — unsaved until you save the week.`);
+    editWeek(next, cleared ? `${dayName(day)} cleared` : `“${armedShow.name}” across ${dayName(day)}`);
   };
 
   /** Gutter hour with a show armed: that hour every day, same toggle-off rule. */
   const fillHour = (hour: number) => {
     if (!schedule || !armedShow) return;
     const next = fillHourToggle(schedule, hour, armedShow.id);
-    setSchedule(next);
     const cleared = DAYS.every(d => next[d.key]?.[hour] == null);
-    notify.ok(cleared
-      ? `${hhmm(hour)} cleared all week — unsaved until you save the week.`
-      : `“${armedShow.name}” at ${hhmm(hour)} every day — unsaved until you save the week.`);
+    editWeek(next, cleared
+      ? `${hhmm(hour)} cleared all week`
+      : `“${armedShow.name}” at ${hhmm(hour)} every day`);
   };
 
   const pick = (b: Block) => {
@@ -258,59 +264,67 @@ export default function SchedulePanel() {
   const applyLine = (value: string | null) => {
     if (!schedule) return;
     const days = lineDays.includes(line.day) ? lineDays : [...lineDays, line.day];
-    setSchedule(setRange(schedule, days, line.start, line.end, value));
+    const when = `${daysLabel(days)} ${hhmm(line.start)} – ${hhmm(line.end)}`;
+    editWeek(
+      setRange(schedule, days, line.start, line.end, value),
+      value ? `“${showById(value)?.name ?? 'show'}” now ${when}` : `${when} cleared`,
+    );
   };
 
-  // Toasts here are the live region, so every booking must confirm like its siblings.
+  // The order's own day must stay inside the set, or `applyLine` re-adds it.
+  const chooseDays = (days: number[]) => {
+    setLineDays(days);
+    if (!days.includes(line.day)) setLine(cur => ({ ...cur, day: days[0] ?? cur.day }));
+  };
+
   const dropShow = (b: Block, showId: string) => {
     if (!schedule || !showById(showId)) return;
-    setSchedule(setRange(schedule, [b.day], b.start, b.start + b.span, showId));
+    editWeek(
+      setRange(schedule, [b.day], b.start, b.start + b.span, showId),
+      `“${showById(showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(b.start)} – ${hhmm(b.start + b.span)}`,
+    );
     setLine({ day: b.day, start: b.start, end: b.start + b.span });
     setLineDays([b.day]);
     setLineShowId(showId);
-    notify.ok(
-      `“${showById(showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(b.start)} – ${hhmm(b.start + b.span)} — unsaved until you save the week.`,
-    );
   };
 
   // Vacated hours fall silent; gained ones overwrite, so a run grows into its neighbour.
   const resizeRun = (b: Block, start: number, end: number) => {
     if (!schedule || !b.showId) return;
-    setSchedule(resizeBlock(schedule, b, start, end));
+    editWeek(
+      resizeBlock(schedule, b, start, end),
+      `“${showById(b.showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(start)} – ${hhmm(end)}`,
+    );
     setLine({ day: b.day, start, end });
     setLineDays([b.day]);
     setLineShowId(b.showId);
-    notify.ok(
-      `“${showById(b.showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(start)} – ${hhmm(end)} — unsaved until you save the week.`,
-    );
   };
 
   const dragRun = (b: Block, plan: DragPlan) => {
     if (!schedule || !b.showId) return null;
     const r = applyRunDrag(schedule, b, plan);
     if (r.week === schedule) return null;
-    setSchedule(r.week);
+    editWeek(
+      r.week,
+      `“${showById(b.showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(r.start)} – ${hhmm(r.end)}`
+      + (r.shifted ? ` (${r.shifted} other show${r.shifted === 1 ? '' : 's'} shifted)` : ''),
+    );
     setLine({ day: b.day, start: r.start, end: r.end });
     setLineDays([b.day]);
     setLineShowId(b.showId);
-    notify.ok(
-      `“${showById(b.showId)?.name ?? 'show'}” now ${dayName(b.day)} ${hhmm(r.start)} – ${hhmm(r.end)}`
-      + (r.shifted ? ` (${r.shifted} other show${r.shifted === 1 ? '' : 's'} shifted)` : '')
-      + ' — unsaved until you save the week.',
-    );
     return r;
   };
 
-  // The removed line lands in the order desk preselected, so a mis-click is one undo away.
+  // The removed line lands in the order desk preselected, ready to book again.
   const removeRun = (b: Block) => {
     if (!schedule || !b.showId) return;
-    setSchedule(setRange(schedule, [b.day], b.start, b.start + b.span, null));
+    editWeek(
+      setRange(schedule, [b.day], b.start, b.start + b.span, null),
+      `“${showById(b.showId)?.name ?? 'show'}” off ${dayName(b.day)} ${hhmm(b.start)} – ${hhmm(b.start + b.span)}`,
+    );
     setLine({ day: b.day, start: b.start, end: b.start + b.span });
     setLineDays([b.day]);
     setLineShowId(b.showId);
-    notify.ok(
-      `“${showById(b.showId)?.name ?? 'show'}” off ${dayName(b.day)} ${hhmm(b.start)} – ${hhmm(b.start + b.span)} — unsaved until you save the week.`,
-    );
   };
 
   // Where the edited line would sit in the week's order stack.
@@ -350,7 +364,7 @@ export default function SchedulePanel() {
     if (!schedule) return false;
     try {
       const j = await saveScheduleMutation.mutateAsync(cloneWeek(schedule));
-      setSchedule(cloneWeek(j.schedule));
+      setHistory(cur => (cur ? savedWeek(cur, schedule, cloneWeek(j.schedule)) : cur));
       setServerSchedule(cloneWeek(j.schedule));
       notify.ok(j.dropped
         ? `Week saved — ${j.dropped} slot(s) skipped (unsaved shows). The current hour applies on the next pick.`
@@ -363,8 +377,37 @@ export default function SchedulePanel() {
   };
 
   const discardEdits = () => {
-    if (serverSchedule) setSchedule(cloneWeek(serverSchedule));
+    if (serverSchedule) editWeek(cloneWeek(serverSchedule), 'Edits discarded');
   };
+
+  const copyDays = (from: number, to: number[]) => {
+    if (schedule) editWeek(copyDay(schedule, from, to), `${dayName(from)} copied onto ${daysLabel(to)}`);
+  };
+
+  const undoLabel = history?.past.at(-1)?.label ?? null;
+  const redoLabel = history?.future[0]?.label ?? null;
+  const gestureRef = useRef(false);
+  const step = (back: boolean): boolean => {
+    const label = back ? undoLabel : redoLabel;
+    if (!label || gestureRef.current) return false;
+    setHistory(cur => (cur ? (back ? undoWeek(cur) : redoWeek(cur)) : cur));
+    notify.info(`${back ? 'Undone' : 'Redone'}: ${label}`);
+    return true;
+  };
+  // Ref-held like the save chord. A dialog over the board keeps the keys to itself.
+  const chordStepRef = useRef<(back: boolean) => boolean>(() => false);
+  chordStepRef.current = back => !reviewOpen && pendingHref === null && step(back);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || isTyping(e.target)) return;
+      const key = e.key.toLowerCase();
+      const redo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+      if (key !== 'z' && !redo) return;
+      if (chordStepRef.current(!redo)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // ⌘S / Ctrl+S saves. Ref-held so the listener registers once but sees the current week.
   const chordSaveRef = useRef<() => boolean>(() => false);
@@ -415,7 +458,10 @@ export default function SchedulePanel() {
             kind: 'Gap',
             text: `${dayName(b.day)} ${hhmm(b.start)} → ${hhmm(b.start + b.span)} is silent. ${show.name} covers that slot most other days.`,
             actionLabel: `Extend ${show.name}`,
-            onAction: () => setSchedule(cur => cur ? setRange(cur, [b.day], b.start, b.start + b.span, show.id) : cur),
+            onAction: () => editWeek(
+              setRange(schedule, [b.day], b.start, b.start + b.span, show.id),
+              `“${show.name}” now ${dayName(b.day)} ${hhmm(b.start)} – ${hhmm(b.start + b.span)}`,
+            ),
             dismissLabel: 'Leave it quiet',
           });
         }
@@ -497,32 +543,34 @@ export default function SchedulePanel() {
     ? null
     : pinnedShow ? colorOf(pinnedShow.id) : curBlock.showId ? colorOf(curBlock.showId) : null;
 
-  const clockLabel = `${now.toLocaleDateString(locale, {
-    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-    timeZone: tz || undefined,
-  })} · ${now.toLocaleTimeString(locale, { timeZone: tz || undefined })}`;
   const zoneLabel = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const editedRanges = serverSchedule ? diffRanges(schedule, serverSchedule) : [];
-  const lineCurrent = blockAt(schedule, line.day, line.start);
+  const orderDays = lineDays.includes(line.day) ? lineDays : [...lineDays, line.day];
+  const held = occupants(schedule, orderDays, line.start, line.end);
+  const heldNames = held.map(id => showById(id)?.name).filter(Boolean);
+  const heldLabel = heldNames.length === 0
+    ? 'is silent now'
+    : held.length === 1
+      ? `is ${heldNames[0]} now`
+      : `holds ${heldNames.slice(0, 2).join(', ')}${heldNames.length > 2 ? ` +${heldNames.length - 2}` : ''} now`;
 
   return (
     <div className="flex min-h-full min-w-0 flex-1 flex-col bg-[var(--card-bg)]">
-      <div className="border-b border-ink px-5 pt-4 pb-3.5 sm:px-[30px]">
+      <div className="border-b border-ink px-5 py-3 sm:px-[30px]">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span className="eyebrow whitespace-nowrap text-vermilion">Show plan · The Rundown</span>
             <span aria-hidden="true" className="hidden h-px w-[18px] bg-[color-mix(in_oklab,var(--ink)_28%,transparent)] sm:block" />
-            <span className="font-mono text-[11.5px] font-bold tracking-[0.06em] text-ink">{clockLabel}</span>
-            <Mu className="text-[9px]">{zoneLabel}</Mu>
+            <Mu className="text-[9px]">Times in {zoneLabel}</Mu>
           </div>
           <div className="ml-auto flex flex-none flex-wrap items-center gap-3 sm:flex-nowrap">
-            <span className="hidden flex-none items-center gap-2 sm:flex">
-              {dirty > 0 && <span aria-hidden="true" className="size-1.5 bg-[var(--accent)]" />}
-              <Mu className={cn('text-[9px] whitespace-nowrap', dirty > 0 && 'text-ink')}>
-                {dirty > 0 ? `${dirty} unsaved edit${dirty === 1 ? '' : 's'}` : 'all changes saved'}
-              </Mu>
-              {dirty > 0 && (
+            {dirty > 0 && (
+              <span className="hidden flex-none items-center gap-2 sm:flex">
+                <span aria-hidden="true" className="size-1.5 bg-[var(--accent)]" />
+                <Mu className="text-[9px] whitespace-nowrap text-ink">
+                  {`${dirty} unsaved edit${dirty === 1 ? '' : 's'}`}
+                </Mu>
                 <button
                   type="button"
                   onClick={() => setReviewOpen(true)}
@@ -530,8 +578,8 @@ export default function SchedulePanel() {
                 >
                   Review
                 </button>
-              )}
-            </span>
+              </span>
+            )}
             <Button asChild variant="default" size="sm" className="min-h-9 sm:min-h-0">
               <Link href="/admin/shows">New show →</Link>
             </Button>
@@ -547,9 +595,6 @@ export default function SchedulePanel() {
           </div>
         </div>
         <h1 className="sr-only">The Rundown — programme the week, one hour at a time</h1>
-        <Mu className="mt-1.5 block text-[9px] tracking-[0.1em]">
-          Empty hours run autonomously · every change goes live on save
-        </Mu>
       </div>
 
       <div className="border-b border-ink bg-[var(--page-bg)]">
@@ -594,31 +639,19 @@ export default function SchedulePanel() {
 
       </div>
 
-      <div className="min-w-0 px-5 pt-[22px] sm:px-[30px]">
-        <div ref={bandRef} className="mb-5 scroll-mt-4">
+      <div className="min-w-0 px-5 pt-4 sm:px-[30px]">
+        <div ref={bandRef} className="mb-4 scroll-mt-4">
           <LineEditor
             shows={shows}
             line={line}
             lineShowId={lineShowId}
-            lineDays={lineDays.includes(line.day) ? lineDays : [...lineDays, line.day]}
-            currentName={showById(lineCurrent.showId)?.name ?? null}
+            lineDays={orderDays}
+            currentLabel={heldLabel}
             colorOf={colorOf}
-            onLineChange={patch => {
-              setLine(cur => ({ ...cur, ...patch }));
-              if (patch.day != null) setLineDays([patch.day]);
-            }}
+            onLineChange={patch => setLine(cur => ({ ...cur, ...patch }))}
             onLineShow={setLineShowId}
-            onToggleLineDay={d => setLineDays(cur =>
-              cur.includes(d)
-                ? (d === line.day ? cur : cur.filter(x => x !== d))
-                : [...cur, d],
-            )}
-            // A preset replaces the set outright, so the sentence's day must move into
-            // it or `applyLine` re-adds the old one.
-            onSetLineDays={days => {
-              setLineDays(days);
-              if (!days.includes(line.day)) setLine(cur => ({ ...cur, day: days[0] ?? cur.day }));
-            }}
+            onToggleLineDay={d => chooseDays(toggleDay(orderDays, d))}
+            onSetLineDays={chooseDays}
             onAir={() => applyLine(lineShowId)}
             onQuiet={() => applyLine(null)}
             orderNo={orderNo}
@@ -647,6 +680,13 @@ export default function SchedulePanel() {
           density={density}
           hourPx={BOARD_HOUR_PX[density]}
           onDensity={setDensity}
+          undoLabel={undoLabel}
+          redoLabel={redoLabel}
+          onUndo={() => step(true)}
+          onRedo={() => step(false)}
+          copyFrom={line.day}
+          onCopyDay={copyDays}
+          onGesture={active => { gestureRef.current = active; }}
         />
       </div>
       <div className="flex-1 pb-1">
@@ -795,20 +835,20 @@ function NowCell({
   return (
     <div
       className={cn(
-        'min-w-0 px-5 py-2 sm:px-[22px]',
+        '@container min-w-0 px-5 py-2 sm:px-[22px]',
         // Stacked at grid-cols-1 the divider runs along the bottom; column rule returns at sm.
         !last && 'border-b border-separator-strong sm:border-r sm:border-b-0',
         className,
       )}
     >
-      <div className="mb-1 flex items-center gap-2">
+      <div className="mb-1 flex flex-wrap items-center gap-x-2">
         {live && <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-[var(--accent)]" />}
-        <span className={cn('eyebrow min-w-0 truncate', live ? 'text-vermilion' : 'text-muted')}>{label}</span>
-        {left && <Mu className="ml-auto flex-none text-[8.5px] whitespace-nowrap">{left}</Mu>}
+        <span className={cn('eyebrow flex-none', live ? 'text-vermilion' : 'text-muted')}>{label}</span>
+        {left && <Mu className="ml-auto flex-none text-[8.5px] whitespace-nowrap @max-[18rem]:hidden">{left}</Mu>}
         <span
           className={cn(
             'flex-none font-mono text-[11px] font-bold tracking-[0.06em] whitespace-nowrap text-ink',
-            !left && 'ml-auto',
+            left ? '@max-[18rem]:ml-auto' : 'ml-auto',
           )}
         >
           {time}
@@ -816,7 +856,7 @@ function NowCell({
       </div>
       <div className="flex items-baseline gap-2">
         <ColorChip color={color} className="size-[11px] self-center" />
-        <span className="max-w-[70%] flex-none overflow-hidden font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
+        <span title={name} className="max-w-[calc(100%-19px)] min-w-0 flex-none overflow-hidden font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
           {name}
         </span>
         <Mu className="min-w-0 truncate text-[8.5px]">{meta}</Mu>

@@ -15,6 +15,7 @@ import * as playlistStore from '../music/playlists.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as dj from '../llm/dj.js';
 import * as library from '../music/library.js';
+import { STATE_FILE_WATCHES } from '../music/library-file-watch.js';
 import * as likes from './likes.js';
 import { onCacheChange } from '../settings/store.js';
 import { applyKnownTrackCeiling } from '../music/track-duration.js';
@@ -71,7 +72,6 @@ import { sessionRollDue, stationPosition, type StationPosition } from './session
 import { withTrace, pruneOldEvents } from '../observability/events.js';
 import * as archives from './archives.js';
 import * as stemCacheStore from '../music/stem-cache.js';
-import * as pickStems from './pick-stems.js';
 import * as stemBlendStore from './stem-blend.js';
 import * as doctor from '../doctor.js';
 import * as backup from '../backup/scheduled.js';
@@ -1376,6 +1376,19 @@ async function cleanup() {
   } catch (err) {
     queue.log('error', `Library WAL checkpoint failed: ${err.message}`);
   }
+  // Are library.db and playlists.db at their paths still the files this
+  // controller has open? Said once in the booth log when one is not, said when it
+  // clears, and again only if it recurs (music/library-file-watch.ts). Reports
+  // only, never stops the cleanup.
+  for (const watch of STATE_FILE_WATCHES) {
+    try {
+      const file = watch.check();
+      if (file.announce) queue.log('error', file.announce);
+      if (file.cleared) queue.log('scheduler', file.cleared);
+    } catch (err) {
+      console.warn(`[library] ${watch.file.name} file check failed: ${err.message}`);
+    }
+  }
   // Drop event day-files past the retention horizon.
   try {
     const removed = await pruneOldEvents();
@@ -1424,19 +1437,14 @@ async function nightlyDoctor() {
   }
 }
 
-// Stem cache sweep — keep the per-track Demucs stem windows inside the
-// operator's byte budget (feature: stem-blend transitions), evicting by the
-// music/stem-priority.ts ranking rather than by age. The analysis pass
-// settles after itself too. Most hours this reads the usage snapshot and
-// walks nothing (stem-cache.ts); a full walk runs at least once a day, which
-// is what catches dirs added or removed by hand. With pick-time stems on, the
-// dirs of tracks still in the queue go last (pick-stems-policy.ts
-// sweepKeepLast); off, there is no set and the order is the ranking alone.
-// Run by the hourly cleanup; exported for scripts/pick-stems.test.ts.
+// Stem cache sweep — keep the per-track stems an older version saved inside the
+// operator's byte budget, evicting by the music/stem-priority.ts ranking rather
+// than by age. Most hours this reads the usage snapshot and walks nothing
+// (stem-cache.ts); a full walk runs at least once a day, which is what catches
+// dirs added or removed by hand. Run by the hourly cleanup.
 export async function stemCacheSweepTick() {
   try {
-    const keepLast = pickStems.sweepKeepLast(queue.upcoming.map(item => item?.track?.id));
-    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep(undefined, { keepLast });
+    const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep();
     if (offline) queue.log('error', offline);
     if (removed) {
       queue.log('scheduler',

@@ -162,7 +162,7 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
     ? 'Bar-line run'
     : job.kind === 'stem-beats'
     ? 'Stem Beats cue prep'
-    : transitionJob ? 'New Style transition prep' : 'Beat grid run';
+    : transitionJob ? 'Stem mix prep' : 'Beat grid run';
   const statusLabel = (() => {
     if (job.status === 'running') {
       if (job.paused) return job.waiting ? 'Paused before the next track' : 'Pausing after this track';
@@ -172,7 +172,7 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
       if (job.kind === 'half-bar-drops') return 'Placing bar lines';
       if (job.kind === 'stem-beats') return 'Preparing Stem Beats cues';
       if (job.kind === 'stem-beats-selection') return 'Preparing selected transition data';
-      return transitionJob ? 'Preparing New Style transition data' : 'Preparing beat grids';
+      return transitionJob ? 'Preparing stem mix data' : 'Preparing beat grids';
     }
     if (job.status === 'cancelling') return 'Cancelling after this track';
     if (job.status === 'complete') return `${jobLabel} complete`;
@@ -255,7 +255,7 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
         open={confirmOff}
         onOpenChange={setConfirmOff}
         title="Turn off whole-track Beat This grids?"
-        description="The station goes back to Legacy grids. Saved grids and prepared Stem Beats cues are kept, and are used again when you turn grids back on. While they are off, New Style Stems stand down and seams use the normal transition."
+        description="The station goes back to Legacy grids. Saved grids and prepared Stem Beats cues are kept, and are used again when you turn grids back on. While they are off, stem mixes stop and song changes use the normal transition."
         confirmLabel="Turn off grids"
         onConfirm={() => action.mutate({ method: 'PATCH', body: { enabled: false } })}
       />
@@ -298,11 +298,11 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         <legend className="mb-2 font-semibold">Preparation job</legend>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={choice === 'prepare'} onChange={() => setChoice('prepare')} />
-          <span><b>{transitionPrep ? 'Prepare New Style transition data' : 'Prepare beat grids'}</b><br /><span className="text-muted">Fill missing or outdated grids{data?.prepareCues ? ' and fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}{transitionPrep ? '.' : ' in whole-track coverage.'}</span></span>
+          <span><b>{transitionPrep ? 'Prepare stem mix data' : 'Prepare beat grids'}</b><br /><span className="text-muted">Fill missing or outdated grids{data?.prepareCues ? ' and fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}{transitionPrep ? '.' : ' in whole-track coverage.'}</span></span>
         </label>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={selectedRefresh} onChange={() => setChoice('remeasure')} />
-          <span><b>{transitionPrep ? 'Re-scan New Style transition data' : 'Re-measure beat grids'}</b><br /><span className="text-muted">Refresh existing whole-track results{data?.prepareCues ? ' and re-fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}.</span></span>
+          <span><b>{transitionPrep ? 'Re-scan stem mix data' : 'Re-measure beat grids'}</b><br /><span className="text-muted">Refresh existing whole-track results{data?.prepareCues ? ' and re-fit eligible Stem Beats cues' : ''}{data?.prepareBlend ? '; Stem Blend uses these grids with its existing Acoustic Analysis outro cue' : ''}.</span></span>
         </label>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={barLines} onChange={() => setChoice('bar-lines')} />

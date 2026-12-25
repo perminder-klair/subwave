@@ -39,10 +39,16 @@
 //
 // A weak model that forgot the id while holding the track the listener named
 // is still salvaged: a candidate that answers the request keeps the re-pick.
-import { asksForKindOfMusic } from '../../music/request-match.js';
+// When they named a title and an artist, only that recording answers it: a
+// lookup for "Sahib" finds "Sahibaan" too, and reading its credit as the
+// library's spelling of the ask re-picked it for "Standard by Sahib". A
+// misspelt ask goes to the direct lane, which matches spellings itself.
+import { asksForKindOfMusic, requestedRecording } from '../../music/request-match.js';
 import { answersRequest, lookedUpListenerWords, pointsAtOnAir, type ClaimTrack } from '../../util/request-claim.js';
 
 type ToolCall = { name?: string | null; args?: unknown; result?: unknown } | null | undefined;
+
+const asSong = (track: ClaimTrack) => ({ id: '', title: track.title ?? undefined, artist: track.artist ?? undefined, album: track.album ?? undefined });
 
 function openAsk(requestText: string): boolean {
   return asksForKindOfMusic(requestText) || pointsAtOnAir(requestText);
@@ -58,8 +64,9 @@ export function admitsNamedMiss(opts: {
 }): boolean {
   if (opts.id || openAsk(opts.requestText)) return false;
   if (!lookedUpListenerWords(opts.toolCalls, opts.requestText).length) return false;
+  const ask = requestedRecording(opts.requestText);
   for (const track of opts.candidates) {
-    if (answersRequest({ track, requestText: opts.requestText, lookups: opts.lookups, onAir: opts.onAir })) return false;
+    if (ask?.titleAndArtist ? ask.isExact(asSong(track)) : answersRequest({ track, requestText: opts.requestText, lookups: opts.lookups, onAir: opts.onAir })) return false;
   }
   return true;
 }

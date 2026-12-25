@@ -12,7 +12,7 @@ import { PHRASE_READY_FLAG, preferPhraseReady } from '../../../../music/phrase-r
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
-import { leanTowardsTempo } from '../../../../music/tempo-lean.js';
+import { leanBpmOf, leanTowardsTempo } from '../../../../music/tempo-lean.js';
 import { SEED_NOT_A_PICK_CLAUSE } from '../../../../util/pick-seed.js';
 import { slim } from './slim.js';
 import { intersectEpisodeSource, type ArtistEpisodeSource } from '../../../../music/episode-source.js';
@@ -160,6 +160,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 type CollectOptions = {
   maxPerArtist?: number;
   order?: 'source';
+  // What the listener named: offered though it just played, whatever else the
+  // run has shown, so the request path can refuse it by name.
+  keepRecent?: boolean;
   preferredEnergy?: string;
   similarity?: { kind: 'audio' | 'text'; reference: string };
 };
@@ -280,7 +283,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // source-ordered list is an answer, not a draw. Never on a Hot Mix show: its
       // window above already set the order.
       if (!tempoWindow && opts.order !== 'source') {
-        list = leanTowardsTempo(list, scope.tempoAnchorBpm, song => library.bpmKeyFor(song).bpm,
+        list = leanTowardsTempo(list, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
           library.lastAiredInfo(), Date.now());
       }
       // A mood's energy request is a preference: matches first, then the same
@@ -305,7 +308,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         // Relax track recency for the list, not per source (#2320): once `seen`
         // holds a fresh candidate, a source left with only just-played tracks
         // contributes nothing rather than letting them in beside it.
-        allowTrackRelaxation: !holdsFresh(),
+        allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
         maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
         cap,
       });

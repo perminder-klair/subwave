@@ -248,7 +248,6 @@ test('a pass\'s moves keep the stored size true, and nothing walks the cache for
   assert.equal(stored?.stale, false);
   const walks = cache._cacheWalksForTests();
   await cache.usage();
-  await cache.headroomTracks();
   assert.equal(cache._cacheWalksForTests(), walks, 'the next reads use the stored size');
   const walked = await freshWalk();
   assert.deepEqual({ bytes: stored?.bytes, dirs: stored?.dirs }, walked, 'the stored size is what a walk finds');
@@ -326,7 +325,7 @@ test('a walk already under way when the moves land never stores a trusted figure
       assert.ok(moved >= 1 && existsSync(join(QU, gone)), `${stateName}: the moves landed mid-walk`);
       let snap: Parameters<typeof cache.snapshotVerdict>[0]['snap'] = null;
       try { snap = JSON.parse(readFileSync(SNAP, 'utf8')); } catch { /* none stored */ }
-      const trusted = cache.snapshotVerdict({ snap, root: ROOT, nowMs: Date.now(), pendingAlive: false }) === 'use';
+      const trusted = cache.snapshotVerdict({ snap, root: ROOT, nowMs: Date.now() }) === 'use';
       rmSync(SNAP, { force: true });
       const disk = await cache.usage();
       if (trusted) {
@@ -350,24 +349,6 @@ test('deleting aged quarantines alone leaves the stored size exactly as it was',
   assert.equal(rep.quarantined, 0);
   assert.equal(readFileSync(SNAP, 'utf8'), before);
   assert.equal((await cache.storedUsage())?.fresh, true);
-});
-
-test('with a pass writing stems, a pass\'s moves keep the figure, flagged stale', async () => {
-  // The analysis pass settles onto its own base, and a dir it wrote could be
-  // among the moved ones, so no delta goes in: the figure stays for the budget
-  // field, and the next sweep re-measures.
-  const N = NOW_BASE + 940 * DAY;
-  await purge.runOrphanPurge({ knownIds: ['_sentinel'], confirm: true, now: N });
-  seedStem();
-  const measuredAt = new Date().toISOString();
-  writeLegacySnap({ version: 1, root: ROOT, bytes: 5_000_000_000, dirs: 400, measuredAt, updatedAt: measuredAt });
-  assert.equal(await cache.markPassPending(), true);
-  const rep = await purge.runOrphanPurge({ knownIds: ['_sentinel'], confirm: true, now: N + DAY });
-  assert.ok(rep.quarantined >= 1);
-  const usage = await cache.storedUsage();
-  assert.equal(usage?.bytes, 5_000_000_000, 'the figure is still reported');
-  assert.equal(usage?.stale, true);
-  rmSync(SNAP, { force: true });
 });
 
 test('a dry run leaves the usage figure as it found it', async () => {
@@ -514,7 +495,7 @@ test('the grammar reads what the analyzer really writes', async () => {
   const dir = join(ROOT, id);
   mkdirSync(dir, { recursive: true });
   for (const w of ['head', 'tail'] as const) {
-    for (const s of cache.STEM_NAMES) writeFileSync(cache.stemPath(id, w, s), 'x');
+    for (const s of cache.STEM_NAMES) writeFileSync(join(cache.dirFor(id), `${w}-${s}.flac`), 'x');
   }
   writeFileSync(join(dir, 'tail-meta.json'), '{}');
   const t = new Date(NOW_BASE - 30 * DAY);

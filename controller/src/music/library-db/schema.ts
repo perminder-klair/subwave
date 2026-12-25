@@ -1,6 +1,7 @@
 // Schema migrations, versioned by PRAGMA user_version; run in order on open.
 
 import Database from 'better-sqlite3';
+import { ensureBpmReviewTable } from './bpm-review.js';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureBarStructures } from './bar-structure.js';
@@ -722,6 +723,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
+  ensureBpmReviewTable(d);
   // Stem Beats cues and the transition-refresh seed: by name and never
   // throwing, like the grids above.
   ensureStemBeatsCues(d);
@@ -1039,9 +1041,8 @@ function vecCount(d: Database.Database): number {
 //   - `grid_provenance_json`: where a Beat This grid came from (model,
 //     window, source fingerprint, timing evidence), written beside beats_json
 //     and bars_json. NULL until a learned grid is measured.
-//   - `stems_tail_misses`: stem passes in a row whose proven tail did not land
-//     (#2238, music/stem-stamp-policy.ts). Such a pass leaves stems_at unset so
-//     the backfill tries again, up to a bound. NULL = none; reset with stems_at.
+//   - `stems_tail_misses`: unused since #2661 (it counted failed saves of a
+//     track's stems); the column stays, so an older version still opens the file.
 //
 // Several processes open this DB, and two can both find a column missing on the
 // first open after an upgrade, so the ALTERs re-read under the write lock. The
@@ -1078,6 +1079,7 @@ function ensureNamedColumns(d: Database.Database): void {
     // answer for it yet (a failure, a pass that ended early, --limit): later
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
+    ['tail_bpm', 'REAL'], ['head_bpm', 'REAL'], ['track_bpm', 'REAL'], ['track_bpm_estimate', 'TEXT'],
     ['grid_provenance_json', 'TEXT'],
     // The whole-file pass's 25 ms levels (loudness v3, music/fine-levels.ts),
     // or its unavailable marker. NULL = the figure predates them, or none.

@@ -96,12 +96,12 @@ after(async () => {
   await removeTempDir(root);
 });
 
-async function newStyleStemBeats(on: boolean) {
-  await settings.update({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: on } });
+async function stemMixes(on: boolean) {
+    await settings.update({ transitions: { stemMixes: on } });
 }
 
-test('with Stem Beats on, a bulk scan walks the library instead of an empty selection', async () => {
-  await newStyleStemBeats(true);
+test('with stem mixes on, a bulk scan walks the library instead of an empty selection', async () => {
+  await stemMixes(true);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));
   assert.equal(started.body.job.kind, 'beat-grid');
@@ -110,8 +110,8 @@ test('with Stem Beats on, a bulk scan walks the library instead of an empty sele
   assert.equal(job.total, 2, 'both library tracks are in the scan');
 });
 
-test('with Stem Beats off, a bulk scan starts instead of a misleading 409', async () => {
-  await newStyleStemBeats(false);
+test('with stem mixes off, a bulk scan starts instead of a misleading 409', async () => {
+  await stemMixes(false);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));
   assert.equal(started.body.job.kind, 'beat-grid');
@@ -119,7 +119,7 @@ test('with Stem Beats off, a bulk scan starts instead of a misleading 409', asyn
 });
 
 test('an explicit selection is still a selected scan', async () => {
-  await newStyleStemBeats(true);
+  await stemMixes(true);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false, trackIds: ['one'] });
   assert.equal(started.status, 202, JSON.stringify(started.body));
   assert.equal(started.body.job.kind, 'stem-beats-selection');

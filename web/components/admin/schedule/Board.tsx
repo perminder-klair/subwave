@@ -3,10 +3,11 @@
 
 import type {
   ComponentPropsWithoutRef, DragEvent, KeyboardEvent, PointerEvent,
+  ReactNode,
 } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { FoldHorizontal, GripVertical, Rows2, Rows4 } from 'lucide-react';
+import { CircleHelp, Clock, Copy, FoldHorizontal, GripVertical, Redo2, Rows2, Rows4, Undo2 } from 'lucide-react';
 import {
   DndContext, KeyboardSensor, MouseSensor, TouchSensor,
   useDraggable, useSensor, useSensors,
@@ -30,13 +31,16 @@ import {
 import { ScrollArea, ScrollBar } from '../../ui/scroll-area';
 import { Seg } from '../ui';
 import { ColorChip, Mu } from './bits';
+import { CopyDay } from './CopyDay';
 import type {
   Block, DragPlan, RunDragResult, RunPlacement, Schedule, ScheduleShow,
 } from './lib';
 import {
-  DAYS, HOURS, applyRunDrag, blockKeys, dayBlocks, hh, planRunDrag, resizedRun,
+  DAYS, HOURS, applyRunDrag, blockKeys, bookedHours, dayBlocks, hh, planRunDrag, resizedRun,
 } from './lib';
 
+/** Hour zero's distance from the board's top: a day head and its body padding. */
+const HEAD_PX = 44;
 const DND_TYPE = 'text/x-subwave-show';
 const RUN_DRAG_MODIFIERS = [restrictToVerticalAxis];
 
@@ -96,6 +100,17 @@ export interface BoardProps {
   density: BoardDensity;
   hourPx: number;
   onDensity: (d: BoardDensity) => void;
+  /** The edit each would take back or redo, in words. null = none. */
+  undoLabel: string | null;
+  redoLabel: string | null;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** The day the copy form starts from: the last one worked on. */
+  copyFrom: number;
+  onCopyDay: (from: number, to: number[]) => void;
+  /** A card is being dragged or resized. Undo waits: the gesture holds the week
+   *  it started from and would write over the undone one. */
+  onGesture: (active: boolean) => void;
 }
 
 export default function Board({
@@ -103,10 +118,41 @@ export default function Board({
   colorOf, hoursOf, onPick, onRemove, onResize, onDropShow, onDragRun,
   armedShowId, onArmShow, onFillDay, onFillHour,
   density, hourPx, onDensity,
+  undoLabel, redoLabel, onUndo, onRedo, copyFrom, onCopyDay, onGesture,
 }: BoardProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   useDynamicStyle(gridRef, { '--hour-px': `${hourPx}px` });
   const armedName = shows.find(s => s.id === armedShowId)?.name ?? null;
+
+  const silent = 168 - bookedHours(schedule);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpId = useId();
+  const [copyOpen, setCopyOpen] = useState(false);
+  const copyId = useId();
+
+  // From sm up the board scrolls inside itself, and opens on the hour on air with
+  // the page left at the top. A density change keeps the hour that was in view.
+  // On a phone the board is as tall as the week and the page scrolls: this does
+  // nothing there, and the Now button is the way down.
+  const openedAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const view = gridRef.current?.closest<HTMLElement>('[data-radix-scroll-area-viewport]');
+    if (!view) return;
+    if (openedAt.current == null) {
+      view.scrollTop = HEAD_PX + (hourPx * nowMinute) / 60 - view.clientHeight * 0.4;
+    } else if (openedAt.current !== hourPx) {
+      view.scrollTop *= hourPx / openedAt.current;
+    }
+    openedAt.current = hourPx;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the clock ticking must not scroll the board
+  }, [hourPx]);
+
+  const showNow = () => {
+    const line = gridRef.current?.querySelector('[data-schedule-now="line"]')
+      ?? gridRef.current?.querySelector('[data-schedule-now="tag"]');
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    line?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center', inline: 'center' });
+  };
 
   const [dragRun, setDragRun] = useState<DragRun | null>(null);
   const [plan, setPlan] = useState<DragPlan | null>(null);
@@ -141,6 +187,7 @@ export default function Board({
     useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates }),
   );
   const endDrag = () => {
+    onGesture(false);
     activeDrag.current = null;
     keyboardSteps.current = 0;
     setDragRun(null);
@@ -212,6 +259,7 @@ export default function Board({
     keyboardSteps.current = 0;
     activeDrag.current = moving;
     setDragRun(moving);
+    onGesture(true);
   };
 
   const onRunDragMove = (event: DragMoveEvent) => {
@@ -257,18 +305,59 @@ export default function Board({
       onDragCancel={endDrag}
     >
       <section>
-      <div className="mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 sm:px-[30px]">
-        <Mu className="min-w-0 flex-1 tracking-[0.08em] sm:hidden">
+      <div className="mb-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 sm:px-[30px]">
+        <Mu className={cn('min-w-0 flex-1 tracking-[0.08em] max-sm:basis-full', armedName && 'text-ink')}>
           {armedName
-            ? `${armedName} is armed — tap an hour to book it, or a day header for the whole day`
-            : 'Tap a silent hour to book a show — tap a card to edit its order, hold its grip to move it within the day, or tap its × to take it off the air'}
+            ? `${armedName} is picked up — press an hour, a day name or an hour on the left to book it · Esc puts it down`
+            : silent > 0
+              ? `${silent} silent hour${silent === 1 ? '' : 's'} — press one to book a show`
+              : 'Every hour of the week is booked'}
         </Mu>
-        <Mu className="hidden min-w-0 flex-1 tracking-[0.08em] sm:block">
-          {armedName
-            ? `${armedName} is armed — click any hour to book it, a day header for the whole day, or an hour in the gutter for that hour all week`
-            : 'Click a silent hour (or drag a show onto it) to book a show — click a card to edit its order, drag its grip to move it within its day (drop it on another show and the two trade places), drag its top or bottom edge to change its hours, its × to take it off the air'}
-        </Mu>
-        <span className="ml-auto flex flex-none items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center gap-2 sm:flex-none sm:flex-nowrap">
+          <button
+            type="button"
+            disabled={!undoLabel}
+            onClick={onUndo}
+            aria-label="Undo"
+            title={undoLabel ? `Undo (Ctrl+Z): ${undoLabel}` : 'Nothing to undo'}
+            className={TOOL_BUTTON}
+          >
+            <Undo2 size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            disabled={!redoLabel}
+            onClick={onRedo}
+            aria-label="Redo"
+            title={redoLabel ? `Redo (Ctrl+Shift+Z): ${redoLabel}` : 'Nothing to redo'}
+            className={TOOL_BUTTON}
+          >
+            <Redo2 size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-expanded={copyOpen}
+            aria-controls={copyOpen ? copyId : undefined}
+            onClick={() => setCopyOpen(o => !o)}
+            className={cn(TOOL_BUTTON, copyOpen && 'border-ink text-ink')}
+          >
+            <Copy size={13} strokeWidth={1.75} aria-hidden />
+            Copy a day
+          </button>
+          <button type="button" onClick={showNow} className={TOOL_BUTTON} title="Scroll to the hour on air">
+            <Clock size={13} strokeWidth={1.75} aria-hidden />
+            Now
+          </button>
+          <button
+            type="button"
+            aria-expanded={helpOpen}
+            aria-controls={helpId}
+            onClick={() => setHelpOpen(o => !o)}
+            className={cn(TOOL_BUTTON, helpOpen && 'border-ink text-ink')}
+          >
+            <CircleHelp size={13} strokeWidth={1.75} aria-hidden />
+            Help
+          </button>
           <Mu className="hidden text-[8.5px] sm:inline">Rows</Mu>
           <Seg
             value={density}
@@ -300,10 +389,36 @@ export default function Board({
         </span>
       </div>
 
-      <div className="mx-5 mb-3.5 border border-ink bg-[var(--page-bg)] sm:mx-[30px]">
+      {copyOpen && (
+        <CopyDay
+          id={copyId}
+          schedule={schedule}
+          initialDay={copyFrom}
+          onCopy={onCopyDay}
+          onClose={() => setCopyOpen(false)}
+        />
+      )}
+
+      <div id={helpId} hidden={!helpOpen} className="mx-5 mb-3 border border-separator-strong bg-[var(--page-bg)] p-4 sm:mx-[30px]">
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-2.5 text-[12px] leading-[1.5] text-ink sm:grid-cols-2">
+          <HelpItem term="Book">Press a silent hour and choose a show, or drag one onto it from the shelf.</HelpItem>
+          <HelpItem term="Fill">Press a show on the shelf to pick it up, then press hours, a day name for the whole day, or an hour on the left for the whole week.</HelpItem>
+          <HelpItem term="Edit">Press a card to load it into the order above.</HelpItem>
+          <HelpItem term="Move">Drag a card by its grip, within its day. Drop it on another show and they change places.</HelpItem>
+          <HelpItem term="Resize">Drag a card’s top or bottom edge.</HelpItem>
+          <HelpItem term="Remove">Press the × on a card.</HelpItem>
+          <HelpItem term="Copy a day">Make other days the same as one, silent hours included.</HelpItem>
+          <HelpItem term="Undo">Ctrl+Z takes back the last edit and Ctrl+Shift+Z puts it back (⌘ on a Mac). It still works after a save; save again to put it on air.</HelpItem>
+          <HelpItem term="Silent hours">The station runs itself and picks its own music.</HelpItem>
+          <HelpItem term="Saving">Nothing changes on air until you save the week.</HelpItem>
+        </dl>
+      </div>
+
+      <div className="mx-5 mb-3 border border-ink bg-[var(--page-bg)] sm:mx-[30px]">
         <FoldChips
           className="gap-2 px-3 py-2.5"
           limit={6}
+          oneRow
           noun="shows"
           keep={i => shows[i]?.id === armedShowId}
           lead={<span className="eyebrow mr-1 flex-none text-ink">The shelf</span>}
@@ -356,9 +471,15 @@ export default function Board({
         <span aria-hidden="true">▸</span>
       </Mu>
 
-      <ScrollArea>
-        <div ref={gridRef} className="flex w-max min-w-full items-start gap-2.5 pb-1.5 sm:w-full">
-          <div className="sticky left-0 z-10 w-[42px] flex-none bg-[var(--card-bg)] pt-[43px]">
+      {/* Radix lays the content out as a table, which grows to its longest show name
+          and pushes Sunday off the edge; as a block the seven days share the width.
+          Its overscroll containment would trap the page's wheel at either end. The
+          scroll padding keeps a card reached by Tab clear of the day names. */}
+      <ScrollArea className="sm:max-h-[max(26rem,calc(100dvh-25rem))] sm:[&>[data-radix-scroll-area-viewport]]:scroll-pt-11 sm:[&>[data-radix-scroll-area-viewport]]:overscroll-y-auto! sm:[&>[data-radix-scroll-area-viewport]>div]:block!">
+        <div ref={gridRef} className="flex w-max min-w-full items-start gap-2.5 pr-5 pb-1.5 sm:w-full sm:pr-[30px]">
+          <div className="sticky left-0 z-10 w-[42px] flex-none bg-[var(--card-bg)]">
+            <div aria-hidden="true" className="h-[43px] bg-[var(--card-bg)] sm:sticky sm:top-0 sm:z-10" />
+            <NowTag minute={nowMinute} />
             {HOURS.map(h => (
               // aria-disabled, not disabled: Firefox drops the tooltip and focus
               // on a disabled control, and the title is the only explanation here.
@@ -410,6 +531,7 @@ export default function Board({
                 onPick={onPick}
                 onRemove={onRemove}
                 onResize={onResize}
+                onGesture={onGesture}
                 onDropShow={onDropShow}
                 dragRun={dragRun}
                 dragStart={d.key === dragDay ? (preview?.start ?? dragRun?.block.start ?? null) : null}
@@ -427,9 +549,6 @@ export default function Board({
         </div>
         <ScrollBar orientation="horizontal" />
       </ScrollArea>
-      <Mu className="mt-1 block px-5 tracking-[0.08em] sm:px-[30px]">
-        Hatched hours are silent — click one to book a show, or leave the station to run itself
-      </Mu>
       </section>
     </DndContext>
   );
@@ -437,7 +556,7 @@ export default function Board({
 
 function DayColumn({
   label, name, today, nowMinute, blocks, colorOf, shows, density, hourPx, armedShowId, armedName,
-  onToggleFold, onFillDay, onPick, onRemove, onResize, onDropShow,
+  onToggleFold, onFillDay, onPick, onRemove, onResize, onGesture, onDropShow,
   dragRun, dragStart, domOrder,
   runPlacements,
   onRunNudge,
@@ -458,6 +577,7 @@ function DayColumn({
   onPick: (b: Block) => void;
   onRemove: (b: Block) => void;
   onResize: (b: Block, start: number, end: number) => void;
+  onGesture: (active: boolean) => void;
   onDropShow: (b: Block, showId: string) => void;
   dragRun: DragRun | null;
   dragStart: number | null;
@@ -467,6 +587,7 @@ function DayColumn({
 }) {
   const showById = (id: string | null) => shows.find(s => s.id === id) ?? null;
   const booked = blocks.reduce((a, b) => a + (b.showId ? b.span : 0), 0);
+  const count = blocks.filter(b => b.showId).length;
 
   const hoursRef = useRef<HTMLDivElement>(null);
 
@@ -481,12 +602,9 @@ function DayColumn({
   return (
     // Phone: fixed-width strip so the next day peeks past the edge. From sm up
     // `min-w-0` lets the seven columns divide the board's width.
-    // Today's clock gets its own gutter so it cannot cover a card's title.
-    <div className={cn(
-      'flex min-w-[164px] flex-1 flex-col border border-ink bg-[var(--page-bg)] sm:min-w-0',
-      today && 'mr-[var(--now-gutter)] [--now-gutter:4rem]',
-    )}>
-      <div className="flex h-[38px] items-stretch border-b border-solid border-b-ink">
+    <div className="flex min-w-[164px] flex-1 flex-col border-x border-b border-ink bg-[var(--page-bg)] sm:min-w-0">
+      {/* Stays put while the hours scroll under it; z-30 clears a card mid-drag (z-20). */}
+      <div className="@container flex h-[39px] flex-none items-stretch border-y border-solid border-y-ink bg-[var(--page-bg)] sm:sticky sm:top-0 sm:z-30">
         <button
           type="button"
           onClick={armedShowId ? onFillDay : onToggleFold}
@@ -497,11 +615,11 @@ function DayColumn({
         >
           <span
             aria-hidden="true"
-            className={cn('size-[7px] flex-none rounded-full', today ? 'bg-[var(--accent)]' : 'bg-ink')}
+            className={cn('size-[7px] flex-none rounded-full @max-[5rem]:hidden', today ? 'bg-[var(--accent)]' : 'bg-ink')}
           />
-          <span className="font-mono text-[11px] font-bold tracking-[0.16em] text-ink">{label}</span>
-          <span className="ml-auto flex h-5 min-w-5 flex-none items-center justify-center border border-ink bg-[var(--card-bg)] px-1 font-mono text-[9px] font-bold text-ink">
-            {blocks.filter(b => b.showId).length}
+          <span className={cn('font-mono text-[11px] font-bold tracking-[0.16em]', today ? 'text-vermilion' : 'text-ink')}>
+            {label}
+            {today && <span className="sr-only"> (today)</span>}
           </span>
         </button>
         <button
@@ -509,13 +627,13 @@ function DayColumn({
           onClick={onToggleFold}
           aria-label={`Fold ${name} out of the way`}
           title={`Fold ${name} out of the way`}
-          className="flex w-7 flex-none cursor-pointer items-center justify-center border-0 border-l border-solid border-l-separator-strong bg-transparent p-0 text-muted hover:bg-[var(--ink-soft)] hover:text-ink"
+          className="flex w-7 flex-none cursor-pointer items-center justify-center border-0 border-l border-solid border-l-separator-strong bg-transparent p-0 text-muted hover:bg-[var(--ink-soft)] hover:text-ink @max-[5rem]:hidden"
         >
           <FoldHorizontal size={13} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
       {/* Measure landing positions and the ghost from the inner box at hour zero. */}
-      <div className="p-[5px]">
+      <div className="@container p-[5px]">
         <div
           ref={hoursRef}
           className="relative"
@@ -539,6 +657,7 @@ function DayColumn({
                 onPick={onPick}
                 onRemove={onRemove}
                 onResize={onResize}
+                onGesture={onGesture}
                 onDropShow={onDropShow}
                 onRunNudge={onRunNudge}
               />
@@ -557,13 +676,13 @@ function DayColumn({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-t border-separator-strong px-2.5 py-2">
-        <Mu className="text-[8px]">{booked} h booked</Mu>
+      <div className="@container flex items-center gap-2 border-t border-separator-strong px-2.5 py-2">
+        <Mu className="min-w-0 truncate text-[8px] tracking-[0.06em]">{booked} h<span className="@max-[5rem]:hidden"> · {count} show{count === 1 ? '' : 's'}</span></Mu>
         <button
           type="button"
           onClick={onToggleFold}
           title={`Fold ${name} out of the way`}
-          className="ml-auto min-h-9 cursor-pointer border-0 bg-transparent p-0 font-mono text-[8px] tracking-[0.16em] text-muted uppercase hover:text-ink sm:min-h-0"
+          className="ml-auto min-h-9 cursor-pointer border-0 bg-transparent p-0 font-mono text-[8px] tracking-[0.16em] text-muted uppercase hover:text-ink sm:min-h-0 @max-[7rem]:hidden"
         >
           Fold
         </button>
@@ -587,11 +706,9 @@ function FoldedRail({
       title={`Open ${name}`}
       className="flex w-12 flex-none cursor-pointer flex-col items-center gap-3 self-stretch border border-ink bg-[var(--card-bg)] py-2.5 hover:bg-[var(--page-bg)]"
     >
-      <span className="flex h-5 min-w-5 items-center justify-center border border-ink bg-[var(--card-bg)] px-1 font-mono text-[9px] font-bold text-ink">
-        {count}
-      </span>
-      <span className="font-mono text-[11px] font-bold tracking-[0.18em] text-ink uppercase [writing-mode:vertical-rl]">
+      <span className="flex items-center gap-2 font-mono text-[11px] font-bold tracking-[0.18em] text-ink uppercase [writing-mode:vertical-rl] sm:sticky sm:top-2.5">
         {label}
+        <span className="text-[9px] tracking-[0.1em] text-muted">{count} show{count === 1 ? '' : 's'}</span>
       </span>
     </button>
   );
@@ -611,7 +728,7 @@ function FoldedRail({
 // gesture.
 function BoardCard({
   runKey, block, name, color, density, hourPx, previewing, dragOriginStart, runDragging,
-  onPick, onRemove, onResize, onDropShow, onRunNudge,
+  onPick, onRemove, onResize, onGesture, onDropShow, onRunNudge,
 }: {
   runKey: string;
   block: Block;
@@ -625,6 +742,7 @@ function BoardCard({
   onPick: (b: Block) => void;
   onRemove: (b: Block) => void;
   onResize: (b: Block, start: number, end: number) => void;
+  onGesture: (active: boolean) => void;
   onDropShow: (b: Block, showId: string) => void;
   onRunNudge: (b: Block, step: number) => void;
 }) {
@@ -662,6 +780,12 @@ function BoardCard({
 
   const edgeHour = (edge: ResizeEdge) => (edge === 'top' ? block.start : blockEnd);
 
+  const draftAt = (clientY: number) => {
+    const d = drag.current;
+    if (!d) return null;
+    return resizedRun(block, d.edge, edgeHour(d.edge) + Math.round((clientY - d.y0) / hourPx));
+  };
+
   const handleProps = (edge: ResizeEdge) => ({
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
       if (e.button !== 0) return;
@@ -669,21 +793,24 @@ function BoardCard({
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
       drag.current = { edge, y0: e.clientY };
+      onGesture(true);
       setDraft({ start: block.start, end: blockEnd });
     },
     onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
-      const d = drag.current;
-      if (!d) return;
-      const steps = Math.round((e.clientY - d.y0) / hourPx);
-      setDraft(resizedRun(block, d.edge, edgeHour(d.edge) + steps));
+      const next = draftAt(e.clientY);
+      if (next) setDraft(next);
     },
-    onPointerUp: () => {
-      if (drag.current && draft) commit(draft);
+    // Read from the release itself: a fast drag can let go before the last move
+    // has rendered, and `draft` would still be the size it started at.
+    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
+      const next = draftAt(e.clientY);
+      if (next) commit(next);
       drag.current = null;
       setDraft(null);
+      onGesture(false);
     },
     // A cancelled pointer abandons the draft rather than committing it.
-    onPointerCancel: () => { drag.current = null; setDraft(null); },
+    onPointerCancel: () => { drag.current = null; setDraft(null); onGesture(false); },
     onKeyDown: (e: KeyboardEvent) => {
       const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
       if (!step) return;
@@ -695,6 +822,8 @@ function BoardCard({
   // Two lines need both hour units; compact only has the room from three up.
   const showRange = density === 'comfortable' ? span > 1 : span > 2;
   const range = `${hh(start)} – ${hh(end)}`;
+  // The name wraps to as many whole lines as the card has room for.
+  const lines = Math.floor((hourPx * span - 4 - (showRange ? 26 : 4)) / 12.6);
   return (
     <div
       ref={setRefs}
@@ -713,7 +842,7 @@ function BoardCard({
         if (id) onDropShow(block, id);
       }}
       className={cn(
-        'group absolute inset-x-0 text-[#f6f2ea]',
+        'group absolute inset-x-0 text-white',
         'hover:outline-2 hover:-outline-offset-1 hover:outline-ink',
         !draft && !previewing
           && 'transition-[top,height] duration-150 ease-out motion-reduce:transition-none',
@@ -737,15 +866,27 @@ function BoardCard({
         }}
         title={`${name} · ${hh(block.start)} – ${hh(blockEnd)} — click to edit this order, drag its grip (or use the up and down arrow keys) to move these hours, or drag an edge to change them`}
         className={cn(
-          'flex size-full cursor-pointer flex-col overflow-hidden border-0 bg-transparent pr-2 pl-7 text-left text-inherit',
+          // A phone keeps the grip on screen, so the name starts after it. From sm up
+          // the name has the card's full width: touch keeps the grip in the free
+          // corner, a mouse gets the grip and × over the name on hover.
+          'flex size-full cursor-pointer flex-col overflow-hidden border-0 bg-inherit pr-2 pl-7 text-left text-inherit sm:pl-2 @max-[4.5rem]:px-1.5',
+          !showRange && 'sm:pointer-coarse:pr-7',
           showRange ? 'justify-between py-1.5' : 'justify-center py-0.5',
         )}
       >
-        <span className="max-w-full overflow-hidden pr-4 font-mono text-[10.5px] leading-[1.2] font-bold tracking-[0.03em] text-ellipsis whitespace-nowrap uppercase">
+        <span
+          className={cn(
+            // Over the now line (z-5) with the card's colour behind it, so the line
+            // breaks round the words instead of striking them out.
+            'relative z-[6] max-w-full self-start bg-inherit font-mono text-[10.5px] leading-[1.2] font-bold tracking-[0.02em] break-words uppercase',
+            '@max-[4.5rem]:text-[9.5px] @max-[4.5rem]:tracking-normal',
+            lines >= 3 ? 'line-clamp-3 @max-[4.5rem]:line-clamp-4' : lines === 2 ? 'line-clamp-2' : 'line-clamp-1 break-all',
+          )}
+        >
           {name}
         </span>
         {showRange && (
-          <span className="font-mono text-[9px] tracking-[0.06em] whitespace-nowrap opacity-70">
+          <span className="relative z-[6] self-start bg-inherit font-mono text-[9px] tracking-[0.06em] whitespace-nowrap @max-[4.5rem]:hidden">
             {range}
           </span>
         )}
@@ -758,7 +899,12 @@ function BoardCard({
         data-schedule-drag-handle
         aria-label={`Move “${name}” scheduled ${hh(block.start)}:00 – ${hh(blockEnd)}:00`}
         title={`Drag “${name}” within this day. Hold, then drag on a touch screen.`}
-        className="absolute top-1/2 left-0 z-10 grid h-8 w-7 -translate-y-1/2 cursor-grab touch-none place-items-center border-0 bg-transparent p-0 text-inherit opacity-70 focus-visible:ring-1 focus-visible:ring-white focus-visible:outline-none active:cursor-grabbing sm:opacity-0 sm:group-hover:opacity-70 sm:focus-visible:opacity-100"
+        className={cn(
+          'absolute top-1/2 left-0 z-10 grid h-8 w-7 -translate-y-1/2 cursor-grab touch-none place-items-center border-0 bg-transparent p-0 text-inherit opacity-70 focus-visible:ring-1 focus-visible:ring-white focus-visible:outline-none active:cursor-grabbing',
+          'sm:top-auto sm:right-0 sm:bottom-[6px] sm:left-auto sm:h-7 sm:translate-y-0',
+          'sm:pointer-fine:top-[3px] sm:pointer-fine:right-[22px] sm:pointer-fine:bottom-auto sm:pointer-fine:h-[18px] sm:pointer-fine:w-5 sm:pointer-fine:bg-black/55',
+          'sm:pointer-fine:opacity-0 sm:pointer-fine:group-hover:opacity-100 sm:pointer-fine:focus-visible:opacity-100',
+        )}
       >
         <GripVertical size={12} strokeWidth={2} aria-hidden />
       </button>
@@ -784,7 +930,7 @@ function BoardCard({
         onClick={() => onRemove(block)}
         aria-label={`Take “${name}” off the air`}
         title={`Take “${name}” off the air`}
-        className="absolute top-[3px] right-[3px] z-10 flex size-[17px] cursor-pointer items-center justify-center border-0 bg-transparent p-0 font-mono text-[13px] leading-none font-bold text-inherit opacity-0 group-hover:opacity-100 hover:bg-[rgba(0,0,0,0.35)] focus-visible:opacity-100"
+        className="absolute top-[3px] right-[3px] z-10 flex size-[18px] cursor-pointer items-center justify-center border-0 bg-black/55 p-0 font-mono text-[13px] leading-none font-bold text-inherit opacity-0 group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 max-sm:bg-black/35"
       >
         ×
       </button>
@@ -898,9 +1044,10 @@ function DropSlot({
   );
 }
 
-// The station's current time across the board: solid with a time tag in today's
-// column, dashed in the others. Show colours span every hue, so the line is white
-// with a dark halo to read on any card.
+// The station's current time across the board: solid in today's column, dashed in
+// the others, with the time itself in the hour rail (`NowTag`), where it covers no
+// card. Show colours span every hue, so the line is white with a dark halo to read
+// on any of them.
 function NowLine({ minute, today }: { minute: number; today: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useDynamicStyle(ref, { top: `calc(var(--hour-px) * ${minute} / 60)` });
@@ -908,19 +1055,40 @@ function NowLine({ minute, today }: { minute: number; today: boolean }) {
     <div
       ref={ref}
       aria-hidden="true"
+      data-schedule-now={today ? 'line' : undefined}
       className={cn(
         // above the cards, below the sticky hour rail (z-10) and the page header
-        'pointer-events-none absolute -left-[5px] z-[5] [filter:drop-shadow(0_0_1px_rgb(0_0_0/0.9))_drop-shadow(0_1px_3px_rgb(0_0_0/0.5))]',
-        today
-          ? 'right-[calc(-5px_-_var(--now-gutter))] h-[3px] bg-white'
-          : '-right-[5px] border-t-2 border-dashed border-white/60',
+        'pointer-events-none absolute -inset-x-[5px] z-[5] [filter:drop-shadow(0_0_1px_rgb(0_0_0/0.9))_drop-shadow(0_1px_3px_rgb(0_0_0/0.5))]',
+        today ? 'h-[3px] bg-white' : 'border-t-2 border-dashed border-white/60',
       )}
+    />
+  );
+}
+
+/** The time on the hour rail, level with the now line. The rail is sticky, so it
+ *  stays on screen whichever day a phone is showing. */
+function NowTag({ minute }: { minute: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useDynamicStyle(ref, { top: `calc(${HEAD_PX}px + var(--hour-px) * ${minute} / 60 + 1.5px)` });
+  return (
+    <span
+      ref={ref}
+      aria-hidden="true"
+      data-schedule-now="tag"
+      className="pointer-events-none absolute right-0 z-[5] -translate-y-1/2 bg-vermilion px-1 py-[3px] font-mono text-[10.5px] leading-none font-bold tracking-[0.02em] text-white"
     >
-      {today && (
-        <span className="absolute top-1/2 right-0 -translate-y-1/2 bg-vermilion px-2 py-1 font-mono text-[13px] leading-none font-bold tracking-[0.04em] text-white">
-          {hh(Math.floor(minute / 60))}:{hh(minute % 60)}
-        </span>
-      )}
+      {hh(Math.floor(minute / 60))}:{hh(minute % 60)}
+    </span>
+  );
+}
+
+const TOOL_BUTTON = 'flex min-h-9 cursor-pointer items-center gap-1.5 border border-separator-strong bg-transparent px-2.5 font-mono text-[9px] font-bold tracking-[0.12em] text-muted uppercase hover:border-ink hover:text-ink disabled:cursor-default disabled:opacity-40 disabled:hover:border-separator-strong disabled:hover:text-muted sm:min-h-7';
+
+function HelpItem({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-3">
+      <dt className="w-[84px] flex-none font-bold">{term}</dt>
+      <dd className="m-0 min-w-0 flex-1 text-muted">{children}</dd>
     </div>
   );
 }

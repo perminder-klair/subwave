@@ -1244,6 +1244,20 @@ export interface RequestedRecording {
   // Do the words ask for this exact hit to be played, plainly enough that the
   // request agent stops searching on it? Stricter than isExact.
   asksToPlay(song: RequestSong): boolean;
+  // The words name a title and an artist, so only an exact hit answers them.
+  titleAndArtist: boolean;
+}
+
+// The acts of a joint credit the server lists as one name ("Tegi Pannu & SOE").
+// These joins sit inside act names too ("Simon & Garfunkel"), so this split is
+// evidence only beside a matching title, never an artist match of its own.
+const JOINT_CREDIT = /\s*[,;]\s*|\s+(?:&|\+|\/|x|and|with|vs\.?)\s+/iu;
+
+function jointActs(song: RequestSong): string[] {
+  return creditKeys(song).flatMap(credit => {
+    const acts = credit.split(JOINT_CREDIT).map(act => act.trim()).filter(act => requestName(act));
+    return acts.length > 1 ? acts : [];
+  });
 }
 
 // The framing that asks for music outright: "play X", "could you put on X".
@@ -1298,6 +1312,10 @@ function asksBeyond(text: string, title: string, credits: string[]): boolean {
 // "Disturbia - Rihanna" is read as "Rihanna" by "Disturbia". There the track's
 // title and credits must account for every word but framing.
 //
+// "Misunderstood by Tegi Pannu" is also met by "Misunderstood" credited to "Tegi
+// Pannu & SOE", one act of the pair, but only when no recording carries the
+// credit as they wrote it.
+//
 // A pin outranks the model's own reading, so a doubt pins nothing: the model's
 // search still runs. Wrong here is a wrong song on air, and a miss is the
 // behaviour this replaced.
@@ -1310,14 +1328,15 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
   const title = literal.title || literal.bareName;
   if (!title || (literal.title && literal.language)) return null;
   if (!artist && requestName(title).split(' ').every(word => GENERIC_ASK.has(word))) return null;
-  const isExact = (song: RequestSong) => {
+  const meets = (song: RequestSong, acts: string[]) => {
     const name = String(song.title ?? '');
-    const credits = creditKeys(song);
+    const credits = [...creditKeys(song), ...acts];
     const named = (requestTitleMatches(title, name)
-      && (requestArtistMatches(artist, song) || credits.some(credit => headsLiteral(artist ?? '', credit))))
+      && (requestArtistMatches(artist, song) || acts.some(act => requestArtistMatches(artist, { id: song.id, artist: act })) || credits.some(credit => headsLiteral(artist ?? '', credit))))
       || (!framingOnly(name) && namedInRequest(said, name, credits));
     return named && !asksBeyond(said, name, credits);
   };
+  const isExact = (song: RequestSong) => meets(song, []) || meets(song, jointActs(song));
   // An exact hit is evidence; ending the search on it is a decision, so it asks
   // for more (#2528). A title alone is no ask for music: "hello", "thank you" and
   // "who is this?" are titles too, and the model must stay free to answer them
@@ -1329,7 +1348,7 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
   const asksToPlay = (song: RequestSong) => {
     if (!isExact(song)) return false;
     const name = String(song.title ?? '');
-    const credits = creditKeys(song).filter(Boolean);
+    const credits = [...creditKeys(song), ...jointActs(song)].filter(Boolean);
     const untitled = maskNames(said, [name], ' ', false);
     if (!PLAY_LEAD.test(said) && !credits.some(credit => inRequest(untitled, credit))) return false;
     const rest = maskNames(said, [name, ...credits], ' ', false);
@@ -1341,7 +1360,12 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
     asksToPlay,
     // A bare name that is also an act on the page names the act: "play Queen"
     // is not a request for Perfume Genius's "Queen".
-    exactIn: songs => (!artist && songs.some(song => requestArtistMatches(title, song)) ? [] : songs.filter(isExact)),
+    exactIn: songs => {
+      if (!artist && songs.some(song => [song, ...jointActs(song).map(act => ({ id: song.id, artist: act }))].some(credited => requestArtistMatches(title, credited)))) return [];
+      const own = songs.filter(song => meets(song, []));
+      return own.length ? own : songs.filter(isExact);
+    },
+    titleAndArtist: !!(literal.title && artist),
   };
 }
 
@@ -1589,8 +1613,11 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const contextProven = (song: RequestSong) => !match.releaseContext
     || title === match.releaseContext.wholeTitle
     || releaseContextMatches(match.releaseContext, song);
-  const identity = (song: RequestSong, scripts: TitleScripts = 'across') => (!title || requestTitleMatches(title, song.title, scripts))
-    && requestCandidateArtistMatches(resolvedArtistName, song)
+  // `joint` also reads one act of a joint credit as the artist (jointActs), only
+  // beside a named title.
+  const identity = (song: RequestSong, scripts: TitleScripts = 'across', joint = false) => (!title || requestTitleMatches(title, song.title, scripts))
+    && (requestCandidateArtistMatches(resolvedArtistName, song) || (joint && !!title
+      && jointActs(song).some(act => requestCandidateArtistMatches(resolvedArtistName, { id: song.id, artist: act }))))
     && (!match.album || requestName(song.album) === requestName(match.album))
     && contextProven(song);
   const tags = (song: RequestSong) => [song.genre, ...(song.genres || []).map(g => typeof g === 'string' ? g : g.name)].map(requestName).filter(Boolean);
@@ -1720,9 +1747,9 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     }
     return { titles: titles.size > 1, acts: acts.size > 1 };
   };
-  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs): RequestSelection | null => {
+  const select = (songs: RequestSong[], source: string, exact = true, scripts: TitleScripts = 'across', judged: RequestSong[] = songs, joint = false): RequestSelection | null => {
     const tie = exact ? ambiguousBridges(judged, scripts) : { titles: false, acts: false };
-    const isName = (s: RequestSong) => identity(s, scripts)
+    const isName = (s: RequestSong) => identity(s, scripts, joint)
       && !(tie.titles && bridgedTitle(s)) && !(tie.acts && bridgedActs(s).length);
     const found = unique(songs).filter(s => constraints(s, source) && (!exact || isName(s)));
     const pool = deps.heldBack ? found.filter(s => !deps.heldBack!(s)) : found;
@@ -1770,6 +1797,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const refusal = (): RequestSelection | null => held ? {
     ...held, outcome: queuedIds.has(held.track.id) || held.track.id === currentId ? 'already-queued' : 'cooldown', errors,
   } : heldByShow ? { ...heldByShow, outcome: 'matched', errors, unmetPreferences: [] } : null;
+
+  // A recording under a joint credit, asked for by one of its acts. It comes
+  // after every recording that carries the credit as written, one that is
+  // refused by name included, and before any near title.
+  const selectJoint = (songs: RequestSong[]) => title && resolvedArtistName
+    ? select(songs, 'joint-credit', true, 'across', songs, true) || refusal() : null;
 
   if (match.similarTo) {
     const seedRequest: RequestMatch = {
@@ -1886,6 +1919,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       }
       // The same order for a named artist: the library's own spelling of it
       // ("Guns and Roses" is Guns N' Roses) proves a hit before any near match.
+      let librarySpelling: string | null = null;
       if (artistName && !match.reversible && !actTried) {
         const artist = await resolveArtist(artistName);
         const spelled = artist && ((!match.literal && !unverifiedConditions.length) || requestArtistMatches(artistName, { id: artist.id, artist: artist.name }))
@@ -1895,6 +1929,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
           const exact = select(searched, 'search') || refusal();
           if (exact) return exact;
           resolvedArtistName = artistName;
+          librarySpelling = spelled;
         }
       }
       // Navidrome's token search is intentionally bounded and may miss a
@@ -1918,6 +1953,13 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
       const localExact = select(searched, 'search-transliterated', true, 'across', bridged)
         || select(local, 'local-library', true, 'across', bridged) || refusal();
       if (localExact) return localExact;
+      for (const spelling of [artistName, librarySpelling]) {
+        if (!spelling) continue;
+        resolvedArtistName = spelling;
+        const shared = selectJoint(bridged);
+        resolvedArtistName = artistName;
+        if (shared) return shared;
+      }
       const fuzzy = selectFuzzy(searched, 'search') || (localAsked ? selectFuzzy(local, 'local-fuzzy') : null);
       if (fuzzy) return fuzzy;
       // Generic "Title from Artist" is also a common artist frame. Try that
@@ -1966,7 +2008,8 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     if (match.reversible && artistName) {
       const reading = { title, artistName };
       [title, artistName, resolvedArtistName] = [reading.artistName, reading.title, reading.title];
-      const swapped = select(await search(title), 'search') || refusal();
+      const hits = await search(title);
+      const swapped = select(hits, 'search') || refusal() || selectJoint(hits);
       if (swapped) return swapped;
       [title, artistName, resolvedArtistName] = [reading.title, reading.artistName, reading.artistName];
     }
@@ -1982,7 +2025,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const hits = await search(term);
     for (const artist of match.artist ? [match.artist] : others.length ? others : [null]) {
       resolvedArtistName = artist;
-      const hit = select(hits, 'search') || refusal();
+      const hit = select(hits, 'search') || refusal() || selectJoint(hits);
       if (hit) return hit;
     }
     [title, resolvedArtistName] = [null, match.artist];

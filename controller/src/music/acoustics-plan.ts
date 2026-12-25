@@ -6,7 +6,7 @@
 // The worker protocol is still the flat one (one request computes everything a
 // track's flags allow), so a work item is translated into today's request
 // flags: a CLAP-only item takes the embedding-only fast path, an item without
-// clap/vocal/stems turns those models OFF for that track, and anything else is
+// clap/vocal turns those models OFF for that track, and anything else is
 // a full analysis. Per-facet worker requests come with the protocol change.
 
 import {
@@ -85,7 +85,6 @@ export interface WorkRequest {
   embeddingOnly: boolean; // clap alone: skip every CPU feature
   clap: boolean;
   vocal: boolean;
-  stems: boolean;
 }
 
 export interface WorkItem {
@@ -259,12 +258,10 @@ export function requestFor(facets: readonly Facet[]): WorkRequest {
   const has = (f: Facet) => facets.includes(f);
   const clap = has('clap');
   const vocal = has('vocal');
-  const stems = has('stems');
   return {
-    embeddingOnly: clap && !vocal && !stems && !FULL_PASS.some(has),
+    embeddingOnly: clap && !vocal && !FULL_PASS.some(has),
     clap,
     vocal,
-    stems,
   };
 }
 
@@ -279,7 +276,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
   };
   const unavailable = (f: Facet, cell: FacetCell | undefined): SkipReason | null => {
     if (f === 'clap' && input.capabilities.clap === false) return 'no-clap';
-    if ((f === 'vocal' || f === 'stems') && input.capabilities.demucs === false) return 'no-demucs';
+    if (f === 'vocal' && input.capabilities.demucs === false) return 'no-demucs';
     if (f === 'vocal' && cell?.reason === 'head-only' &&
       !tailVocalBackfillAvailable(input.capabilities.tailVocal)) return 'no-tail-vocal';
     // An analyzer without them would answer `loudness` with a window figure
@@ -338,17 +335,14 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
   if (facets.includes('clap') && input.capabilities.clap === null) {
     warnings.push('CLAP capability unknown (analyzer not probed) — clap items are planned but may produce no vector');
   }
-  if ((facets.includes('vocal') || facets.includes('stems')) && input.capabilities.demucs === null) {
-    warnings.push('Demucs capability unknown (analyzer not probed) — vocal/stems items are planned but may be no-ops');
+  if (facets.includes('vocal') && input.capabilities.demucs === null) {
+    warnings.push('Demucs capability unknown (analyzer not probed) — vocal items are planned but may be no-ops');
   }
   if (facets.includes('tail')) {
     warnings.push(
       'tail: the window ends where the music stops when the edges facet is measured (run `--facets edges` first); ' +
         'without edges it is the end of the file, and the tail stays due',
     );
-  }
-  if (facets.includes('stems')) {
-    warnings.push('stems: the stem-cache byte budget is enforced at run time, so fewer than planned may be written');
   }
   const whole = WHOLE_FILE_FACETS.filter((f) => facets.includes(f));
   if (whole.length) {

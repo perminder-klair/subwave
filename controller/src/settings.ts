@@ -109,6 +109,7 @@ import {
   voiceLevellingUnset,
   type SettingPath,
 } from './settings/defaults-upgrade.js';
+import { storedStemMixes } from './settings/stem-mixes.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
 import { FISH_AUDIO_ID_MAX } from './schemas/onboarding.js';
@@ -510,6 +511,7 @@ export async function load() {
     LLM_PROVIDERS,
   );
 
+  const stemMixes = storedStemMixes(stored.transitions);
   const loaded: any = {
     jingleRatio: stored.jingleRatio ?? DEFAULTS.jingleRatio,
     // Repaired, never trusted: a hand-edited settings.json is load()'s input
@@ -1347,10 +1349,9 @@ export async function load() {
       embeddings: typeof stored.audio?.embeddings === 'boolean' ? stored.audio.embeddings : DEFAULTS.audio.embeddings,
       beatGridBackgroundPaused: stored.audio?.beatGridBackgroundPaused === true,
       beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
-      wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
+      wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true || stemMixes.movedFromLegacy,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
       wholeFile: typeof stored.audio?.wholeFile === 'boolean' ? stored.audio.wholeFile : DEFAULTS.audio.wholeFile,
-      stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
         ? stored.audio.stemCacheGb
         : DEFAULTS.audio.stemCacheGb,
@@ -1367,15 +1368,10 @@ export async function load() {
         : DEFAULTS.audio.analyzeQuietMinutes,
     },
     transitions: {
-      stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
-      stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      stemMixes: stemMixes.on,
+      stemMixesNotice: stemMixes.movedFromLegacy || (stemMixes.on && stored.transitions?.stemMixesNotice === true),
       cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
-      newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
-      newStyleTempoMatch: stored.transitions?.newStyleTempoMatch === true,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
-      stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
-      newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
-      pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
       fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
       // A hand edit out of range (or not a number) repairs to the default.
@@ -2693,7 +2689,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'beatGridBackgroundPaused',
       'beatGridPickTimeDevice',
       'wholeTrackBeatGrids',
-      'stemCache',
       'stemCacheGb',
       'analyzeQuietOnly',
       'analyzeQuietMinutes',
@@ -2707,9 +2702,16 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'newStyleTempoMatch', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemMixes', 'stemMixesNotice', 'cacheNewStyleStems', 'pairDrain', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
+    // Turning stem mixes on turns on what they cannot run without, unless the
+    // same save says otherwise.
+    if (next.transitions.stemMixes && !cur.transitions.stemMixes) {
+      if (tr.pairDrain === undefined) next.transitions.pairDrain = true;
+      if ((patch.audio as Record<string, unknown> | undefined)?.wholeTrackBeatGrids === undefined) next.audio.wholeTrackBeatGrids = true;
+    }
+    if (!next.transitions.stemMixes) next.transitions.stemMixesNotice = false;
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),
     // so only an actual change costs a restart, as with crossfadeDuration: the
     // admin form posts the whole block on every save.

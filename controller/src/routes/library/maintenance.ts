@@ -43,6 +43,12 @@ import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatG
 import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
 import { hotMixTempoCensus } from '../../music/hot-mix-grid.js';
 import { bulkPassRunning } from '../../music/tagger-lock.js';
+import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
+import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import {
+  bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
+  type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
+} from '../../schemas/bpm-review.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -62,6 +68,73 @@ interface LibrarySong {
 }
 
 export const router = express.Router();
+
+// tagger.running is the one single-flight slot for the tagger, the analysis
+// pass (startAnalyzer) and reconcile, so it covers every analysis pass.
+function libraryMaintenanceBusy() {
+  const phase = beatGridStatus().job?.status;
+  return tagger.running || phase === 'running' || phase === 'cancelling';
+}
+
+// What a BPM run waits for between tracks: library maintenance, and any
+// analyzer job (a background whole-track grid, pick-time stems), so its whole
+// file decodes never compete with them for the analyzer. Decisions only wait
+// on maintenance: a short stem job must not refuse an operator's click.
+function bpmReviewMustWait() {
+  return libraryMaintenanceBusy() || anyAnalyzerJobActive();
+}
+
+router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
+  const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
+  const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
+  return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
+    req.query.view === 'no-beat' ? 'no-beat' : req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
+});
+
+router.post('/library/suspect-bpm/undo-scan', requireAdmin, validateBody(bpmUndoScanSchema), (req, res) => {
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  const restored = undoBpmScan((req.body as BpmUndoScan).batch);
+  if (restored == null) return res.status(409).json({ error: 'Refresh the scan history before undoing.' });
+  return res.json({ restored });
+});
+
+router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, ids } = req.body as BpmAvailabilityBody;
+  const { token, count } = bpmApprovalBatch(limit, ids ?? null);
+  return res.json({ canApply: count > 0, token, count });
+});
+
+router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { mode, limit, ids, approvalToken } = req.body as BpmScanBody;
+  if (mode === 'apply' && (!approvalToken || bpmApprovalBatch(limit, ids ?? null).token !== approvalToken)) {
+    return res.status(409).json({ error: 'The eligible previews changed. Refresh and confirm again.' });
+  }
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait, approvalToken)) {
+    return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
+  }
+  return res.status(202).json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
+  if (!cancelBpmReview()) return res.status(409).json({ error: 'No BPM scan is running.' });
+  return res.json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecisionBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, accept, bpm, proposed, token, choices } = req.body as BpmDecisionBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
+    return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  }
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/undo', requireAdmin, validateBody(bpmUndoBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, bpm, token, releaseOnly } = req.body as BpmUndoBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!undoBpmDecision(id, bpm, token ?? undefined, releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  return res.json({ ok: true });
+});
 
 // `?hotMix=1` (the show editor's Hot Mix section) also starts the count behind
 // `barLinesOwed`, in the background and at most every ten minutes; no other
@@ -104,20 +177,18 @@ router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridB
     if (refresh || refreshCues || cuesOnly || retaggedOnly) {
       return res.status(400).json({ error: 'The half-bar drop run takes only a limit or a list of tracks.' });
     }
-    if (!startBeatGridBackfill(limit, false, libraryRunActive, trackIds, false,
+    if (!startBeatGridBackfill(limit, false, () => libraryRunActive() || bpmReviewBusy(), trackIds, false,
       (kind, message) => queue.log(kind, message), false, false, true)) {
       return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
     }
     return res.status(202).json(beatGridStatus());
   }
-  if (((trackIds || cuesOnly) && !retaggedOnly) && (settings.get().transitions.stemsEnabled === false
-    || settings.get().transitions.stemsStyle !== 'new-style'
-    || settings.get().transitions.newStyleStemBeats !== true)) {
-    return res.status(409).json({ error: 'Enable New Style Stem Beats to prepare its cues.' });
+  if (((trackIds || cuesOnly) && !retaggedOnly) && !settings.get().transitions.stemMixes) {
+    return res.status(409).json({ error: 'Stem mixes are off, so there are no cues to prepare.' });
   }
   const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
   if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
-  if (!startBeatGridBackfill(limit, refresh, libraryRunActive, refreshIds, retaggedOnly || refreshCues,
+  if (!startBeatGridBackfill(limit, refresh, () => libraryRunActive() || bpmReviewBusy(), refreshIds, retaggedOnly || refreshCues,
     (kind, message) => queue.log(kind, message), cuesOnly, retaggedOnly)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }

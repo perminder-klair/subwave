@@ -202,6 +202,12 @@ export async function speechHandoffLanded(): Promise<void> {
   if (_speechHold) await handoffsLanded(_speechHold.path);
 }
 
+/** A stop pressed now has a segment to end: from its handoff until its duck has
+ *  come back up, the gaps between an exchange's speakers included. */
+export function speechStoppable(): boolean {
+  return !!_speechHold && !_speechHold.segment.stopped;
+}
+
 /** Between two lines of one exchange: nothing is being said, but more is coming. */
 export function speechBetweenLines(): boolean {
   return !!_speechHold && !_speechHold.segment.stopped && _speechHold.segment.linesLeft > 0;

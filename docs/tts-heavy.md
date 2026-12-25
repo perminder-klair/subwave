@@ -328,22 +328,13 @@ are sensible starting points for a remote GPU, with a supported maximum of `8`.
 Each sidecar worker is an independent Python process and may load its own CLAP
 and Demucs models, so raising the value increases CPU, RAM and VRAM use as well
 as network and Navidrome/source-server demand. For the analysis pass a mismatch
-is safe, and effective parallelism is limited by the smaller usable side. With
-pick-time stems on (Settings → Stems), the pool size also decides whether a
-stem-blend render may run while a separation holds a worker: at 2 or more it
-goes ahead, expecting a free member. The controller takes the smaller of its
-own value and the one the sidecar reports on `/health` (`analyze_concurrency`),
-so a controller set higher than its sidecar no longer sends a render to wait
-behind the separation. An analyzer image from before that field reports
-nothing, and there the controller's value stands alone: a controller set
-higher costs one render per separation that waits out its budget (up to 60 s,
-holding the track sender) and falls back to the plain crossfade, so keep the
-two equal, or update the analyzer. This is an operator tuning trade-off, not a
+is safe, and effective parallelism is limited by the smaller usable side. This is an operator tuning trade-off, not a
 guaranteed speedup.
 
 A same-path state mount is therefore **recommended for throughput, but required
-only for stem caching**. Stem rendering writes into `state/stems/`; a remote
-machine cannot send those files back through the URL fallback.
+only for Stem mixes**. The analyzer writes the separated windows and the mixed
+clip into `state/`; a remote machine cannot send those files back through the
+URL fallback.
 
 So, on the GPU host:
 
@@ -364,7 +355,7 @@ services:
       - ANALYZE_CONCURRENCY=2  # match the station host; default 1
     volumes:
       # Optional for ordinary analysis; recommended for the prefetch fast path
-      # and REQUIRED for stem caching. It must resolve to the station's state
+      # and REQUIRED for Stem mixes. It must resolve to the station's state
       # files at this exact path. NFS/SMB is the usual choice; the AIO's
       # equivalent is the appdata share.
       - /mnt/subwave-state:/var/sub-wave
@@ -390,7 +381,7 @@ checks, in order:
 2. If you configured the shared-state fast path, run
    `docker compose exec analyzer ls /var/sub-wave/analyze-tmp` on the **GPU**
    host while a scan runs. Empty or unreadable means the controller will use
-   slower URL downloads; fix the mount before enabling stem caching.
+   slower URL downloads; fix the mount before turning Stem mixes on.
 3. Watch the station's analyze log. A one-time `using URL downloads` warning
    confirms the share-less fallback is active. Timeouts are ambiguous — the
    per-track deadline is

@@ -794,7 +794,7 @@ export const micPatchSchema = settingsBlockOf({
 });
 
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
-// rather than six flat keys beside pairDrain/stemBlends: those two are drain
+// rather than six flat keys beside pairDrain: that one is drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
 // the dissolve should not read as a sibling of the pair-drain kill switch.
 //
@@ -814,16 +814,11 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  stemsEnabled: settingsBoolLike(),
-  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
-  newStyleStemBlends: settingsBoolLike(),
-  newStyleTempoMatch: settingsStrictOneOf([true, false], 'transitions.newStyleTempoMatch must be true or false'),
+  stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Dismissing the note is the only thing a client may do to it.
+  stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
-  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
-  stemBlends: settingsBoolLike(),
-  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
-  pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
   // boolean / a real number in range (load() repairs a hand edit instead).
@@ -1256,7 +1251,6 @@ export const audioPatchSchema = settingsBlockOf({
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
-  stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
   // and load() doesn't floor it either.
