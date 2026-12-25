@@ -13,7 +13,7 @@ process.env.STATE_DIR = createTempDir(join(tmpdir(), 'subwave-direct-route-'));
 process.env.NAVIDROME_URL = 'http://direct-library.invalid';
 const express = (await import('express')).default;
 const settings = await import('../src/settings.js');
-const { router, resolveListenerRequest, requestResolutionTimeoutMs } = await import('../src/routes/request.js');
+const { router, resolveListenerRequest, requestResolutionTimeoutMs, submitListenerRequest } = await import('../src/routes/request.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { primaryLeg } = await import('../src/llm/internal/provider/legs.js');
 const requestLog = await import('../src/broadcast/request-log.js');
@@ -161,6 +161,22 @@ async function submit(text = 'Queen, Bohemian Rhapsody', maxPolls = 250) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw Error('request did not settle');
+}
+
+async function submitShared(text: string): Promise<any> {
+  const submission: any = await submitListenerRequest({
+    text,
+    name: 'Alexa listener',
+    ip: `198.51.100.${++ip}`,
+    source: 'browser',
+  });
+  if (!submission.accepted) return submission;
+  for (let n = 0; n < 250; n++) {
+    const result: any = await (await realFetch(`${base}/request/${submission.requestId}`)).json();
+    if (result.status !== 'pending') return result;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw Error('shared request did not settle');
 }
 
 test('long lyric prose goes through the evidence agent instead of the literal parser', async () => {
@@ -375,6 +391,88 @@ test('Direct searches the named recording before genre candidates, with one inte
   assert.equal(queue.upcoming[0].track.id, exact.id);
   assert.equal(bodies.length, 1);
   assert.ok(recentCalls.some(c => c.kind === 'matchRequest' && ['ai-sdk', 'ai-sdk:tool'].includes(c.via || '')));
+});
+
+test('browser and Alexa submissions share the same typed resolver outcome', async () => {
+  const browser = await submit();
+  assert.equal(browser.outcome, 'matched');
+  queue.upcoming = [];
+
+  const resolved = await submitShared('Queen, Bohemian Rhapsody');
+  assert.equal(resolved.outcome, 'matched');
+  assert.equal(resolved.track?.title, browser.track.title);
+});
+
+test('latest release requests keep browser and Alexa on the same local fallback pipeline', async () => {
+  artistSongs = [{ id: 'queen-newest-local', title: 'Newest Local Track', artist: 'Queen', album: 'Sheer Heart Attack' }];
+  modelOutput = { kind: 'track', title: null, artist: 'Queen', search_terms: [], sort: 'latest', scope: 'song' };
+  const browser = await submit('latest song by Queen');
+  assert.equal(browser.outcome, 'substituted');
+  assert.equal(browser.track.title, 'Newest Local Track');
+  assert.match(browser.ack, /newest available track/i);
+  assert.equal(agentCalls, 0, 'direct request mode bypasses the request agent');
+
+  queue.upcoming = [];
+  modelOutput = { kind: 'track', title: null, artist: 'Queen', search_terms: [], sort: 'latest', scope: 'song' };
+  const resolved = await submitShared('latest song by Queen');
+  assert.equal(resolved.outcome, browser.outcome);
+  assert.equal(resolved.track?.title, browser.track.title);
+  assert.match(resolved.ack || '', /newest available track/i);
+});
+
+test('latest release wording with from stays on the deterministic release route', async () => {
+  artistSongs = [{ id: 'queen-latest-from', title: 'Newest Local Track', artist: 'Queen', album: 'Sheer Heart Attack' }];
+  const result = await submit('latest track from Queen');
+  assert.equal(result.outcome, 'substituted');
+  assert.equal(result.track.title, 'Newest Local Track');
+  assert.match(result.ack, /newest available track/i);
+  assert.equal(bodies.length, 0, 'latest-release requests must not enter the evidence agent or interpreter');
+  const log = requestLog.snapshot(1)[0];
+  assert.equal(log.artist, 'Queen');
+  assert.equal(log.scope, 'song');
+  assert.equal(log.sort, 'latest');
+  assert.equal(log.pickSource, 'artist-latest-local-fallback');
+});
+
+test('latest album phrasing stays strict and never substitutes a standalone local release', async () => {
+  artistSongs = [{
+    id: 'queen-standalone-release',
+    title: 'Standalone Track',
+    artist: 'Queen',
+    album: 'Standalone Track',
+  }];
+  for (const text of ['latest album by Queen', 'Queen latest album']) {
+    const result = await submit(text);
+    assert.equal(result.outcome, 'no-match');
+    assert.equal(result.track, null);
+    assert.match(result.message || '', /latest official album/i);
+    assert.equal(queue.upcoming.length, 0);
+    const log = requestLog.snapshot(1)[0];
+    assert.equal(log.artist, 'Queen');
+    assert.equal(log.scope, 'album');
+    assert.equal(log.sort, 'latest');
+    queue.upcoming = [];
+  }
+  artistSongs = [];
+  const missingArtist = await submit('Queen latest album');
+  assert.equal(missingArtist.outcome, 'no-match');
+  assert.equal(missingArtist.track, null);
+  assert.match(missingArtist.message || '', /latest official album/i);
+  assert.equal(queue.upcoming.length, 0);
+});
+
+test('a latest request without an artist is rejected before admission', async () => {
+  const response = await realFetch(`${base}/request`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${++ip}` },
+    body: JSON.stringify({ text: 'latest song', name: 'Listener' }),
+  });
+  assert.equal(response.status, 400);
+  const body = await response.json() as { message?: string };
+  assert.match(body.message || '', /which artist/i);
+  const shared = await submitShared('latest album');
+  assert.equal(shared.accepted, false);
+  assert.match(shared.message || '', /which artist/i);
 });
 
 test('a short title goes to the interpreter first, as anything else does', async () => {

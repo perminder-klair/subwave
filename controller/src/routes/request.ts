@@ -30,8 +30,10 @@ import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
 import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestedRecording, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
+import { lookupLatestRelease } from '../music/request-release.js';
+import type { RequestSelection } from '../music/request-match.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
-import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
+import { latestReleaseFallbackAck, matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
 import { ARTIST_VARIETY_WINDOW, drawRankedRequestCandidate, drawRequestCandidate } from '../broadcast/dj-agent/artist-guard.js';
 import { agentDeadline, RequestIdentificationMiss } from '../broadcast/dj-agent/breaker.js';
 import { isWebSearchProviderError } from '../skills/web-search.js';
@@ -113,6 +115,7 @@ export interface ListenerRequestEntry {
   // deadline check: from here the deadline never turns the request into a
   // timeout (resolveListenerRequest).
   committed?: boolean;
+  releaseResolution?: RequestSelection['releaseResolution'];
 }
 
 // In-memory request index for fast polling and admission checks. The durable
@@ -423,6 +426,7 @@ function recordOutcome(entry) {
       message: entry.message || null,
       guard: entry.guard ?? null,
       introFailure: entry.introFailure ?? null,
+      releaseResolution: entry.releaseResolution ?? null,
     });
   } catch (err) {
     queue.log('error', `request-log record failed: ${err.message}`);
@@ -707,7 +711,16 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   }
 
   const literal = modelFreeMatch(text);
-  const lyricLike = isLyricOrFilmDescription(text);
+  // A latest-release reading can contain the same release-context words that
+  // the lyric/film heuristic watches (especially "from"). Once the literal
+  // parser has proved the artist and recency frame, keep it on the
+  // deterministic latest-release route instead of letting evidence-agent
+  // output bypass release verification.
+  const latestReleaseIntent = literal.sort === 'latest'
+    && Boolean(literal.artist?.trim())
+    && !literal.title?.trim()
+    && !literal.album?.trim();
+  const lyricLike = isLyricOrFilmDescription(text) && !latestReleaseIntent;
   // A framed request with a concrete, attribute-free name is still a named
   // recording even when the lyric heuristic sees four or more free-form
   // words. Without this distinction, `play qzxv impossible recording 918273`
@@ -857,7 +870,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // Search terms and nothing else: no title, artist, album or attribute.
   let modelReadTermsOnly = false;
   let readingBehind: typeof matched | null = null;
-  if (budget.requestsAllowed()) {
+  if (budget.requestsAllowed() && !latestReleaseIntent) {
     try {
       // The race is what keeps the catalogue its reserve, since a provider can
       // ignore its signal, and withDeadline's error never reads as a reason to
@@ -1142,6 +1155,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         },
       }
       : {}),
+    latestRelease: (artist, kind, latestSignal) => lookupLatestRelease(artist, kind, latestSignal),
   });
   // With no reading the listener's whole words are still an exact title and
   // artist, whatever attribute or comparison the literal parse found in them:
@@ -1199,6 +1213,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   entry.outcome = selection.outcome;
   entry.lookupErrors = selection.errors;
   entry.unmetPreferences = selection.unmetPreferences || [];
+  entry.releaseResolution = selection.releaseResolution;
   for (const error of selection.errors) queue.log('error', `request lookup ${error}`);
   if (!pick) {
     entry.pickSource = pickSource;
@@ -1208,6 +1223,14 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     }
     if (selection.required?.length) {
       return failed('Could not verify a track meeting the requested language or genre requirements. Try simplifying the request.');
+    }
+    if (selection.releaseResolution?.mode === 'unavailable') {
+      const artist = matched.artist || 'that artist';
+      const release = selection.releaseResolution.kind === 'album' ? 'album' : 'single';
+      if (selection.releaseResolution.reason === 'not-in-library') {
+        return failed(`The latest official ${release} by ${artist} isn't in this station.`);
+      }
+      return failed(`I couldn't verify the latest official ${release} by ${artist}. Try naming an album or song.`);
     }
     if (selection.alternatives?.length) {
       const choices = selection.alternatives
@@ -1256,6 +1279,11 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     const screened = screenAck(matched.ack, text, 'Found a match — your track is on the way.');
     if (screened.guard) flagGuard(entry, screened.guard);
     ack = screened.ack;
+  }
+  if (selection.releaseResolution?.mode === 'local-fallback') {
+    const artist = pick.artist || matched.artist || 'that artist';
+    const unavailable = selection.releaseResolution.reason === 'not-in-library';
+    ack = latestReleaseFallbackAck(selection.releaseResolution.kind, artist, unavailable);
   }
 
   // 3. DJ intro. On a miss, flag it (and pass the cleaned name, when one
@@ -1421,6 +1449,10 @@ async function admitListenerRequest(input: ListenerRequestInput, replacementId?:
         ? "Couldn't read a song request in that — try just the artist, title, or a vibe."
         : 'Empty request',
     };
+  }
+  const literalRequest = modelFreeRequest(stripped.text);
+  if (literalRequest.sort === 'latest' && !literalRequest.artist && !literalRequest.title && !literalRequest.album) {
+    return { accepted: false, statusCode: 400, message: 'Which artist should I look up?' };
   }
   let dedication: RequestDedication | null = null;
   if (input.dedication) {
@@ -1797,6 +1829,10 @@ router.post('/request', validatePublicBody(listenerRequestSchema), async (req, r
         ? "Couldn't read a song request in that — try just the artist, title, or a vibe."
         : 'Empty request',
     });
+  }
+  const literalRequest = modelFreeRequest(text);
+  if (literalRequest.sort === 'latest' && !literalRequest.artist && !literalRequest.title && !literalRequest.album) {
+    return res.status(400).json({ success: false, message: 'Which artist should I look up?' });
   }
   const s = settings.get() as any;
   const reservedNames = [
