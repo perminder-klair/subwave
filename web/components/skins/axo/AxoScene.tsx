@@ -20,13 +20,14 @@ import { Heart } from 'lucide-react';
 import styles from './Axo.module.css';
 import { cn } from '@/lib/cn';
 import { useAnalyser } from '@/lib/hooks';
-import { isIOSDevice } from '@/lib/platform';
 import { round2 } from '@/components/iso/geometry';
 import { AXO, LID_SHEET, VIEWBOX, arcOpacity, arcPath, armAngle, knobAngle, type DrawnBlock, type RackLevel } from './geometry';
-import { DESK_FRAME_MS, TOUCH_FRAME_MS, createWriter, frameGate, midFromBins } from './loop';
-import { ROW, SCREEN, SEGMENTS, screenLayout, type LidScreenInfo } from './screen';
-import { ease as easeRate, levelsFromBins, restPulse, stepPulse, syntheticLevels } from '../levels';
-import { foldBpm, isPowered, type ListenPhase } from '../shared';
+import { FRAME_MS, createEar, createWriter, frameGate } from './loop';
+import { SIDE_SIZE, lidWords, lidWordsLayout } from './lidLyrics';
+import { EYEBROW_CHARS, ROW, SCREEN, SEGMENTS, clip, screenLayout, type LidScreenInfo } from './screen';
+import { isPowered, type ListenPhase } from '../shared';
+import { restPulse, stepPulse, type Levels } from '../levels';
+import { useLyricClock, type TrackLyrics } from '../lyrics';
 import { useSvgTextFit } from '../sharedHooks';
 import { useVolumeDial } from '../useDial';
 
@@ -56,6 +57,9 @@ export interface AxoSceneProps {
   like: { available: boolean; liked: boolean; count: number; pending: boolean };
   /** Focus mode: the dust cover is a screen carrying the now-playing card. */
   screen?: LidScreenInfo | null;
+  /** The song's words, which the screen plays along with it in the card's
+   *  place. Null while there is no screen to read them on. */
+  song?: LidSong | null;
   /** The tune-in overlay is up: the whole drawing takes the tap. */
   gateTap: boolean;
   onGateTap: () => void;
@@ -64,6 +68,13 @@ export interface AxoSceneProps {
   onVolume: (v: number) => void;
   onRequest: () => void;
   onLike: () => void;
+}
+
+export interface LidSong {
+  track: TrackLyrics;
+  startedAt: number | null;
+  /** The words may have the glass: off in standby and while the DJ talks. */
+  sing: boolean;
 }
 
 const SPIN_REEL = 140; // °/s
@@ -78,7 +89,9 @@ const LCD_CHARS = 21;
 const MARQUEE_HOLD = 2.2; // s
 const MARQUEE_SPEED = 16; // units/s
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** How often the screen's words are looked up. */
+const LYRIC_TICK_MS = 250;
+const SILENCE: Levels = { bass: 0, level: 0 };
 
 /** Enter/Space activation for SVG nodes acting as buttons. */
 function keyActivate(fn: () => void) {
@@ -88,12 +101,6 @@ function keyActivate(fn: () => void) {
       fn();
     }
   };
-}
-
-/** Kick-drum period for the simulated level, folded into one comfortable
- *  octave of tempo. */
-function beatSeconds(bpm: number | null): number {
-  return 60 / foldBpm(bpm, 70, 150);
 }
 
 const noSubscribe = () => () => {};
@@ -116,25 +123,26 @@ interface Tick {
   ratio: number | null;
   counter: string;
   screen: LidScreenInfo | null;
+  song: LidSong | null;
 }
-const TickCtx = createContext<Tick>({ ratio: null, counter: '', screen: null });
+const TickCtx = createContext<Tick>({ ratio: null, counter: '', screen: null, song: null });
 
 function AxoScene(props: AxoSceneProps) {
-  const { ratio, counter, screen = null, ...drawn } = props;
+  const { ratio, counter, screen = null, song = null, ...drawn } = props;
   const { phase, muted, volume, calm, audioRef } = drawn;
   const rootRef = useRef<HTMLDivElement | null>(null);
   // useId's punctuation varies across React versions; keep url(#…) plain.
   const uid = `axo-${useId().replace(/[^\w-]/g, '')}`;
   const paint = useMemo(() => paintIds(uid), [uid]);
   const screenIds = useMemo<ScreenIds>(() => ({
-    clip: `${uid}-scrclip`, scan: `${uid}-scan`, bloom: `${uid}-bloom`, clockBloom: `${uid}-clockbloom`, sweep: `${uid}-sweep`,
+    clip: `${uid}-scrclip`, scan: `${uid}-scan`, bloom: `${uid}-bloom`, sweep: `${uid}-sweep`,
   }), [uid]);
 
   // The screen's rows are laid out by character budget; once drawn, any
   // still overflowing its window is squeezed. Its clock is never squeezed,
   // so a tick of it doesn't refit the rest.
   const screenText = screen
-    ? [screen.eyebrow, screen.title, screen.artist, screen.detail, screen.foot?.text, screen.lyric?.line, screen.lyric?.next].join('\n')
+    ? [screen.eyebrow, screen.title, screen.artist, screen.detail, screen.foot?.text ?? ''].join('\n')
     : '';
   useSvgTextFit(rootRef, screenText);
 
@@ -151,9 +159,6 @@ function AxoScene(props: AxoSceneProps) {
   useEffect(() => {
     const root = rootRef.current;
     if (calm || !root) return;
-    // Every iPhone and iPad browser is WebKit, which repaints SVG on the CPU:
-    // there the loop runs every other frame.
-    const touch = isIOSDevice();
     const all = <E extends Element>(sel: string) => Array.from(root.querySelectorAll<E>(sel));
     const spin = all<SVGGElement>('[data-spin]').map(el => ({ el, v: Number(el.dataset.spin) }));
     const cones = all<SVGGElement>('[data-cone]').map(el => ({ el, big: el.dataset.cone === 'big' }));
@@ -166,7 +171,7 @@ function AxoScene(props: AxoSceneProps) {
     const lcds = all<SVGTextElement>('[data-lcd]');
     const marquees = lcds.map(el => ({ el, text: '', len: 0, measured: -Infinity, t0: 0 }));
     const w = createWriter();
-    const due = frameGate(touch ? TOUCH_FRAME_MS : DESK_FRAME_MS);
+    const due = frameGate(FRAME_MS);
 
     let visible = true;
     const io = 'IntersectionObserver' in window
@@ -178,10 +183,9 @@ function AxoScene(props: AxoSceneProps) {
     let last = t0;
     let ang = 0;
     let arm = armAngle('rest', null);
-    let lv = 0;
-    let vo = 0;
-    let mid = 0;
+    const hear = createEar();
     const pulse = restPulse();
+    let vo = 0;
     let raf = 0;
 
     const tick = (now: number) => {
@@ -199,34 +203,11 @@ function AxoScene(props: AxoSceneProps) {
       const isTalk = isLive && p.talk;
       const loud = isLive && !p.muted && p.volume > 0;
 
-      // Level: the real signal where the analyser can hear it, otherwise a
-      // kick on the track's own tempo so the speakers still breathe.
-      const kick = Math.exp(-((t / beatSeconds(p.bpm)) % 1) * 5);
-      let target = 0;
-      let real: number | null = null;
-      let bins: Uint8Array | null = null;
-      if (loud) {
-        bins = analyser.current.ready ? analyser.current.read() : null;
-        if (bins && bins.length) {
-          const span = Math.max(4, Math.floor(bins.length / 8));
-          let sum = 0;
-          for (let i = 0; i < span; i++) sum += bins[i] ?? 0;
-          if (sum > 0) real = clamp01((sum / span / 255) * 1.25);
-        }
-        if (real != null) {
-          target = real;
-        } else {
-          target = Math.min(1, (0.3 + 0.5 * kick + 0.1 * Math.sin(t * 5.7) + Math.random() * 0.1)
-            * (isTalk ? 0.4 : 1) * (0.5 + p.volume * 0.6));
-        }
-      }
-      lv += (target - lv) * ease(target > lv ? 0.55 : 0.12);
-      // The woofers jump on the kick, the mid drivers on what's sung over it.
-      const heard = real != null ? bins : null;
-      stepPulse(pulse, !loud
-        ? { bass: 0, level: 0 }
-        : heard ? levelsFromBins(heard) : syntheticLevels(t, foldBpm(p.bpm, 70, 150)), dt);
-      mid = easeRate(mid, !loud ? 0 : heard ? midFromBins(heard) : lv, 20, dt);
+      // The speakers: thrown on each kick, as hard as the volume is up, and
+      // held back under the DJ's voice.
+      const bins = loud && analyser.current.ready ? analyser.current.read() : null;
+      stepPulse(pulse, loud ? hear(bins, t, p.bpm) : SILENCE, dt);
+      const punch = pulse.kick * (0.4 + 0.6 * p.volume) * (isTalk ? 0.4 : 1);
       const vt = isTalk
         ? Math.abs(Math.sin(t * 8.5)) * (0.55 + 0.45 * Math.sin(t * 1.9)) * (0.7 + Math.random() * 0.3)
         : 0;
@@ -245,11 +226,12 @@ function AxoScene(props: AxoSceneProps) {
       for (const el of arms) w.attr(el, 'transform', armAt);
 
       for (const c of cones) {
-        w.attr(c.el, 'transform', `scale(${(1 + (c.big ? pulse.kick * 0.1 : mid * 0.05)).toFixed(3)})`);
+        w.attr(c.el, 'transform', `scale(${(1 + punch * (c.big ? 0.1 : 0.05)).toFixed(3)})`);
       }
 
       // An unlit line keeps its old shape: nobody sees it.
-      const energy = isTalk ? Math.max(vo, lv * 0.6) : lv * 0.6;
+      const sound = pulse.level * 0.6 + punch * 0.4;
+      const energy = isTalk ? Math.max(vo, sound) : sound;
       for (const a of arcs) {
         const o = loud || isTalk ? arcOpacity(a.k, energy) : 0;
         w.style(a.el, 'opacity', o > 0 ? o.toFixed(2) : '0');
@@ -299,7 +281,7 @@ function AxoScene(props: AxoSceneProps) {
     };
   }, [calm]);
 
-  const tick = useMemo(() => ({ ratio, counter, screen }), [ratio, counter, screen]);
+  const tick = useMemo(() => ({ ratio, counter, screen, song }), [ratio, counter, screen, song]);
 
   return (
     <TickCtx.Provider value={tick}>
@@ -311,7 +293,7 @@ function AxoScene(props: AxoSceneProps) {
 export default memo(AxoScene);
 
 /** What the drawing is drawn from: everything but what TickCtx carries. */
-type StackProps = Omit<AxoSceneProps, 'ratio' | 'counter' | 'screen'> & {
+type StackProps = Omit<AxoSceneProps, 'ratio' | 'counter' | 'screen' | 'song'> & {
   /** The scene's root, which the loop and the screen's fit search. */
   rootRef: RefObject<HTMLDivElement | null>;
   uid: string;
@@ -414,8 +396,8 @@ const Stack = memo(function Stack(props: StackProps) {
               <text x="95" y="74" fontSize={4.5} fontWeight={700} letterSpacing="0.16em" className={cn(styles.tx, styles.mono)}>STEREO</text>
 
               {/* The ring asking for a press, then waiting on the stream. CSS
-                  moves it, a few times a second: the loop resized it every
-                  frame, which was most of what standby cost. */}
+                  moves it, a few times a second: the loop resized it on every
+                  frame it ran, which was most of what standby cost. */}
               {(standby || connecting) && (
                 <circle
                   cx="142"
@@ -538,7 +520,7 @@ const Stack = memo(function Stack(props: StackProps) {
 
             {/* Turntable. The cover leans back past upright, wholly behind the
                 plinth, so it goes down first and the plinth covers its foot. */}
-            <DustCover powered={powered} ids={screenIds} />
+            <DustCover powered={powered} calm={calm} ids={screenIds} />
             <Face of={AXO.tt} side="L" className={styles.fL}>
               <text x="12" y="15" fontSize={5} fontWeight={500} letterSpacing="0.18em" className={cn(styles.txMuted, styles.mono)}>
                 AXO-1 · DIRECT DRIVE · 33⅓
@@ -549,9 +531,9 @@ const Stack = memo(function Stack(props: StackProps) {
               {/* The platter stands proud of the plinth and the record lies on
                   it. Only what looks different turned is turned (WebKit
                   repaints a turning node on the CPU every frame): the cylinder
-                  sides and the grooves stay put. So do the strobe dots round
-                  the platter's rim, as a strobe's do at speed; turning, they
-                  repainted the whole platter, the dearest thing here. */}
+                  sides, the grooves and a plain label stay put. So do the strobe
+                  dots round the platter's rim, as a strobe's do at speed;
+                  turning, they repainted the whole platter. */}
               <Boss on="T" cx={96} cy={66} r={58} t={5} className={styles.fW}>
                 <circle r="56.5" strokeWidth={1.6} strokeDasharray="0.8 2.6" strokeLinecap="butt" />
               </Boss>
@@ -980,15 +962,15 @@ function OnAirStamp({ djName, transform }: { djName: string; transform: string }
  *  in front of its edges, and it takes the glint's place — those strokes run
  *  straight through the card's rows, and the lit glass reads as glass without
  *  them. */
-function DustCover({ powered, ids }: { powered: boolean; ids: ScreenIds }) {
-  const { screen } = useContext(TickCtx);
+function DustCover({ powered, calm, ids }: { powered: boolean; calm: boolean; ids: ScreenIds }) {
+  const { screen, song } = useContext(TickCtx);
   const { lid } = AXO;
   return (
     <>
       <path d={lid.back} strokeWidth={0.4} className={styles.fLidWall} />
       <path d={lid.panel} strokeWidth={0.5} className={styles.fLid} />
-      {screen
-        ? <LidScreen screen={screen} powered={powered} ids={ids} />
+      {screen && song
+        ? <LidScreen screen={screen} song={song} powered={powered} calm={calm} ids={ids} />
         : <path d={lid.glint} strokeWidth={0.6} opacity={0.4} />}
       <path d={lid.left} strokeWidth={0.5} className={styles.fLidWall} />
       <path d={lid.front} strokeWidth={0.5} className={styles.fLidWall} />
@@ -1000,7 +982,7 @@ function DustCover({ powered, ids }: { powered: boolean; ids: ScreenIds }) {
 }
 
 /** Ids of the screen's clip, scanlines, bloom and sweep, unique per scene. */
-interface ScreenIds { clip: string; scan: string; bloom: string; clockBloom: string; sweep: string }
+interface ScreenIds { clip: string; scan: string; bloom: string; sweep: string }
 
 /** The glass the screen lights: the sheet's clear part, a hair inside the
  *  walls. The card itself keeps to SCREEN, within it. */
@@ -1036,24 +1018,16 @@ function ScreenDefs({ ids }: { ids: ScreenIds }) {
       {/* The bloom is an accent halo behind each legend, not a blur of the
           legend itself: a halo of the ink would read as a smudge on a pale
           theme, where one of the accent reads as light. */}
-      <Bloom id={ids.bloom} y="-20%" height="140%" />
-      {/* The clock's row is a few units tall, so the halo needs more of it. */}
-      <Bloom id={ids.clockBloom} y="-60%" height="220%" />
+      <filter id={ids.bloom} x="-5%" y="-20%" width="110%" height="140%">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
+        <feFlood className={styles.bloomFlood} result="tint" />
+        <feComposite in="tint" in2="blur" operator="in" result="halo" />
+        <feMerge>
+          <feMergeNode in="halo" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
     </>
-  );
-}
-
-function Bloom({ id, y, height }: { id: string; y: string; height: string }) {
-  return (
-    <filter id={id} x="-5%" y={y} width="110%" height={height}>
-      <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
-      <feFlood className={styles.bloomFlood} result="tint" />
-      <feComposite in="tint" in2="blur" operator="in" result="halo" />
-      <feMerge>
-        <feMergeNode in="halo" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
   );
 }
 
@@ -1061,15 +1035,28 @@ function Bloom({ id, y, height }: { id: string; y: string; height: string }) {
  *  set into the panel's plane by LID_SHEET, so it leans back with the glass.
  *  Powered, the glass lights (tint, scanlines, a sweep as it comes on, the
  *  bloom); in standby the card stays printed in the faded pen. Every row
- *  that could run long carries data-fit, which the scene's measure reads. */
-function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: boolean; ids: ScreenIds }) {
+ *  that could run long carries data-fit, which the scene's measure reads.
+ *  While the song is sung its words take the rows above the progress bar
+ *  (lidLyrics.ts), and the card has them back through a long break. They sit
+ *  outside the bloom, since each word that lights would run it again. */
+function LidScreen({ screen, song, powered, calm, ids }: {
+  screen: LidScreenInfo;
+  song: LidSong;
+  powered: boolean;
+  calm: boolean;
+  ids: ScreenIds;
+}) {
+  const positionMs = useLyricClock(song.track, song.startedAt, LYRIC_TICK_MS);
+  const words = song.sing ? lidWords(song.track.lyrics, positionMs) : null;
+  const sung = useRef<SVGGElement | null>(null);
+  useSvgTextFit(sung, words ? `${words.index}:${words.text}` : '');
+  const W = words && lidWordsLayout(calm && words.progress > 0 ? { ...words, progress: 1 } : words);
+  const eyebrow = W ? clip([screen.title, screen.artist].filter(Boolean).join(' — ').toUpperCase(), EYEBROW_CHARS) : null;
   const L = screenLayout(screen);
   const { x, w } = SCREEN;
   const right = x + w;
   const pitch = L.bar.w / SEGMENTS;
   const lit = screen.ratio == null ? 0 : Math.round(screen.ratio * SEGMENTS);
-  // A line teased, then sung, is one line lighting up: the same key.
-  const sung = screen.lyric ? screen.lyric.line || screen.lyric.next : null;
   return (
     <g transform={LID_SHEET.transform}>
       <g clipPath={`url(#${ids.clip})`}>
@@ -1085,89 +1072,60 @@ function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: b
         {/* Keyed by the song, so a new one flickers on rather than swapping.
             The flicker rides a group round the bloom, not the bloomed group
             itself: restyling a filtered node re-runs its filter in WebKit,
-            and the group's opacity lands after the filter either way. The
-            clock has a bloom of its own, so a new lyric can fade in the same
-            way without the clock fading with it. */}
-        <g key={screen.title} className={styles.screenIn}>
-          <g key={sung ?? 'card'} className={sung != null ? styles.lineIn : undefined}>
-            <g filter={powered ? url(ids.bloom) : undefined}>
-              {screen.onAir && <circle cx={x + 2.2} cy={L.eyebrow.y - 2.3} r={2.2} className={cn(styles.fAcc, styles.ns)} />}
+            and the group's opacity lands after the filter either way. */}
+        <g key={`${screen.title}:${W ? 'words' : 'card'}`} className={styles.screenIn}>
+          <g filter={powered ? `url(#${ids.bloom})` : undefined}>
+            {screen.onAir && <circle cx={x + 2.2} cy={L.eyebrow.y - 2.3} r={2.2} className={cn(styles.fAcc, styles.ns)} />}
+            <text
+              data-fit={screen.onAir ? w - 7 : w}
+              x={screen.onAir ? x + 7 : x}
+              y={L.eyebrow.y}
+              fontSize={ROW.eyebrow.size}
+              fontWeight={700}
+              letterSpacing={`${ROW.eyebrow.tracking}em`}
+              className={cn(styles.txAcc, styles.mono)}
+            >
+              {eyebrow ?? L.eyebrow.text}
+            </text>
+            {!W && L.title.rows.map(r => (
               <text
-                data-fit={screen.onAir ? w - 7 : w}
-                x={screen.onAir ? x + 7 : x}
-                y={L.eyebrow.y}
-                fontSize={ROW.eyebrow.size}
-                fontWeight={700}
-                letterSpacing={`${ROW.eyebrow.tracking}em`}
-                className={cn(styles.txAcc, styles.mono)}
+                key={r.y}
+                data-fit={w}
+                x={x}
+                y={r.y}
+                fontSize={L.title.size}
+                fontWeight={800}
+                className={cn(styles.tx, styles.display)}
               >
-                {L.eyebrow.text}
+                {r.text}
               </text>
-              {L.title.rows.map(r => (
-                <text
-                  key={r.y}
-                  data-fit={w}
-                  x={x}
-                  y={r.y}
-                  fontSize={L.title.size}
-                  fontWeight={800}
-                  className={cn(L.title.dim ? styles.txMuted : styles.tx, styles.display)}
-                >
-                  {r.text}
-                </text>
-              ))}
-              {L.after && (
-                <text data-fit={w} x={x} y={L.after.y} fontSize={ROW.after.size} fontWeight={500} className={cn(styles.txMuted, styles.display)}>
-                  {L.after.text}
-                </text>
-              )}
-              {L.artist && (
-                <text
-                  data-fit={w}
-                  x={x}
-                  y={L.artist.y}
-                  fontSize={ROW.artist.size}
-                  fontWeight={700}
-                  letterSpacing={`${ROW.artist.tracking}em`}
-                  className={cn(styles.tx, styles.mono)}
-                >
-                  {L.artist.text}
-                </text>
-              )}
-              {L.detail && (
-                <text
-                  data-fit={w}
-                  x={x}
-                  y={L.detail.y}
-                  fontSize={ROW.detail.size}
-                  fontWeight={500}
-                  letterSpacing={`${ROW.detail.tracking}em`}
-                  className={cn(styles.txMuted, styles.mono)}
-                >
-                  {L.detail.text}
-                </text>
-              )}
-              {L.foot?.kind === 'next' && (
-                <text
-                  data-fit={w}
-                  x={x}
-                  y={L.foot.y}
-                  fontSize={ROW.next.size}
-                  letterSpacing={`${ROW.next.tracking}em`}
-                  className={styles.mono}
-                >
-                  <tspan fontWeight={700} className={styles.txAcc}>NEXT</tspan>
-                  <tspan dx="4" fontWeight={500} className={styles.tx}>{L.foot.text}</tspan>
-                </text>
-              )}
-              {L.foot?.kind === 'quote' && (
-                <text data-fit={w} x={x} y={L.foot.y} fontSize={ROW.quote.size} fontWeight={500} className={cn(styles.tx, styles.display)}>
-                  {L.foot.text}
-                </text>
-              )}
-            </g>
-          </g>
-          <g filter={powered ? url(ids.clockBloom) : undefined}>
+            ))}
+            {!W && L.artist && (
+              <text
+                data-fit={w}
+                x={x}
+                y={L.artist.y}
+                fontSize={ROW.artist.size}
+                fontWeight={700}
+                letterSpacing={`${ROW.artist.tracking}em`}
+                className={cn(styles.tx, styles.mono)}
+              >
+                {L.artist.text}
+              </text>
+            )}
+            {!W && L.detail && (
+              <text
+                data-fit={w}
+                x={x}
+                y={L.detail.y}
+                fontSize={ROW.detail.size}
+                fontWeight={500}
+                letterSpacing={`${ROW.detail.tracking}em`}
+                className={cn(styles.txMuted, styles.mono)}
+              >
+                {L.detail.text}
+              </text>
+            )}
             {Array.from({ length: SEGMENTS }, (_, i) => (
               <rect
                 key={i}
@@ -1199,7 +1157,38 @@ function LidScreen({ screen, powered, ids }: { screen: LidScreenInfo; powered: b
             >
               {screen.duration.toUpperCase()}
             </text>
+            {L.foot?.kind === 'next' && (
+              <text
+                data-fit={w}
+                x={x}
+                y={L.foot.y}
+                fontSize={ROW.next.size}
+                letterSpacing={`${ROW.next.tracking}em`}
+                className={styles.mono}
+              >
+                <tspan fontWeight={700} className={styles.txAcc}>NEXT</tspan>
+                <tspan dx="4" fontWeight={500} className={styles.tx}>{L.foot.text}</tspan>
+              </text>
+            )}
+            {L.foot?.kind === 'quote' && (
+              <text data-fit={w} x={x} y={L.foot.y} fontSize={ROW.quote.size} fontWeight={500} className={cn(styles.tx, styles.display)}>
+                {L.foot.text}
+              </text>
+            )}
           </g>
+          {W && (
+            <g ref={sung} className={cn(styles.display, styles.words)}>
+              {W.prev && <text data-fit={w} x={x} y={W.prev.y} fontSize={SIDE_SIZE} fontWeight={500} className={styles.txMuted}>{W.prev.text}</text>}
+              {W.rows.map(r => (
+                <text key={r.y} data-fit={w} x={x} y={r.y} fontSize={W.size} fontWeight={800}>
+                  {r.words.map((word, i) => (
+                    <tspan key={i} className={word.lit ? styles.tx : styles.txUnsung}>{i > 0 ? ` ${word.text}` : word.text}</tspan>
+                  ))}
+                </text>
+              ))}
+              {W.next && <text data-fit={w} x={x} y={W.next.y} fontSize={SIDE_SIZE} fontWeight={500} className={styles.txMuted}>{W.next.text}</text>}
+            </g>
+          )}
         </g>
       </g>
       <path d={GLASS_CORNERS} strokeWidth={0.9} className={cn(powered && styles.sAcc, powered && styles.solid)} />

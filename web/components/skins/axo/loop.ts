@@ -1,10 +1,12 @@
 // The AXO loop's bookkeeping, kept free of React so its promises can be
-// pinned by tests. WebKit never composites an SVG child: any attribute or
-// style write repaints the node's box on the CPU, a write of the value
-// already there included, and a frame's many small boxes merge into one
-// large one. So the loop writes only what changed, where every iPhone and
-// iPad browser is WebKit it paints every other frame, and nowhere does it
-// paint faster than about 60 a second, whatever the display's rate.
+// pinned by tests. An SVG child is never a layer of its own: any attribute or
+// style write repaints the node's box, in WebKit on the CPU and even for the
+// value already there, and a frame's many small boxes merge into one large
+// one. That repaint is nearly all the skin costs, so the loop writes only what
+// changed and runs about 30 times a second in every browser.
+
+import { foldBpm } from '../shared';
+import { levelsFromBins, syntheticLevels, type Levels } from '../levels';
 
 /** The DOM calls the loop makes on a node. */
 export interface LoopNode {
@@ -50,35 +52,32 @@ export function createWriter(): Writer {
   };
 }
 
-/** The loop's frame spacing where WebKit paints SVG on a touch device's CPU:
- *  about 30 a second, set a little under 33 ms so every other frame of a
- *  60 Hz display clears it through rAF's jitter. */
-export const TOUCH_FRAME_MS = 30;
-
-/** The spacing everywhere else: every frame of a 60 Hz display, every other
- *  one of a 120 or 144 Hz display. The drawing moves too slowly for more to
- *  show, and each frame costs the same again. */
-export const DESK_FRAME_MS = 12.5;
-
-/** The midrange, 0..1, from one getByteFrequencyData frame: the band between
- *  the low end `levelsFromBins` calls bass and about 3 kHz, where the voice
- *  is. It moves the mid drivers, so a singer never pumps the woofers. */
-export function midFromBins(bins: Uint8Array): number {
-  const from = bins.length >> 5;
-  const to = bins.length >> 3;
-  if (to <= from) return 0;
-  let sum = 0;
-  for (let i = from; i < to; i++) sum += bins[i] ?? 0;
-  return Math.min(1, (sum / ((to - from) * 255)) * 1.4);
-}
+/** The loop's frame spacing: about 30 a second, set a little under 33 ms so
+ *  every other frame of a 60 Hz display clears it through rAF's jitter. */
+export const FRAME_MS = 30;
 
 /** Lets a frame through once `minMs` has passed since the last one it let
- *  through. */
+ *  through; 0 lets every frame through. */
 export function frameGate(minMs: number): (now: number) => boolean {
   let last = -Infinity;
   return now => {
     if (now - last < minMs) return false;
     last = now;
     return true;
+  };
+}
+
+/** What the speakers hear each frame. `bins` is the analyser's frame, null
+ *  where it can't be read (iOS). Once it has carried a sound its silence is
+ *  believed and the speakers rest; until then all zeros may be a WebKit build
+ *  that never answers, so those keep the stand-in pulse at the track's tempo. */
+export function createEar(): (bins: Uint8Array | null, seconds: number, bpm: number | null) => Levels {
+  let heard = false;
+  return (bins, seconds, bpm) => {
+    if (bins) {
+      heard ||= bins.some(v => v > 0);
+      if (heard) return levelsFromBins(bins);
+    }
+    return syntheticLevels(seconds, foldBpm(bpm, 70, 150));
   };
 }

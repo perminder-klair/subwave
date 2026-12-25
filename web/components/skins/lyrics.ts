@@ -94,7 +94,7 @@ export function plainLyricsReady({ status, lyrics }: Pick<TrackLyrics, 'status' 
 }
 
 /** One line for the lyrics settings on what this track has, or why nothing. */
-export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown: boolean): string {
+export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown: boolean, timedOnly = false): string {
   if (!shown) return 'Hidden on this device.';
   const { status, lyrics } = track;
   if (status === 'disabled') return 'The station has lyrics switched off.';
@@ -108,7 +108,9 @@ export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown:
   if (plainLyricsReady(track)) {
     return lyrics.pending
       ? 'Untimed for now, still looking for synced ones.'
-      : 'Not timed, so they don’t follow the song. Scroll through them.';
+      : timedOnly
+        ? 'This song’s lyrics aren’t timed, so they can’t play here.'
+        : 'Not timed, so they don’t follow the song. Scroll through them.';
   }
   return lyrics.pending ? 'Looking for lyrics…' : 'No lyrics for this song.';
 }
