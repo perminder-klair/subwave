@@ -5,7 +5,7 @@
    only under prefers-reduced-motion: no-preference, and html.lite stills it. */
 
 /* ── Site header ─────────────────────────────────────────────────────────── */
-/* The bar never leaves: the nameplate, the on-air chip and the ground behind
+/* The bar never leaves: the nameplate, the Listen button and the ground behind
    them (.plate) stay put. What folds is the sections, and it is a transform, so
    the page under the header never moves. On a phone they are a second row that
    slides up behind the bar; on a wide screen the landing page's section index
@@ -161,8 +161,8 @@
 .header > .chapters {
   position: absolute;
   top: var(--hdr-safe);
-  right: 340px;
-  left: 340px;
+  right: 180px;
+  left: 180px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -344,10 +344,9 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  max-width: min(320px, 60vw);
-  padding: 0 14px;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
   background: var(--ink);
   color: var(--bg);
   font-size: 14px;
@@ -357,15 +356,6 @@
 .chip:hover {
   background: var(--accent);
   color: var(--ink);
-}
-.chipText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chipArtist {
-  font-weight: 500;
-  opacity: 0.8;
 }
 .dot {
   position: relative;
@@ -399,13 +389,18 @@
     box-shadow: none;
   }
   .header > .chip {
-    max-width: min(240px, 52vw);
+    min-height: 40px;
+    padding-right: 13px;
     margin-left: auto;
     clip-path: inset(0);
   }
+  /* Room before the play key, so none of the word shows once it draws in. */
+  .chip > :last-child {
+    margin-left: 5px;
+  }
   /* Naming a section, the chip draws in to its play key and lends its room. */
   .header:has(> .chapters[data-shown]) > .chip {
-    clip-path: inset(0 0 0 calc(100% - 40px));
+    clip-path: inset(0 0 0 calc(100% - 34px));
   }
   .header > .chapters {
     right: calc(var(--hdr-pad) + 48px);
@@ -700,24 +695,25 @@
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
+/* Two columns under the mark: the pitch over its buttons, and what it is over
+   the platforms it runs on. The columns start on one line and end on one line,
+   whichever is taller. Narrower, they stack in reading order. */
 .heroSay {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 16px 64px;
+  display: grid;
+  gap: 16px;
 }
 .heroLine {
-  flex: 3 1 520px;
   min-width: 0;
   margin: 0;
   font-size: clamp(30px, 3.4vw, 50px);
   font-weight: 800;
   line-height: 1.02;
   letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 .heroSub {
-  flex: 2 1 340px;
   min-width: 0;
+  max-width: 620px;
   margin: 0;
   font-size: 19px;
   line-height: 1.45;
@@ -728,15 +724,17 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  margin-top: 8px;
 }
 /* Says where "Get the apps" leads: the desktop and phone downloads. */
 .heroApps {
-  margin: 0 0 0 8px;
+  margin: 0;
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  text-wrap: balance;
   opacity: 0.8;
 }
 /* On a phone the two buttons share a row, so the player starts higher. */
@@ -751,8 +749,31 @@
     padding: 0 10px;
     font-size: 15px;
   }
+}
+@media (min-width: 901px) {
+  .heroSay {
+    grid-template:
+      'line sub' auto
+      'acts sub' 1fr
+      'acts apps' auto / minmax(0, 3fr) minmax(0, 2fr);
+    gap: 0 64px;
+  }
+  .heroLine {
+    grid-area: line;
+  }
+  .heroSub {
+    grid-area: sub;
+    /* Its first line's capitals level with the headline's. */
+    margin-top: -2px;
+  }
+  .heroActs {
+    grid-area: acts;
+    align-self: end;
+    margin-top: 28px;
+  }
   .heroApps {
-    margin: 4px 0 0;
+    grid-area: apps;
+    margin-top: 20px;
   }
 }
 
@@ -917,9 +938,10 @@
     padding: 0 14px;
   }
 }
+/* As wide as the hero's columns on a laptop, so their edges meet. */
 .playerFrame {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1344px;
   align-self: center;
 }
 /* The station's motto under the receiver, between two ink rules. */
@@ -928,7 +950,7 @@
   align-items: center;
   gap: clamp(10px, 1.6vw, 22px);
   width: 100%;
-  max-width: 1200px;
+  max-width: 1344px;
   margin: 0;
   padding-top: 4px;
   align-self: center;
@@ -2207,24 +2229,6 @@
     opacity: 0;
   }
 }
-@keyframes approach {
-  from {
-    transform: scale(0.8);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes follow {
-  from {
-    opacity: 0;
-    transform: translateY(-48px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
 @media (prefers-reduced-motion: no-preference) {
   .wm {
@@ -2343,39 +2347,15 @@
   .signal {
     animation: travel 5s linear infinite;
   }
-  /* The live player starts set back and comes up to full size as it scrolls into
-     place, growing down from its top edge so it never leaves the seam it sits
-     across. It needs scroll-driven animations; a browser without them shows the
-     still page. The view timeline reads the frame's layout box, which the scale
-     does not move. Not on a phone: rescaling a live player on every frame of a
-     scroll is what made the hero stick there. */
-  @supports (animation-timeline: view()) {
-    @media (min-width: 701px) {
-      .playerSec .playerFrame {
-        transform-origin: 50% 0;
-        animation: approach linear both;
-        animation-timeline: view();
-        animation-range: entry 0% cover 40%;
-      }
-      .playerSec .motto {
-        animation: follow linear both;
-        animation-timeline: view();
-        animation-range: entry 0% cover 30%;
-      }
-    }
-  }
 }
 
 /* A section off screen holds still (PageStage.tsx). A scroll-driven animation is
-   not a loop: paused, it would come back out of step with the page. */
+   not a loop: paused, it would come back out of step with the page, so one added
+   to a section is set back to running here. */
 .page [data-offstage] *,
 .page [data-offstage] *::before,
 .page [data-offstage] *::after {
   animation-play-state: paused !important;
-}
-.page .playerSec[data-offstage] .playerFrame,
-.page .playerSec[data-offstage] .motto {
-  animation-play-state: running !important;
 }
 
 /* The paper grain (globals.css, body::after) lies over the whole window with a

@@ -7,7 +7,6 @@ import Chapters from './Chapters';
 import CommunityMenu from './CommunityMenu';
 import Wordmark from './Wordmark';
 import { UNFOLDED, stepFold } from './headerFold';
-import { useOnAir } from './onAir';
 import styles from './landing.module.css';
 
 const LINKS = [
@@ -16,29 +15,15 @@ const LINKS = [
   { href: '/setup', label: 'Setup' },
 ] as const;
 
-// The chip at the end of the bar: what is on air on this station, and the way
-// in to it from any page. Before the first read, and when the station is off
-// air or unreachable, it is a plain Listen button. On a phone it draws in to
-// its play key while the bar is naming a section (the stylesheet's `.chip`).
-function OnAirChip() {
-  const onAir = useOnAir();
+// The button at the end of the bar: the way in to the station from any page. It
+// names no track, so it keeps one small size whatever is on air. On a phone it
+// draws in to its play key while the bar is naming a section (the stylesheet's
+// `.chip`).
+function ListenChip() {
   return (
-    <Link
-      href="/listen"
-      className={styles.chip}
-      aria-label={onAir ? `On air now: ${onAir.title}${onAir.artist ? ` by ${onAir.artist}` : ''}. Listen` : 'Listen'}
-    >
+    <Link href="/listen" className={styles.chip}>
       <span className={styles.dot} aria-hidden="true" />
-      <span className={styles.chipText}>
-        {onAir ? (
-          <>
-            {onAir.title}
-            {onAir.artist ? <span className={styles.chipArtist}> · {onAir.artist}</span> : null}
-          </>
-        ) : (
-          'Listen'
-        )}
-      </span>
+      Listen
       <span aria-hidden="true">▶</span>
     </Link>
   );
@@ -79,7 +64,7 @@ function useHeaderScroll() {
 }
 
 // The site header, shared by every public page: the nameplate, the sections,
-// and the on-air chip. The nameplate and the chip are always on screen; only
+// and the Listen button. The nameplate and the button are always on screen; only
 // the sections fold. Server pages render it through Masthead.tsx, which decides
 // `cloud` from the runtime SITE_URL; a client caller (app/error.tsx) imports
 // this directly and gets no Cloud link, since SITE_URL never reaches the
@@ -135,7 +120,7 @@ export default function MastheadView({
       </nav>
 
       {dock && <Chapters folded={folded} />}
-      <OnAirChip />
+      <ListenChip />
 
       <span className={styles.edge} aria-hidden="true">
         <span className={styles.gauge} />
