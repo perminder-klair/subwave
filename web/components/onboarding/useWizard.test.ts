@@ -1,30 +1,13 @@
 // What the wizard does with the saved station (#2787): it is read once, never
-// written over an answer, and a re-run saves only what was changed in it. Runs the real hook through react-dom. `web/`
-// has no DOM test environment, and the hook draws nothing, so the container
-// and document here are the few members react-dom touches to mount it.
+// written over an answer, and a re-run saves only what was changed in it.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Root } from 'react-dom/client';
+import { mountHook, settle, until, type HookRoot } from '../../scripts/test-utils/hook-root';
 import type { WizardController } from './useWizard';
 
 const g = globalThis as unknown as Record<string, unknown>;
-const noop = () => {};
-const doc: Record<string, unknown> = {
-  nodeType: 9, nodeName: '#document', activeElement: null, addEventListener: noop, removeEventListener: noop, defaultView: globalThis,
-};
-const container = () => ({
-  nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml',
-  ownerDocument: doc, firstChild: null, lastChild: null, childNodes: [], textContent: '',
-  addEventListener: noop, removeEventListener: noop,
-}) as unknown as HTMLElement;
-
 const stored = new Map<string, string>([['subwave_admin_auth', 'token']]);
-g.document = doc;
-g.window = globalThis;
-g.addEventListener ??= noop;
-g.removeEventListener ??= noop;
-g.HTMLIFrameElement ??= class {};
 g.btoa ??= (s: string) => Buffer.from(s).toString('base64');
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
@@ -75,31 +58,11 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 
 // The hook's answer from its latest render.
 let w: WizardController;
-let mounted = false;
-let root: Root;
+let root: HookRoot<boolean>;
 
 async function open(fresh: boolean): Promise<void> {
-  const { createElement } = await import('react');
-  const { createRoot } = await import('react-dom/client');
   const { useWizard } = await import('./useWizard');
-  function Probe() {
-    w = useWizard(false, fresh);
-    mounted = true;
-    return null;
-  }
-  mounted = false;
-  root = createRoot(container());
-  root.render(createElement(Probe));
-  await until('the first render', () => mounted);
-}
-
-const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (ok()) return;
-    await settle(10);
-  }
-  assert.fail(`timed out waiting for ${what}`);
+  root = await mountHook((f) => { w = useWizard(false, f); }, fresh);
 }
 
 // What DjStep's Next does.
@@ -123,8 +86,7 @@ beforeEach(() => {
   answerSave = async () => json({ ok: true });
 });
 afterEach(async () => {
-  root.unmount();
-  await settle(10);
+  await root.unmount();
 });
 
 test('the saved station is read once, not after every render', async () => {
@@ -159,7 +121,7 @@ test('a re-run keeps a newly chosen brain and voice', async () => {
 });
 
 test('stationRead waits for a slow read, and holds the saved values when it turns', async () => {
-  let release: (r: Response) => void = noop;
+  let release: (r: Response) => void = () => {};
   answerSettings = () => new Promise((r) => { release = r; });
   await open(false);
   await until('the request', () => hits['/settings'] === 1);
@@ -276,7 +238,7 @@ test('with no model ever chosen, a first run offers the wizard\'s own and a re-r
   await reopen(stock, true);
   assert.equal(w.data.llm.model, 'glm-5.1:cloud');
   assert.equal((await save()).llm?.model, 'glm-5.1:cloud');
-  root.unmount();
+  await root.unmount();
   await reopen(stock);
   assert.equal(w.data.llm.model, 'llama3.2');
   assert.equal(w.data.llm.ollamaUrl, 'http://ollama:11434');
@@ -291,7 +253,7 @@ test('a DJ Brain station keeps its studio voice, and one with a voice of its own
   assert.equal(w.data.djBrainVoice, true);
   let body = await save();
   assert.equal('llm' in body || 'tts' in body, false);
-  root.unmount();
+  await root.unmount();
   await reopen({ ...RUNNING, values: { ...RUNNING.values, llm, tts: { defaultEngine: 'kokoro', cloud } } });
   assert.equal(w.data.djBrainVoice, false);
   body = await save();
@@ -306,4 +268,15 @@ test('a save that cannot reach the controller answers with a reason', async () =
   assert.match(r.error ?? '', /could not reach the controller/);
   answerSave = async () => new Response('gateway', { status: 502 });
   assert.match((await w.save()).error ?? '', /502/);
+});
+
+test('a blank password is tested as the one on file, a typed one as typed', async () => {
+  await reopen(RUNNING);
+  const login = { url: 'http://nd:4533', user: 'u' };
+  hits = {};
+  await w.testNavidrome({ ...login, pass: '' });
+  await w.testNavidrome({ ...login, pass: 'typed' });
+  assert.deepEqual(hits, { '/settings/navidrome/test': 1, '/onboarding/test-navidrome': 1 });
+  // The answer belongs to the form until Next: Review speaks of what was kept.
+  assert.equal(w.data.navidromeTest.ok, null);
 });
