@@ -218,6 +218,34 @@ test('a track the listener named is matched', async () => {
   assert.equal(queue.upcoming[0]?.track.id, 'hotel');
 });
 
+test('the direct lane queues a song under a joint credit, and refuses it by name when it is already queued', async context => {
+  const joint = { id: 'joint', title: 'Misunderstood', artist: 'Tegi Pannu & SOE', album: 'Single', duration: 200 };
+  const namesake = { id: 'namesake', title: 'Misunderstood', artist: 'Kenny K-Shot', album: 'Single', duration: 200 };
+  let library = [namesake, joint];
+  (context as TestContext).mock.method(globalThis, 'fetch', (async (input: any, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.origin === base) return realFetch(input, init);
+    if (url.hostname !== 'named-miss-library.invalid') throw new Error('offline');
+    const hit = url.pathname.includes('search3') && /misunderstood/i.test(url.searchParams.get('query') || '') && url.searchParams.get('songOffset') !== '25';
+    return Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', searchResult3: hit ? { song: library } : {} } });
+  }) as never);
+  await settings.update({ llm: { requestMatching: 'direct' } } as never);
+  // A reading of search terms alone looks the title up without the artist, so
+  // only the label is at stake: the song they named is no alternative.
+  const termsOnly = { ...named(null, null), search_terms: ['Misunderstood', 'Tegi Pannu'] };
+  for (const [read, songs] of [[named('Misunderstood', 'Tegi Pannu'), [namesake, joint]], [termsOnly, [joint]]] as const) {
+    reading = read;
+    library = [...songs];
+    queue.upcoming = [];
+    const state = await submit('Misunderstood by Tegi Pannu');
+    assert.equal(state.outcome, 'matched');
+    assert.equal(queue.upcoming[0]?.track.id, 'joint');
+  }
+  const again = await submit('Misunderstood by Tegi Pannu');
+  assert.equal(again.outcome, 'already-queued');
+  assert.equal(queue.upcoming.length, 1);
+});
+
 test('admitsNamedMiss: only a null id, after a lookup in the listener\'s words, with nothing they named', () => {
   const text = 'play PJ Harvey please';
   const calls = [vibe('PJ Harvey', [proby])];
