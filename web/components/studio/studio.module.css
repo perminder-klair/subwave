@@ -105,30 +105,30 @@
 }
 
 /* ── The Studio ──────────────────────────────────────────────────────────── */
+/* The window takes the whole width: any narrower and its tabs, its seam line
+   and its pads wrap. The rooms stand in a row under it. */
 .studio {
   isolation: isolate;
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
-  align-items: start;
-  gap: 28px clamp(24px, 4vw, 56px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(36px, 4.4vw, 64px);
 }
 .deskWrap {
   min-width: 0;
 }
 .rooms {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 24px clamp(16px, 2vw, 32px);
   margin: 0;
   padding: 0;
   list-style: none;
-  counter-reset: room;
-  border-bottom: 2px solid var(--ink);
 }
 .rooms li {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 0 14px;
+  gap: 6px;
+  padding-top: 12px;
   border-top: 2px solid var(--ink);
   font-size: 16px;
   line-height: 1.4;
@@ -139,6 +139,11 @@
   font-weight: 400;
   line-height: 1;
   text-transform: uppercase;
+}
+@media (max-width: 1000px) {
+  .rooms {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  }
 }
 
 /* ── A station of your own ───────────────────────────────────────────────── */
@@ -456,7 +461,6 @@
 }
 
 @media (max-width: 900px) {
-  .studio,
   .own,
   .hands,
   .crewRow,
@@ -528,6 +532,97 @@
 @media (max-width: 900px) {
   .getRow {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Under the desktop app, the phone app: three screens from the listener's side
+   and three from the Studio's, each a real capture. The two sides share their
+   rows, so all six phones stand on one line. */
+.pocket {
+  padding-top: clamp(64px, 8vw, 120px);
+}
+.sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  gap: clamp(20px, 2.2vw, 32px) clamp(28px, 4vw, 64px);
+  padding-top: clamp(12px, 2vw, 28px);
+}
+.side {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.sideHead {
+  padding-top: 16px;
+  border-top: 4px solid var(--ink);
+}
+.sideHead p {
+  max-width: 34em;
+  margin: 8px 0 0;
+  font-size: 17px;
+  line-height: 1.4;
+}
+.phones {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.5vw, 24px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.phones li {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.phones b {
+  display: block;
+  font-weight: 800;
+}
+/* The case is the page's ink in light and its paper in dark, so it is named
+   here: a phone is black on either. */
+.phone {
+  container-type: inline-size;
+}
+.phone img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  padding: 3cqw;
+  border-radius: 14cqw;
+  background: #0b0b0b;
+  box-shadow: 0 14cqw 22cqw -12cqw rgb(0 0 0 / 0.55);
+}
+@media (max-width: 900px) {
+  .sides {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+  .side + .side {
+    margin-top: 28px;
+  }
+}
+/* On a phone each side is a strip to swipe, cut off so the next screen shows. */
+@media (max-width: 600px) {
+  .phones {
+    display: flex;
+    gap: 18px;
+    margin-inline: calc(-1 * clamp(16px, 3.4vw, 48px));
+    padding: 0 clamp(16px, 3.4vw, 48px) 28px;
+    overflow-x: auto;
+    scroll-padding-inline: 16px;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .phones li {
+    flex: 0 0 min(62vw, 250px);
+    scroll-snap-align: start;
   }
 }
 

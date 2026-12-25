@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ANDROID_APK_URL, APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/appLinks';
 import { cn } from '@/lib/cn';
 import { gaClick } from '@/lib/gaEvents';
 import { IS_OFFICIAL_HOST } from '@/lib/site';
@@ -16,7 +17,8 @@ import d from './studio.module.css';
 // landing page's language and on its three grounds, no two neighbours alike.
 // Five chapters: the station already on air, what you can send to air, sharing
 // the desk, starting a station from the app, and putting it on the internet.
-// The app itself, as a player, closes the page beside the download.
+// The apps close the page: the desktop one beside its download, then the phone
+// one, which is both a player and the Studio.
 //
 // Every claim here is something the app or the station does today. They come
 // from the app's README and app/DESIGN.md (getsubwave/apps, apps/desktop) and from the
@@ -46,7 +48,61 @@ const SHARED = [
   ['Only the password makes keys.', 'A paired computer can’t pair another. Making and revoking takes the station’s own password.'],
 ] as const;
 
+// The phone app's two sides, as real captures of version 1.10 (getsubwave/apps,
+// apps/mobile/docs/store/screenshots/1.10.0/source/raw). Its rules are the app's:
+// apps/mobile CLAUDE.md, src/console and src/purchases.
+const LISTEN = [
+  ['live', 'Live', 'The song on air, and what the DJ said about it.'],
+  ['lyrics', 'Lyrics', 'Lit up word by word as they are sung.'],
+  ['request', 'Requests', 'Ask for a song or a mood, and the DJ answers on air.'],
+] as const;
+
+const RUN = [
+  ['desk', 'The Desk', 'Both decks and the next join, with your controls underneath.'],
+  ['queue', 'On-air queue', 'What plays next and when, and yours to move.'],
+  ['cart', 'Cart', 'Jingles for the next track change, effects for right now.'],
+] as const;
+
 const STUDIO_LICENCE_URL = 'https://licence.getsubwave.com/studio';
+
+function PhoneSide({
+  title,
+  note,
+  screens,
+}: {
+  title: string;
+  note: string;
+  screens: readonly (readonly [shot: string, name: string, note: string])[];
+}) {
+  return (
+    <div className={d.side}>
+      <div className={d.sideHead}>
+        <h3 className={l.h3}>{title}</h3>
+        <p>{note}</p>
+      </div>
+      <ul className={d.phones}>
+        {screens.map(([shot, name, line]) => (
+          <li key={shot}>
+            <span className={d.phone}>
+              <img
+                src={`/screenshots/apps/phone-${shot}.webp`}
+                alt=""
+                width={640}
+                height={1391}
+                loading="lazy"
+                decoding="async"
+              />
+            </span>
+            <span>
+              <b>{name}</b>
+              {line}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export default function StudioPage() {
   return (
@@ -224,9 +280,6 @@ export default function StudioPage() {
                   Get the desktop app <span aria-hidden="true">→</span>
                 </Link>
                 <div className={d.getLinks}>
-                  <Link href="/landing#tune-in" className={l.textLink} {...gaClick('get_apps_click', 'studio_page_phone')}>
-                    Or the phone and watch apps
-                  </Link>
                   <Link href="/setup" className={l.textLink} {...gaClick('setup_click', 'studio_page_closing')}>
                     Or set a station up by hand
                   </Link>
@@ -253,6 +306,38 @@ export default function StudioPage() {
                 height={943}
                 loading="lazy"
                 decoding="async"
+              />
+            </div>
+          </div>
+          <div id="phone" className={cn(l.stack, d.pocket)}>
+            <h2 className={cn(d.h1, d.getHead)}>And in your pocket.</h2>
+            <div className={d.heroRow}>
+              <p className={l.lede}>
+                One app for iPhone, iPad and Android, and it is both things: the player, and the
+                Studio for a station you run.
+              </p>
+              <div className={d.acts}>
+                <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className={l.btn} {...gaClick('store_click', 'studio_page_ios')}>
+                  App Store <span aria-hidden="true">↗</span>
+                </a>
+                <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={l.btn} {...gaClick('store_click', 'studio_page_android')}>
+                  Google Play <span aria-hidden="true">↗</span>
+                </a>
+                <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={l.textLink} {...gaClick('store_click', 'studio_page_apk')}>
+                  Android APK ↗
+                </a>
+              </div>
+            </div>
+            <div className={d.sides}>
+              <PhoneSide
+                title="Listen"
+                note="Free, on any SUB/WAVE station. With an iPhone it plays from your Apple Watch and in CarPlay too."
+                screens={LISTEN}
+              />
+              <PhoneSide
+                title="Run the station"
+                note="Pair it with a six-digit code. Free for 7 days, then a one-time purchase in the app, separate from the desktop licence."
+                screens={RUN}
               />
             </div>
           </div>
