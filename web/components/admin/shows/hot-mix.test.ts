@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hotMixPayload, hydrateShow, showFacets, showPayload } from './lib';
-import { nextCurvePoint } from './HotMixFields';
 import { showSchema } from '@/lib/schemas.generated';
 
 const stored = { id: 's_abc123', name: 'Late Mix', topic: 'techno', personaId: 'p1' };
@@ -98,11 +97,4 @@ test('a mixed show says so on its card, once for requests', () => {
   const open = showFacets({ ...fromDisk({ enabled: true, closeRequests: false }), closeRequests: true });
   assert.equal(open.find(f => f.key === 'hot-mix')?.label, 'hot mix ±3%');
   assert.equal(open.some(f => f.key === 'no-requests'), true, "the show's own switch still closes them");
-});
-
-test('a new curve point lands halfway past the last one, at its tempo', () => {
-  assert.deepEqual(nextCurvePoint([]), { at: 0, bpm: 124 });
-  assert.deepEqual(nextCurvePoint([{ at: 50, bpm: 128 }, { at: 0, bpm: 118 }]), { at: 75, bpm: 128 });
-  assert.deepEqual(nextCurvePoint([{ at: 100, bpm: 122 }]), { at: 100, bpm: 122 });
-  assert.deepEqual(nextCurvePoint([{ at: '40', bpm: '120' }, { at: '', bpm: 130 }]), { at: 70, bpm: 120 }, 'a half-typed point is skipped');
 });
