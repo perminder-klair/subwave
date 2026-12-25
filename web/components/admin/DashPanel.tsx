@@ -81,7 +81,8 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
-import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
+import NowPlayingWaveform from './mixing-desk/NowPlayingWaveform';
+import { MixingDeskStatus } from './mixing-desk/MixingDeskStatus';
 
 // Steer and Takeover sit right above Broadcast and Listeners, so the two rows
 // take one split and their gutters meet.
@@ -609,8 +610,8 @@ export default function DashPanel() {
 
       <Card title="Mixing Desk" right={<MixingDeskStatus />}>
         <NowPlayingWaveform>
-          {desk => <SeamCard
-            {...desk}
+          {onAir => <SeamCard
+            onAir={onAir}
             tz={tz}
             locale={locale}
             queueUpcoming={upcoming}
@@ -618,7 +619,6 @@ export default function DashPanel() {
             controls={controls}
             queueBusy={queueBusy}
             busy={busy}
-            nextTransition={q.nextTransition ?? undefined}
             canClear={!!q.queueRev && upcoming.length > 0}
             onClear={() => setConfirmClear(true)}
             onMove={moveQueued}

@@ -6,35 +6,40 @@
 // change swaps no ring: the whole record fades into the next.
 //
 // It stands beside the waveform and never over it, because the operator syncs by
-// what is under "now". The two sets of rings alternate song by song with the
-// deck's own two colours, so the record a change ends on is the one that stays.
+// what is under "now". The two sets of rings are the deck's two colours: cool for
+// the song on air, warm for the one coming in. So a record that has come in fades
+// from warm to cool a little later, as its waveform does (desk-view.ts).
+//
+// It only draws. The desk says the same in words, in the sentence under it.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useLiteMode } from '@/hooks/useLiteMode';
 import { TURN } from '../../stem-dial/geometry';
 import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
-import { WHOLE, deskDial, deskDialLine, deskSwaps, leaning, partName } from './desk-dial';
+import { WHOLE, deskDial, leaning, type StemSwaps } from './desk-dial';
+import { recordDissolve } from './desk-view';
 import type { StemName, StemTransition } from './stem-preview';
 import styles from './DeskRecord.module.css';
 
 /** Drawn this often where nothing moves between draws. */
 const STILL_MS = 250;
-const ease = (v: number) => v * v * (3 - 2 * v);
 
-export function DeskRecord({ onAirId, warm, crossSec, stem, startAt, sure, incoming, syncOffsetMs, hot, onHot }: {
+export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps, startAt, sure, syncOffsetMs, hot, onHot }: {
   onAirId: string | undefined;
-  /** Whether the outgoing song of `stem`, or the one on air without it, has the deck's first colour. */
-  warm: boolean;
+  /** When the song on air came in for this listener (epoch ms), 0 while unknown. */
+  onAirAt: number;
   /** How long the song before this one overlapped it. */
   crossSec: number;
+  /** When the song on air starts to take the outgoing look (epoch ms). */
+  settleFrom: number;
   /** The stem change this song is part of, until its clip has ended. */
   stem: StemTransition | null;
+  swaps: StemSwaps | null;
   /** When the clip starts for this listener (epoch ms). */
   startAt: number | null;
   /** The clip has been seen to start; before that `startAt` is a forecast. */
   sure: boolean;
-  incoming: string;
   syncOffsetMs: number;
   hot: StemName | null;
   onHot: (stem: StemName | null) => void;
@@ -43,42 +48,26 @@ export function DeskRecord({ onAirId, warm, crossSec, stem, startAt, sure, incom
   const dial = useRef<StemDialHandle>(null);
   const { lite } = useLiteMode();
   const still = !!useReducedMotion() || lite;
-  const swaps = useMemo(() => stem && deskSwaps(stem), [stem]);
-
-  // A song that came in without stems fades in over the one before. Worked out
-  // while rendering, or the new record would show whole for a frame first.
-  const stemTo = stem?.incomingId;
-  const [was, setWas] = useState({ onAirId, stemTo });
-  const [fade, setFade] = useState<{ seconds: number } | null>(null);
-  if (was.onAirId !== onAirId || was.stemTo !== stemTo) {
-    setWas({ onAirId, stemTo });
-    if (was.onAirId !== onAirId) {
-      const plain = was.onAirId && onAirId && was.stemTo !== onAirId && stemTo !== onAirId;
-      setFade(plain ? { seconds: Math.max(0.8, Math.min(20, crossSec)) } : null);
-    }
-  }
 
   const [lean, setLean] = useState(false);
-  const [line, setLine] = useState('');
-  const fadeFrom = useRef<{ fade: object | null; at: number }>({ fade: null, at: 0 });
   const waiting = useRef({ shown: 0, at: 0 });
 
   const draw = () => {
     const now = performance.now();
-    if (fadeFrom.current.fade !== fade) fadeFrom.current = { fade, at: now };
-    const faded = fade ? Math.min(1, (now - fadeFrom.current.at) / 1000 / fade.seconds) : 0;
+    const listener = Date.now() + syncOffsetMs;
     // A forecast can run out before the clip is seen to start: hold at the start.
-    const clock = startAt == null ? null : (Date.now() + syncOffsetMs - startAt) / 1000;
+    const clock = startAt == null ? null : (listener - startAt) / 1000;
     const at = clock == null || sure ? clock : Math.min(clock, 0);
-    const parts = stem && swaps && at != null && !fade ? deskDial(stem, swaps, at) : WHOLE;
+    const changing = !!stem && !!swaps && at != null && !(stem.incomingId === onAirId && listener >= settleFrom);
+    const parts = changing ? deskDial(stem, swaps, at) : WHOLE;
+    // The rings of a stem change carry it across; nothing else may fade over them.
+    const dissolve = changing && stem.incomingId === onAirId ? 0 : recordDissolve(listener, onAirAt, crossSec, settleFrom);
     // The next record slides in and out, also when the change is called off.
     const w = waiting.current;
     w.shown += (parts.waiting - w.shown) * (still ? 1 : 1 - Math.exp(-(now - w.at) / 220));
     w.at = now;
-    dial.current?.draw({ ...parts, turn: onAirId ? TURN * now / 1000 : 0, waiting: w.shown, dissolve: ease(faded), voice: 0 });
-    setLean(!!stem && at != null && !fade && leaning(stem, at));
-    setLine(stem && swaps ? deskDialLine(stem, swaps, at, sure, incoming, hot) : hot ? partName(hot) : '');
-    if (fade && faded >= 1) setFade(null);
+    dial.current?.draw({ ...parts, turn: onAirId ? TURN * now / 1000 : 0, waiting: w.shown, dissolve, voice: 0 });
+    setLean(changing && leaning(stem, at));
   };
   const latest = useRef(draw);
   useLayoutEffect(() => {
@@ -104,10 +93,7 @@ export function DeskRecord({ onAirId, warm, crossSec, stem, startAt, sure, incom
     return () => { stop(); seen.disconnect(); };
   }, [still]);
 
-  // While one song fades into another, the song on air is the incoming record.
-  const first = fade ? !warm : warm;
   return <div ref={box} className={styles.record} data-leaning={lean || undefined}>
-    <StemDial ref={dial} className={styles.dial} warm={first ? 'from' : 'to'} tilted={lean} loose hot={hot} onHover={onHot} />
-    <p className={styles.line}>{line}</p>
+    <StemDial ref={dial} className={styles.dial} tilted={lean} loose hot={hot} onHover={onHot} />
   </div>;
 }

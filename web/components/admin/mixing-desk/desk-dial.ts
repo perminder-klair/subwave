@@ -65,25 +65,14 @@ export function deskDial(transition: StemTransition, swaps: StemSwaps, at: numbe
 const CHANGES: Record<StemName, [name: string, verb: string]> = {
   vocals: ['Vocals', 'change'], drums: ['Drums', 'change'], bass: ['Bass', 'changes'], other: ['The rest', 'changes'],
 };
-export const partName = (stem: StemName): string => CHANGES[stem][0];
 
-const span = (seconds: number) => {
+export const span = (seconds: number) => {
   const s = Math.max(1, Math.ceil(seconds - 0.05));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-/** What the dial shows, in words. `at` is null while the station has no time
- *  for the clip, and `sure` is false while it only has a forecast. */
-export function deskDialLine(transition: StemTransition, swaps: StemSwaps, at: number | null, sure: boolean, incoming: string, hot: StemName | null): string {
-  const kind = transition.kind === 'stem-beats' ? 'Stem Beats' : 'Stem Blend';
-  if (at == null) return `${kind} ready`;
-  const about = sure ? '' : 'about ';
-  if (hot) {
-    const [name, verb] = CHANGES[hot];
-    return at >= swaps[hot] ? `${name}: now ${incoming}` : `${name} ${verb} in ${about}${span(swaps[hot] - at)}`;
-  }
-  if (at < 0) return `${kind} in ${about}${span(-at)}`;
-  const moved = STEM_NAMES.filter(stem => at >= swaps[stem]).length;
-  if (moved === STEM_NAMES.length) return `All on ${incoming}`;
-  return moved ? `${moved} of 4 parts on ${incoming}` : `${incoming} coming in`;
+/** One part's own change, in words, for the ring or lane that is picked out. */
+export function partLine(swaps: StemSwaps, at: number, sure: boolean, incoming: string, stem: StemName): string {
+  const [name, verb] = CHANGES[stem];
+  return at >= swaps[stem] ? `${name}: now ${incoming}` : `${name} ${verb} in ${sure ? '' : 'about '}${span(swaps[stem] - at)}`;
 }
