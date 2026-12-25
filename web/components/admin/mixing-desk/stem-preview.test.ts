@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { stemHandoverMarkers, stemSourceSeconds, stemStages, stemVolumes, type StemTransition } from './stem-preview';
+import { stemHandoverMarkers, stemMoments, stemSourceSeconds, stemStages, stemVolumes, type StemTransition } from './stem-preview';
 
 const blend = (stretch?: [number, number][]): StemTransition => ({
   kind: 'stem-blend', durationSec: 16, incomingAtSec: 0, outgoingUntilSec: 16,
@@ -64,4 +64,16 @@ test('a Stem Beats singer swap draws one vocal at a time and leaves the other st
     [{ outgoing: 1, incoming: 0 }, { outgoing: 0, incoming: 1 }]);
   assert.ok(stemHandoverMarkers(swapped).some(m => m.at === 9 && m.label === 'Singers swap'));
   assert.ok(stemStages(swapped).some(m => m.at === 9 && m.label === 'Singers swap'));
+});
+
+test('the moments of a change read in the order they happen, each once', () => {
+  const plain = blend();
+  const swapped: StemTransition = { ...plain, durationSec: 20, outgoingUntilSec: 20,
+    regular: { ...plain.regular!, style: 'rhythm-late', vocalSwapSec: 4.6 } };
+  assert.deepEqual(stemMoments(swapped), [
+    { at: 0, label: 'Incoming opening enters', handover: false },
+    { at: 4.6, label: 'Singers swap', handover: true },
+    { at: 10, label: 'Rhythm enters', handover: true },
+    { at: 20, label: 'Mix complete', handover: false },
+  ]);
 });

@@ -4,7 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type React
 import type WaveSurfer from 'wavesurfer.js';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Disc3 } from 'lucide-react';
 import { useStationFeed } from '../../../hooks/useStationFeed';
-import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
+import { adminResponse } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import { useDial } from '../../skins/useDial';
@@ -16,7 +16,8 @@ import { DeskRecord } from './DeskRecord';
 import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
-import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemName, type StemTransition } from './stem-preview';
+import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, type StemName, type StemTransition } from './stem-preview';
+import { useVisualEvents, type VisualEvents } from './visual-events';
 
 const HISTORY_SECONDS = 30;
 const PLAYHEAD_START_SECONDS = 15;
@@ -28,24 +29,6 @@ const MAX_SYNC_OFFSET_MS = 10_000;
 const SYNC_DRAG_STEP_MS = 10;
 const DEFAULT_COLORS = { current: '#d94b2a', next: '#d94b2a' };
 type TimedMarker = { kind: 'speech' | 'jingle' | 'bed'; airedAt: number; durationMs: number; label: string; voiceId?: string; estimated?: boolean };
-type VisualEvents = {
-  preparedSpeech?: boolean;
-  speechPreparing?: boolean;
-  speechForecasts?: Array<{ voiceId: string; expectedAt: string; durationMs: number; text: string }>;
-  jingle?: { airedAt: string; durationMs: number } | null;
-  bed?: { airedAt: string; durationMs?: number } | null;
-  stemTransition?: StemTransition | null;
-  deckAudio?: Array<{ id: string; startedAt?: string; sourceIn: number; sourceOut?: number; crossSec?: number;
-    clip?: { file: string; seconds: number }; lead?: { file: string; seconds: number } }>;
-  stemStatus?: {
-    currentHeadGrid: boolean | null;
-    currentTailGrid: boolean | null;
-    incomingCue: 'unavailable' | 'suitable' | 'unknown';
-    outgoingCue: 'unavailable' | 'suitable' | 'unknown';
-    regular: 'unavailable' | 'suitable' | 'verified' | 'unknown';
-    stemBeats: 'unavailable' | 'suitable' | 'verified' | 'unknown';
-  } | null;
-};
 const EMPTY_SPEECH_FORECASTS: NonNullable<VisualEvents['speechForecasts']> = [];
 type DeckTrack = { id: string; duration: number; playbackSpan?: number; overlapAfterSec?: number;
   startedAt: number; colorRole: 'accent' | 'accent2'; playedSeconds?: number };
@@ -73,18 +56,8 @@ function audioPlaybackSpan(audio: DeckAudio | undefined, duration: number): numb
 
 export function MixingDeskStatus() {
   const { nowPlaying } = useStationFeed();
-  const { adminFetch, hydrated, needsAuth } = useAdminAuth();
   const currentId = nowPlaying?.subsonic_id;
-  const visualEvents = useAdminQuery<VisualEvents>({
-    key: waveformKeys.events(currentId),
-    adminFetch,
-    enabled: !!currentId && hydrated && !needsAuth,
-    staleTime: 0,
-    refetchInterval: 1000,
-    placeholderData: previous => previous,
-    request: (fetcher, signal) => adminJson<VisualEvents>(fetcher,
-      `/now-playing/visual-events?id=${encodeURIComponent(currentId!)}`, undefined, signal),
-  });
+  const visualEvents = useVisualEvents();
   const status = visualEvents.data?.stemStatus;
   if (!currentId) return null;
   const useBeatsCues = showsStemBeatsCues(status?.regular, status?.stemBeats);
@@ -320,17 +293,7 @@ export default function NowPlayingWaveform({ children }: {
   const [syncReady, setSyncReady] = useState(false);
   const [hotStem, setHotStem] = useState<StemName | null>(null);
   const currentId = nowPlaying?.subsonic_id;
-  const visualEvents = useAdminQuery<VisualEvents>({
-    key: [...waveformKeys.events(currentId), leadMs],
-    adminFetch,
-    enabled: !!currentId && hydrated && !needsAuth,
-    staleTime: 0,
-    refetchInterval: 1000,
-    placeholderData: previous => previous,
-    request: (fetcher, signal) => adminJson<VisualEvents>(fetcher,
-      `/now-playing/visual-events?id=${encodeURIComponent(currentId!)}&leadMs=${leadMs}`, undefined, signal),
-  });
-  const events = visualEvents.data;
+  const events = useVisualEvents().data;
   const deckAudioRef = useRef(events?.deckAudio);
   deckAudioRef.current = events?.deckAudio;
   const jingle = events?.jingle ?? null;
