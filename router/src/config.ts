@@ -11,10 +11,11 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { envInt } from './env.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-export const PORT = Number(process.env.PORT || 4534);
+export const PORT = envInt('PORT', 4534, { min: 0, max: 65_535 });
 export const HOST = process.env.ROUTER_HOST || '0.0.0.0';
 
 // Container default first; a native run from a checkout falls back to the
@@ -27,7 +28,7 @@ export const CONFIG_PATH = resolve(ROUTER_DIR, 'config.json');
 export const PLUGINS_DIR = resolve(process.env.ROUTER_PLUGINS_DIR || resolve(ROUTER_DIR, 'plugins'));
 export const DATA_DIR = resolve(ROUTER_DIR, 'data');
 export const BUILTIN_DIR = resolve(HERE, 'sources');
-export const POLL_MS = Number(process.env.ROUTER_POLL_MS || 2000);
+export const POLL_MS = envInt('ROUTER_POLL_MS', 2000);
 
 const value = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 

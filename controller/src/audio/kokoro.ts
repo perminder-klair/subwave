@@ -19,12 +19,13 @@ import { config } from '../config.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { cachedHealthProbe } from '../util/health-probe.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { envInt } from '../util/env.js';
 import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 const READY_TIMEOUT_MS = 60_000;        // first call may include model load
 // Generous because Kokoro under Rosetta (amd64 image on an arm64 host) can take
 // 30-120s per line; native x86 is 1-2s. KOKORO_REQUEST_TIMEOUT_MS clamps it.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KOKORO_REQUEST_TIMEOUT_MS || '180000', 10);
+const REQUEST_TIMEOUT_MS = envInt('KOKORO_REQUEST_TIMEOUT_MS', 180_000);
 
 type PendingRequest = {
   resolve: (msg: any) => void;

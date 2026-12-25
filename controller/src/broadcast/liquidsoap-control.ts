@@ -3,6 +3,7 @@
 // settings files the controller just wrote.
 
 import net from 'node:net';
+import { envInt } from '../util/env.js';
 import { cachedAsync } from '../util/ttl-cache.js';
 import { parseDjQueueStatus, type DjQueueStatus } from './skip-policy.js';
 import {
@@ -15,7 +16,7 @@ import {
 const HOST = process.env.LIQUIDSOAP_HOST || 'broadcast';
 /** The mixer's host, for its other ports (the live mic's harbor, S20). */
 export const MIXER_HOST = HOST;
-const PORT = parseInt(process.env.LIQUIDSOAP_PORT || '1234', 10);
+const PORT = envInt('LIQUIDSOAP_PORT', 1234, { max: 65_535 });
 
 export function sendCommand(cmd: string, timeoutMs = 3000, { requireComplete = false }: { requireComplete?: boolean } = {}): Promise<string> {
   return new Promise<string>((resolve, reject) => {
