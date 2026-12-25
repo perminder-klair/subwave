@@ -927,6 +927,13 @@ test('the admin row keeps what the proof needs, so a track queued from search pl
   }
 });
 
+test('a track read by its id is the row the search gives, and an unknown id is a 404', async () => {
+  const { results } = await (await fetch(`${adminBase}/dj/search?q=title`)).json() as { results: { id: string }[] };
+  const one = await fetch(`${adminBase}/dj/track/${encodeURIComponent(results[0].id)}`);
+  assert.deepEqual(await one.json(), { track: results[0] });
+  assert.equal((await fetch(`${adminBase}/dj/track/no-such-id`)).status, 404);
+});
+
 test('the Doctor reads ok only when the sampled tracks are proved on the mount', async () => {
   const players = ownPlayers(fake.rows.map(asRow), own).map(p => ({ ...p, reportRealPath: true }));
   const finding = async () => realPathFinding(status({ state: 'on', players }), { localMount: true, sample: await sampleLocalPaths() });

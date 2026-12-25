@@ -13,7 +13,8 @@ const { redact, redactText } = await import('../src/doctor/chat/redact.js');
 const { COMPACT_TOOLS, isCompactModel, planChat } = await import('../src/doctor/chat/tool-choice-policy.js');
 const { SETTING_ROWS, readSetting, readSettings } = await import('../src/doctor/chat/settings-map.js');
 const { LOOK_TOOLS, knowledgeFor, parsePicks, projectReport, scheduleRuns } = await import('../src/doctor/chat/look-tools.js');
-const { CHAT_ACTIONS } = await import('../src/doctor/chat/actions.js');
+const { CHAT_ACTIONS, chatAction } = await import('../src/doctor/chat/actions.js');
+const { readSoFar, riskNow } = await import('../src/doctor/chat/press-policy.js');
 const { historyFor, systemPrompt } = await import('../src/doctor/chat/prompt.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 
@@ -26,6 +27,28 @@ test('a login inside a log line never reaches the model', () => {
   for (const secret of ['0123abc', 'salt', 'hunter2', 'abcdefgh1234', 'abcdefghijklmnop', 'u=admin']) assert.ok(!out.includes(secret), secret);
   assert.match(out, /id=9/);
   assert.deepEqual(redact({ a: ['x?token=abc'], n: 3, z: null }), { a: ['x?token=[hidden]'], n: 3, z: null });
+});
+
+test('a login is hidden in or out of its header, and a track id or a title never is', () => {
+  const basic = Buffer.from('admin:hunter2').toString('base64');
+  for (const line of [`Authorization: Basic ${basic}`, `{"authorization":"Basic ${basic}"}`, `sent basic ${basic} twice`]) assert.ok(!redactText(line).includes(basic), line);
+  const swt = `swt_0123456789abcdef_${'Ab3-'.repeat(8)}`;
+  for (const secret of [`sk-ant-${'a1'.repeat(10)}`, 'gsk_abcdefghij0123456789', `AIza${'Sy0'.repeat(12)}`, swt]) assert.equal(redactText(`key ${secret}.`), 'key [hidden].');
+  assert.doesNotMatch(redactText('bearer abcdefghij0123456789'), /abcdef/);
+  for (const kept of ['sk3FQ9aLmZ0PwT7uYbN4cE', 'pkA8dK2LmZ0PwT7uYbN4cE', 'rk00000000000000000000', 'Basic Instinct', 'Basic Pleasure Model', 'Basic Necessities', 'Bearer Of Bad News']) assert.equal(redactText(kept), kept);
+});
+
+test('what he has read decides whether an at-once action waits', () => {
+  const tools = new Set(LOOK_TOOLS.map((l) => l.hint.name));
+  const listeners = new Set(LOOK_TOOLS.filter((l) => l.listenerWords).map((l) => l.hint.name));
+  assert.deepEqual([...listeners].sort(), ['booth_log', 'listener_requests', 'why_picked']);
+  const after = (...used: string[]) => readSoFar(chatOf([msg('assistant', ...used.map((tool) => ({ type: 'look', step: 0, tool, state: 'done' })))]), listeners, tools);
+  const risks = (read: ReturnType<typeof after>) => ['queue_track', 'take_note', 'skip_track'].map((n) => { const a = chatAction(n)!; return riskNow(a.risk, a.pressAfter, read); });
+  assert.deepEqual(risks(after()), ['now', 'now', 'confirm']);
+  assert.deepEqual(risks(after('queue_track', 'take_note')), ['now', 'now', 'confirm'], 'his own actions are not reading');
+  assert.deepEqual(risks(after('search_library')), ['now', 'confirm', 'confirm']);
+  assert.deepEqual(risks(after('listener_requests')), ['confirm', 'confirm', 'confirm']);
+  for (const a of CHAT_ACTIONS) if (a.risk === 'now') assert.ok(a.pressAfter, `${a.hint.name} says what makes it wait`);
 });
 
 test('a small model gets a few tools that fit the question; a capable one gets them all', () => {

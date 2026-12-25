@@ -11,6 +11,8 @@
 //     (llm/sdk djChat), and both run its tools again. So each action is keyed by
 //     what it does in this answer, and a second ask gets the first one's card.
 //   * A card runs once: a press marks it running before anything is awaited.
+//   * Nothing starts once an answer is over, by Stop or otherwise, and one that
+//     had already started is waited for, so what is saved is what happened.
 
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
@@ -19,11 +21,12 @@ import { getStationTimezone } from '../../time.js';
 import { queue } from '../../broadcast/queue.js';
 import { djChat, OnAirBusyError } from '../../llm/sdk.js';
 import { primaryLeg } from '../../llm/provider.js';
-import type { DoctorChat, DoctorChatAction, DoctorChatMessage, DoctorChatPart } from '../../schemas/doctor-chat.js';
+import type { DoctorChat, DoctorChatAction, DoctorChatMessage, DoctorChatPart, DoctorChatRisk } from '../../schemas/doctor-chat.js';
 import { CHAT_ACTIONS, chatAction } from './actions.js';
 import type { ChatAction } from './actions.js';
 import { LOOK_TOOLS, stationClock } from './look-tools.js';
 import { listNotes } from './notebook.js';
+import { readSoFar, riskNow } from './press-policy.js';
 import { historyFor, systemPrompt } from './prompt.js';
 import { redact, redactText } from './redact.js';
 import type { StationApi } from './station.js';
@@ -36,6 +39,8 @@ const TURN_LIMIT_MS = 10 * 60_000;
 /** A card nobody pressed by then describes a station that has moved on. */
 export const PROPOSAL_TTL_MS = 60 * 60_000;
 const MAX_ACTIONS_PER_TURN = 4;
+const LOOK_NAMES: ReadonlySet<string> = new Set(LOOK_TOOLS.map((l) => l.hint.name));
+const LISTENER_TOOLS: ReadonlySet<string> = new Set(LOOK_TOOLS.filter((l) => l.listenerWords).map((l) => l.hint.name));
 
 export type ChatEvent =
   | { type: 'message'; message: DoctorChatMessage }
@@ -47,6 +52,10 @@ interface Turn {
   chat: DoctorChat;
   message: DoctorChatMessage;
   stop: AbortController;
+  /** Aborted when the answer is over, however it ended: no action starts after. */
+  over: AbortController;
+  /** Actions asked for in this answer, until each has settled. */
+  acting: Set<Promise<unknown>>;
   watchers: Set<Watcher>;
   finished: Promise<void>;
 }
@@ -93,7 +102,7 @@ export function startTurn({ chat, text, page, station }: {
   addMessage(chat, asked);
   const messages = [...chat.messages];
   addMessage(chat, message);
-  const t: Turn = { chat, message, stop: new AbortController(), watchers: new Set(), finished: Promise.resolve() };
+  const t: Turn = { chat, message, stop: new AbortController(), over: new AbortController(), acting: new Set(), watchers: new Set(), finished: Promise.resolve() };
   turn = t;
   t.finished = answer(t, { ...chat, messages }, text, page, station)
     .catch((err) => { queue.log('error', `DJ Doc's chat failed: ${redactText(String((err as Error)?.message || err))}`); })
@@ -159,6 +168,8 @@ async function answer(t: Turn, sofar: DoctorChat, question: string, page: string
         : explain(err);
     }
   }
+  t.over.abort(new Error('the answer is over'));
+  await Promise.allSettled([...t.acting]);
   delete message.waiting;
   for (const p of message.parts) if (p.type === 'look' && p.state === 'running') p.state = 'failed';
   show(t);
@@ -191,6 +202,9 @@ function writeText(t: Turn, step: number, text: string): void {
 function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: StationApi, stepNow: () => number): ToolSet {
   const { message } = t;
   const made = new Map<string, Promise<DoctorChatAction>>();
+  // Kept here for this answer: the look-ups of an abandoned run leave the
+  // message, but not what they read.
+  const read = readSoFar(t.chat, LISTENER_TOOLS, LOOK_NAMES);
   const tools: ToolSet = {};
 
   // What the model reads back: chosen fields, secrets hidden, cut to size.
@@ -225,9 +239,11 @@ function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: 
         try {
           return await looking(l.hint.name, l.label, l.act, async () => {
             const step = stepNow();
+            read.any = true;
+            if (l.listenerWords) read.listeners = true;
             const { data, card } = await l.run(args, station);
             // The same card twice says nothing new.
-            if (card && !message.parts.some((p) => p.type === 'card' && JSON.stringify(p.card) === JSON.stringify(redact(card)))) {
+            if (card && !t.over.signal.aborted && !message.parts.some((p) => p.type === 'card' && JSON.stringify(p.card) === JSON.stringify(redact(card)))) {
               message.parts.push({ type: 'card', step, card: redact(card) });
             }
             return forModel(data);
@@ -250,8 +266,12 @@ function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: 
           let ready = made.get(key);
           if (!ready) {
             if (made.size >= MAX_ACTIONS_PER_TURN) throw new Error('That is enough cards for one answer. Let the operator press these first.');
-            ready = looking(a.hint.name, a.label, a.act, () => makeAction(t, a, args, station, stepNow()));
-            made.set(key, ready);
+            const work = looking(a.hint.name, a.label, a.act, () => makeAction(t, a, riskNow(a.risk, a.pressAfter, read), args, station, stepNow()));
+            ready = work;
+            made.set(key, work);
+            t.acting.add(work);
+            const settled = () => { t.acting.delete(work); };
+            work.then(settled, settled);
           }
           const card = await ready;
           return forModel(card.risk === 'now'
@@ -267,15 +287,33 @@ function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: 
   return tools;
 }
 
-async function makeAction(t: Turn, entry: ChatAction, args: unknown, station: StationApi, step: number): Promise<DoctorChatAction> {
-  const p = await entry.propose(args, station);
+/** What `work` answers, or a throw as soon as the answer is stopped or over. */
+async function whileAnswering<R>(t: Turn, work: () => Promise<R>): Promise<R> {
+  const ended = AbortSignal.any([t.stop.signal, t.over.signal]);
+  ended.throwIfAborted();
+  let onEnd: (() => void) | undefined;
+  try {
+    const result = await Promise.race([work(), new Promise<never>((_, reject) => {
+      onEnd = () => reject(ended.reason);
+      ended.addEventListener('abort', onEnd, { once: true });
+    })]);
+    // Ended in the same moment: the result must not be acted on.
+    ended.throwIfAborted();
+    return result;
+  } finally {
+    if (onEnd) ended.removeEventListener('abort', onEnd);
+  }
+}
+
+async function makeAction(t: Turn, entry: ChatAction, risk: DoctorChatRisk, args: unknown, station: StationApi, step: number): Promise<DoctorChatAction> {
+  const p = await whileAnswering(t, () => entry.propose(args, station));
   const now = Date.now();
   const card: DoctorChatAction = {
     id: newId(),
     name: entry.hint.name,
     title: p.title,
     detail: p.detail,
-    risk: entry.risk,
+    risk,
     state: 'proposed',
     params: p.params,
     ...(p.changes ? { changes: p.changes } : {}),
@@ -283,7 +321,7 @@ async function makeAction(t: Turn, entry: ChatAction, args: unknown, station: St
     expiresAt: new Date(now + PROPOSAL_TTL_MS).toISOString(),
   };
   t.message.parts.push({ type: 'action', step, action: card });
-  if (entry.risk === 'now') await runAction(entry, card, station);
+  if (risk === 'now') await runAction(entry, card, station);
   return card;
 }
 

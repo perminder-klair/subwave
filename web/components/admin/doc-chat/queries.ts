@@ -55,6 +55,8 @@ export function useDecideDocAction(adminFetch: AdminFetch) {
     )).action,
     onDone: (action, { chatId }, client) => {
       patchChat(client, chatId, (messages) => messages.map((m) => withAction(m, action)));
+      // A pressed note is in the notebook now.
+      void client.invalidateQueries({ queryKey: docNotebookKey, exact: true });
       // A fix changes what the next check says.
       void client.invalidateQueries({ queryKey: doctorKeys.all });
     },

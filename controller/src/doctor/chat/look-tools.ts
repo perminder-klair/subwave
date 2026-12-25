@@ -27,6 +27,8 @@ export interface LookTool<A = any> {
   act: DoctorChatAct;
   description: string;
   input: z.ZodType<A>;
+  /** Its result can carry words a listener wrote (press-policy.ts). */
+  listenerWords?: true;
   run(args: A, station: StationApi): Promise<LookResult>;
 }
 
@@ -161,6 +163,7 @@ export function parsePicks(text: string, query = '', limit = 8): PickLine[] {
 const whyPicked = look({
   hint: { name: 'why_picked', words: ['why', 'reason', 'chose', 'choos', 'pick', 'play', 'repeat'], pages: ['dash', 'stats'] },
   label: 'Reading the pick notes',
+  listenerWords: true,
   act: 'crate',
   description: "The DJ's own note for why each track was picked, newest first. Give a title or artist to find one track; leave it out for the latest picks. A track with no line here was not chosen by the DJ (a request, the operator, or the coast playlist), or is too old.",
   input: z.object({ track: z.string().max(200).optional().describe('words from the title or artist') }),
@@ -180,6 +183,7 @@ const whyPicked = look({
 const boothLog = look({
   hint: { name: 'booth_log', words: ['log', 'happen', 'said', 'say', 'talk', 'spoke', 'speak', 'why', 'error', 'quiet', 'skip'], pages: ['debug'] },
   label: 'Reading the booth log',
+  listenerWords: true,
   act: 'extras',
   description: 'The last 50 lines of the booth log, newest first: picks, spoken lines, scheduler decisions and errors. Filter with `find`.',
   input: z.object({ find: z.string().max(100).optional().describe('only lines containing these words') }),
@@ -213,6 +217,7 @@ const djBrain = look({
 const requests = look({
   hint: { name: 'listener_requests', words: ['request', 'listener', 'asked', 'ask'], pages: ['dash', 'stats'] },
   label: 'Reading the request line',
+  listenerWords: true,
   act: 'voice',
   description: 'The latest listener requests: what was asked for, how it ended and which track it became.',
   input: z.object({}),

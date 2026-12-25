@@ -3,7 +3,8 @@
 // The model never runs a risky one. Its tool makes a proposal: the entry checks
 // the request, writes what will happen in fixed words, and the card waits for
 // the operator to press it (turn.ts decideAction). Only `risk: 'now'` runs
-// without a press, and only for something small the operator can undo.
+// without a press, only for something small the operator can undo, and not once
+// he has read words that could have asked for it (press-policy.ts).
 //
 // Every entry goes through the admin route its button uses (station.ts), never
 // around it.
@@ -14,6 +15,7 @@ import type { FixId } from '../types.js';
 import { DESK_ACTIONS } from './desk-actions.js';
 import { takeNote } from './note-action.js';
 import { changeSetting } from './settings-action.js';
+import type { PressAfter } from './press-policy.js';
 import type { StationApi } from './station.js';
 import type { ToolHint } from './tool-choice-policy.js';
 
@@ -31,6 +33,8 @@ export interface ChatAction<A = any> {
   label: string;
   act: DoctorChatAct;
   risk: DoctorChatRisk;
+  /** For `risk: 'now'`: the reading that makes it wait for a press after all. */
+  pressAfter?: PressAfter;
   description: string;
   input: z.ZodType<A>;
   /** Throws, with a reason for the model, when it can't be done. */

@@ -10,6 +10,7 @@ process.env.STATE_DIR = createTempDir(path.join(tmpdir(), 'subwave-doctor-chat-a
 const settings = await import('../src/settings.js');
 await settings.load();
 const { CHAT_ACTIONS, chatAction } = await import('../src/doctor/chat/actions.js');
+const { StationRefused } = await import('../src/doctor/chat/station.js');
 const { asTypeOf } = await import('../src/doctor/chat/settings-action.js');
 const { SETTING_ROWS, readSetting } = await import('../src/doctor/chat/settings-map.js');
 
@@ -29,13 +30,24 @@ test('only queueing a track runs without a press', () => {
 
 test('a track is queued only when the library knows that id, and never off the never-play list', async () => {
   const row = { id: 'a1', title: 'Teardrop', artist: 'Massive Attack', duration: 330 };
-  const s = station({ '/dj/search': { results: [row, { id: 'b2', title: 'Teardrop', blockedBy: 'artist' }] } },
+  const s = station({ '/dj/track/a1': { track: row }, '/dj/track/b2': { track: { id: 'b2', title: 'Teardrop', blockedBy: 'artist' } } },
     () => ({ track: row, queuePosition: 0 }));
   const p = await act('queue_track').propose({ id: 'a1', title: 'Teardrop' }, s);
   assert.match(await act('queue_track').run(p.params, s), /Teardrop.*Massive Attack.*in the queue/);
   assert.deepEqual(s.sent, [['/dj/queue-track', row]], 'the whole library row is sent, not what the model typed');
   await assert.rejects(act('queue_track').propose({ id: 'made-up', title: 'Teardrop' }, s), /Search the library again/);
   await assert.rejects(act('queue_track').propose({ id: 'b2', title: 'Teardrop' }, s), /never-play/);
+});
+
+test('a track is read by its id: a long title, a mixed-up one and a music server that is down', async () => {
+  const long = `Suite ${'and movement '.repeat(20)}`;
+  const s = station({ '/dj/track/l1': { track: { id: 'l1', title: long, artist: 'X' } }, '/dj/track/s1': { track: { id: 's1', title: '…', artist: 'X' } } });
+  assert.match((await act('queue_track').propose({ id: 'l1', title: `${long.slice(0, 119)}…` }, s)).title, /Suite/);
+  await act('queue_track').propose({ id: 's1', title: '…' }, s);
+  await assert.rejects(act('queue_track').propose({ id: 'l1', title: 'Teardrop' }, s), /Search the library again/);
+  const failing = (err: Error) => ({ ...s, get: async () => { throw err; } });
+  await assert.rejects(act('queue_track').propose({ id: 'l1', title: 'x' }, failing(new StationRefused(404, 'gone'))), /Search the library again/);
+  await assert.rejects(act('queue_track').propose({ id: 'l1', title: 'x' }, failing(new StationRefused(500, 'music server is down'))), /music server is down/);
 });
 
 test('a skip names the track on air, so it can never end a later one', async () => {

@@ -21,6 +21,8 @@ interface ActiveGeneration extends GenerationMetadata {
   requestId: string;
   startedAt: string;
   startedMono: number;
+  /** The last sign of life: the start, or a stream's latest chunk. */
+  heardMono: number;
 }
 interface TimeoutEvidence {
   requestId: string;
@@ -73,9 +75,11 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
     for (const [id, value] of evidence) {
       if (!value.timeout || mono - value.timeout.mono >= TIMEOUT_RETENTION_MS) evidence.delete(id);
     }
-    const requests = [...active.values()].map(({ startedMono, ...row }) => ({
+    const requests = [...active.values()].map(({ startedMono, heardMono, ...row }) => ({
       ...row,
       ageMs: Math.max(0, mono - startedMono),
+      // What the deadline counts, so what stale is judged by.
+      quietMs: Math.max(0, mono - heardMono),
       staleAfterMs: Math.floor(0.8 * row.timeoutMs),
     }));
     const targets = [...new Set([...requests.map((r) => r.targetId), ...evidence.keys()])].map((targetId) => {
@@ -90,7 +94,7 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
         oldestStartedAt: oldest?.startedAt ?? null,
         requestTimeoutMs: oldest?.timeoutMs ?? timeout?.timeoutMs ?? null,
         staleAfterMs: oldest?.staleAfterMs ?? (timeout ? Math.floor(0.8 * timeout.timeoutMs) : null),
-        status: rows.some((r) => r.ageMs >= r.staleAfterMs) || timeout ? 'fail' : rows.length ? 'ok' : 'idle',
+        status: rows.some((r) => r.quietMs >= r.staleAfterMs) || timeout ? 'fail' : rows.length ? 'ok' : 'idle',
         recentTimeout: timeout ? { requestId: timeout.requestId, at: timeout.at, timeoutMs: timeout.timeoutMs } : null,
       };
     });
@@ -119,7 +123,8 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
   }
   // One provider request: its row, its deadline and its cancellation.
   function open(metadata: GenerationMetadata, parent: AbortSignal | undefined) {
-    const row: ActiveGeneration = { ...metadata, requestId: randomUUID(), startedAt: new Date(wallNow()).toISOString(), startedMono: now() };
+    const mono = now();
+    const row: ActiveGeneration = { ...metadata, requestId: randomUUID(), startedAt: new Date(wallNow()).toISOString(), startedMono: mono, heardMono: mono };
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
@@ -128,6 +133,7 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
     let abandon: (error: Error) => void = () => {};
     const arm = () => {
       clearTimeout(timer);
+      row.heardMono = now();
       timer = setTimeout(() => {
         if (abandoned) return;
         const error = new ProviderRequestTimeoutError(row.requestId, metadata);

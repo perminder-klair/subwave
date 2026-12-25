@@ -1,21 +1,30 @@
 // The desk: queue a track, skip, speak, run a skill. Queueing runs at once,
-// because one press on the Dash takes it back out; the rest is heard, so it waits
-// for the operator. Registered in actions.ts.
+// because one press on the Dash takes it back out, unless he has been reading
+// listeners' words (press-policy.ts); the rest is heard, so it waits for the
+// operator. Registered in actions.ts.
 
 import { z } from 'zod';
 import type { ChatAction } from './actions.js';
+import { StationRefused } from './station.js';
 import type { StationApi } from './station.js';
 
 const action = <A>(entry: ChatAction<A>): ChatAction<A> => entry;
 const line = (t: { title?: string; artist?: string | null }) => `“${t.title ?? 'Untitled'}”${t.artist ? ` by ${t.artist}` : ''}`;
 
+const bare = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** He was shown a long title cut short, so the start of it is enough. */
+const sameTitle = (given: string, real: unknown) => (bare(given) ? bare(real).startsWith(bare(given)) : given.trim() === String(real ?? '').trim());
+
 /** The library's own row for a track he was shown, or a refusal he can act on.
- *  The id has to come back from a search, so a made-up one is never queued. */
+ *  Read by id, never searched for: a common title has more hits than a page. The
+ *  title has to agree, so an id he mixed up or made up is never queued. */
 async function rowFor(station: StationApi, id: string, title: string): Promise<any> {
-  const { results = [] } = await station.get(`/dj/search?q=${encodeURIComponent(title)}&limit=100`);
-  const row = results.find((r: any) => r.id === id);
-  if (!row) throw new Error('No library track has that id and title. Search the library again and use a result exactly as it is given.');
-  return row;
+  const { track } = await station.get(`/dj/track/${encodeURIComponent(id)}`).catch((err) => {
+    if (err instanceof StationRefused && err.status === 404) return { track: null };
+    throw err;
+  });
+  if (!track || !sameTitle(title, track.title)) throw new Error('No library track has that id and title. Search the library again and use a result exactly as it is given.');
+  return track;
 }
 
 const queueTrack = action({
@@ -23,6 +32,7 @@ const queueTrack = action({
   label: 'Putting it in the queue',
   act: 'crate',
   risk: 'now',
+  pressAfter: 'listeners',
   description: 'Add one track to the station queue, now. Only when the operator asked for it. Give the id and title exactly as search_library returned them.',
   input: z.object({ id: z.string().min(1).max(200), title: z.string().min(1).max(300) }),
   async propose({ id, title }, station) {
