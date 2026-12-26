@@ -279,7 +279,8 @@
    rippling an SVG circle repainted the knob's gradients every frame for as
    long as the gate waited, where a box's transform and opacity run on the
    compositor. Its resting style is the still frame lite and reduced motion
-   get; the ripple is layered on only where motion is welcome. */
+   get, and where it stops after three ripples; the ripple is layered on only
+   where motion is welcome. */
 .ring {
   position: absolute;
   left: 50%;
@@ -293,7 +294,7 @@
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ring { animation: cipher-ring 1.6s ease-out infinite; }
+  .ring { animation: cipher-ring 1.6s ease-out 3; }
 }
 @keyframes cipher-ring {
   from { transform: scale(1); opacity: 0.9; }

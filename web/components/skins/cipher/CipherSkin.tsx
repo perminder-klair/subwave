@@ -482,6 +482,7 @@ export default function CipherSkin({ contained }: SkinProps) {
                     <PowerKey
                       on={tunedIn}
                       gate={phase === 'standby'}
+                      songId={nowPlaying?.subsonic_id ?? null}
                       disabled={offline}
                       label="Power"
                       onPress={onPower}
@@ -692,6 +693,7 @@ export default function CipherSkin({ contained }: SkinProps) {
                           compact
                           on={tunedIn}
                           gate={phase === 'standby'}
+                          songId={nowPlaying?.subsonic_id ?? null}
                           disabled={offline}
                           label="Power"
                           onPress={onPower}

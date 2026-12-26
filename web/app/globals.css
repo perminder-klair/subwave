@@ -543,7 +543,8 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
    button scales out to 144px and fades, the same ring the 26px box-shadow
    spread drew, but on transform + opacity: an animated box-shadow repainted
    the full-viewport overlay every frame until the tap, which WebKit does on
-   the CPU. */
+   the CPU. It rings three times, not until the tap: even on the compositor an
+   endless one drew the page 60 times a second for as long as it waited. */
 @keyframes v3-tunein-pulse {
     0% {
         transform: scale(1);
@@ -566,7 +567,7 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
     border-radius: inherit;
     pointer-events: none;
     background: color-mix(in oklab, var(--ink) 35%, transparent);
-    animation: v3-tunein-pulse 2s ease-out infinite;
+    animation: v3-tunein-pulse 2s ease-out 3;
 }
 
 /* Connecting state. A plain opacity pulse so it reads on the dark Tune In button,
@@ -1415,7 +1416,7 @@ html.lite .sw-ripple-circle {
     width: 100%;
 }
 
-/* LIVE dot — pulsing vermilion. */
+/* LIVE dot — vermilion, pulsing three times and then lit. */
 .bs-live-dot {
     position: relative;
     display: inline-block;
@@ -1433,7 +1434,7 @@ html.lite .sw-ripple-circle {
     inset: 0;
     border-radius: inherit;
     background: inherit;
-    animation: bs-live-pulse 1.6s ease-out infinite;
+    animation: bs-live-pulse 1.6s ease-out 3;
 }
 @keyframes bs-live-pulse {
     from {

@@ -37,11 +37,13 @@ export default function TuneInOverlay({ onTune, nowPlaying }: TuneInOverlayProps
       className="v3-focus v3-fade-in absolute inset-0 z-50 flex cursor-pointer flex-col items-center justify-center gap-7 bg-[color-mix(in_oklab,var(--bg)_86%,transparent)] px-6 text-center text-ink"
     >
       <span className="v3-eyebrow flex items-center gap-2 text-vermilion">
-        <span className="bs-live-dot" />
+        <span key={track} className="bs-live-dot" />
         on air now
       </span>
 
+      {/* It rings three times and rests; a new track rings it again. */}
       <m.span
+        key={track}
         variants={{
           visible: { scale: 1, opacity: 1 },
           hidden:  { scale: 1.6, opacity: 0, transition: { duration: 0.18, ease: [0.2, 0.7, 0.2, 1] } },

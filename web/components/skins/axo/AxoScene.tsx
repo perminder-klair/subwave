@@ -49,6 +49,8 @@ export interface AxoSceneProps {
   tapeLabel: string;
   djName: string;
   bpm: number | null;
+  /** Names the song on the air: a new one rings for a press again. */
+  songId: string | null;
   /** The song's cover, printed on the record's label; null for a plain one. */
   cover: string | null;
   /** Lite or reduced motion: paint a still frame, run no loop. */
@@ -306,7 +308,7 @@ type StackProps = Omit<AxoSceneProps, 'ratio' | 'counter' | 'screen' | 'song'> &
 /** The drawing and the hit areas over its controls. */
 const Stack = memo(function Stack(props: StackProps) {
   const {
-    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, cover, calm, like,
+    variant, phase, talk, muted, volume, duration, lcd, tapeLabel, djName, songId, cover, calm, like,
     gateTap, onGateTap, onPower, onMute, onVolume, onRequest, onLike, rootRef, uid, paint, screenIds, focus,
   } = props;
   const mob = variant === 'mobile';
@@ -400,6 +402,7 @@ const Stack = memo(function Stack(props: StackProps) {
                   frame it ran, which was most of what standby cost. */}
               {(standby || connecting) && (
                 <circle
+                  key={standby ? songId : 'wait'}
                   cx="142"
                   cy="24"
                   r={standby ? 13 : 12}
