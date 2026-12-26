@@ -11,13 +11,14 @@ import {
   startProbeLoop,
 } from './ttsHeavyClient.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { envInt } from '../util/env.js';
 import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 // The first call still imports torch and warms the Hugging Face cache.
 const READY_TIMEOUT_MS = 60_000;
 // ~6x real-time on a modern CPU, so a DJ line finishes well under 10s. The 120s
 // ceiling is the first-call-after-cold-boot, slow-disk budget.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.POCKET_TTS_REQUEST_TIMEOUT_MS || '120000', 10);
+const REQUEST_TIMEOUT_MS = envInt('POCKET_TTS_REQUEST_TIMEOUT_MS', 120_000);
 
 type PendingRequest = {
   resolve: (msg: any) => void;
