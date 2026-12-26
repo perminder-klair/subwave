@@ -72,7 +72,8 @@ type AcousticEvidence = Pick<TrackRecord,
 // The projected ending can predate a grid refresh. Read the accepted
 // recording pair from the database alongside that projected timing.
 export function blendOutro(stored: TrackRecord['outro'], projected: TrackRecord['outro'] | undefined) {
-  return projected ? { ...projected, blendRetag: stored?.blendRetag } : stored;
+  if (!projected) return stored;
+  return stored?.blendRetag ? { ...projected, blendRetag: stored.blendRetag } : projected;
 }
 
 export function planRegularStemBlend(
