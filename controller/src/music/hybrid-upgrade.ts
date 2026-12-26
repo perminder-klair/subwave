@@ -42,7 +42,7 @@ export function commitHybridIncrease(target: IncreaseBatch, key: ObservationKey,
 }
 
 // An operator who listened may save any suggestion, a jump or a decrease
-// included: the 15% limit is for what is saved unasked. It joins no scan, so
+// included: the limits are for what is saved unasked. It joins no scan, so
 // Scan History keeps its scans, and it is undone by track instead.
 export function commitHybridChoice(key: ObservationKey, bpm: number, token: string, modelSha: string) {
   const db = requireDb();

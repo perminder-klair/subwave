@@ -224,7 +224,7 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
               Automatically save guarded Hybrid BPM increases at pick time
             </label>
             <p className="text-muted">Checks new Basic assessments when the analyzer is free and at least 90 seconds remain before transition.
-              Increases of up to 15% (and up to 180 BPM) can be saved. Bigger jumps and decreases stay suggestions. Undo in BPM Analysis → Scan History.</p>
+              Increases up to 180 BPM can be saved. Near-doubles and decreases stay suggestions. Undo in BPM Analysis → Scan History.</p>
             {(!data.enabled || data.paused) && <p>Paused until automatic grid preparation resumes.</p>}
           </div>
         )}

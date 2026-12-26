@@ -478,29 +478,43 @@ test('watcher checks transition time and rejects a replaced queue pair during an
   }
 });
 
-test('only a correction the size of a Basic error is saved, a jump or a wrong multiple stays a suggestion', async () => {
+test('an increase short of a double is saved, a near-double or more stays a suggestion', async () => {
   const { hybridDisposition } = await import('../src/music/hybrid-review-reason.js');
   for (const [basic, proposed, expected] of [
-    [117.5, 121.99, 'increase'], [100, 114.9, 'increase'], [100, 115.1, 'largeIncrease'],
-    [80, 120, 'largeIncrease'], [90, 120, 'largeIncrease'], [60, 175, 'largeIncrease'],
+    [117.5, 121.99, 'increase'], [80, 120, 'increase'], [90, 120, 'increase'], [89.1, 134.99, 'increase'],
+    [90, 170.9, 'increase'], [90, 171, 'nearDouble'],
     // Basic a few percent off, so its double is not exactly 2.
     [87, 174, 'nearDouble'], [83.35, 174, 'nearDouble'], [89.1, 174, 'nearDouble'],
+    [80, 168, 'nearDouble'], [80, 168.1, 'largeIncrease'], [60, 175, 'largeIncrease'],
   ] as const) assert.equal(hybridDisposition(basic, proposed, 'observed'), expected, `${basic} to ${proposed}`);
-  const cases = { 'off-double': [83.35, 174], 'one-and-half': [80, 120], 'old-large': [80, 120] } as const;
+  const cases = { 'one-and-half': [80, 120], 'off-double': [83.35, 174], 'past-double': [60, 175], 'edge-double': [90, 171] } as const;
   const ids = Object.keys(cases);
   for (const [id, [basic, grid]] of Object.entries(cases)) { addBasic(id, basic); addGrid(id, false, grid); }
-  // A preview stored as savable before the limit existed.
-  await run('preview', ['old-large']);
-  sql.exec(`UPDATE hybrid_observations SET evidence_json=json_set(evidence_json,'$.disposition','increase') WHERE track_id='old-large'`);
   const before = readings();
   const job = await guarded(ids);
-  assert.equal(job.total, 2);
-  assert.equal(job.applied, 0);
-  assert.equal(job.hybrid?.nearDouble, 1);
+  assert.equal(job.applied, 1);
+  assert.equal(job.hybrid?.nearDouble, 2);
   assert.equal(job.hybrid?.largeIncrease, 1);
+  assert.deepEqual(readTrack('one-and-half'), increased);
+  assert.equal(review.undoBpmScan(job.batch), 1);
   assert.deepEqual(readings(), before);
-  const listed = Object.fromEntries(scan.listHybridResults(0, 100).hybrid.map(r => [r.id, r.disposition]));
-  assert.partialDeepStrictEqual(listed, { 'off-double': 'nearDouble', 'one-and-half': 'largeIncrease', 'old-large': 'largeIncrease' });
+});
+
+test('a stored suggestion is judged by the limits of today, not the word it was saved under', async () => {
+  const cases = { 'was-large': [80, 120, 'largeIncrease'], 'was-savable': [83.35, 174, 'increase'] } as const;
+  const ids = Object.keys(cases);
+  for (const [id, [basic, grid]] of Object.entries(cases)) { addBasic(id, basic); addGrid(id, false, grid); }
+  await run('preview', ids);
+  for (const [id, [, , word]] of Object.entries(cases)) {
+    sql.prepare("UPDATE hybrid_observations SET evidence_json=json_set(evidence_json,'$.disposition',?) WHERE track_id=?").run(word, id);
+  }
+  const listed = Object.fromEntries(scan.listHybridResults(0, 500).hybrid.map(r => [r.id, r.disposition]));
+  assert.partialDeepStrictEqual(listed, { 'was-large': 'increase', 'was-savable': 'nearDouble' });
+  const job = await guarded(ids);
+  assert.equal(job.total, 1);
+  assert.equal(job.applied, 1);
+  assert.deepEqual(readTrack('was-large'), increased);
+  assert.equal(sql.prepare("SELECT bpm FROM tracks WHERE id='was-savable'").pluck().get(), 83.35);
 });
 
 test('an increase is still undone after its track moved to a new id, and so is the upgrade under it', async () => {
