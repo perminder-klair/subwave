@@ -490,3 +490,18 @@ test('Discogs: a 401 or 403 reads as a rejected token, anything else as the stat
   assert.equal(r.ok, false);
   assert.equal(r.message, 'Request failed (502)');
 });
+
+test('Context.dev: test only matching keys, never echo a refused response', async (t) => {
+  const calls = stubProvider(t, 402, { message: 'sensitive response' });
+  const probe = { key: 'SEARCH_API_KEY', provider: 'context' };
+  assert.equal((await testKey({ ...probe, value: 'tvly-leftover' })).ok, false);
+  assert.equal(calls.length, 0);
+  const result = await testKey({ ...probe, value: 'ctxt_secret_fixture' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.context.dev/v1/search');
+  assert.equal(calls[0].headers.get('authorization'), 'Bearer ctxt_secret_fixture');
+  assert.deepEqual(JSON.parse(calls[0].body), { query: 'test', limit: 1, index: { id: 'web' } });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /402/);
+  assert.doesNotMatch(result.message, /sensitive response|fixture/);
+});

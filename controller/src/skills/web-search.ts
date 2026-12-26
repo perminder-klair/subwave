@@ -1,7 +1,7 @@
 // All providers return { answer, results: [{ title, content }] } behind a 30-minute memo.
 // DDG instant answers may be empty; Tavily/Brave need keys; SearXNG needs a base URL;
 // Keenable is keyless, with an optional key that raises its rate limit; Firecrawl,
-// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search.
+// Outcrawl, SpecStream and Context.dev need a key. Parallel uses anonymous MCP search.
 // Brave supports artist-name queries (#623); searxngEngines pins only these calls (#1353).
 
 import { parallelSearch } from './parallel-search.js';
@@ -723,6 +723,59 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
   return { answer: '', results };
 }
 
+export async function contextSearch(
+  query: string,
+  apiKey: string,
+  { recency, signal, probe }: { recency?: 'day' | 'week' | 'month'; signal?: AbortSignal; probe?: boolean },
+): Promise<SearchResponse> {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('Context.dev API key not configured');
+  const refusal = keyOnFileRefusal('context', apiKey);
+  if (refusal) throw new Error(refusal);
+  const days = recency && { day: 1, week: 7, month: 30 }[recency];
+  const date = days ? { from: new Date(Date.now() - days * 86_400_000).toISOString() } : undefined;
+  const request = probe
+    ? { query, limit: 1, index: { id: 'web' } }
+    : { query, limit: 10, index: { id: 'web', date, highlights: { maxCharacters: 600 } } };
+  const res = await fetchWithTimeout('https://api.context.dev/v1/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
+    body: JSON.stringify(request),
+    redirect: 'error', timeoutMs: 30_000, bodyDeadline: true, signal,
+  }).catch((err: unknown) => {
+    if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      throw new Error('Context.dev search timed out');
+    }
+    throw new Error('Context.dev search unavailable');
+  });
+  if (res.status === 401) throw new Error('Context.dev rejected the API key (401)');
+  if (res.status === 402) throw new Error('Check your Context.dev credit balance (402)');
+  if (res.status === 403) throw new Error('Context.dev denied access to this search (403)');
+  if (res.status === 429) throw new Error('Context.dev rate limit reached (429)');
+  if (!res.ok) throw new Error(`Context.dev HTTP ${res.status}`);
+  const data: unknown = await res.json().catch((err: unknown) => {
+    if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      throw new Error('Context.dev search timed out');
+    }
+    return null;
+  });
+  if (!data || typeof data !== 'object' || !('results' in data) || !Array.isArray(data.results)) {
+    throw new Error('Context.dev returned malformed JSON');
+  }
+
+  const results: SearchResult[] = [];
+  for (const row of data.results) {
+    if (!row || typeof row !== 'object') continue;
+    const title = cleanSnippet(row.title).replace(/\s+/gu, ' ');
+    const passage = Array.isArray(row.highlights) ? row.highlights.map(cleanSnippet).find(Boolean) : undefined;
+    const content = (passage || cleanSnippet(row.description)).replace(/\s+/gu, ' ').slice(0, 300);
+    if (!title || !content) continue;
+    const url = typeof row.url === 'string' ? row.url.trim() : '';
+    results.push({ title, content, ...(/^https?:\/\//i.test(url) ? { url } : {}) });
+    if (results.length === 5) break;
+  }
+  return { answer: '', results };
+}
+
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
 // 30-min memo. Cache key includes the provider, recency and objective so two
@@ -747,6 +800,7 @@ export async function searchWeb(
       if (provider === 'parallel') return parallelSearch(query, recency);
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
+      if (provider === 'context') return contextSearch(query, searchKeySlot().key, { recency, signal: opts?.signal });
       if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
       return duckduckgoSearch(query, opts?.signal);
     });
@@ -764,6 +818,7 @@ export async function searchWeb(
 //                 isn't another provider's (search-key-policy.ts)
 //   firecrawl:    the same, and it has to be an fc- key
 //   outcrawl:     the same, and it has to be an ock_ key
+//   context:      requires a ctxt_secret_ key
 //   specstream:   the same, and it has to be an ss_ key
 //   searxng:      needs settings.search.baseUrl (no env fallback by design)
 export function searchReady(): boolean {
@@ -771,6 +826,6 @@ export function searchReady(): boolean {
   const provider = s?.provider || 'duckduckgo';
   if (provider === 'duckduckgo' || provider === 'keenable' || provider === 'parallel') return true;
   if (provider === 'searxng') return !!(s?.baseUrl && s.baseUrl.trim());
-  // tavily / brave / firecrawl / outcrawl / specstream (and any future keyed provider)
+  // tavily / brave / firecrawl / outcrawl / specstream / context (and any future keyed provider)
   return searchKeyFits(provider, searchKeySlot().key);
 }
