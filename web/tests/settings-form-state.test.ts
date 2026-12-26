@@ -181,6 +181,11 @@ test('Last.fm track tags hydrate off, and read as unavailable without what they 
   assert.match(lastfmTrackTagsBlocker(false, null) ?? '', /API key/);
 });
 
+test('LRCLIB tagging lookups hydrate off unless explicitly enabled', () => {
+  assert.equal(settingsForm({}).embedding.enrichment.lrclibLanguage, false);
+  assert.equal(settingsForm({ embedding: { enrichment: { lrclibLanguage: true } } }).embedding.enrichment.lrclibLanguage, true);
+});
+
 test('Last.fm tags keep Auto through the Library form (#2233)', () => {
   // Unset hydrates as Auto, never as Off: Off was what the next save wrote.
   assert.equal(settingsForm({}).embedding.enrichment.lastfmTags, null);

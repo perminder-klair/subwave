@@ -37,7 +37,12 @@ test('no pages yet: nothing', () => {
 });
 
 test('the added date reads as a day, and nothing when unknown', () => {
-  assert.equal(addedLabel('2026-11-29T21:14:03Z'), 'added 29 Nov 2026');
+  const addedAt = '2026-11-29T21:14:03Z';
+  const localDate = new Date(addedAt);
+  const expectedDate = localDate.toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric',
+  });
+  assert.equal(addedLabel(addedAt), `added ${expectedDate}`);
   assert.equal(addedLabel(null), '');
   assert.equal(addedLabel('not a date'), '');
 });

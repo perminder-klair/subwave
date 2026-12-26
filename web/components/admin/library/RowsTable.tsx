@@ -14,10 +14,10 @@ export function RowsTable({ tab, rows, loading, albumHeads }: {
   albumHeads?: RecentAlbumHead[];
 }) {
   const {
-    queuing, retagging, flashId, blocking, vocab, editingId, manualBusy, eraBusy,
+    queuing, retagging, flashId, blocking, vocab, editingId, manualBusy, languageBusy, eraBusy,
     selected, likeIndex, liking, clearingLikes,
     queueTrack, queueBlock, retagTrack, blockTrack, unblockRow,
-    onEditTrack, saveManualTag, saveEraYear, cancelEdit,
+    onEditTrack, saveManualTag, saveManualLanguage, saveEraYear, cancelEdit,
     toggleSelect, toggleAllRows, toggleLike, clearLikes,
   } = useLibrary();
 
@@ -38,9 +38,11 @@ export function RowsTable({ tab, rows, loading, albumHeads }: {
       vocab={vocab}
       editingId={editingId}
       manualBusy={manualBusy}
+      languageBusy={languageBusy}
       eraBusy={eraBusy}
       onEdit={onEditTrack}
       onSaveManual={saveManualTag}
+      onSaveLanguage={saveManualLanguage}
       onSaveEraYear={saveEraYear}
       onCancelEdit={cancelEdit}
       selected={selected}

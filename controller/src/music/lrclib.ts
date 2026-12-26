@@ -35,6 +35,11 @@ const RETRY_DELAYS_MS = [5_000, 15_000];
 const RETRY_AFTER_CAP_MS = 30_000;
 // LRCLIB's own tolerance on /api/get, applied to search results too.
 export const LRCLIB_DURATION_TOLERANCE_SEC = 2;
+export const RECHECK_AFTER_DAYS = 30;
+
+export function lyricsAnswerExpired(checkedAt: number, now: number): boolean {
+  return !Number.isFinite(checkedAt) || now - checkedAt >= RECHECK_AFTER_DAYS * 86_400_000;
+}
 
 export interface LrclibTrack {
   artist: string;
@@ -49,6 +54,7 @@ export interface LrclibRecord {
   id?: number | null;
   trackName?: string | null;
   artistName?: string | null;
+  albumName?: string | null;
   duration?: number | null;
   instrumental?: boolean | null;
   plainLyrics?: string | null;
@@ -56,7 +62,7 @@ export interface LrclibRecord {
 }
 
 export interface LrclibClient {
-  find(track: LrclibTrack): Promise<LrclibRecord | null>;
+  find(track: LrclibTrack, opts?: { verifyRecording?: boolean }): Promise<LrclibRecord | null>;
 }
 
 // Case, accents and punctuation folded away, letters of every script kept: a
@@ -90,6 +96,37 @@ export function bestSearchMatch(results: readonly LrclibRecord[], track: LrclibT
     && agrees(searchTitle(track.title), r.trackName)
     && agrees(leadArtist(track.artist), r.artistName));
   return same.find((r) => r.syncedLyrics) ?? same.find((r) => r.instrumental) ?? same.find((r) => r.plainLyrics) ?? null;
+}
+
+function recordingName(value: unknown): string {
+  return typeof value === 'string'
+    ? value.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+    : '';
+}
+
+function hasLyricsAnswer(record: LrclibRecord): boolean {
+  return record.instrumental === true || [record.plainLyrics, record.syncedLyrics]
+    .some(text => typeof text === 'string' && text.trim().length > 0);
+}
+
+const editionMarker = /\b(?:live|remix|cover|acoustic|instrumental|karaoke|demo|unplugged|edit|extended|remaster(?:ed)?|lo fi|lofi|with vocals|vocal version|no vocals)\b/u;
+const uncreditedTitle = (title: string) => title.replace(/\s*[([](?:feat|ft|featuring)\.?\s[^)\]]*[)\]]/gi, '').trim();
+
+// Tagging writes durable metadata. Require whole names and keep version words
+// in the title. Only remove an explicit guest credit, preserving joint acts.
+function verifiesRecording(track: LrclibTrack, record: LrclibRecord): boolean {
+  const title = recordingName(uncreditedTitle(track.title));
+  const artist = recordingName(track.artist.replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/iu, ''));
+  if (!title || !artist || !Number.isFinite(record.duration)) return false;
+  const album = recordingName(track.album);
+  const answerAlbum = recordingName(record.albumName);
+  // An edition named only on the local album still needs edition evidence.
+  if ((album && !answerAlbum && editionMarker.test(album)) || (!album && editionMarker.test(answerAlbum))) return false;
+  return typeof record.trackName === 'string' && title === recordingName(uncreditedTitle(record.trackName))
+    && typeof record.artistName === 'string'
+    && artist === recordingName(record.artistName.replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/iu, ''))
+    && Math.abs(Number(record.duration) - track.durationSec) <= LRCLIB_DURATION_TOLERANCE_SEC
+    && (!album || !answerAlbum || album === answerAlbum);
 }
 
 export interface LrclibClientOptions {
@@ -166,20 +203,28 @@ export function createLrclibClient({
   }
 
   return {
-    async find(track) {
+    async find(track, { verifyRecording = false } = {}) {
       const durationSec = Math.round(track.durationSec);
-      if (!track.artist?.trim() || !track.title?.trim() || !(durationSec > 0)) return null;
+      if (!track.artist?.trim() || !track.title?.trim() || !Number.isFinite(durationSec) || durationSec <= 0) return null;
       const exact = await request<LrclibRecord>('get', {
         artist_name: track.artist,
         track_name: track.title,
         album_name: track.album ?? '',
         duration: String(durationSec),
       });
-      if (exact?.syncedLyrics || exact?.instrumental) return exact;
+      if (verifyRecording) {
+        if (exact && (typeof exact !== 'object' || Array.isArray(exact))) throw new Error('Invalid LRCLIB recording response');
+        if (exact && verifiesRecording(track, exact) && hasLyricsAnswer(exact)) return exact;
+      } else if (exact?.syncedLyrics || exact?.instrumental) return exact;
       const results = await request<LrclibRecord[]>('search', {
         track_name: searchTitle(track.title),
         artist_name: leadArtist(track.artist),
       });
+      if (verifyRecording) {
+        if (results !== null && !Array.isArray(results)) throw new Error('Invalid LRCLIB search response');
+        const matches = (results ?? []).filter(record => record && verifiesRecording(track, record));
+        return matches.length === 1 && hasLyricsAnswer(matches[0]) ? matches[0] : null;
+      }
       const found = Array.isArray(results) ? bestSearchMatch(results, { ...track, durationSec }) : null;
       // A plain-only exact hit still beats a plain-only search hit.
       return found?.syncedLyrics || found?.instrumental ? found : exact ?? found;

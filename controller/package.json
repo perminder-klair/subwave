@@ -53,6 +53,8 @@
     "express": "^5.3.0",
     "fast-xml-parser": "^5.12.2",
     "helmet": "^8.3.1",
+    "iso-639-3": "^3.0.1",
+    "language-subtag-registry": "^0.4.2",
     "liqe": "^3.8.7",
     "mmdb-lib": "^3.0.5",
     "multer": "^2.4.0",

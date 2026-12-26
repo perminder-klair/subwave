@@ -199,6 +199,8 @@ router.get('/library/observatory/track/:id', requireAdmin, async (req, res) => {
         crowdTagGroups: crowdTagGroups(t),
         discogsRef: t.discogsRef,
         lyricExcerpt: t.lyricExcerpt,
+        language: t.language,
+        languages: t.language?.languages ?? [],
         bpm: t.bpm,
         musicalKey: t.musicalKey,
         introMs: t.introMs,

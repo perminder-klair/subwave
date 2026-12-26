@@ -183,7 +183,14 @@ test('a fresh cache from another URL is replaced by the first cloud call', async
   await loadLlmPricing({ url, cacheFile });
   summaryUsd('anthropic:claude-haiku-5-5');
   await until(() => server.hits() === 1);
-  await until(() => haikuUsd() === 0.15);
+  await until(() => {
+    if (haikuUsd() !== 0.15) return false;
+    try {
+      return JSON.parse(readFileSync(cacheFile, 'utf8')).source === cacheSource(url);
+    } catch {
+      return false;
+    }
+  });
   const cached = readFileSync(cacheFile, 'utf8');
   assert.equal(JSON.parse(cached).source, cacheSource(url));
   assert.doesNotMatch(cached, /127\.0\.0\.1|mirror/);

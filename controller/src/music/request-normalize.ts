@@ -1,17 +1,8 @@
+import { iso6393 } from 'iso-639-3';
 import { transliterate } from 'transliteration';
+import ianaRegistry from 'language-subtag-registry/data/json/registry.json' with { type: 'json' };
 
 export type RequestEnergy = 'low' | 'medium' | 'high';
-
-const LANGUAGE_CODES = [
-  'aa', 'ab', 'af', 'am', 'ar', 'as', 'az', 'ba', 'be', 'bg', 'bn', 'bo', 'br', 'bs',
-  'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'es', 'et', 'eu', 'fa', 'fi', 'fil', 'fj',
-  'fo', 'fr', 'fy', 'ga', 'gd', 'gl', 'gu', 'ha', 'he', 'hi', 'hr', 'hu', 'hy', 'id',
-  'is', 'it', 'ja', 'jv', 'ka', 'kk', 'km', 'kn', 'ko', 'ku', 'ky', 'la', 'lb', 'lo',
-  'lt', 'lv', 'mg', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my', 'ne', 'nl', 'no',
-  'oc', 'om', 'or', 'pa', 'pl', 'ps', 'pt', 'ro', 'ru', 'rw', 'sa', 'sd', 'si', 'sk',
-  'sl', 'so', 'sq', 'sr', 'su', 'sv', 'sw', 'ta', 'te', 'tg', 'th', 'tk', 'tl', 'tr',
-  'tt', 'ug', 'uk', 'ur', 'uz', 'vi', 'wo', 'xh', 'yi', 'yo', 'zh', 'zu', 'yue',
-] as const;
 
 const displayNames = new Intl.DisplayNames(['en'], { type: 'language' });
 
@@ -91,6 +82,36 @@ export function requestName(value: unknown): string {
     .toLocaleLowerCase('en')
     .replace(/[’‘']/g, '')
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' '));
+}
+
+type IsoLanguage = (typeof iso6393)[number];
+
+// Keep the complete ISO 639-3 catalogue at the normalization boundary. The
+// supplemental aliases below are only for speech-friendly names that are not
+// official catalogue names; they must resolve through these same maps.
+const languageByCode = new Map<string, string>();
+const languageByName = new Map<string, string>();
+
+function registerLanguageName(language: IsoLanguage, value: string): void {
+  const name = requestName(value);
+  if (name) languageByName.set(name, language.iso6393);
+}
+
+for (const language of iso6393) {
+  for (const code of [language.iso6393, language.iso6391, language.iso6392B, language.iso6392T]) {
+    if (code) languageByCode.set(requestName(code), language.iso6393);
+  }
+  registerLanguageName(language, language.name);
+  const displayName = displayNames.of(language.iso6393);
+  if (displayName) registerLanguageName(language, displayName);
+}
+
+function languageCodeFor(value: unknown): string | undefined {
+  return languageByCode.get(requestName(value));
+}
+
+function languageNameCodeFor(value: unknown): string | undefined {
+  return languageByName.get(requestName(value));
 }
 
 // Whether requestName()-normalised text names a normalised value as whole
@@ -177,35 +198,67 @@ export function requestIdentityVariants(value: unknown, other: unknown): string[
 // name, below any exact one, so it can be offered but never matched.
 export const LOSSY_READING_SIMILARITY = 0.9;
 
-export function resolveLanguageCode(value: unknown): string | undefined {
+// Keep the request surface open to every current ISO 639-3 entry. The
+// registry supplies code, ISO 639-1/2 aliases and names, so adding support
+// for another community or historical language does not require editing this
+// file.
+const ISO6393_BY_NAME = new Map<string, string>();
+for (const language of iso6393) {
+  for (const value of [
+    language.name,
+    displayNames.of(language.iso6393),
+    language.iso6393,
+    language.iso6391,
+    language.iso6392B,
+    language.iso6392T,
+  ]) {
+    if (value) ISO6393_BY_NAME.set(requestName(value), language.iso6393);
+  }
+}
+
+export function resolveLanguageCode(value: unknown, options: { allowFuzzy?: boolean; allowEmbedded?: boolean } = {}): string | undefined {
   const names = requestNameVariants(value);
   for (const name of names) {
     const explicit = LANGUAGE_ALIASES[name];
     if (explicit) return explicit;
-    const match = LANGUAGE_CODES.find(code => requestName(displayNames.of(code)) === name);
-    if (match) return match;
+    const registryMatch = ISO6393_BY_NAME.get(name);
+    if (registryMatch) return registryMatch;
+    const fuzzy = options.allowFuzzy === false ? undefined : fuzzyLanguageCode(name);
+    if (fuzzy) return fuzzy;
     // ISO codes are accepted when the whole value is the code. A two-letter
     // alias must not be found inside prose: French "de", Spanish "en", and
     // similar words are ordinary prepositions, not language evidence.
-    const token = name.split(' ').find(word => word.length > 2 && LANGUAGE_ALIASES[word]);
-    if (token) return LANGUAGE_ALIASES[token];
+    if (options.allowEmbedded !== false) {
+      const token = name.split(' ').find(word => word.length > 2 && LANGUAGE_ALIASES[word]);
+      if (token) {
+        const alias = LANGUAGE_ALIASES[token];
+        return (alias && (languageCodeFor(alias) || languageNameCodeFor(alias)))
+          || languageCodeFor(token)
+          || languageNameCodeFor(token);
+      }
+    }
   }
   return undefined;
 }
 
 export function languageTerms(value: unknown): string[] {
   const code = resolveLanguageCode(value);
-  if (!code) return requestNameVariants(value);
-  const terms = new Set<string>([...requestNameVariants(value), code]);
+  const canonical = canonicalLanguage(value);
+  if (!code && !canonical) return requestNameVariants(value);
+  const terms = new Set<string>([...requestNameVariants(value), code, canonical].filter(Boolean) as string[]);
   // Include every explicit alias for the resolved code. This covers common
   // spellings that Intl.DisplayNames does not emit, such as francais,
   // espanol, deutsch, and transliterated regional names.
-  for (const [alias, aliasCode] of Object.entries(LANGUAGE_ALIASES)) {
-    if (aliasCode === code) for (const variant of requestNameVariants(alias)) terms.add(variant);
+  for (const [alias] of Object.entries(LANGUAGE_ALIASES)) {
+    if (canonicalLanguage(alias) === canonical) for (const variant of requestNameVariants(alias)) terms.add(variant);
+  }
+  const registryName = iso6393.find(language => language.iso6393 === canonical)?.name;
+  if (registryName) {
+    for (const variant of requestNameVariants(registryName)) terms.add(variant);
   }
   for (const locale of ['en', 'hi', 'pa', 'bn', 'ta', 'te', 'mr', 'ur']) {
     try {
-      const label = new Intl.DisplayNames([locale], { type: 'language' }).of(code);
+      const label = new Intl.DisplayNames([locale], { type: 'language' }).of((code || canonical)!);
       if (label) for (const variant of requestNameVariants(label)) terms.add(variant);
     } catch {
       // A missing ICU locale must not make local matching fail.
@@ -255,7 +308,8 @@ export function resolveRequestGenre(value: unknown): string | null {
 export function languageDisplayName(value: unknown): string | null {
   const code = resolveLanguageCode(value);
   if (!code) return null;
-  return displayNames.of(code) || null;
+  const canonical = canonicalLanguage(value);
+  return displayNames.of(code) || displayNames.of(canonical || code) || iso6393.find(language => language.iso6393 === canonical)?.name || null;
 }
 
 export function hasRequestLanguage(text: string): boolean {
@@ -286,17 +340,130 @@ const ISO6393: Record<string, string> = {
 };
 const ISO6393_CODES = new Set(Object.values(ISO6393));
 
-export function canonicalLanguage(value: unknown): string | undefined {
+// The complete registry makes language matching extensible without a hand-
+// maintained list of every language name. IANA macrolanguage membership is
+// used only for an explicitly requested macrolanguage; named members remain
+// exact and do not broaden to the parent language.
+const ISO6393_BY_ALIAS = new Map<string, string>();
+for (const language of iso6393) {
+  for (const value of [language.iso6391, language.iso6392B, language.iso6392T]) {
+    if (value) ISO6393_BY_ALIAS.set(requestName(value), language.iso6393);
+  }
+}
+type IanaLanguageRecord = { Type?: string; Subtag?: string; Macrolanguage?: string };
+const ianaToIso6393 = new Map<string, string>();
+for (const language of iso6393) {
+  for (const value of [language.iso6391, language.iso6392B, language.iso6392T, language.iso6393]) {
+    if (value) ianaToIso6393.set(value.toLowerCase(), language.iso6393);
+  }
+}
+const languageFamilies = new Map<string, Set<string>>();
+for (const record of (ianaRegistry as IanaLanguageRecord[])) {
+  if (record.Type !== 'language' || !record.Subtag || !record.Macrolanguage) continue;
+  const member = ianaToIso6393.get(record.Subtag.toLowerCase());
+  const macro = ianaToIso6393.get(record.Macrolanguage.toLowerCase());
+  if (!member || !macro) continue;
+  const family = languageFamilies.get(macro) || new Set<string>([macro]);
+  family.add(member);
+  languageFamilies.set(macro, family);
+}
+
+function fuzzyLanguageCode(value: string): string | undefined {
+  if (value.length < 4 || value.length > 32) return undefined;
+  const candidates = [...ISO6393_BY_NAME.entries()]
+    .filter(([name]) => name.length >= 4)
+    .map(([name, code]) => ({ name, code, distance: levenshtein(value, name) }))
+    .filter(candidate => candidate.distance <= Math.max(1, Math.floor(candidate.name.length * 0.2)))
+    .sort((a, b) => a.distance - b.distance || a.name.length - b.name.length || a.code.localeCompare(b.code));
+  if (!candidates.length) return undefined;
+  const best = candidates[0]!;
+  const tied = candidates.filter(candidate => candidate.distance === best.distance
+    && candidate.name.length === best.name.length && candidate.code !== best.code);
+  return tied.length ? undefined : best.code;
+}
+
+export function canonicalLanguage(value: unknown, options: { allowFuzzy?: boolean; allowEmbedded?: boolean } = {}): string | undefined {
   const raw = requestName(value);
   if (!raw) return undefined;
   if (raw === 'und' || raw === 'xxx' || raw === 'zxx') return raw;
   if (ISO6393[raw]) return ISO6393[raw];
   if (ISO6393_CODES.has(raw)) return raw;
+  const registryCode = ISO6393_BY_NAME.get(raw) || ISO6393_BY_ALIAS.get(raw)
+    || (options.allowFuzzy === false ? undefined : fuzzyLanguageCode(raw));
+  if (registryCode) return registryCode;
   if (/^[a-z]{3}$/u.test(raw) && ISO6393_CODES.has(raw)) return raw;
-  const two = resolveLanguageCode(raw);
+  const two = resolveLanguageCode(raw, options);
   return two ? ISO6393[two] ?? two : undefined;
 }
 
+/**
+ * Return the ISO 639-3 codes accepted by a request. A macrolanguage request
+ * includes its official IANA member languages; a named member or dialect
+ * remains exact so "Egyptian Arabic" cannot silently broaden to all Arabic.
+ */
+export function requestLanguageCodes(value: unknown): string[] {
+  const canonical = canonicalLanguage(value);
+  if (!canonical) return [];
+  return [...(languageFamilies.get(canonical) || new Set([canonical]))].sort();
+}
+
+export interface RequestLanguageSpan {
+  value: string;
+  code: string;
+  codes: string[];
+  start: number;
+  end: number;
+}
+
+const LANGUAGE_REQUEST_STOP_WORDS = new Set([
+  'music', 'música', 'musique', 'musica', 'song', 'songs', 'track', 'tracks', 'genre', 'genres', 'style', 'styles',
+  'language', 'languages', 'mood', 'energy', 'era', 'year', 'years', 'from', 'the',
+  'in', 'en', 'de', 'and', 'or', 'some', 'something', 'anything', 'please',
+]);
+
+/** Find the longest recognised language phrase in normalized request prose. */
+export function findRequestLanguageSpan(value: string, options: { allowBareCode?: boolean; allowFuzzy?: boolean; allowShortFuzzy?: boolean } = {}): RequestLanguageSpan | null {
+  const normalized = requestName(value);
+  const tokens = normalized.split(' ').filter(Boolean);
+  // Fuzzy language names are useful for speech typos such as "Hindii music",
+  // but a bare one-word title such as "Daaku" must remain a title candidate.
+  // Exact registry names and aliases stay available in either context.
+  const fuzzyContext = options.allowFuzzy ?? (tokens.some(token => LANGUAGE_REQUEST_STOP_WORDS.has(token))
+    || /\b(?:in|en|de|sung|spoken|vocals?)\b/iu.test(normalized));
+  let best: RequestLanguageSpan | null = null;
+  for (let start = 0; start < tokens.length; start++) {
+    for (let length = Math.min(5, tokens.length - start); length >= 1; length--) {
+      const candidate = tokens.slice(start, start + length).join(' ');
+      if (length === 1 && LANGUAGE_REQUEST_STOP_WORDS.has(candidate)) continue;
+      if (!options.allowBareCode && candidate.length <= 3 && /^[a-z]{2,3}$/u.test(candidate)) continue;
+      // A request span must be a language name or alias in its entirety. The
+      // metadata matcher may accept a language-bearing style tag such as
+      // "Punjabi Pop", but request parsing must not consume the adjacent
+      // genre and let it disappear from the listener's intent.
+      // A one-edit typo in a short word is too weak to claim a title token
+      // just because the request also contains a generic word such as "song".
+      // Keep short fuzzy matches for explicit language framing and compound
+      // attribute requests, where the language role is clear.
+      const exactCode = canonicalLanguage(candidate, { allowFuzzy: false, allowEmbedded: false });
+      const canFuzzyMatch = fuzzyContext && (candidate.length >= 5 || options.allowShortFuzzy);
+      // A fuzzy language reading cannot consume a word that already names a
+      // genre, mood, or energy level. Exact language names remain available
+      // in those combinations (for example, "Punjabi pop").
+      const overlapsAttribute = Boolean(resolveRequestGenre(candidate)
+        || resolveRequestMood(candidate) || resolveRequestEnergy(candidate));
+      const code = exactCode || (canFuzzyMatch && !overlapsAttribute
+        ? canonicalLanguage(candidate, { allowFuzzy: true, allowEmbedded: false })
+        : undefined);
+      if (!code) continue;
+      const prefix = tokens.slice(0, start).join(' ');
+      const offset = prefix ? prefix.length + 1 : 0;
+      const span = { value: candidate, code, codes: requestLanguageCodes(code), start: offset, end: offset + candidate.length };
+      if (!best || span.value.length > best.value.length) best = span;
+      break;
+    }
+  }
+  return best;
+}
 function levenshtein(a: string, b: string): number {
   if (a === b) return 0;
   if (!a) return b.length;
@@ -393,9 +560,10 @@ export function looksLikeLyricRequest(text: string): boolean {
 }
 
 export function isLyricOrFilmDescription(text: string): boolean {
+  const eraRequest = /\b(?:from|during|in)\s+(?:the\s+)?(?:19|20)\d0s\b/iu.test(text);
   return looksLikeLyricRequest(text)
-    || /\b(?:song|track|music)\s+from\s+\S/iu.test(text)
-    || (/\b(?:song|track|music)\s+in\s+\S/iu.test(text) && !hasRequestLanguage(text));
+    || (!eraRequest && /\b(?:song|track|music)\s+(?:from|in)\s+\S/iu.test(text)
+      && !hasRequestLanguage(text));
 }
 
 // Native-script lyrics are often transcribed without spaces. They should use

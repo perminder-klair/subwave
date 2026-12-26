@@ -74,6 +74,7 @@ function songRow(song: BlockSong) {
       eraUntrusted: null,
       genres,
       genre: genres[0] ?? null,
+      language: null,
       durationSec: num(song.duration),
       moods: [],
       energy: null,

@@ -118,6 +118,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
           discogsTags: e.enrichment.discogsTags,
           lyrics: e.enrichment.lyrics,
+          lrclibLanguage: e.enrichment.lrclibLanguage,
           // A cleared box is the default; 0 is a value (never ask again).
           originalYearRetryDays: e.enrichment.originalYearRetryDays.trim() === ''
             ? ORIGINAL_YEAR_RETRY_DAYS_DEFAULT
@@ -994,6 +995,26 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                 }))
               }
             />
+          </div>
+
+          <div className="field">
+            <Label>LRCLIB for language tagging</Label>
+            <Seg
+              accent
+              aria-label="LRCLIB for language tagging"
+              value={e.enrichment.lrclibLanguage ? 'on' : 'off'}
+              options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
+              onChange={v => setForm(f => ({
+                ...f,
+                embedding: {
+                  ...f.embedding,
+                  enrichment: { ...f.embedding.enrichment, lrclibLanguage: v === 'on' },
+                },
+              }))}
+            />
+            <div className="field-hint">
+              Look up lyrics for tracks whose language is still unclear. Requires Lyrics above.
+            </div>
           </div>
 
           <div className="field">

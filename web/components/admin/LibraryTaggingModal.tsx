@@ -68,12 +68,12 @@ export default function LibraryTaggingModal(p: Props) {
   // All on by default EXCEPT the Demucs vocal pass, measured at ~90% of the
   // whole acoustics phase (~10s/track on a 24-thread CPU).
   const [steps, setSteps] = useState<TagSteps>({
-    reconcile: true, enrich: true, tagMoods: true, analyze: true, vocal: false, discogsBackfill: false,
+    reconcile: true, enrich: true, tagLanguages: true, tagMoods: true, analyze: true, vocal: false, discogsBackfill: false,
   });
   const toggleStep = (k: keyof TagSteps) => setSteps(s => ({ ...s, [k]: !s[k] }));
 
   const [passes, setPasses] = useState<RescanOpts>({
-    reseed: false, reEnrich: false, reAnalyze: false, upgrade: false,
+    reseed: false, reEnrich: false, reLanguage: false, reAnalyze: false, upgrade: false,
   });
   // Does a Re-analyse-acoustics pass also redo the slow Demucs pass? Unticking
   // keeps existing vocal ranges.
@@ -92,11 +92,11 @@ export default function LibraryTaggingModal(p: Props) {
   const [resetAck, setResetAck] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const reAnalyze = !!passes.reAnalyze && !p.analysisOff;
-  const passAllSelected = !!(passes.reseed && passes.reEnrich && (reAnalyze || p.analysisOff) && passes.upgrade);
-  const anyPass = !!(passes.reseed || passes.reEnrich || reAnalyze || passes.upgrade);
-  const reseedOnly = !!passes.reseed && !passes.reEnrich && !reAnalyze && !passes.upgrade;
+  const passAllSelected = !!(passes.reseed && passes.reEnrich && passes.reLanguage && (reAnalyze || p.analysisOff) && passes.upgrade);
+  const anyPass = !!(passes.reseed || passes.reEnrich || passes.reLanguage || reAnalyze || passes.upgrade);
+  const reseedOnly = !!passes.reseed && !passes.reEnrich && !passes.reLanguage && !reAnalyze && !passes.upgrade;
   const clearPasses = () => {
-    setPasses({ reseed: false, reEnrich: false, reAnalyze: false, upgrade: false });
+    setPasses({ reseed: false, reEnrich: false, reLanguage: false, reAnalyze: false, upgrade: false });
     setUpgradeBlind(false);
   };
 
@@ -109,7 +109,7 @@ export default function LibraryTaggingModal(p: Props) {
       setThenTag(false);
     } else if (p.intent === 'reembed') {
       setTab('rescan');
-      setPasses({ reseed: true, reEnrich: false, reAnalyze: false, upgrade: false });
+      setPasses({ reseed: true, reEnrich: false, reLanguage: false, reAnalyze: false, upgrade: false });
       // Staleness blocked a run the operator wanted — default to continuing into it.
       setThenTag(true);
     } else {
@@ -132,8 +132,8 @@ export default function LibraryTaggingModal(p: Props) {
     // Hours on a large library: only when asked, and only with the enrich step.
     discogsBackfill: p.discogsOn && steps.enrich && !!steps.discogsBackfill,
   };
-  const anyStep = effSteps.reconcile || effSteps.enrich || effSteps.tagMoods || effSteps.analyze;
-  const onlyReconcile = effSteps.reconcile && !effSteps.enrich && !effSteps.tagMoods && !effSteps.analyze;
+  const anyStep = effSteps.reconcile || effSteps.enrich || effSteps.tagLanguages || effSteps.tagMoods || effSteps.analyze;
+  const onlyReconcile = effSteps.reconcile && !effSteps.enrich && !effSteps.tagLanguages && !effSteps.tagMoods && !effSteps.analyze;
 
   // Run-tab cost preview. seedEst is the up-front LLM seed budget tag-library.ts
   // spends before propagation carries the rest; the batch-of-25 divisor mirrors
@@ -242,6 +242,9 @@ export default function LibraryTaggingModal(p: Props) {
               <Pass on={steps.enrich} onClick={() => toggleStep('enrich')}
                 name="Add music tags and lyrics" tag="Makes external requests"
                 hint="Fetch Last.fm tags and lyrics when their sources are configured." />
+              <Pass on={steps.tagLanguages} onClick={() => toggleStep('tagLanguages')}
+                name="Tag languages" tag="network · AI fallback"
+                hint="Check local lyrics and MusicBrainz first. If enabled in Library settings, try LRCLIB for missing lyrics. The configured AI can classify lyric excerpts when needed." />
               {p.discogsOn && (
                 <div className="pl-6">
                   <Pass on={steps.enrich && !!steps.discogsBackfill} onClick={() => toggleStep('discogsBackfill')}
@@ -321,7 +324,7 @@ export default function LibraryTaggingModal(p: Props) {
                 disabled={p.busy}
                 onClick={() => setPasses(passAllSelected
                   ? { reseed: false, reEnrich: false, reAnalyze: false, upgrade: false }
-                  : { reseed: true, reEnrich: true, reAnalyze: !p.analysisOff, upgrade: true })}
+                  : { reseed: true, reEnrich: true, reLanguage: true, reAnalyze: !p.analysisOff, upgrade: true })}
               >
                 {passAllSelected ? 'Clear all' : 'Select all'}
               </button>
@@ -329,6 +332,8 @@ export default function LibraryTaggingModal(p: Props) {
             <div className="grid gap-2.5">
               <Pass on={!!passes.reEnrich} onClick={() => togglePass('reEnrich')} name="Refresh music tags and lyrics" tag="Makes external requests"
                 hint={`Re-fetch Last.fm tags and lyrics for tracks already enriched. External API calls.${p.discogsOn ? ' Discogs tags are kept: retag a track to ask Discogs about its album again.' : ''}`} />
+              <Pass on={!!passes.reLanguage} onClick={() => togglePass('reLanguage')} name="Re-detect languages" tag="network · AI fallback"
+                hint="Run language detection again for tracks that already have a language result, including previous unknowns." />
               <Pass on={!!passes.reseed} onClick={() => togglePass('reseed')} name="Rebuild track similarity" tag="Whole library"
                 hint={`Drop & rebuild the similarity vectors for your whole library${p.libraryTotal != null ? ` (${num(p.libraryTotal)} tracks)` : ''} at the current embedding model — not just tagged tracks. Re-spends embedding calls; only needed after a model change. Your mood tags are kept.`} />
               {reseedOnly && (
