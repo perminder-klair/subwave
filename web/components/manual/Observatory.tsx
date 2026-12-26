@@ -99,7 +99,7 @@ export default function Observatory() {
         <p>
           The dossier isn&apos;t just a viewer: <strong>QUEUE ON AIR</strong> pushes the open track straight to
           the broadcast queue, <strong>LIKE</strong> hearts it as the operator, and <strong>NEVER PLAY</strong>{' '}
-          puts it on the never-play list after a second press (undo it in Library → Blocked).
+          puts it on the never-play list after a second press (undo it in Library → Tidy up → Blocked).
         </p>
         <p>
           The whole view rides the URL: filters, colour, search, the open track and the camera. Bookmark or

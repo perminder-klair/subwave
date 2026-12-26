@@ -456,7 +456,7 @@ export default function FestivalsSection() {
             Dates that set a mood: the station leans into the nearest one as it comes around.
             They don&apos;t choose the music. For songs that air only between two dates, such as
             a Christmas playlist, add a Seasonal rule on{' '}
-            <a href="/admin/library?tab=blocked" className="underline">Library → Blocked</a>.
+            <a href="/admin/library?tab=blocked" className="underline">Library → Tidy up → Blocked</a>.
           </p>
           {watchedFestivals.length === 0 ? (
             <EmptyState

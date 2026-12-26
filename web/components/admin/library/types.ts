@@ -223,7 +223,9 @@ export interface SettingsResponse {
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'suspect-bpm' | 'era' | 'genres' | 'history' | 'blocked';
+// The tools behind the one Tidy up tab (Tabs.tsx).
+export type TidyTab = 'suspect-bpm' | 'era' | 'genres' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'history' | TidyTab;
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';

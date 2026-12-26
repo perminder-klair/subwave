@@ -108,7 +108,7 @@ export function DossierToolbar({ track, detail, adminFetch }: { track: ObsTrack;
       }),
     onDone: () => {
       setConfirmBlock(false);
-      setOutcome({ tone: 'ok', text: 'On the never-play list. Undo it in Library → Blocked.' });
+      setOutcome({ tone: 'ok', text: 'On the never-play list. Undo it in Library → Tidy up → Blocked.' });
       settle();
     },
   });
