@@ -4927,6 +4927,11 @@ export const SEARCH_PROVIDER_CATALOG = [
     keyName: 'SpecStream', keyPlaceholder: 'ss_live_…', keyUrl: 'https://specstream.ai/signup',
     hint: 'SpecStream web search: real web results for artist queries. Needs an API key; a paid API at $1 per 1,000 searches. SUB/WAVE caches every search for 30 minutes.',
   },
+  {
+    id: 'searchapi', group: 'keyed', label: 'SearchApi (API key, Google results)', key: 'required',
+    keyName: 'SearchApi', keyPlaceholder: 'your SearchApi key', keyUrl: 'https://www.searchapi.io/users/sign_up',
+    hint: 'SearchApi: Google web results for artist queries, with the recency filter sent as Google\'s own time window. Needs an API key; a new account starts with 100 free searches. SUB/WAVE caches every search for 30 minutes.',
+  },
 ] as const satisfies readonly SearchProviderEntry[];
 
 export const SETTINGS_SEARCH_PROVIDERS = SEARCH_PROVIDER_CATALOG.map((p) => p.id);

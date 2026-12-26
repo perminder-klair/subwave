@@ -8,9 +8,9 @@
 //
 // Firecrawl, Keenable, Outcrawl and SpecStream publish a prefix and take only a key that carries it:
 // Firecrawl, Outcrawl and SpecStream refuse anything else, Keenable runs keyless instead. Tavily's and
-// Brave's key formats aren't confirmed, so an allowlist could lock out a working
-// key. They refuse only a key carrying another provider's known prefix, and any
-// other key still goes through.
+// Brave's key formats aren't confirmed, and SearchApi publishes no prefix at all,
+// so an allowlist could lock out a working key. They refuse only a key carrying
+// another provider's known prefix, and any other key still goes through.
 //
 // Pure: no settings, no env. The slot itself is web-search.ts searchKeySlot().
 
@@ -18,6 +18,7 @@ import { SEARCH_PROVIDER_CATALOG, searchProviderEntry, withIndefiniteArticle } f
 
 // Each provider's own key prefix, where one is known. Tavily's is listed so
 // Brave and Firecrawl can refuse a Tavily key; Tavily itself doesn't require it.
+// SearchApi has none: its keys are an unprefixed string.
 const KEY_PREFIX: Readonly<Record<string, string>> = {
   firecrawl: 'fc-',
   keenable: 'keen_',
