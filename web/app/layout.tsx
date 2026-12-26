@@ -31,17 +31,23 @@ const fraunces = Fraunces({
 });
 
 // Curated display faces a theme can select via the --display-font token (see
-// lib/theme FONT_STACKS). Loaded globally; kept small to bound bundle weight.
+// lib/theme FONT_STACKS). `preload: false` on every face only a theme or a skin
+// asks for: next/font preloads by default, and from the root layout that sent
+// every theme's fonts to every page. Unpreloaded, a face is fetched once
+// something is set in it. Anton keeps its preload, because the site's own
+// headlines (landing, stations, news) are set in it.
 const doto = Doto({
   subsets: ['latin'],
   weight: 'variable',
   display: 'swap',
+  preload: false,
   variable: '--font-doto',
 });
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
   display: 'swap',
+  preload: false,
   variable: '--font-space-grotesk',
 });
 
@@ -49,6 +55,7 @@ const instrumentSerif = Instrument_Serif({
   subsets: ['latin'],
   weight: '400',
   display: 'swap',
+  preload: false,
   variable: '--font-instrument-serif',
 });
 
@@ -63,6 +70,7 @@ const chakraPetch = Chakra_Petch({
   subsets: ['latin'],
   weight: ['400', '700'],
   display: 'swap',
+  preload: false,
   variable: '--font-chakra-petch',
 });
 
@@ -70,6 +78,7 @@ const sairaStencilOne = Saira_Stencil({
   subsets: ['latin'],
   weight: '400',
   display: 'swap',
+  preload: false,
   adjustFontFallback: false,
   variable: '--font-saira-stencil-one',
 });
@@ -78,6 +87,7 @@ const vt323 = VT323({
   subsets: ['latin'],
   weight: '400',
   display: 'swap',
+  preload: false,
   variable: '--font-vt323',
 });
 
@@ -85,6 +95,7 @@ const bricolageGrotesque = Bricolage_Grotesque({
   subsets: ['latin'],
   axes: ['opsz'],
   display: 'swap',
+  preload: false,
   variable: '--font-bricolage-grotesque',
 });
 
@@ -103,11 +114,13 @@ const jetbrainsMono = JetBrains_Mono({
   variable: '--font-jetbrains',
 });
 
-// Curated monospace faces a theme can select via the --mono-font token.
+// Curated monospace faces a theme can select via the --mono-font token, not
+// preloaded either.
 const ibmPlexMono = IBM_Plex_Mono({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
   display: 'swap',
+  preload: false,
   variable: '--font-ibm-plex-mono',
 });
 
@@ -115,12 +128,14 @@ const spaceMono = Space_Mono({
   subsets: ['latin'],
   weight: ['400', '700'],
   display: 'swap',
+  preload: false,
   variable: '--font-space-mono',
 });
 
 const firaCode = Fira_Code({
   subsets: ['latin'],
   display: 'swap',
+  preload: false,
   variable: '--font-fira-code',
 });
 
@@ -128,12 +143,14 @@ const courierPrime = Courier_Prime({
   subsets: ['latin'],
   weight: ['400', '700'],
   display: 'swap',
+  preload: false,
   variable: '--font-courier-prime',
 });
 
 const overpassMono = Overpass_Mono({
   subsets: ['latin'],
   display: 'swap',
+  preload: false,
   variable: '--font-overpass-mono',
 });
 
@@ -141,6 +158,7 @@ const dmMono = DM_Mono({
   subsets: ['latin'],
   weight: ['400', '500'],
   display: 'swap',
+  preload: false,
   variable: '--font-dm-mono',
 });
 
