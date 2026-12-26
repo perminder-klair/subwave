@@ -63,6 +63,11 @@ export default function SuspectBpmTab() {
     refetchInterval: q => ['running', 'cancelling'].includes(q.state.data?.job?.status ?? '') ? 1500 : 15000,
     toastOnError: false,
   });
+  const reviewCount = useAdminQuery<Response>({
+    key: ['library', 'suspect-bpm', 'review', 0],
+    path: '/library/suspect-bpm?offset=0&limit=50&view=review&reviewed=0',
+    enabled: view !== 'review', refetchInterval: 15000, toastOnError: false,
+  });
   const gridStatus = useAdminQuery<{ enabled: boolean; paused?: boolean; pickTimeHybrid?: boolean }>({
     key: ['library', 'beat-grids', 'bpm-status'],
     path: '/library/beat-grids', refetchInterval: 15000, toastOnError: false,
@@ -215,19 +220,16 @@ export default function SuspectBpmTab() {
           {(error || query.isError) && <p role="alert" className="text-destructive">{error || 'Could not load BPM suggestions.'}</p>}
         </div>
       </Card>
-      <Card title="Review tracks" sub={history ? undefined : view === 'hybrid' ? 'Current → proposed BPM · Play a track to compare or tap along. Suggestions are read-only.' : view === 'review' ? 'Play a track, choose a reading or enter your own Track BPM.' : view === 'no-beat' ? 'No reliable Track BPM found' : 'Stored → proposed BPM · All scan scopes'} bodyClass="!p-0"
+      <Card title="Review tracks" bodyClass="!p-0"
         right={<nav aria-label="BPM result views" className="flex flex-wrap items-center gap-2">
-          {(['review', 'hybrid'] as const).map(tab =>
-            <Btn key={tab} aria-pressed={view === tab} tone={view === tab ? 'solid' : undefined}
-              onClick={() => { setView(tab); setPage(0); }}>
-              {tab === 'review' ? 'Manual Review' : 'Hybrid Suggestions'}
-            </Btn>)}
-          <label className="flex items-center gap-2 text-sm">More tools
+          {view === 'review' && !!query.data?.total && <Btn tone="solid" aria-pressed>Manual Review</Btn>}
+          {view !== 'review' && !!reviewCount.data?.total && <Btn aria-pressed={false} onClick={() => { setView('review'); setPage(0); }}>Manual Review</Btn>}
+          <label className="flex items-center gap-2 text-sm">Advanced views
             <select className="border border-[var(--separator-strong)] bg-bg px-2 py-2"
-              value={['eligible', 'no-beat', 'reviewed', 'history'].includes(view) ? view : ''}
+              value={['hybrid', 'no-beat', 'reviewed', 'history'].includes(view) ? view : ''}
               onChange={e => { setView(e.target.value as typeof view); setPage(0); }}>
               <option value="" disabled>Choose a view</option>
-              <option value="eligible">Eligible Previews</option>
+              <option value="hybrid">Hybrid Suggestions</option>
               <option value="no-beat">No Suitable Beat</option>
               <option value="reviewed">Reviewed</option>
               <option value="history">Scan History</option>
@@ -235,6 +237,14 @@ export default function SuspectBpmTab() {
           </label>
           <Btn onClick={() => void query.refetch()}>Refresh</Btn>
         </nav>}>
+        <p className="px-3 py-2 text-sm text-muted">
+          {{ review: 'Resolve BPM readings that need a decision. Play a track to compare readings or enter and tap your own BPM.',
+            hybrid: 'Inspect optional disagreements between the current BPM and the beat grid. Suggestions are read-only.',
+            eligible: 'These are the saved Librosa previews eligible for a bulk apply. Use Apply eligible changes in Advanced Tools to save them.',
+            'no-beat': 'These tracks had no reliable BPM measurement. You can listen to investigate them.',
+            reviewed: 'See previous manual decisions and undo an individual decision.',
+            history: 'See past scans and automatic changes. Undo is available where the saved state still permits it.' }[view]}
+        </p>
         {query.isLoading && <p className="p-3 text-sm text-muted">Loading suggestions…</p>}
         {history && <div className="grid justify-items-start gap-2 p-3 text-sm">
           {!latest && !query.isLoading && <p>No scans recorded.</p>}
@@ -255,7 +265,7 @@ export default function SuspectBpmTab() {
         </div>}
         {view === 'review' && query.data?.total === 0 && <div className="p-3">
           <p className="text-sm text-muted">No tracks need manual review.</p>
-          <Btn onClick={() => { setView('hybrid'); setPage(0); }}>View optional Hybrid suggestions</Btn>
+
         </div>}
         {!history && view !== 'review' && query.data?.total === 0 && <p className="p-3 text-sm text-muted">
           {view === 'hybrid' ? 'No current Hybrid suggestions.' : view === 'no-beat' ? 'No tracks without a suitable beat.' : reviewed ? 'No saved decisions.' : 'No pending previews are eligible to apply.'}
