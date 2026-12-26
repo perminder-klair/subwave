@@ -6,7 +6,7 @@
 
 import { useId, useState } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Check, ChevronDown, CircleDot, CircleHelp, Disc3, X } from 'lucide-react';
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { cn } from '../../../lib/cn';
 import { deskReadiness } from './desk-view';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
@@ -16,7 +16,7 @@ const MARK = { verified: Check, ready: Check, suitable: CircleDot, unavailable: 
 const grid = (found: boolean | null | undefined) => found == null ? 'unknown' as const : found ? 'ready' as const : 'unavailable' as const;
 
 export function MixingDeskStatus() {
-  const { nowPlaying } = useStationFeed();
+  const { nowPlaying } = useAdminStationFeed();
   const status = useVisualEvents().data?.stemStatus;
   const [open, setOpen] = useState(false);
   const listId = useId();

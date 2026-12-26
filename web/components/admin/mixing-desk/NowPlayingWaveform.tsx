@@ -3,7 +3,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
 import { AudioLines, AudioWaveform } from 'lucide-react';
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useLiteMode } from '../../../hooks/useLiteMode';
+import { restSlot } from '../../../lib/restFrames';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { adminResponse } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, resolveCssColor, watchTheme, type Rgb } from '../../../lib/theme-rgb';
@@ -246,8 +248,9 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
 export default function NowPlayingWaveform({ children }: {
   children: (onAir: ReactNode) => ReactNode;
 }) {
-  const { nowPlaying, trackStartedAt, leadMs, session, state } = useStationFeed();
+  const { nowPlaying, trackStartedAt, leadMs, session, state } = useAdminStationFeed();
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
+  const { lite } = useLiteMode();
   const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
   const waveformTimeline = useRef<HTMLDivElement>(null);
   const eventTimeline = useRef<HTMLDivElement>(null);
@@ -516,10 +519,15 @@ export default function NowPlayingWaveform({ children }: {
     const maxScroll = Math.max(0, timelineWidth - viewportWidth);
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let lastTransform = '';
-    const tick = () => {
+    let slot = -1;
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      // The playhead creeps along at some 15 px a second; only a hand on it is quicker.
+      if (!syncing && restSlot(now) === slot) return;
+      slot = restSlot(now);
       // The offset goes on after the reduced-motion step, or a drag would move a second at a time.
       const liveElapsed = currentStartedAt
-        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, motionPreference.matches) + syncOffsetMs / 1000 : 0;
+        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, lite || motionPreference.matches) + syncOffsetMs / 1000 : 0;
       const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined);
       viewSeconds.current = snappedSeconds;
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
@@ -531,11 +539,10 @@ export default function NowPlayingWaveform({ children }: {
         lastTransform = transform;
       }
       playhead.current?.style.setProperty('left', `${playheadPercent}%`);
-      frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing]);
+  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing, lite]);
 
   const markers = useMemo(() => {
     if (!currentStartedAt || !currentDuration) return [];
