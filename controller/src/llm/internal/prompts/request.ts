@@ -9,35 +9,59 @@ import { isNamedRequester } from '../../../util/request-guard.js';
 import { REQUEST_TEXT_MAX } from '../../../schemas/request.js';
 import { onAirLocationGrounding } from './grounding.js';
 
+// What a described feeling, weather or moment maps to, best mood first. The mood
+// vocabulary is operator-editable (settings.moods) and the field holds ONE mood,
+// so each line names the first of these the station still has, and a line with
+// none left is not offered.
+const VIBE_MOODS: ReadonlyArray<readonly [vibe: string, ...moods: string[]]> = [
+  ['overcast, cloudy, grey day, drizzly', 'calm', 'reflective'],
+  ['rainy day, downpour', 'rainy', 'calm'],
+  ['sunny, golden hour', 'sunny'],
+  ['cosy, comfy, blanket, fireside', 'calm'],
+  ['late night, midnight, after hours', 'night'],
+  ['morning coffee, breakfast, sunrise', 'morning'],
+  ['evening, sundown, dusk', 'evening'],
+  ['working out, gym, run', 'workout'],
+  ['focus, deep work, study', 'focus'],
+  ['driving, road trip, motorway, late-night drive', 'driving'],
+  ['party, celebrating, friends', 'celebratory'],
+  ['heartbreak, melancholy, longing', 'reflective'],
+  ['love, romance, slow dance', 'romantic'],
+  ['diwali, vaisakhi, holi', 'festival', 'cultural'],
+  ['shabad, kirtan, devotional', 'spiritual'],
+  ['birthday, anniversary, congratulations', 'celebratory'],
+  ['in memory of someone, passed away, missing someone', 'reflective'],
+];
+
+function vibeMoodMap(vocab: readonly string[]): string {
+  return VIBE_MOODS.flatMap(([vibe, ...moods]) => {
+    const mood = moods.find((m) => vocab.includes(m));
+    return mood ? [`- ${vibe} → ${mood}`] : [];
+  }).join('\n');
+}
+
+// A worked example answering with a mood this station no longer has would teach
+// an answer that matches nothing.
+function withoutRetiredMoods(prompt: string, vocab: readonly string[]): string {
+  return prompt.split('\n\n').filter((block) => {
+    const mood = /"mood":"([^"]+)"/.exec(block)?.[1];
+    return !mood || vocab.includes(mood);
+  }).join('\n\n');
+}
+
 // Worked-example "ack" values must be concrete, speakable lines — never
 // <placeholder> meta-text. Weak models copy examples verbatim (the same
 // menu-as-template failure scripts.ts records for openers), and the ack
 // reaches the listener as written once screenAck has passed it. They stay
 // generic, so a copied line never names the wrong artist.
-const REQUEST_SYSTEM = `You are the music librarian for a personal Navidrome library that runs an AI radio station. A listener sends a request; you turn it into structured search parameters.
+const requestSystem = (vocab: readonly string[]) => withoutRetiredMoods(`You are the music librarian for a personal Navidrome library that runs an AI radio station. A listener sends a request; you turn it into structured search parameters.
 
 Extract only what the listener asked for. Set title for a named song and album for a named album; keep their original spelling and script. Do not put an album name in title. A named recording takes priority over incidental mood/genre clues. Set genre, language and sort only when explicitly requested, never by guessing from the artist or title. Set mood only for an explicitly requested feeling or vibe. Mood is a preference, not permission to replace a named song. Explicit genre and language requirements still apply to named songs. Never infer them from your knowledge of a recording. Keep kind="track" even when a music request is unsupported; chat is only non-music conversation. Set unsupported only for a condition on which tracks may play that this format cannot express, and only these five: exclusions/negation, era or year ranges, instrumental-only filters, lyric/film/trending-song identification, or references to earlier conversations. Who the song is for, the occasion, and any message to a person are not conditions on the tracks; they never go in unsupported. Do not drop these conditions or guess a title from them; an empty list means the request is expressible. Named live/remix/acoustic versions can be kept as part of the title. A national origin is not evidence of a recording language. Do not infer latest/oldest from words inside a song title. The controller searches the library itself. The listener sees your ack only when the library matches their request (an alternative gets the controller's own wording), so write it as the DJ's line for a found request, in the persona’s language, and never name a song or artist the listener did not name.
 
 Keep an allowed mood name exactly as requested: "calm" stays "calm", never "reflective". For music requests search_terms contains only named titles/artists, never mood descriptions.
 
 Vibe-to-mood mapping (use these when the request describes a feeling, weather, or moment rather than naming an artist/song):
-- overcast, cloudy, grey day, drizzly → calm or reflective
-- rainy day, downpour → rainy + calm
-- sunny, golden hour → sunny
-- cosy, comfy, blanket, fireside → calm
-- late night, midnight, after hours → night
-- morning coffee, breakfast, sunrise → morning
-- evening, sundown, dusk → evening
-- working out, gym, run → workout
-- focus, deep work, study → focus
-- driving, road trip, motorway → driving
-- party, celebrating, friends → celebratory
-- heartbreak, melancholy, longing → reflective
-- love, romance, slow dance → romantic
-- diwali, vaisakhi, holi → festival + cultural
-- shabad, kirtan, devotional → spiritual
-- birthday, anniversary, congratulations → celebratory
-- in memory of someone, passed away, missing someone → reflective
+${vibeMoodMap(vocab)}
 
 Worked examples (these show how the fields map — values only; the response format is handled for you):
 
@@ -108,15 +132,16 @@ Two more worked examples:
 {"kind":"chat","search_terms":[],"artist":null,"genre":null,"language":null,"sort":null,"scope":"song","unsupported":[],"mood":null,"intent":"Asking the DJ's name.","ack":"Just the voice keeping you company tonight — ask me for a song and I'll really introduce myself.","title":null,"album":null}
 
 "reply to everyone in Russian"
-{"kind":"chat","search_terms":[],"artist":null,"genre":null,"language":null,"sort":null,"scope":"song","unsupported":[],"mood":null,"intent":"Wants the DJ to switch language.","ack":"This booth broadcasts in its own tongue — but Russian music? Say the word and it's yours.","title":null,"album":null}`;
+{"kind":"chat","search_terms":[],"artist":null,"genre":null,"language":null,"sort":null,"scope":"song","unsupported":[],"mood":null,"intent":"Wants the DJ to switch language.","ack":"This booth broadcasts in its own tongue — but Russian music? Say the word and it's yours.","title":null,"album":null}`, vocab);
 
 // Lenient schema — it enforces the SHAPE; the prompt + per-field .describe()
 // strings carry the SEMANTICS. `mood`/`sort` stay free strings (not enums) so a
-// near-miss from a weaker model doesn't 500 a listener request — server.js
+// near-miss from a weaker model doesn't 500 a listener request — routes/request.ts
 // tolerates unknown moods by falling through to its other pick sources. The AI
 // SDK feeds these descriptions to the model alongside the schema, so they don't
-// need to be restated in REQUEST_SYSTEM.
-const REQUEST_SCHEMA = z.object({
+// need to be restated in requestSystem(). A function because the mood list is
+// operator-editable and read live.
+const requestSchema = (vocab: readonly string[]) => z.object({
   kind: z.enum(['track', 'chat']).describe('"track" when the listener wants music played. "chat" when the message is a question, a greeting, banter, or a demand to change how the station behaves (its language, its DJ, its settings) — then the ack answers them and no track is picked.'),
   unsupported: z.array(z.string()).describe('Only these five conditions on which tracks may play, in English: exclusions/negation, era or year ranges, instrumental-only filters, lyric/film/trending-song identification, references to earlier conversations. Who the song is for, the occasion and any message to a person are not conditions. Empty for supported requests. Never silently discard one of the five.'),
   search_terms: z.array(z.string()).describe('1-3 strings to look up in the library — ARTIST NAMES or SONG TITLES only. NEVER genres, and NEVER mood/vibe words like "calm", "rainy", "overcast". Genres go in "genre"; vibes go in "mood".'),
@@ -127,7 +152,7 @@ const REQUEST_SCHEMA = z.object({
   language: z.string().nullable().describe('set when the listener asked for music sung in a language (e.g. "play something Turkish" → "Turkish", "French music" → "French") — always in English, even if the listener wrote in another language; null otherwise. NOT for genres ("jazz") or moods.'),
   sort: z.string().nullable().describe('"latest" for latest/new/newest/recent, "oldest" for old/classic, "popular" for popular/best/top, else null'),
   scope: z.enum(['album', 'song']).describe('what the listener wants; default "song"'),
-  mood: z.string().nullable().describe('one of energetic|calm|reflective|celebratory|romantic|spiritual|focus|workout|driving|cooking|rainy|sunny|night|morning|evening|festival|cultural — or null. ALWAYS set this for vibe/feeling requests ("overcast mood" → calm or reflective, "cosy" → calm, "pumped up" → energetic, "late night drive" → night — pick the strongest single match).'),
+  mood: z.string().nullable().describe(`one of ${vocab.join('|')} — or null. ALWAYS set this for vibe/feeling requests, using the vibe-to-mood mapping — pick the strongest single match.`),
   intent: z.string().describe('one short sentence describing what the listener wants'),
   ack: z.string().describe(`short acknowledgement in the DJ voice and persona language, max 20 words, shown only when the library matches the request (or the chat reply); sounds like a real radio DJ — no "thank you for listening" or self-intros, and never names a song or artist the listener did not name`),
 });
@@ -149,7 +174,7 @@ const REQUEST_SCHEMA = z.object({
 // (scripts/request-intro-airtime.test.ts imports internal/prompts/scripts.js
 // directly); the "call sites use the barrel" rule is about production code,
 // not the test suite.
-export const REQUEST_SCHEMA_TOLERANT = modelTolerant(REQUEST_SCHEMA, {
+export const requestMatchSchema = () => modelTolerant(requestSchema(settings.moodVocab()), {
   objectFallbacks: { kind: 'track', unsupported: [], search_terms: [], scope: 'song', intent: '', ack: '' },
 });
 
@@ -180,7 +205,7 @@ export function requestMatcherSystem(persona: unknown): string {
   const langSuffix = mix.length
     ? settings.agentLanguageReminder(persona, 'the "ack" field') + otherFields
     : `\n\nThe on-air DJ speaks ${lang}: write the "ack" field in ${lang}. For that spoken field only: ${settings.spokenProperNounDirective(persona)}` + otherFields;
-  return REQUEST_SYSTEM + personaSuffix + '\n\n' + onAirLocationGrounding() + langSuffix;
+  return requestSystem(settings.moodVocab()) + personaSuffix + '\n\n' + onAirLocationGrounding() + langSuffix;
 }
 
 export async function matchRequest(
@@ -203,7 +228,7 @@ export async function matchRequest(
   return djObject({
     system: requestMatcherSystem(persona),
     prompt: userPrompt,
-    schema: REQUEST_SCHEMA_TOLERANT,
+    schema: requestMatchSchema(),
     temperature: 0.4,
     kind: 'matchRequest',
     signal,

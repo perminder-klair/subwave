@@ -21,7 +21,7 @@ const { addDailyUsage } = await import('../src/llm/internal/telemetry/budget.js'
 const { recentCalls } = await import('../src/llm/log.js');
 const { requestAgent } = await import('../src/broadcast/dj-agent/agents.js');
 const { invalidateWeatherCache } = await import('../src/context.js');
-const { REQUEST_SCHEMA_TOLERANT } = await import('../src/llm/internal/prompts/request.js');
+const { requestMatchSchema } = await import('../src/llm/internal/prompts/request.js');
 const { WebSearchProviderError } = await import('../src/skills/web-search.js');
 
 const app = express();
@@ -764,7 +764,7 @@ test('a concurrent queue insertion is reported as already queued', async t => {
 });
 
 test('small-model omissions default descriptive fields without losing identity', () => {
-  const parsed: any = REQUEST_SCHEMA_TOLERANT.parse({ title: exact.title, artist: 'Queen' });
+  const parsed: any = requestMatchSchema().parse({ title: exact.title, artist: 'Queen' });
   assert.equal(parsed.title, exact.title);
   assert.equal(parsed.kind, 'track');
   assert.equal(parsed.scope, 'song');
