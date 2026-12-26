@@ -4438,8 +4438,12 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .observatory-root .cmap-svg { width: 100%; height: 100%; display: block; }
 .observatory-root .wire-line { stroke-dashoffset: 0; animation: obs-wirein 0.5s ease both; }
 @keyframes obs-wirein { from { opacity: 0; } to { opacity: 0.85; } }
-.observatory-root .cmap-ripple { animation: obs-rippleanim 1.8s ease-out infinite; }
-@keyframes obs-rippleanim { 0% { r: 10px; opacity: 0.7; } 100% { r: 46px; opacity: 0; } }
+/* A ring spreading from a star, in the label layer's map units. Its size is a
+   transform, never a radius, which is repainted on every frame. At rest (reduced
+   motion, lite) it is a still ring close round the star. */
+.observatory-root .cmap-ripple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.observatory-root .cmap-ripple i { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; box-sizing: border-box; border: calc(2.4px * var(--inv, 1)) solid var(--accent); border-radius: 50%; transform: scale(0.3); animation: obs-rippleanim 1.8s ease-out infinite; }
+@keyframes obs-rippleanim { 0% { transform: scale(0.22); opacity: 0.7; } 100% { transform: none; opacity: 0; } }
 .observatory-root .cmap-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
 .observatory-root .cmap-zoom button { width: 34px; height: 34px; border: 1px solid var(--gx-edge); background: var(--gx-glass); box-shadow: inset 0 1px 0 var(--gx-sheen); -webkit-backdrop-filter: var(--booth-blur); backdrop-filter: var(--booth-blur); color: var(--ink); font-size: 17px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }
 .observatory-root .cmap-zoom button:hover { background: var(--ink); color: var(--bg); }
@@ -4866,7 +4870,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 @media (prefers-reduced-motion: reduce) {
     .observatory-root .obs-disc,
     .observatory-root .obs-live-dot::after,
-    .observatory-root .cmap-ripple,
+    .observatory-root .cmap-ripple i,
     .observatory-root .wire-line,
     .observatory-root .cmap-glabel,
     .observatory-root .cmap-tlabel { animation: none !important; }
