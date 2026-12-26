@@ -3337,7 +3337,9 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     opacity: 0;
 }
 .admin-root .hs-bulb.hs-on .hs-ring {
-    animation: hs-ring 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
+    /* Rings as the stream comes up, then rests: a ring that never stops keeps
+       the whole Dash drawing at the screen's full rate. */
+    animation: hs-ring 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) 3;
 }
 @keyframes hs-ring {
     0% {

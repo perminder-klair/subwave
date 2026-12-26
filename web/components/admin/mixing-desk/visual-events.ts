@@ -2,7 +2,7 @@
 // header and the Dash's Stop speech button all read it, so it is one hook: the
 // same key is one poll, and the header can't describe a different moment from
 // the deck under it.
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { adminJson, useAdminQuery } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { waveformKeys, type StemTransition } from './stem-preview';
@@ -29,7 +29,7 @@ export type VisualEvents = {
 };
 
 export function useVisualEvents() {
-  const { nowPlaying, leadMs } = useStationFeed();
+  const { nowPlaying, leadMs } = useAdminStationFeed();
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
   const currentId = nowPlaying?.subsonic_id;
   return useAdminQuery<VisualEvents>({

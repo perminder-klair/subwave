@@ -16,6 +16,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useLiteMode } from '@/hooks/useLiteMode';
+import { restSlot } from '@/lib/restFrames';
 import { TURN } from '../../stem-dial/geometry';
 import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
 import { WHOLE, deskDial, deskDialLine, leaning, partName, type StemSwaps } from './desk-dial';
@@ -56,7 +57,8 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
   const [line, setLine] = useState('');
   const waiting = useRef({ shown: 0, at: 0 });
 
-  const draw = () => {
+  /** Paints now, and says whether anything but the slow turn is moving. */
+  const draw = (): boolean => {
     const now = performance.now();
     const listener = Date.now() + syncOffsetMs;
     // A forecast can run out before the clip is seen to start: hold at the start.
@@ -74,6 +76,7 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
     dial.current?.draw({ ...parts, turn: onAirId ? TURN * now / 1000 : 0, waiting: w.shown, dissolve, voice: 0 });
     setLean(changing && leaning(stem, at));
     setLine(stem && swaps && !settled ? deskDialLine(stem, swaps, at, sure, incoming, hot) : hot ? partName(hot) : '');
+    return changing || (dissolve > 0 && dissolve < 1) || Math.abs(parts.waiting - w.shown) > 0.002;
   };
   const latest = useRef(draw);
   useLayoutEffect(() => {
@@ -87,7 +90,15 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
     let frame = 0;
     let timer = 0;
     const stop = () => { cancelAnimationFrame(frame); window.clearInterval(timer); };
-    const tick = () => { latest.current(); frame = requestAnimationFrame(tick); };
+    let slot = -1;
+    let busy = false;
+    const tick = (now: number) => {
+      if (busy || restSlot(now) !== slot) {
+        slot = restSlot(now);
+        busy = latest.current();
+      }
+      frame = requestAnimationFrame(tick);
+    };
     // Scrolled away it rests; everything it draws is worked out from the clock.
     const seen = new IntersectionObserver(([entry]) => {
       stop();

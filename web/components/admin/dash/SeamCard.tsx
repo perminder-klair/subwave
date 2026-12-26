@@ -311,7 +311,7 @@ export function SeamCard({
     <div className="@container">
       <ol className="grid">
         <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
-          <Rail node={<span className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-pulse')} />} />
+          <Rail node={<span key={current?.id} className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_3]')} />} />
           <div className="min-w-0 pb-2">
             {onAir}
           </div>

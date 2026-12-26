@@ -18,6 +18,9 @@ import styles from './LiveBuddy.module.css';
 // A frame is only asked for while something is moving: the springs settle and
 // the loop stops until the next pointer move, glance or mood. Reduced motion
 // and lite mode get the still pose for the same mood and target, no listeners.
+// The moves in the CSS (bobbing, blinking) loop for as long as they are on, so a
+// buddy that is always on screen `rests`: they play for a while after its mood
+// or `stir` changes or someone comes near, then stop.
 
 export type PokePart = 'record' | 'antenna' | 'face' | 'body' | 'platter' | 'spin';
 
@@ -35,6 +38,10 @@ export interface LiveBuddyProps {
   /** Wear `mood` for `ms` whenever `id` changes. */
   cue?: { id: string | number; mood: BuddyMood; ms: number } | null;
   playful?: boolean;
+  /** Hold still once nothing has happened for a while. */
+  rests?: boolean;
+  /** One that `rests` moves again for a while whenever this changes. */
+  stir?: string | null;
   /** `streak` counts pokes in quick succession, from 1. */
   onPoke?: (part: PokePart, streak: number) => void;
   className?: string;
@@ -48,6 +55,8 @@ const DIZZY_MS = 2600;
 /** Degrees of spin per px dragged. */
 const DRAG_DEG = 0.75;
 const DRAG_SLOP = 5;
+/** How long a buddy that `rests` keeps moving after something happens. */
+const REST_AFTER_MS = 8000;
 
 /** Places to glance when nothing is going on, as yaw offsets and pitches. */
 const GLANCES: ReadonlyArray<Gaze> = [
@@ -58,7 +67,7 @@ const partOf = (t: EventTarget | null): PokePart =>
   ((t instanceof Element && t.closest('[data-part]')?.getAttribute('data-part')) as PokePart | null) || 'face';
 
 export default function LiveBuddy({
-  mood, size, full = false, cover = null, bpm = null, restYaw = 14, lookAt = null, cue = null, playful = false, onPoke, className,
+  mood, size, full = false, cover = null, bpm = null, restYaw = 14, lookAt = null, cue = null, playful = false, rests = false, stir = null, onPoke, className,
 }: LiveBuddyProps) {
   const reduced = useReducedMotion();
   const { lite } = useLiteMode();
@@ -77,6 +86,16 @@ export default function LiveBuddy({
   const [scratch, setScratch] = useState(0);
   // Someone coming over wakes a sleeper.
   const worn: BuddyMood = flash ?? (mood === 'sleepy' && near ? 'curious' : mood);
+
+  // While the DJ speaks it speaks along, however long that is.
+  const lively = !rests || worn === 'onair';
+  const [resting, setResting] = useState(false);
+  useEffect(() => {
+    setResting(false);
+    if (lively) return;
+    const t = window.setTimeout(() => setResting(true), REST_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [lively, worn, near, stir]);
 
   const [pose, setPose] = useState<Pose>(() => restPose(mood, { yaw: restYaw, pitch: 0 }));
 
@@ -107,6 +126,8 @@ export default function LiveBuddy({
     live.current = { worn, restYaw, lookAt, size };
     wake.current();
   }, [worn, restYaw, lookAt, size]);
+  const dozing = useRef(false);
+  useEffect(() => { dozing.current = resting; }, [resting]);
 
   useEffect(() => {
     const headAt = (): { x: number; y: number; seen: boolean } | null => {
@@ -196,7 +217,7 @@ export default function LiveBuddy({
 
     let idle = 0;
     const lookAbout = () => {
-      idle = window.setTimeout(lookAbout, 2600 + Math.random() * 3800);
+      idle = window.setTimeout(lookAbout, (2600 + Math.random() * 3800) * (dozing.current ? 5 : 1));
       if (document.hidden || (pointer && performance.now() - pointer.t < POINTER_STALE_MS)) return;
       pointer = null;
       glance = GLANCES[Math.floor(Math.random() * GLANCES.length)] ?? null;
@@ -301,7 +322,7 @@ export default function LiveBuddy({
       cover={cover}
       scratch={scratch}
       groove={beat != null}
-      className={playful ? undefined : className}
+      className={cn(resting && styles.resting, !playful && className)}
     />
   );
   if (!playful) return figure;
