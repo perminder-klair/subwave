@@ -1501,6 +1501,14 @@ export interface FacetWrite {
   preserveTailTempo?: boolean;
 }
 
+// A tail retaken to match the grid of `gridSha256` came back as another
+// recording. Kept on the outro it left in place, so a new outro drops it and
+// a new grid (another hash) makes the retake due again.
+export function markTailRetakeTried(id: string, gridSha256: string): void {
+  requireDb().prepare(`UPDATE tracks SET outro_json = json_set(outro_json, '$.retakeTriedFor', ?)
+    WHERE id = ? AND json_valid(outro_json)`).run(gridSha256, id);
+}
+
 function gridProvenanceJson(value: unknown): string | null {
   const parsed = parseBeatGridProvenance(value);
   return parsed ? JSON.stringify(parsed) : null;
