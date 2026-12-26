@@ -4364,7 +4364,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .observatory-root .obs-top-l { display: flex; align-items: center; gap: 13px; }
 .observatory-root .obs-back { border: 1px solid var(--ink); background: transparent; color: var(--ink); font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; padding: 7px 10px; cursor: pointer; text-decoration: none; transition: background 0.12s, color 0.12s; }
 .observatory-root .obs-back:hover { background: var(--ink); color: var(--bg); }
-.observatory-root .obs-disc { width: 22px; height: 22px; animation: obs-spin 6s linear infinite; }
+.observatory-root .obs-disc { width: 22px; height: 22px; animation: obs-spin 6s linear 2; }
 @keyframes obs-spin { to { transform: rotate(360deg); } }
 .observatory-root .obs-wordmark { font-size: 15px; letter-spacing: 0.26em; font-weight: 800; text-transform: uppercase; }
 .observatory-root .obs-crumb { font-size: 10px; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
@@ -4372,7 +4372,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .observatory-root .obs-top-r { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .observatory-root .obs-live { display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; font-weight: 700; }
 .observatory-root .obs-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); position: relative; }
-.observatory-root .obs-live-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: obs-ring 1.6s ease-out infinite; }
+.observatory-root .obs-live-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: 0; animation: obs-ring 1.6s ease-out 3; }
+.observatory-root .obs-live-dot.busy::after { animation-iteration-count: infinite; }
 @keyframes obs-ring { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(3.4); opacity: 0; } }
 .observatory-root .obs-stat { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 
@@ -4441,10 +4442,11 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .observatory-root .wire-line { stroke-dashoffset: 0; animation: obs-wirein 0.5s ease both; }
 @keyframes obs-wirein { from { opacity: 0; } to { opacity: 0.85; } }
 /* A ring spreading from a star, in the label layer's map units. Its size is a
-   transform, never a radius, which is repainted on every frame. At rest (reduced
-   motion, lite) it is a still ring close round the star. */
+   transform, never a radius, which is repainted on every frame. It spreads three
+   times, then rests as a still ring close round the star, as it is from the start
+   under reduced motion and lite. */
 .observatory-root .cmap-ripple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-.observatory-root .cmap-ripple i { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; box-sizing: border-box; border: calc(2.4px * var(--inv, 1)) solid var(--accent); border-radius: 50%; transform: scale(0.3); animation: obs-rippleanim 1.8s ease-out infinite; }
+.observatory-root .cmap-ripple i { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; box-sizing: border-box; border: calc(2.4px * var(--inv, 1)) solid var(--accent); border-radius: 50%; transform: scale(0.3); animation: obs-rippleanim 1.8s ease-out 3; }
 @keyframes obs-rippleanim { 0% { transform: scale(0.22); opacity: 0.7; } 100% { transform: none; opacity: 0; } }
 .observatory-root .cmap-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
 .observatory-root .cmap-zoom button { width: 34px; height: 34px; border: 1px solid var(--gx-edge); background: var(--gx-glass); box-shadow: inset 0 1px 0 var(--gx-sheen); -webkit-backdrop-filter: var(--booth-blur); backdrop-filter: var(--booth-blur); color: var(--ink); font-size: 17px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }

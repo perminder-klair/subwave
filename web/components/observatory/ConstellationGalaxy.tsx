@@ -454,7 +454,8 @@ export default function ConstellationGalaxy({
     invalidate();
   }, [palette, invalidate]);
 
-  // geometry, rebuilt only when the dataset changes
+  // geometry, rebuilt only when the layout changes: `centers` is made with the
+  // positions, and a refresh that only moves the history keeps it
   const entranceStart = useRef(0);
   const entranceRaf = useRef<number | null>(null);
   // The sky draws itself in once. A refreshed library (the periodic
@@ -553,7 +554,7 @@ export default function ConstellationGalaxy({
       invalidate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lib, reducedMotion, renderNow, invalidate]);
+  }, [lib.centers, reducedMotion, renderNow, invalidate]);
   useEffect(
     () => () => {
       // Reset the ids too: StrictMode remounts rerun the effects, and a stale
@@ -1070,12 +1071,12 @@ export default function ConstellationGalaxy({
           {/* The rings that spread from a star are HTML, not circles in the SVG
               below: there each frame of one repaints the whole overlay. */}
           {live?.onAir && !reducedMotion && (
-            <span className="cmap-ripple" style={{ transform: `translate(${live.onAir.x}px, ${live.onAir.y}px)` }}>
+            <span key={live.onAir.id} className="cmap-ripple" style={{ transform: `translate(${live.onAir.x}px, ${live.onAir.y}px)` }}>
               <i />
             </span>
           )}
           {selected && (
-            <span className="cmap-ripple" style={{ transform: `translate(${selected.x}px, ${selected.y}px)` }}>
+            <span key={`sel-${selected.id}`} className="cmap-ripple" style={{ transform: `translate(${selected.x}px, ${selected.y}px)` }}>
               <i />
             </span>
           )}

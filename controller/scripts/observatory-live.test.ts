@@ -157,6 +157,65 @@ test('the bulk, dossier and live reads carry the station history', async () => {
     assert.equal(l.recent.length, 3);
     assert.ok(l.recent.every((r) => r.id === 'aired'));
     assert.ok(Array.isArray(l.upcoming));
+
+    // The split form: the rows hold still through an airing, a like and a
+    // lyrics lookup, and the history names them by place.
+    const readMap = (tag?: string) =>
+      fetch(`${base}/library/observatory?shape=map`, tag ? { headers: { 'If-None-Match': tag } } : undefined);
+    const readHistory = async () =>
+      (await (await fetch(`${base}/library/observatory/history`)).json()) as {
+        rev: string;
+        played: { at: number[]; plays: number[]; lastSec: number[] };
+        liked: { at: number[]; likes: number[]; operator: number[] };
+        mapProjection: { running: boolean };
+        moodVocab: string[];
+      };
+    const map = await readMap();
+    const mapTag = map.headers.get('etag')!;
+    const mapBody = (await map.json()) as { rev: string; packed: Parameters<typeof unpackObservatory>[0]; stats: { total: number } };
+    const mapRows = unpackObservatory(mapBody.packed);
+    assert.equal(mapBody.stats.total, 2);
+    assert.equal('plays' in mapRows[0]!, false, 'the rows carry no history');
+    const at = mapRows.findIndex((t) => t.id === 'aired');
+    const before = await readHistory();
+    assert.equal(before.rev, mapBody.rev);
+    assert.deepEqual(before.played.at, [at], 'only a track that has aired is listed');
+    assert.deepEqual(before.played.plays, [3]);
+    assert.equal(before.played.lastSec[0], Math.floor((now - 3_600_000) / 1000));
+    assert.deepEqual([before.liked.at, before.liked.likes, before.liked.operator], [[1 - at], [1], [1]]);
+    assert.equal(before.mapProjection.running, false);
+    assert.ok(before.moodVocab.length > 0);
+
+    await library.recordPlay({
+      trackId: 'quiet', title: 'Never Aired', artist: 'Band', album: 'Record',
+      playedAt: new Date(now).toISOString(), source: 'ai', requestedBy: null, showId: null, showName: null,
+    });
+    db.setExternalLyrics('quiet', { source: 'lrclib', syncedLrc: null, plainText: 'la', instrumental: false, externalId: null });
+    await likes.operatorLike({ id: 'aired', title: 'Aired Song', artist: 'Band' });
+    const token = db.mapToken();
+    assert.equal((await readMap(mapTag)).status, 304, 'an airing, a lyrics row and a like leave the map alone');
+    db.recordPlay({
+      trackId: 'quiet', title: 'Never Aired', artist: 'Band', album: 'Record',
+      playedAt: new Date(now).toISOString(), source: 'ai', requestedBy: null, showId: null, showName: null,
+    });
+    assert.equal(db.mapToken(), token);
+    const after = await readHistory();
+    assert.equal(after.rev, mapBody.rev);
+    assert.equal(after.liked.at.length, 2);
+
+    // A write the map does not show rebuilds it to the same rev; one it shows moves it.
+    db.setLyricOffset('quiet', 250);
+    assert.notEqual(db.mapToken(), token, 'an unlisted writer moves the token');
+    assert.equal((await readMap(mapTag)).status, 304, 'the same content is still a 304');
+    db.upsertTrackTags('quiet', { moods: ['dreamy'], energy: 'low', source: 'manual', confidence: 1 });
+    assert.equal((await readHistory()).rev, mapBody.rev, 'the history answers for the map last built');
+    const moved = await readMap(mapTag);
+    assert.equal(moved.status, 200);
+    const movedBody = (await moved.json()) as { rev: string; packed: Parameters<typeof unpackObservatory>[0]; stats: { byMood: Record<string, number> } };
+    assert.notEqual(movedBody.rev, mapBody.rev);
+    assert.deepEqual(unpackObservatory(movedBody.packed).find((t) => t.id === 'quiet')!.moods, ['dreamy']);
+    assert.equal(movedBody.stats.byMood.dreamy, 1, 'the counts are read with the rows, not from a held value');
+    assert.equal((await readHistory()).rev, movedBody.rev);
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     library.shutdown();
