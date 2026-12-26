@@ -25,7 +25,7 @@ That's the whole machine.
 
 The DJ pulls from what you actually own, so the station sounds like your taste, not an algorithm's idea of it.
 
-![The player: the show, mood and weather along the top, cover art beside the track title and artist, a line the DJ just read underneath, a panel rail on the right, and a waveform above the transport bar](/screenshots/listen.webp)
+![The player: the show, mood and weather along the top, cover art beside the track title and artist, a line the DJ just read underneath, a panel rail on the right, and a waveform above the transport bar](/screenshots/news/listen.webp)
 
 ## Tune in
 

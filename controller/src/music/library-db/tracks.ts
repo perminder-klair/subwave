@@ -1,6 +1,7 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { acceptBlendRetag } from './blend-retag.js';
 import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
@@ -543,6 +544,7 @@ export function acceptReplacedFiles(
     for (const [id, fileSize] of files) {
       const size = positiveInt(fileSize);
       if (size != null) {
+        acceptBlendRetag(id, size);
         setSize.run(size, id);
         markTransitionRefresh.run(id);
       }
@@ -1498,6 +1500,15 @@ export interface FacetWrite {
   // The tail was asked for without a placement (no edges stored): an
   // unmeasurable answer then stays due (deriveFacetRows).
   tailUnplaced?: boolean;
+  preserveTailTempo?: boolean;
+}
+
+// A tail retaken to match the grid of `gridSha256` came back as another
+// recording. Kept on the outro it left in place, so a new outro drops it and
+// a new grid (another hash) makes the retake due again.
+export function markTailRetakeTried(id: string, gridSha256: string): void {
+  requireDb().prepare(`UPDATE tracks SET outro_json = json_set(outro_json, '$.retakeTriedFor', ?)
+    WHERE id = ? AND json_valid(outro_json)`).run(gridSha256, id);
 }
 
 function gridProvenanceJson(value: unknown): string | null {
@@ -1573,7 +1584,10 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
           outro = kept;
         }
         // A fresh measurement off a proven end: overwrite, never COALESCE.
-        d.prepare('UPDATE tracks SET tail_bpm = NULL, outro_json = ?, tail_silence_ms = ?, tail_start_ms = ?, tail_version = ? WHERE id = ?').run(
+        const tempoUpdate = w.preserveTailTempo
+          ? "outro_json = json_set(?, '$.bpm', json_extract(outro_json, '$.bpm'))"
+          : 'tail_bpm = NULL, outro_json = ?';
+        d.prepare(`UPDATE tracks SET ${tempoUpdate}, tail_silence_ms = ?, tail_start_ms = ?, tail_version = ? WHERE id = ?`).run(
           outro ? JSON.stringify(outro) : null,
           finite(w.tail.tailSilenceMs) != null ? Math.max(0, Math.round(w.tail.tailSilenceMs as number)) : null,
           finite(w.tail.tailStartMs) != null ? Math.max(0, Math.round(w.tail.tailStartMs as number)) : null,

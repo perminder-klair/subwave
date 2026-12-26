@@ -43,7 +43,11 @@ an admin credential:
 - `GET /dj` — who is on air *right now* (a scheduled show can put someone other
   than `activePersonaId` behind the mic).
 - `GET /now-playing` — the current track, plus `context.activeShow` with the
-  live show's host and guests already hydrated.
+  live show's host and guests already hydrated. `duration` is the span of its own
+  file the track airs. A stem clip that brings it in or takes it out keeps it on
+  air longer, and `onAirSec` is then that whole time, from the track's start: run
+  a progress bar to `onAirSec` when it is there, else to `duration`. The same
+  pair is on `GET /state`'s `current`.
 - `GET /lyrics/current` — lyrics for the track a listener is hearing, when the
   operator has the Lyrics panel on (see **Lyrics** below).
 - `GET /now-playing/peaks` — waveform bars for the track a listener is hearing
@@ -276,7 +280,8 @@ needs the station password.
   `recent`, `next`). Anything else gets a `409`, so the read cannot walk the
   library. Without `songId` it answers for the on-air track.
 - `cueInMs` and `cueOutMs` are the span of the file this play airs, after the
-  dead-air trim, a length cap, a show-boundary fade or a blend. `null` means
+  dead-air trim, a length cap, a show-boundary fade or a blend, with the part
+  that airs inside the stem clips either side of it. `null` means
   the file's own start or end. The listener's clock (elapsed since the track
   started) is file time less `cueInMs`, so the playhead sits at
   `cueInMs + elapsedMs` on the bars. For `play: "next"` they are a forecast

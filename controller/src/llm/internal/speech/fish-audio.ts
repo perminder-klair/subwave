@@ -34,7 +34,8 @@ export interface FishTtsRequest {
   temperature: number;
   top_p: number;
   latency: FishLatency;
-  prosody: { speed: number };
+  /** Absent at normal speed: a model without speed control wants it omitted (#2814). */
+  prosody?: { speed: number };
 }
 
 interface FishTtsParams {
@@ -58,6 +59,12 @@ export interface FishTransportOptions {
   timeoutMs?: number;
   retryDelaysMs?: readonly number[];
   signal?: AbortSignal;
+}
+
+export interface FishSpeech {
+  outPath: string;
+  /** The model refused the asked-for speed, so this take is at normal speed. */
+  speedRefused: boolean;
 }
 
 export interface FishVoice {
@@ -93,6 +100,7 @@ export function buildFishTtsRequest({ text, referenceId, temperature = 0.7, topP
   const cleanText = String(text || '').trim();
   if (!cleanText) throw new Error('Empty TTS text');
   const cleanLatency = FISH_LATENCIES.includes(latency as FishLatency) ? latency as FishLatency : 'normal';
+  const cleanSpeed = finiteInRange(speed, 1, 0.5, 2);
   return {
     text: cleanText,
     reference_id: cleanReferenceId(referenceId),
@@ -100,12 +108,22 @@ export function buildFishTtsRequest({ text, referenceId, temperature = 0.7, topP
     temperature: finiteInRange(temperature, 0.7, 0, 1),
     top_p: finiteInRange(topP, 0.7, 0, 1),
     latency: cleanLatency,
-    prosody: { speed: finiteInRange(speed, 1, 0.5, 2) },
+    ...(cleanSpeed !== 1 ? { prosody: { speed: cleanSpeed } } : {}),
   };
 }
 
 export function shouldRetryFishStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status <= 599);
+}
+
+// Models that refused a custom speed, learned from Fish's own answer rather than
+// guessed from the id (#2814: `s3-pro-free` refuses one, and which models do is
+// Fish's to change). Kept until the controller restarts, so a refusing model
+// costs one wasted request, not one per line.
+const speedRefusedBy = new Set<string>();
+
+function refusesSpeed(status: number, detail: string): boolean {
+  return (status === 400 || status === 422) && /prosody/i.test(detail);
 }
 
 function retryDelayMs(res: Response, fallbackMs: number): number {
@@ -224,11 +242,13 @@ async function streamResponseToFile(res: Response, outPath: string): Promise<voi
   }
 }
 
-export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text, referenceId, temperature, topP, latency, speed, outPath: customPath }: FishSynthesisParams, transport: FishTransportOptions = {}): Promise<string> {
+export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text, referenceId, temperature, topP, latency, speed, outPath: customPath }: FishSynthesisParams, transport: FishTransportOptions = {}): Promise<FishSpeech> {
   const key = String(apiKey || '').trim();
   if (!key) throw new Error('Fish Audio API key not configured');
   const cleanModel = cleanHeaderValue(model, 'model');
   const request = buildFishTtsRequest({ text, referenceId, temperature, topP, latency, speed });
+  const wantsSpeed = request.prosody != null;
+  if (speedRefusedBy.has(cleanModel)) delete request.prosody;
   const { outPath } = await resolveTtsOutPath(request.text, customPath, { ext: 'mp3' });
   const delays = transport.retryDelaysMs || DEFAULT_RETRY_DELAYS_MS;
   const attempts = delays.length + 1;
@@ -249,10 +269,21 @@ export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text,
 
     if (res.ok) {
       await streamResponseToFile(res, outPath);
-      return outPath;
+      return { outPath, speedRefused: wantsSpeed && request.prosody == null };
     }
 
     const detail = await errorDetail(res, key);
+    if (request.prosody && refusesSpeed(res.status, detail)) {
+      if (!speedRefusedBy.has(cleanModel)) {
+        speedRefusedBy.add(cleanModel);
+        console.warn(`[cloud-tts] Fish Audio model ${cleanModel} takes no custom speed; rendering at 1x and setting the pace here`);
+      }
+      // Sent again at once and not counted as a retry: Fish isn't struggling,
+      // the body was wrong. It can only happen once, the field is gone now.
+      delete request.prosody;
+      attempt--;
+      continue;
+    }
     if (!shouldRetryFishStatus(res.status) || attempt === attempts - 1) {
       throw new Error(`Fish Audio TTS failed (${res.status}): ${detail}`);
     }

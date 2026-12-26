@@ -57,6 +57,10 @@ test('spoken times are found in every English shape the DJ uses', () => {
     'The light settles as we approach ten, and this one eases in.',
     'Ten in the morning, and the day is finding its feet.',
     'Half past four on a grey Tuesday.',
+    'Good morning, it\'s half six on a Saturday.',
+    'Half seven on a Saturday, and here is something loud.',
+    'Just gone half 10, and still raining.',
+    'Saturday morning, just after 10, and this is the one to move to.',
     'It is a quarter to eleven.',
     'Quarter of ten here.',
     'Five minutes after ten, and still raining.',
@@ -108,6 +112,12 @@ test('lengths, scores, ratios, counts, odds and titles keep their sentence', () 
   for (const line of [
     // Lengths and places in a track.
     'This one runs 7:45, so settle in.',
+    'The first half ten years ago, the second half last week.',
+    'The other half six and seven never made the record.',
+    'Nearly 10,000 of you, and counting.',
+    'Approaching 1.5 million plays.',
+    'Half three-minute pop, half noise.',
+    'Just after 10 years away.',
     'It clocks in at 12:30 and earns every second.',
     'A 4:30 slow-burner from 1971.',
     'About 2:30 in, the drums arrive.',

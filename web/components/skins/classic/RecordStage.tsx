@@ -14,6 +14,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StemDial, type StemDialHandle } from '@/components/stem-dial/StemDial';
+import { useIsPresent } from 'motion/react';
 import { useDjOnAir, useSkinCalm } from '@/components/skins/sharedHooks';
 import { restPulse, stepPulse } from '@/components/skins/levels';
 import { usePlayerAudio } from '@/components/player/PlayerCore';
@@ -61,6 +62,7 @@ function lyricsBox(stage: HTMLElement): DOMRect {
 
 export default memo(function RecordStage({ nowPlaying, trackStartedAt, tunedIn, offline, coverSrc, djName, lyricsShown }: RecordStageProps) {
   const elapsed = useElapsed(trackStartedAt);
+  const present = useIsPresent();
   const live = !!nowPlaying?.title && !offline;
   const duration = nowPlaying?.duration ?? 0;
   const talking = useDjOnAir() && live;
@@ -155,6 +157,7 @@ export default memo(function RecordStage({ nowPlaying, trackStartedAt, tunedIn, 
       aria-label="Now playing"
       className={styles.stage}
       data-lyrics={lyricsShown || undefined}
+      data-leaving={!present || undefined}
       data-offline={offline || undefined}
     >
       <div className={styles.inner}>
@@ -174,7 +177,7 @@ export default memo(function RecordStage({ nowPlaying, trackStartedAt, tunedIn, 
           </div>
           {live ? (
             <>
-              <h1 className="v3-title m-0 line-clamp-2 pb-[0.14em] text-[clamp(20px,2.6vw,38px)]! leading-[1.08]! text-ink" title={nowPlaying?.title}>
+              <h1 className="v3-title m-0 line-clamp-2 text-[clamp(20px,2.6vw,38px)]! text-ink" title={nowPlaying?.title}>
                 {nowPlaying?.title}
               </h1>
               <div className="mt-[6px] text-[clamp(13px,1.3vw,17px)] leading-snug font-medium text-ink">

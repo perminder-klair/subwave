@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HARD_DEADLINE_SEC } from '../src/broadcast/drain-policy.js';
+import { HARD_DEADLINE_SEC, STEM_BEATS_PICK_AHEAD_SEC } from '../src/broadcast/drain-policy.js';
 import {
   abandonedRenderWaitable,
   backgroundStartVeto,
@@ -15,7 +15,9 @@ import {
   STEM_BEATS_MIN_BUDGET_SEC,
   STEM_BEATS_MIN_RUNWAY_SEC,
   STEM_BEATS_RENDER_RESERVE_SEC,
+  STEM_BEATS_FULL_RENDER_SEC,
   stemBeatsEvidenceBudgetMs,
+  stemBeatsGoFirst,
   stemBeatsOccurrence,
   stemBeatsOutCueInSec,
   stemBeatsRenderBudgetMs,
@@ -38,6 +40,20 @@ test('pair evidence gets at most twenty seconds and keeps the render runway', ()
   assert.equal(stemBeatsEvidenceBudgetMs(HARD_DEADLINE_SEC + 45), 10_000);
   assert.ok(stemBeatsEvidenceBudgetMs(HARD_DEADLINE_SEC + 35) <= 0);
   assert.ok(stemBeatsEvidenceBudgetMs(null) <= 0, 'an unknown clock prepares nothing');
+});
+
+test('Stem Beats goes first for a pair Stem Blend turns down, and where asked for with a whole render\'s time left', () => {
+  const full = STEM_BEATS_RENDER_RESERVE_SEC + STEM_BEATS_FULL_RENDER_SEC;
+  const first = (suits: boolean, preferred: boolean, remainingSec: number | null) =>
+    stemBeatsGoFirst({ blendSuits: () => suits, preferred, remainingSec });
+  assert.equal(first(true, false, 1000), false, 'Stem Blend first by default');
+  assert.equal(first(false, false, 80), true, 'the only mix it can have, however little time is left');
+  assert.equal(first(true, true, full), true);
+  assert.equal(first(true, true, full - 1), false, 'too late for a whole render: the Stem Blend it could have had');
+  assert.equal(first(true, true, null), false, 'an unknown clock counts as none left');
+  assert.equal(first(false, true, 80), true);
+  // A pick made on time leaves enough, with the pick and a full evidence pass taken off.
+  assert.ok(STEM_BEATS_PICK_AHEAD_SEC - 25 >= full);
 });
 
 test('the occurrence key tells a repeated track\'s plays apart', () => {

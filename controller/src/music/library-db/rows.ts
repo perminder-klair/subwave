@@ -3,7 +3,7 @@
 // version must degrade to null rather than throw a query.
 
 import type { ExplicitStatus, MoodPoolRecord, MoodPoolRow, EnergyPoolRecord, EnergyPoolRow, TrackKeyRange, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
-import { parseBeatGridProvenance } from '../../schemas/beat-grid.js';
+import { beatGridSourceSchema, parseBeatGridProvenance } from '../../schemas/beat-grid.js';
 import { parseOutroVocalJson, parseTailVocalRangesJson, parseVocalRangesJson } from '../lyric-vocal.js';
 import { parseLoudnessCurve } from '../loudness-curve.js';
 import { storedYearUntrusted } from '../era-suspect.js';
@@ -104,6 +104,8 @@ export function parseOutroJson(s: string, tailBpm?: number | null): TrackOutro |
     // missing or malformed (a bad point would shift every later one).
     const loudnessCurve = parseLoudnessCurve(v?.loudnessCurve);
     const gridProvenance = parseBeatGridProvenance(v?.gridProvenance);
+    const from = v?.blendRetag && beatGridSourceSchema.safeParse(v.blendRetag.from).data;
+    const to = v?.blendRetag && beatGridSourceSchema.safeParse(v.blendRetag.to).data;
     return {
       startMs: Math.round(startMs),
       ending,
@@ -113,6 +115,7 @@ export function parseOutroJson(s: string, tailBpm?: number | null): TrackOutro |
       bars: msList(v?.bars),
       vocalRanges,
       ...(loudnessCurve ? { loudnessCurve } : {}),
+      ...(from && to ? { blendRetag: { from, to } } : {}),
       ...(gridProvenance ? { gridProvenance } : {}),
     };
   } catch {

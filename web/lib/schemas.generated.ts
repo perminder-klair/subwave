@@ -1337,6 +1337,19 @@ export function eraOverrideSchema() {
   });
 }
 
+// ─── from controller/src/schemas/likes.ts ────────────────────────────────
+
+// The public `GET /like` query (routes/likes.ts). Mirrored into the web bundle.
+
+// A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
+export const LIKE_SONG_ID_MAX = 200;
+
+// `songId` names the song the player is showing: the one on air, or one of the
+// plays just before it. Absent means the song on air.
+export const likeStatusQuerySchema = z.object({
+  songId: z.string().trim().min(1).max(LIKE_SONG_ID_MAX).optional(),
+});
+
 // ─── from controller/src/schemas/llm-call-models.ts ──────────────────────
 
 // A per-call model on an LLM leg. Each kind of call the station makes
@@ -5213,6 +5226,8 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 
 export const transitionsPatchSchema = settingsBlockOf({
   stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Which mix a pair that suits both gets; the other is its backup.
+  stemMixFirst: settingsStrictOneOf(['blend', 'beats'], 'transitions.stemMixFirst must be "blend" or "beats"'),
   // Dismissing the note is the only thing a client may do to it.
   stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
@@ -8397,6 +8412,10 @@ export const seamReadSchema = z.object({
      *  the anchor the forecasts count from; can be past asOf while the jingle
      *  plays. Absent when nothing delayed it. */
     heardAt: z.number().optional(),
+    /** How long the track is on air from startedAt, where the stem clips that
+     *  bring it in or take it out add to `durationSec`, which counts neither.
+     *  Absent when none does. */
+    onAirSec: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

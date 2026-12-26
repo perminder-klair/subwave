@@ -4,6 +4,7 @@ import type { TrackRecord } from '../music/library-db/types.js';
 import { musicEndMs } from '../music/curve-ending.js';
 import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
 import { tempoMatch } from '../music/mix.js';
+import { handoverWindows, type HandoverWindows } from './stem-handover-plan.js';
 import { fitBeatLine, tempoMatchMap, TEMPO_MATCH_MAX_SHARE, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
 
 const SAMPLE_RATE = 44_100;
@@ -30,6 +31,10 @@ export interface RegularStemPlan {
   /** The incoming bar lines the plan was made on, for the clip verifier: the
    *  grid's own may hold extra marks inside a bar. */
   incomingGrid: { bars_sec: number[]; beats_per_bar: number };
+  /** What the renderer may choose a handover from. Absent: this pair has no
+   *  countable one (half or double time, not four beats to a bar), and it gets
+   *  the plain blend above. */
+  handover?: HandoverWindows;
 }
 
 function barWindow(bars: readonly number[], startMs: number, endMs: number, side: 'head' | 'tail', count = BLEND_BARS) {
@@ -64,6 +69,13 @@ export function tempoGapText(out: number | null, inn: number | null): string {
 type AcousticEvidence = Pick<TrackRecord,
   'id' | 'outro' | 'edgeLeadMs' | 'leadSilenceMs' | 'decodedDurationMs' | 'edgeTailMs' | 'tailStartMs'>;
 
+// The projected ending can predate a grid refresh. Read the accepted
+// recording pair from the database alongside that projected timing.
+export function blendOutro(stored: TrackRecord['outro'], projected: TrackRecord['outro'] | undefined) {
+  if (!projected) return stored;
+  return stored?.blendRetag ? { ...projected, blendRetag: stored.blendRetag } : projected;
+}
+
 export function planRegularStemBlend(
   out: AcousticEvidence, inn: AcousticEvidence,
   outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
@@ -72,7 +84,10 @@ export function planRegularStemBlend(
 ): RegularStemPlan | null {
   const no = (why: string): null => { refused(why); return null; };
   const outroSource = out.outro?.gridProvenance?.source;
-  if (outroSource?.complete
+  const retag = out.outro?.blendRetag;
+  const accepted = retag && retag.from.sha256 === outroSource?.sha256 && retag.from.bytes === outroSource.bytes
+    && retag.to.sha256 === outGrid.source.sha256 && retag.to.bytes === outGrid.source.bytes;
+  if (outroSource?.complete && !accepted
     && (outroSource.sha256 !== outGrid.source.sha256 || outroSource.bytes !== outGrid.source.bytes)) return no('the outgoing beat grid and its analysis are of different recordings');
   const tailCurve = out.outro?.loudnessCurve;
   const measuredEnd = out.decodedDurationMs != null && out.edgeTailMs != null
@@ -91,7 +106,8 @@ export function planRegularStemBlend(
     || tail.startMs + CLIP_SEAM_CROSS_SEC * 1000 >= Math.min(outGrid.durationMs, (outTrimEndSec ?? Infinity) * 1000)) return no('the outgoing track is too short, or its ending is trimmed inside the blend');
   const styleIndex = createHash('sha256').update(JSON.stringify([out.id, inn.id])).digest()[0] % STYLES.length;
   const style = STYLES[styleIndex];
-  return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), style, no);
+  const latest = Math.min(outGrid.durationMs, (outTrimEndSec ?? Infinity) * 1000);
+  return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), latest, style, no);
 }
 
 const tooFarApart = (out: number, inn: number) =>
@@ -153,7 +169,7 @@ function steadyWindow(
 // no unsynced overlap, so the seam is then the normal transition.
 function planTempoMatched(
   outId: string, inId: string, outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
-  tail: { startMs: number; endMs: number }, earliestMs: number, style: RegularStemBlendStyle,
+  tail: { startMs: number; endMs: number }, earliestMs: number, latestMs: number, style: RegularStemBlendStyle,
   no: (why: string) => null,
 ): RegularStemPlan | null {
   const outMetre = usualMetre(outGrid);
@@ -204,6 +220,8 @@ function planTempoMatched(
     || Math.max(outEnd, inEnd) > 1200 * SAMPLE_RATE) return no(OUTSIDE);
   const stretch = tempoMatchMap(outEnd - outStart, inEnd - inStart, BLEND_BARS, SAMPLE_RATE);
   if (!stretch) return no(OUTSIDE);
+  const handover = out.metre === 4
+    ? handoverWindows(outGrid, inGrid, out.barsMs[out.bars], inn.barsMs[0], earliestMs, latestMs, SAMPLE_RATE, octave) : null;
   return {
     outgoing: { trackId: outId, source: outGrid.source, startSample: outStart, endSample: outEnd },
     incoming: { trackId: inId, source: inGrid.source, startSample: inStart, endSample: inEnd },
@@ -211,5 +229,6 @@ function planTempoMatched(
     sampleRate: SAMPLE_RATE,
     stretch,
     incomingGrid: { bars_sec: inn.barsMs.map(ms => ms / 1000), beats_per_bar: inn.metre },
+    ...(handover ? { handover } : {}),
   };
 }

@@ -12,8 +12,8 @@
 //   * Any other write: `admin`.
 //
 // The admin password passes every route; a token with `admin` passes every
-// route but nothing the password alone may do (making tokens: access/tokens.ts
-// refuses a token there). `mic` is reserved for the live mic (S20).
+// route but nothing the password alone may do (making tokens, installing music
+// source plugins, trusting a skill's code: those routes refuse a token). `mic` is reserved for the live mic (S20).
 //
 // Pure: no request, settings or store imports.
 

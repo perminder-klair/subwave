@@ -7,7 +7,7 @@ import { statSync } from 'node:fs';
 import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
+import { analyzeFacets, tailWindowFor, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
 import {
@@ -20,10 +20,11 @@ import {
 } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrackLite, requireDb, stemBeatsCuesReady } from './library-db.js';
+import { getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
+import { bindBlendRetag } from './library-db/blend-retag.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
@@ -200,7 +201,9 @@ export async function prepareQueuedWholeBeatGrid(
   cancelAnalyzerJobWait('pick-time-grid');
   if (!wholeBeatGridEnabled() || !getDb()) return;
   const dbNonce = getDbNonce();
-  if (preparing) {
+  // A stem mix holds the analyzer for half a minute and more. Trying anyway
+  // fails at once and is tried again on every tick, a warning each time.
+  if (preparing || analyzerJobActive('pick-time-stems')) {
     if (firstQueuedGridUpgrade(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
     return;
   }
@@ -321,9 +324,48 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
+// Failed opportunistic requests cool down while the same recording is queued.
+const tailRepairRetry = new Map<string, { revision: string | null; after: number }>();
+
+async function repairSelectedTail(id: string, deadlineMs: number, canContinue: () => boolean): Promise<void> {
+  const row = snapshot(id);
+  const grid = row && savedGridFor(row);
+  const track = getTrack(id);
+  const old = track?.outro?.gridProvenance?.source;
+  const window = tailWindowFor(track);
+  if (!row || !grid || grid.status !== 'ready' || !old?.complete || !window
+      || (old.sha256 === grid.source.sha256 && old.bytes === grid.source.bytes)) return;
+  const retry = tailRepairRetry.get(id);
+  if (retry?.revision === row.revision && retry.after > Date.now()) return;
+  if (!canContinue() || !claimAnalyzerJob('pick-time-grid')) return;
+  let repaired = false;
+  try {
+    const answer = await analyzeFacets(id, { facets: ['tail'], skipTrackBpm: true, tailWindow: window,
+      tailVocals: false, deadlineMs });
+    const cell = answer.facets.tail;
+    const r = cell?.result;
+    const source = r?.outro?.gridProvenance?.source;
+    if (!canContinue() || cell?.status !== 'ok' || !r?.tailPlaced || !source?.complete
+      || source.sha256 !== grid.source.sha256 || source.bytes !== grid.source.bytes
+      || !sameSnapshot(row, snapshot(id))) return;
+    writeFacetResults(id, { source: 'url', preserveTailTempo: true, tail: {
+      outro: r.outro, tailSilenceMs: r.tailSilenceMs, tailStartMs: r.tailStartMs,
+      version: placedTailVersion(r.outro, r.tailCurveUnavailable),
+    } });
+    repaired = true;
+    tailRepairRetry.delete(id);
+  } finally {
+    if (!repaired) {
+      if (tailRepairRetry.size >= 500) tailRepairRetry.clear();
+      tailRepairRetry.set(id, { revision: row.revision, after: Date.now() + 300_000 });
+    }
+    releaseAnalyzerJob('pick-time-grid');
+  }
+}
+
 /** Fill only missing evidence for the selected pair before attempting a stem
  *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
- *  (asked once the grids are in) skips for a pair Stem Blend can mix. */
+ *  (asked once the grids are in) skips for a pair left to Stem Blend. */
 export async function prepareStemPairEvidence(
   tracks: readonly QueuedBeatGridTrack[],
   deadlineMs: number,
@@ -372,6 +414,12 @@ export async function prepareStemPairEvidence(
         log?.('mix', `Whole-track beat grid ${result.grid.status} for ${label(track)} (${((performance.now() - started) / 1000).toFixed(1)}s, selected pair)`);
       }
     });
+    // Only the outgoing tail participates in this pair's Blend decision.
+    const outgoing = tracks[0]?.id;
+    if (outgoing && canContinue() && !preparing && !analyzerJobActive('pick-time-stems')) {
+      try { await repairSelectedTail(outgoing, deadlineMs, canContinue); }
+      catch (error) { log?.('warn', `Stem Blend tail preparation deferred: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     if (!fitCues || cuesNeeded?.() === false) return;
     const needsCues = (row: TrackSnapshot) => {
       const grid = savedGridFor(row);
@@ -460,6 +508,7 @@ export async function prepareWholeBeatGrid(
           status = excluded.status, source_bytes = excluded.source_bytes, model = excluded.model,
           model_sha256 = excluded.model_sha256, measured_at = excluded.measured_at`)
         .run(trackId, revision, gridBlob, encoding, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
+      if (before.transitionRefreshDue) bindBlendRetag(trackId, grid.source);
       if (stemBeatsCuesReady(db)) db.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(trackId);
       return true;
     }).immediate();

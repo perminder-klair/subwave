@@ -368,7 +368,8 @@ export default function Concepts() {
           There are two hearts and they aren&rsquo;t the same signal. The{' '}
           <strong>listener heart</strong> on the player is one like per apparent listener
           per <em>airing</em> &mdash; the same song aired again later can be liked again.
-          Listeners have no accounts, so &ldquo;apparent listener&rdquo; is a one-way hash
+          A song that has just ended at the station, and is still playing for you, takes
+          its like too. Listeners have no accounts, so &ldquo;apparent listener&rdquo; is a one-way hash
           of the address; the raw address is never stored and everyone behind one router
           shares a key. It&rsquo;s lightweight de-duplication, not identity. The{' '}
           <strong>operator heart</strong> in the admin library is something else:

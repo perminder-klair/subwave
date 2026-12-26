@@ -466,6 +466,10 @@ export const seamReadSchema = z.object({
      *  the anchor the forecasts count from; can be past asOf while the jingle
      *  plays. Absent when nothing delayed it. */
     heardAt: z.number().optional(),
+    /** How long the track is on air from startedAt, where the stem clips that
+     *  bring it in or take it out add to `durationSec`, which counts neither.
+     *  Absent when none does. */
+    onAirSec: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */
