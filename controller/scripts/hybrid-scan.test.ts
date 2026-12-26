@@ -16,6 +16,7 @@ const calls: string[] = [];
 let during: (() => void) | undefined;
 const sha = 'a'.repeat(64);
 let source = sha;
+let outdated = false;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -33,7 +34,7 @@ const server = createServer(async (req, res) => {
   await during?.();
   res.end(JSON.stringify({ ok: true, librosa_tempos: {
     source_sha256: source, bytes: 1234, duration_s: 200, windows: { headEnd: 40, tailStart: 180, tailEnd: 200 },
-    ...(request ? { legacy_head: request.basic, hybrid_sections: {
+    ...(request && outdated ? { legacy_head: request.basic } : request ? { legacy_head: request.basic, hybrid_sections: {
       basic: request.basic, grid: request.grid, sectionSourceSha: sha, sectionRevision: request.revision,
       sections: request.basic === 95 ? [[1, 0], [0, 1]] : [[0, 1], [0, 1]],
     } } : { track: { bpm: 120, support: .95 }, pulse_evidence: 'test-evidence' }),
@@ -96,7 +97,7 @@ async function run(mode: 'preview' | 'upgrade' | 'apply', ids: string[] | null, 
 }
 
 test('late grids use a shared limit and cache decisions without changing readings or Apply', async () => {
-  const cases = { up: 80, double: 60, down: 150, same: 120, weak: 90, unsupported: 95 };
+  const cases = { up: 105, double: 60, down: 150, same: 120, weak: 90, unsupported: 95 };
   for (const [id, basic] of Object.entries(cases)) addBasic(id, basic);
   assert.equal((await run('upgrade', null)).total, 0);
   for (const id of Object.keys(cases)) addGrid(id, id === 'weak');
@@ -120,7 +121,7 @@ test('late grids use a shared limit and cache decisions without changing reading
 
 test('stale or protected evidence is hidden and an interrupted assessment stays pending', async () => {
   const baseline = scan.listHybridResults(0, 10).total;
-  addBasic('refresh', 80);
+  addBasic('refresh', 105);
   addGrid('refresh');
   const ids = ['refresh'];
   assert.equal((await run('preview', ids)).hybrid?.increase, 1);
@@ -147,7 +148,7 @@ test('stale or protected evidence is hidden and an interrupted assessment stays 
 
 test('Full, reviewed, deferred and inconsistent controls are protected, new Librosa work has priority', async () => {
   const ids = ['full', 'review', 'deferred', 'mismatch', 'changed-edge', 'pending'];
-  for (const id of ids) { addBasic(id, 80); addGrid(id); }
+  for (const id of ids) { addBasic(id, 105); addGrid(id); }
   sql.exec(`UPDATE tracks SET track_bpm_estimate=NULL WHERE id='full';
     INSERT INTO bpm_review (track_id,stamp,original_bpm,proposed_bpm,origin,decision)
       SELECT id,${BPM_STAMP_SQL},80,90,'test','keep' FROM tracks t WHERE id='review';
@@ -164,7 +165,7 @@ test('Full, reviewed, deferred and inconsistent controls are protected, new Libr
 });
 
 test('mixed Preview and Apply only change Librosa, a Hybrid-only scan preserves the undo target', async () => {
-  addBasic('guarded', 80);
+  addBasic('guarded', 105);
   addGrid('guarded');
   db.upsertTrackMeta('ordinary', { title: 'Ordinary', artist: 'Artist', duration: 200 });
   sql.exec("UPDATE tracks SET bpm=117.5 WHERE id='ordinary'");
@@ -192,12 +193,12 @@ test('mixed Preview and Apply only change Librosa, a Hybrid-only scan preserves 
 const guarded = (ids: string[], limit = 0) => run('upgrade', ids, limit, 'complete', true);
 const readTrack = (id: string) => sql.prepare(`SELECT bpm,track_bpm,track_bpm_estimate,head_bpm,tail_bpm FROM tracks WHERE id=?`).get(id);
 const readUpgrade = (id: string) => sql.prepare('SELECT * FROM bpm_upgrade WHERE track_id=?').get(id);
-const basicReading = { bpm: 80, track_bpm: 80, track_bpm_estimate: 'legacy-head', head_bpm: 81, tail_bpm: 82 };
+const basicReading = { bpm: 105, track_bpm: 105, track_bpm_estimate: 'legacy-head', head_bpm: 81, tail_bpm: 82 };
 const increased = { ...basicReading, bpm: 120, track_bpm: 120, track_bpm_estimate: 'hybrid' };
 
 test('guarded upgrade confirms the preview, preserves edges and restores the original upgrade and prior on undo', async () => {
   const { trackTempoSql } = await import('../src/music/library-db/playback-tempos.js');
-  const cases = { increase: 80, twice: 60, lower: 150, agree: 120, votes: 95, unstamped: 80 };
+  const cases = { increase: 105, twice: 60, lower: 150, agree: 120, votes: 95, unstamped: 105 };
   const ids = Object.keys(cases);
   for (const [id, bpm] of Object.entries(cases)) { addBasic(id, bpm); addGrid(id); }
   sql.exec(`UPDATE bpm_upgrade SET prior='{"bpm":72}', revision='before' WHERE track_id='increase';
@@ -232,7 +233,7 @@ test('guarded upgrade confirms the preview, preserves edges and restores the ori
 
 test('guarded writes reject stale source, cancellation, changed state and switched permissions', async () => {
   const ids = ['stale-source', 'stop', 'later-edit', 'new-grid', 'switch', 'bad-token'];
-  for (const id of ids) { addBasic(id, 80); addGrid(id); }
+  for (const id of ids) { addBasic(id, 105); addGrid(id); }
   source = 'b'.repeat(64);
   assert.equal((await guarded(['stale-source'])).hybrid?.deferred, 1);
   source = sha;
@@ -255,7 +256,7 @@ test('guarded writes reject stale source, cancellation, changed state and switch
 
 test('mixed undo skips later decisions, changed audio, grid, edge, source label and held rows', async () => {
   const ids = ['untouched', 'decision', 'audio', 'grid', 'edge', 'label', 'held', 'path', 'corrupt'];
-  for (const id of ids) { addBasic(id, 80); addGrid(id); }
+  for (const id of ids) { addBasic(id, 105); addGrid(id); }
   db.upsertTrackMeta('normal', { title: 'Normal', artist: 'Artist', duration: 200 });
   sql.exec("UPDATE tracks SET bpm=117.5 WHERE id='normal'");
   const job = await guarded([...ids, 'normal']);
@@ -279,7 +280,7 @@ test('mixed undo skips later decisions, changed audio, grid, edge, source label 
 });
 
 test('a failed history update rolls back both observation and catalogue, then retries safely', async () => {
-  addBasic('rollback', 80);
+  addBasic('rollback', 105);
   addGrid('rollback');
   const previous = readUpgrade('rollback');
   sql.exec(`CREATE TEMP TRIGGER fail_history BEFORE UPDATE ON bpm_upgrade WHEN NEW.track_id='rollback'
@@ -296,7 +297,7 @@ test('a failed history update rolls back both observation and catalogue, then re
 });
 
 test('undo transaction can be retried after a silently suppressed write', async () => {
-  addBasic('retry-undo', 80);
+  addBasic('retry-undo', 105);
   addGrid('retry-undo');
   const prior = readUpgrade('retry-undo');
   const job = await guarded(['retry-undo']);
@@ -313,7 +314,7 @@ test('undo transaction can be retried after a silently suppressed write', async 
 });
 
 test('a new valid upgrade stamp during analysis cancels the old selection', async () => {
-  addBasic('replaced', 80);
+  addBasic('replaced', 105);
   addGrid('replaced');
   during = () => sql.exec(`UPDATE tracks SET head_bpm=101 WHERE id='replaced';
     UPDATE bpm_upgrade SET state=(SELECT ${state} FROM tracks t WHERE id='replaced') WHERE track_id='replaced'`);
@@ -334,7 +335,7 @@ test('existing Tail and historical grid decisions survive selection and later un
   sql.exec('CREATE TABLE IF NOT EXISTS grid_tempo_decisions (track_id TEXT PRIMARY KEY, source_sha TEXT, chosen_bpm REAL)');
   sql.exec("CREATE TABLE tail_bpm_overrides (id TEXT PRIMARY KEY, track_id TEXT, baseline REAL, bpm REAL, source_sha TEXT, grid_revision TEXT, evidence TEXT, invalidated_at TEXT, undone_at TEXT)");
   const ids = ['has-tail', 'old-grid', 'later-tail', 'later-grid'];
-  for (const id of ids) { addBasic(id, 80); addGrid(id); }
+  for (const id of ids) { addBasic(id, 105); addGrid(id); }
   const tail = sql.prepare(`INSERT INTO tail_bpm_overrides (id,track_id,baseline,bpm,source_sha,grid_revision,evidence)
     VALUES (?,?,82,84,?,?,'{}')`);
   tail.run('t1', 'has-tail', sha, 'rev-has-tail');
@@ -355,14 +356,14 @@ test('existing Tail and historical grid decisions survive selection and later un
 
 test('180 BPM is inclusive and higher suggestions stay read-only across cache, upgrade and undo', async () => {
   const { hybridDisposition } = await import('../src/music/hybrid-review-reason.js');
-  assert.equal(hybridDisposition(120, 179.99, 'observed'), 'increase');
-  assert.equal(hybridDisposition(120, 180.01, 'observed'), 'aboveCeiling');
+  assert.equal(hybridDisposition(160, 179.99, 'observed'), 'increase');
+  assert.equal(hybridDisposition(160, 180.01, 'observed'), 'aboveCeiling');
   assert.equal(hybridDisposition(90, 180, 'observed'), 'nearDouble');
   assert.equal(hybridDisposition(97, 194, 'observed'), 'nearDouble');
   assert.equal(hybridDisposition(199, 190, 'observed'), 'decrease');
   const ids = ['boundary', 'over-limit', 'old-preview'];
   for (const id of ids) {
-    addBasic(id, 129.2);
+    addBasic(id, 170);
     addGrid(id, false, id === 'boundary' ? 180 : 194.25);
   }
   const before = readings();
@@ -378,7 +379,7 @@ test('180 BPM is inclusive and higher suggestions stay read-only across cache, u
   assert.deepEqual(readTrack('boundary'), { ...increased, bpm: 180, track_bpm: 180 });
   const rows = scan.listHybridResults(0, 100).hybrid;
   for (const id of ['over-limit', 'old-preview']) {
-    assert.deepEqual(readTrack(id), { ...basicReading, bpm: 129.2, track_bpm: 129.2 });
+    assert.deepEqual(readTrack(id), { ...basicReading, bpm: 170, track_bpm: 170 });
     assert.partialDeepStrictEqual(rows.find(r => r.id === id), { disposition: 'aboveCeiling' });
   }
   assert.equal(review.undoBpmScan(job.batch), 1);
@@ -389,7 +390,7 @@ test('180 BPM is inclusive and higher suggestions stay read-only across cache, u
 test('pick-time Hybrid requires opt-in, idle slot and a safe transition window, then rechecks before commit', async () => {
   const slot = await import('../src/music/analyzer-job-slot.js');
   for (const id of ['pick-up', 'pick-late', 'pick-held', 'pick-double', 'pick-off', 'pick-cache']) {
-    addBasic(id, id === 'pick-double' ? 60 : 80);
+    addBasic(id, id === 'pick-double' ? 60 : 105);
     addGrid(id, false, id === 'pick-held' ? 194.25 : 120);
   }
   const pick = (id: string, time: number | null = 120) => review.prepareQueuedHybrid([id], () => time);
@@ -450,7 +451,7 @@ test('watcher checks transition time and rejects a replaced queue pair during an
   const { queue } = await import('../src/broadcast/queue.js');
   const at = new Date().toISOString();
   const item = (id: string) => ({ track: { id, duration: 200 }, queuedAt: at, sent: false, startedAt: at });
-  for (const id of ['watch-air', 'watch-next', 'watch-other']) { addBasic(id, 80); addGrid(id); }
+  for (const id of ['watch-air', 'watch-next', 'watch-other']) { addBasic(id, 105); addGrid(id); }
   const original = { current: queue.current, upcoming: queue.upcoming };
   try {
     await settings.update({ audio: { pickTimeHybrid: true, wholeTrackBeatGrids: true, analyzeQuietOnly: false } });
@@ -475,4 +476,87 @@ test('watcher checks transition time and rejects a replaced queue pair during an
     Object.assign(queue, original);
     await settings.update({ audio: { pickTimeHybrid: false } });
   }
+});
+
+test('only a correction the size of a Basic error is saved, a jump or a wrong multiple stays a suggestion', async () => {
+  const { hybridDisposition } = await import('../src/music/hybrid-review-reason.js');
+  for (const [basic, proposed, expected] of [
+    [117.5, 121.99, 'increase'], [100, 114.9, 'increase'], [100, 115.1, 'largeIncrease'],
+    [80, 120, 'largeIncrease'], [90, 120, 'largeIncrease'], [60, 175, 'largeIncrease'],
+    // Basic a few percent off, so its double is not exactly 2.
+    [87, 174, 'nearDouble'], [83.35, 174, 'nearDouble'], [89.1, 174, 'nearDouble'],
+  ] as const) assert.equal(hybridDisposition(basic, proposed, 'observed'), expected, `${basic} to ${proposed}`);
+  const cases = { 'off-double': [83.35, 174], 'one-and-half': [80, 120], 'old-large': [80, 120] } as const;
+  const ids = Object.keys(cases);
+  for (const [id, [basic, grid]] of Object.entries(cases)) { addBasic(id, basic); addGrid(id, false, grid); }
+  // A preview stored as savable before the limit existed.
+  await run('preview', ['old-large']);
+  sql.exec(`UPDATE hybrid_observations SET evidence_json=json_set(evidence_json,'$.disposition','increase') WHERE track_id='old-large'`);
+  const before = readings();
+  const job = await guarded(ids);
+  assert.equal(job.total, 2);
+  assert.equal(job.applied, 0);
+  assert.equal(job.hybrid?.nearDouble, 1);
+  assert.equal(job.hybrid?.largeIncrease, 1);
+  assert.deepEqual(readings(), before);
+  const listed = Object.fromEntries(scan.listHybridResults(0, 100).hybrid.map(r => [r.id, r.disposition]));
+  assert.partialDeepStrictEqual(listed, { 'off-double': 'nearDouble', 'one-and-half': 'largeIncrease', 'old-large': 'largeIncrease' });
+});
+
+test('an increase is still undone after its track moved to a new id, and so is the upgrade under it', async () => {
+  const { canonicalId } = await import('../src/music/id-canonical.js');
+  const old = 'd'.repeat(32);
+  const id = canonicalId(old);
+  addBasic(old, 105);
+  addGrid(old);
+  // The Basic upgrade this increase replaces keeps an undo record of its own.
+  sql.prepare('UPDATE bpm_upgrade SET prior=? WHERE track_id=?')
+    .run(JSON.stringify({ bpm: 99, review: { track_id: old, stamp: 'old-stamp' } }), old);
+  const job = await guarded([old]);
+  assert.equal(job.applied, 1);
+  db.upsertTrackMeta(id, { title: old, artist: 'Artist', duration: 200 });
+  sql.prepare('UPDATE tracks SET file_path=?, file_size=1234 WHERE id=?').run(old + '.mp3', id);
+  assert.equal(db.adoptRotatedIds(new Set(sql.prepare('SELECT id FROM tracks WHERE id != ?').pluck().all(old) as string[])).map.get(old), id);
+  assert.deepEqual(readTrack(id), increased);
+  assert.equal(review.undoBpmScan(job.batch), 1);
+  assert.deepEqual(readTrack(id), basicReading);
+  const upgrade = readUpgrade(id) as { prior: string; outcome: string; stamp: string };
+  assert.equal(upgrade.outcome, 'estimated');
+  assert.deepEqual(JSON.parse(upgrade.prior), { bpm: 99, review: { track_id: id, stamp: upgrade.stamp } });
+  assert.equal((await guarded([id])).total, 0, 'an undone increase does not come back');
+});
+
+test('an analyzer from before Hybrid is said once per scan, not measured track by track', async () => {
+  const ids = ['image-1', 'image-2', 'image-3'];
+  for (const id of ids) { addBasic(id, 105); addGrid(id); }
+  outdated = true;
+  const start = calls.length;
+  const job = await run('preview', ids);
+  assert.equal(job.hybrid?.outdated, 3);
+  assert.equal(job.hybrid?.deferred, 0);
+  assert.equal(calls.length, start + 1);
+  outdated = false;
+  assert.equal((await run('preview', ids)).hybrid?.increase, 3);
+  addBasic('image-pick', 105);
+  addGrid('image-pick');
+  outdated = true;
+  await settings.update({ audio: { pickTimeHybrid: true } });
+  await review.prepareQueuedHybrid(['image-pick'], () => 120);
+  addBasic('image-later', 105);
+  addGrid('image-later');
+  const asked = calls.length;
+  await review.prepareQueuedHybrid(['image-later'], () => 120);
+  assert.equal(calls.length, asked);
+  outdated = false;
+  await settings.update({ audio: { pickTimeHybrid: false } });
+});
+
+test('a preview that no longer matches is dropped, so the next scan measures it afresh', async () => {
+  addBasic('drifted', 105);
+  addGrid('drifted');
+  await run('preview', ['drifted']);
+  sql.exec(`UPDATE hybrid_observations SET evidence_json=json_set(evidence_json,'$.decision.token','other') WHERE track_id='drifted'`);
+  assert.equal((await guarded(['drifted'])).hybrid?.deferred, 1);
+  assert.deepEqual(readTrack('drifted'), basicReading);
+  assert.equal((await guarded(['drifted'])).applied, 1);
 });

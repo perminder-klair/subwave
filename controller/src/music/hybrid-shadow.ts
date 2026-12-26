@@ -17,12 +17,7 @@ function matchesHeadWindow(end: number | undefined, duration: number) {
 }
 
 function permission() {
-  const s = settings()
-  return {
-    stemsEnabled: s.transitions.stemsEnabled !== false, stemsStyle: s.transitions.stemsStyle,
-    newStyleStemBeats: s.transitions.newStyleStemBeats === true,
-    pairDrain: s.transitions.pairDrain !== false, wholeTrackBeatGrids: s.audio.wholeTrackBeatGrids === true,
-  }
+  return settings().audio.wholeTrackBeatGrids === true
 }
 
 const runtime = { getDb, getDbNonce, permission, grid: cachedWholeBeatGridEvidence, isAvailable, compareLibrosaTempos }
@@ -30,8 +25,8 @@ const runtime = { getDb, getDbNonce, permission, grid: cachedWholeBeatGridEviden
 function hybridObserver(env = runtime) {
   function snapshot(id: string) {
     const db = env.getDb()
-    const settings = env.permission()
-    if (!db || !settings.wholeTrackBeatGrids) return null
+    const permitted = env.permission()
+    if (!db || !permitted) return null
     const row = db.prepare(`SELECT track_bpm AS control, decoded_duration_ms AS durationMs, file_size AS sourceBytes
       FROM tracks WHERE id=? AND track_bpm_estimate='legacy-head' AND track_bpm>0 AND decoded_duration_ms>0`)
       .get(id) as { control: number; durationMs: number; sourceBytes: number } | undefined
@@ -42,7 +37,7 @@ function hybridObserver(env = runtime) {
     const key = { trackId: id, revision: cached.revision, sourceSha, control: row.control, policy: HYBRID_POLICY }
     const nonce = env.getDbNonce()
     return { db, key, stamp: JSON.stringify([nonce,key,row,cached.grid.modelSha256,cached.filePath]),
-      context: { ...row, ...cached, sourceSha, settings, controlSource: 'legacy-head' as const } }
+      context: { ...row, ...cached, sourceSha, permitted, controlSource: 'legacy-head' as const } }
   }
 
   async function run(id: string, job: { increaseBatch?: IncreaseBatch; allowed: () => boolean }) {
@@ -80,7 +75,12 @@ function hybridObserver(env = runtime) {
         const saved = db.transaction(() => {
           if (!current()) return false
           const increase = disposition === 'increase' ? job.increaseBatch : undefined
-          if (preview && (!increase || preview.token !== decision.token || preview.bpm !== decision.bpm)) return false
+          if (preview && (!increase || preview.token !== decision.token || preview.bpm !== decision.bpm)) {
+            // Dropped, or it would be measured and refused again on every scan.
+            db.prepare(`DELETE FROM hybrid_observations WHERE track_id=? AND grid_revision=? AND policy=? AND control=? AND source_sha=?`)
+              .run(id, key.revision, key.policy, key.control, key.sourceSha)
+            return false
+          }
           if (increase) {
             const fresh = snapshot(id)
             if (!fresh || !decision.token || !confirmHybridObservation(
@@ -102,7 +102,10 @@ function hybridObserver(env = runtime) {
     if (!request || Math.abs(request.grid / request.basic - 1) <= .020000001) return finish(empty)
     if (!claimAnalyzerJob('hybrid-observation')) return { reason: 'busy' }
     try {
-      const measured = await env.compareLibrosaTempos(id, null, false, undefined, true, false, request)
+      const measured = await env.compareLibrosaTempos(id, null, false, undefined, true, request)
+      // An analyzer that knows the request always answers it, with null when it
+      // could not measure. No answer at all is an image from before Hybrid.
+      if (!measured.reason && measured.hybrid_sections === undefined) return { reason: 'outdated' }
       const evidence = bindHybridSections(request, measured)
       if (!current() || !evidence || measured.reason || measured.track?.bpm || measured.legacy_head !== key.control
         || measured.bytes !== context.sourceBytes || !measured.duration_s

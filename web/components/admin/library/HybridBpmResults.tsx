@@ -5,15 +5,17 @@ import { BpmTapper } from './BpmTapper';
 import { VisualMetronome } from './VisualMetronome';
 import type { Track } from './types';
 
-export type HybridResult = Track & { basic: number; proposed: number; disposition: 'increase' | 'aboveCeiling' | 'nearDouble' | 'decrease' };
-export type HybridCounts = { applied?: number; aboveCeiling?: number } & Record<Exclude<HybridResult['disposition'], 'aboveCeiling'> | 'agreement' | 'weak' | 'unsupported' | 'deferred' | 'cached', number>;
+export type HybridResult = Track & { basic: number; proposed: number; disposition: 'increase' | 'largeIncrease' | 'aboveCeiling' | 'nearDouble' | 'decrease' };
+export type HybridCounts = { applied?: number; largeIncrease?: number; aboveCeiling?: number; outdated?: number } & Record<Exclude<HybridResult['disposition'], 'largeIncrease' | 'aboveCeiling'> | 'agreement' | 'weak' | 'unsupported' | 'deferred' | 'cached', number>;
 export function HybridSummary({ counts }: { counts: HybridCounts }) {
   return <span className="block text-xs text-muted">
     {counts.applied ? <>Hybrid · {counts.applied} increases applied · {counts.increase} suggested</>
       : <>Hybrid preview only · Increases {counts.increase}</>} · Near double time {counts.nearDouble} · Decreases {counts.decrease}
+    {!!counts.largeIncrease && <> · Increases over 15% {counts.largeIncrease}</>}
     {!!counts.aboveCeiling && <> · Above 180 BPM {counts.aboveCeiling}</>}
     <span className="block">Agreements {counts.agreement} · Weak grids {counts.weak} · Insufficient support {counts.unsupported}
       {counts.deferred > 0 && <> · {counts.deferred} deferred</>}
+      {!!counts.outdated && <> · {counts.outdated} not checked: update the analyzer, then scan again</>}
       {counts.cached > 0 && <> · {counts.cached} already checked</>}
     </span>
   </span>;
@@ -29,7 +31,7 @@ export function HybridBpmRow({ row, controls }: { row: HybridResult; controls: R
         <div className="min-w-0 flex-1">
           <div className="text-sm text-ink">{row.title} <span className="text-muted">· {row.artist}</span></div>
           <div className="text-xs text-muted">{row.basic} → {row.proposed} BPM · {
-            { increase: 'Increase candidate', aboveCeiling: 'Review above 180 BPM', nearDouble: 'Check double time', decrease: 'Check lower tempo' }[row.disposition]
+            { increase: 'Increase candidate', largeIncrease: 'Big jump, check by ear', aboveCeiling: 'Review above 180 BPM', nearDouble: 'Check double time', decrease: 'Check lower tempo' }[row.disposition]
           }</div>
         </div>
       </div>

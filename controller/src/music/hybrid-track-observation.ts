@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { wholeTrackBeatGridSchema } from '../schemas/beat-grid.js'
 import { fitGridTempo } from './grid-fit.js'
-import { hybridApprovalCurrent, hybridPermitted, type HybridPermission } from './hybrid-bpm-permission.js'
 
 export type TrackObservation = {
-  settings: HybridPermission
+  // Beat Grids is the authorization switch.
+  permitted: boolean
   analyzerUsable: boolean
   control: number
   controlSource: 'legacy-head' | 'full' | 'other'
@@ -23,7 +23,7 @@ export type TrackObservation = {
 export function observeHybridTrack(input: TrackObservation) {
   const keep = (reason: string) => ({ bpm: input.control, reason, revision: null, token: null as string | null })
   if (input.controlSource !== 'legacy-head') return keep('control-protected')
-  if (!hybridPermitted(input.settings, input.analyzerUsable, !!input.revision)) return keep('not-permitted')
+  if (!input.permitted || !input.analyzerUsable || !input.revision) return keep('not-permitted')
   const parsed = wholeTrackBeatGridSchema.safeParse(input.grid)
   if (!parsed.success) return keep('invalid-grid')
   const g = parsed.data
@@ -45,7 +45,7 @@ export function observeHybridTrack(input: TrackObservation) {
 
 // Preview and apply use the same observation. Applying requires a fresh snapshot.
 export function confirmHybridObservation(input: TrackObservation, approved: ReturnType<typeof observeHybridTrack>) {
-  if (!hybridApprovalCurrent(input.settings, input.analyzerUsable, input.revision, approved.revision)) return false
+  if (!input.revision || input.revision !== approved.revision) return false
   const current = observeHybridTrack(input)
   return current.reason === 'observed' && current.bpm === approved.bpm && current.token === approved.token
 }

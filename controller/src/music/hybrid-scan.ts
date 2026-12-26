@@ -8,10 +8,10 @@ import { requireDb } from './library-db/handle.js';
 import { BPM_STAMP_SQL, BPM_VERSION, state } from './library-db/bpm-review.js';
 import { HYBRID_POLICY, noHybridOverrides } from './library-db/hybrid-observations.js';
 import { assessSavedHybrid } from './hybrid-shadow.js';
-import { hybridDisposition, MAX_HYBRID_INCREASE_BPM } from './hybrid-review-reason.js';
+import { hybridDisposition, MAX_HYBRID_INCREASE_BPM, MAX_HYBRID_INCREASE_RATIO } from './hybrid-review-reason.js';
 
 export function hybridCounts() {
-  return { applied: 0, increase: 0, aboveCeiling: 0, nearDouble: 0, decrease: 0, agreement: 0, weak: 0, unsupported: 0, deferred: 0, cached: 0 };
+  return { applied: 0, increase: 0, largeIncrease: 0, aboveCeiling: 0, nearDouble: 0, decrease: 0, agreement: 0, weak: 0, unsupported: 0, deferred: 0, outdated: 0, cached: 0 };
 }
 
 const sources = `FROM tracks t JOIN whole_track_beat_grids g ON g.track_id=t.id
@@ -37,10 +37,11 @@ function available() {
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hybrid_observations'").get();
 }
 
-// Reclassify older previews in place without invalidating undo tokens.
-const disposition = `CASE WHEN json_extract(h.evidence_json,'$.disposition')='increase'
-  AND json_extract(h.evidence_json,'$.decision.bpm') > ${MAX_HYBRID_INCREASE_BPM}
-  THEN 'aboveCeiling' ELSE json_extract(h.evidence_json,'$.disposition') END`;
+// A stored preview can predate today's limits, so they are read again here
+// rather than trusting the word it was saved under.
+const savable = `json_extract(h.evidence_json,'$.disposition')='increase'
+  AND json_extract(h.evidence_json,'$.decision.bpm') <= ${MAX_HYBRID_INCREASE_BPM}
+  AND json_extract(h.evidence_json,'$.decision.bpm') <= h.control * ${MAX_HYBRID_INCREASE_RATIO}`;
 
 const writable = "u.track_id IS NOT NULL AND u.deferred_json IS NULL";
 type HybridRow = {
@@ -54,7 +55,7 @@ export function hybridScanScope(ids: string[] | null, guarded = false) {
       g.model_sha256 AS modelSha, ${BPM_STAMP_SQL} AS stamp, ${state} AS state, CASE WHEN ${writable} THEN u.batch END AS batch ${sources}
     WHERE ${eligible()} AND g.model_sha256 IN (SELECT value FROM json_each(?))
     AND NOT EXISTS (SELECT 1 FROM hybrid_observations h WHERE ${current}
-      ${guarded ? `AND NOT (${writable} AND ${disposition}='increase'
+      ${guarded ? `AND NOT (${writable} AND ${savable}
         AND json_extract(h.evidence_json,'$.undone') IS NULL)` : ''})
     ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''}
     ORDER BY t.rowid`).all(JSON.stringify(beatThisModelSha256.small0), HYBRID_POLICY, ...(ids ? [JSON.stringify(ids)] : [])) as HybridRow[]);
@@ -67,6 +68,7 @@ export async function assessHybridRow(row: HybridRow, active: () => boolean, bat
     && !!check.get(row.id, row.revision, row.control, row.stamp, row.state, row.modelSha, row.batch), row.batch ? batch : undefined);
   if (result.reason === 'applied') return 'applied';
   if (result.reason === 'cached') return 'cached';
+  if (result.reason === 'outdated') return 'outdated';
   return 'bpm' in result ? hybridDisposition(row.control, result.bpm, result.reason) : 'deferred';
 }
 
@@ -76,11 +78,11 @@ export function listHybridResults(offset: number, limit: number) {
     return { total: 0, hybrid: [], rows: [] };
   }
   const results = rejectHeld(db.prepare(`SELECT t.id,t.title,t.artist,t.track_bpm AS basic,
-      json_extract(h.evidence_json,'$.decision.bpm') AS proposed,
-      ${disposition} AS disposition
+      json_extract(h.evidence_json,'$.decision.bpm') AS proposed
     ${sources} JOIN hybrid_observations h ON ${current}
     WHERE ${eligible()} AND g.model_sha256 IN (SELECT value FROM json_each(?))
       AND json_extract(h.evidence_json,'$.decision.reason')='observed' AND json_extract(h.evidence_json,'$.undone') IS NULL
-    ORDER BY h.measured_at DESC, t.id`).all(HYBRID_POLICY, JSON.stringify(beatThisModelSha256.small0)) as { id: string }[]);
-  return { total: results.length, hybrid: results.slice(offset, offset + limit), rows: [] };
+    ORDER BY h.measured_at DESC, t.id`).all(HYBRID_POLICY, JSON.stringify(beatThisModelSha256.small0)) as { id: string; basic: number; proposed: number }[]);
+  return { total: results.length, hybrid: results.slice(offset, offset + limit)
+    .map(row => ({ ...row, disposition: hybridDisposition(row.basic, row.proposed, 'observed') })), rows: [] };
 }

@@ -1438,8 +1438,7 @@ async function facetRequest(body: Record<string, unknown>, timeoutMs?: number, d
 }
 
 export interface LibrosaTempos {
-  timing_beats_ms?: Partial<Record<'head' | 'track' | 'tail', number[]>>;
-  hybrid_sections?: { sections: [number, number][]; sectionSourceSha: string; sectionRevision: string; basic: number; grid: number };
+  hybrid_sections?: { sections: [number, number][]; sectionSourceSha: string; sectionRevision: string; basic: number; grid: number } | null;
   legacy_head?: number;
   exit_pulse?: { fit: number; peak: number };
   stale_tail_window?: boolean;
@@ -1459,13 +1458,12 @@ const LIBROSA_PULSE_TIMEOUT_MS = 10_000;
 
 export async function compareLibrosaTempos(
   songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
-  includeLegacyFallback = false, includeTiming = false,
+  includeLegacyFallback = false,
   hybridSections?: { source_sha: string; revision: string; basic: number; grid: number },
 ): Promise<LibrosaTempos> {
   const msg = await rawFacetRequest({
     ...(completePath ? { path: completePath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
     compare_librosa_tempos: true, embed: false, vocal: false,
-    ...(includeTiming && { include_timing_evidence: true }),
     ...(hybridSections && { hybrid_sections: hybridSections }),
     ...(includePulseEvidence && { include_pulse_evidence: true }),
     ...(includeLegacyFallback && { include_legacy_fallback: true }),

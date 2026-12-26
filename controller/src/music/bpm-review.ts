@@ -748,9 +748,11 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
 // and reject late results if the pair or playback budget changes.
 const hybridAttempts = new Map<string, number>();
 let hybridPicking = false;
+// An analyzer image without the check cannot answer for any track.
+let hybridOutdatedUntil = 0;
 export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => number | null) {
   const db = getDb();
-  if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid) return;
+  if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid || Date.now() < hybridOutdatedUntil) return;
   const nonce = getDbNonce();
   const safe = () => {
     const audio = settings().audio;
@@ -779,6 +781,10 @@ export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => numb
   try {
     const result = await assessHybridRow(row, safe, { batch: run.batch, summary: run });
     if (result === 'applied') clearBpmCaches();
+    if (result === 'outdated') {
+      hybridOutdatedUntil = Date.now() + 60 * 60_000;
+      console.warn('[hybrid] the analyzer predates Hybrid BPM checks; update it to use them. Trying again in an hour.');
+    }
   } finally {
     hybridPicking = false;
     hybridAttempts.set(row.id, Date.now() + 15 * 60_000);
@@ -1039,6 +1045,8 @@ export function startBpmReview(
           // Never fall through to a catalogue write if a grid disappears or
           // permission changes mid-scan. Apply and re-measure never enter here.
           if (hybrid && run.hybrid) {
+            // One answer covers the whole scan: the same image serves them all.
+            if (run.hybrid.outdated) { run.hybrid.outdated++; continue; }
             const outcome = await assessHybridRow(hybrid, () => run.status === 'running'
               && db === getDb() && nonce === getDbNonce() && !maintenanceBusy(), guardedIncreases ? run.batch : undefined);
             run.hybrid[outcome]++;

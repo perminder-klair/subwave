@@ -2881,27 +2881,24 @@ def compare_librosa_tempos(librosa, req):
         # Use the actual decoded samples for BPM. Tail placement is checked
         # separately against this duration below.
         duration_reconciled = abs(duration - source.duration_s) > 1
-        timing_beats = {} if req.get("include_timing_evidence") is True else None
-        def local(samples, point, offset=0):
+        def local(samples):
             if len(samples) < sr:
                 return {"raw": None, "candidate": None}
             tempo, frames, accent = pulse_track(librosa, samples, sr)
-            if timing_beats is not None:
-                timing_beats[point] = ((librosa.frames_to_time(frames, sr=sr) + offset) * 1000).tolist()
             raw = round(float(np.atleast_1d(tempo)[0]), 1)
             diagnostics = {}
             candidate = librosa_local_candidate(raw, frames, sr, diagnostics=diagnostics)
             return {**diagnostics, "accent": accent, "raw": raw if 30 <= raw <= 300 else None,
                     "candidate": candidate,
                     "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
-        head = local(y[:int(ANALYZE_SECONDS * sr)], "head")
+        head = local(y[:int(ANALYZE_SECONDS * sr)])
         placement = parse_tail_window(req.get("tail_window"))
         stale_tail = bool(placement and abs(placement["duration_ms"] / 1000 - duration) > 1)
         # A stale placement invalidates the Tail window alone. Keep the
         # independently decoded Head and Track, and never substitute an
         # unplaced ending for the previously measured musical end.
         end = 0 if stale_tail else min(duration, placement["end_ms"] / 1000) if placement else duration
-        tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)], "tail", max(0, int((end - OUTRO_SECONDS) * sr)) / sr) if end > OUTRO_SECONDS + 1 else None
+        tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
         pulse_evidence = None
         exit_evidence = None
         if req.get("include_pulse_evidence") is True and sr == 22050:
@@ -2918,8 +2915,6 @@ def compare_librosa_tempos(librosa, req):
         else:
             tempo, frames, accent = pulse_track(librosa, y, sr)
         beats = librosa.frames_to_time(frames, sr=sr)
-        if timing_beats is not None:
-            timing_beats["track"] = (beats * 1000).tolist()
         track = librosa_track_candidate(beats, duration)
         if duration < 30:
             track["bpm"] = None
@@ -2930,6 +2925,8 @@ def compare_librosa_tempos(librosa, req):
             if edge and edge.get("candidate") is not None:
                 edge.pop("rejection", None)
         track["accent"] = accent
+        # Asked is always answered, null when it could not be measured: a missing
+        # answer tells the controller this image predates the check.
         hybrid_sections = None
         if req.get("hybrid_sections") is not None:
             try:
@@ -2938,8 +2935,7 @@ def compare_librosa_tempos(librosa, req):
             except Exception as exc:
                 log(f"Optional Hybrid sections unavailable ({type(exc).__name__})")
         return {"librosa_tempos": {
-            **({"timing_beats_ms": timing_beats} if timing_beats is not None else {}),
-            **({"hybrid_sections": hybrid_sections} if hybrid_sections is not None else {}),
+            **({"hybrid_sections": hybrid_sections} if req.get("hybrid_sections") is not None else {}),
             **({"legacy_head": legacy_head} if legacy_head is not None else {}),
             **({"exit_pulse": exit_evidence} if exit_evidence else {}),
             **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),
