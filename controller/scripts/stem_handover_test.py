@@ -8,6 +8,8 @@ What is pinned:
     where the incoming song enters;
   * a song that stops with its singer repeats its last two bars, and an incoming
     song with only two full bars gets eight beats;
+  * at half or double time sixteen of the faster beats pass, and a song that
+    stops under its last word gets its music back there, never a repeated stop;
   * a pair that does not say clearly where its singers are, whose kicks do not
     meet, or whose handover fails, gets the plain blend, the same bytes it would
     have had from its own windows.
@@ -52,8 +54,9 @@ def lines(bpm, count):
     return [{"at": round(k * bar), "beat": bar / 4} for k in range(count + 1)]
 
 
-def request(root, out, inn, wide=True, goes_on=False):
-    """A request over both whole sides; `wide=False` is the plain blend's own."""
+def request(root, out, inn, wide=True, goes_on=False, doubled=False, out_lines=None):
+    """A request over both whole sides; `wide=False` is the plain blend's own.
+    `doubled` says the bars are the faster song's, two to the slower one's."""
     import soundfile as sf
 
     out_plain = [round(b * OUT_BAR * SR) for b in (PLAIN_OUT, PLAIN_OUT + 8)]
@@ -79,8 +82,8 @@ def request(root, out, inn, wide=True, goes_on=False):
     if wide:
         req["blend"] = {side: {"startSample": a, "endSample": b}
                         for side, (a, b) in (("outgoing", out_plain), ("incoming", in_plain))}
-        req["handover"] = {"outgoingLines": lines(OUT_BPM, OUT_BARS), "incomingLines": lines(IN_BPM, IN_BARS),
-                           "outgoingGoesOn": goes_on}
+        req["handover"] = {"outgoingLines": out_lines or lines(OUT_BPM, OUT_BARS), "incomingLines": lines(IN_BPM, IN_BARS),
+                           "outgoingGoesOn": goes_on, **({"doubled": True} if doubled else {})}
     return req
 
 
@@ -155,6 +158,51 @@ class HandoverTests(unittest.TestCase):
             for bar in range(2, IN_BARS, 4):
                 inn[name][round(bar * IN_BAR * SR) + 2205:round((bar + 1) * IN_BAR * SR)] *= .02
         self.assertEqual(self.render(self.out(), inn)[0]["handover"]["beats"], 8)
+
+    def stopping(self, bars):
+        """Sung to the end, with no music under the last `bars` of it."""
+        out = self.out(((0, OUT_BARS),))
+        for name in ("drums", "bass", "other"):
+            out[name][round((OUT_BARS - bars) * OUT_BAR * SR):] *= .02
+        return out
+
+    def test_a_song_that_stops_under_its_last_word_gets_its_music_back_at_half_or_double_time(self):
+        # A whole bar of a chord ringing out, and a dead stop on the last beat.
+        for bars in (1, .25):
+            result, audio, _ = self.render(self.stopping(bars), self.inn(), doubled=True)
+            made = result["handover"]
+            self.assertEqual(made["beats"], 16)
+            self.assertEqual([round(source / OUT_BAR, 1) for _, source in made["outgoing_from"]], [10, 11, 12, 11, 12, 11])
+            self.assertAlmostEqual(made["outgoing_from"][1][0], 3 * IN_BAR, places=3)
+            ends = made["line_ends_sec"]
+            self.assertGreater(level(audio, OUT_BASS, ends - .4, ends - .1), .05)
+            self.assertGreater(level(audio, OUT_VOICE, ends - 1.5, ends - .1), .08)  # not a word lost
+        # Close tempos stay as they were.
+        made = self.render(self.stopping(1), self.inn())[0]["handover"]
+        self.assertEqual([round(source / OUT_BAR, 1) for _, source in made["outgoing_from"]], [10, 12, 13, 12, 13])
+
+    def test_a_stray_last_beat_does_not_hide_the_last_line_at_half_or_double_time(self):
+        stray = lines(OUT_BPM, OUT_BARS)
+        stray[-1] = {"at": stray[-1]["at"] - round(.04 * SR), "beat": None}
+        sung = self.out(((0, OUT_BARS),))
+        made = self.render(sung, self.inn(), doubled=True, out_lines=stray)[0]["handover"]
+        self.assertAlmostEqual(made["outgoing_start_sample"] / SR, (OUT_BARS - 4) * OUT_BAR, places=2)
+        why = self.render(sung, self.inn(), out_lines=stray)[0]["no_handover"]
+        self.assertEqual(why, "no steady beat where the outgoing song's last line ends")
+
+    def test_a_late_beat_is_waited_for_a_bar_of_the_slower_song(self):
+        # Two of the faster bars of voice alone, then the beat.
+        inn = self.inn(voice=((0, IN_BARS),), music_bars=(2, IN_BARS))
+        made = self.render(self.out(), inn, doubled=True)[0]["handover"]
+        self.assertAlmostEqual(made["incoming_end_sample"] / SR, 3 * IN_BAR, places=2)
+        self.assertAlmostEqual(made["arrives_sec"] - made["voice_in_sec"], IN_BAR, places=2)
+
+    def test_eight_of_the_faster_beats_is_no_gap(self):
+        inn = self.inn(voice=((3, IN_BARS),))
+        for name in ("drums", "bass", "other"):
+            for bar in range(2, IN_BARS, 4):
+                inn[name][round(bar * IN_BAR * SR) + 2205:round((bar + 1) * IN_BAR * SR)] *= .02
+        self.assert_plain("the incoming song has too little steady music for an intro", self.out(), inn, doubled=True)
 
     def assert_plain(self, why, out, inn, **more):
         result, audio, parts = self.render(out, inn, **more)
