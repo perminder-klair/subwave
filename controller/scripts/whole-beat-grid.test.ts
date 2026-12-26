@@ -147,6 +147,14 @@ test('whole-track preparation respects the opt-in and persists only verified rec
     const beforeBusyRequest = facetRequests;
     assert.partialDeepStrictEqual(await prepareWholeBeatGrid(legacy), { outcome: 'conflict', code: 'stems-busy' });
     assert.equal(facetRequests, beforeBusyRequest);
+    // The queue asks on every tick. While a mix holds the analyzer it waits
+    // without a word, and keeps the next turn for the grid.
+    const said: string[] = [];
+    await prepareQueuedWholeBeatGrid([{ id: legacy, duration: 120 }], (_, line) => said.push(line));
+    assert.deepEqual(said, []);
+    assert.equal(facetRequests, beforeBusyRequest);
+    assert.equal(slot.analyzerJobWaiting('pick-time-grid'), true);
+    slot.cancelAnalyzerJobWait('pick-time-grid');
   } finally {
     slot.releaseAnalyzerJob('pick-time-stems');
   }

@@ -12,12 +12,13 @@ import {
   startProbeLoop,
 } from './ttsHeavyClient.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { envInt } from '../util/env.js';
 import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 const READY_TIMEOUT_MS = 120_000;        // first call may include model + weights load
 // 350M params: a sentence takes 1-3s on CPU, ~75ms on GPU. The 180s ceiling
 // matches Kokoro's; CHATTERBOX_REQUEST_TIMEOUT_MS overrides it.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.CHATTERBOX_REQUEST_TIMEOUT_MS || '180000', 10);
+const REQUEST_TIMEOUT_MS = envInt('CHATTERBOX_REQUEST_TIMEOUT_MS', 180_000);
 
 type PendingRequest = {
   resolve: (msg: any) => void;

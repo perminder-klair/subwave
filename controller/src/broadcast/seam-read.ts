@@ -44,6 +44,9 @@ export interface SeamReadInput {
   /** queue.upcomingTiming(), index-aligned with `upcoming`. */
   timing: { durationSec: number | null; airsInSec: number | null }[];
   currentDurationSec: number | null;
+  /** How long it is on air where stem clips add to that (queue/pure.ts
+   *  onAirSecWith), or null. */
+  currentOnAirSec?: number | null;
   crossfadeSec: number | null;
   enabledEffects: readonly TransitionEffect[];
   markers: SeamMarkers;
@@ -147,6 +150,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       ? {
           ...projectItem(current, input.currentDurationSec),
           startedAt: input.currentStartedAtMs ?? undefined,
+          ...(input.currentOnAirSec != null ? { onAirSec: tenth(input.currentOnAirSec) } : {}),
           ...(input.currentHeardAtMs != null ? { heardAt: Math.round(input.currentHeardAtMs) } : {}),
           seamIn: { label: input.currentSeamLabel ?? null, source: 'recorded' },
         }

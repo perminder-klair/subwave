@@ -44,7 +44,7 @@ const SKINS = [
   },
   {
     name: 'Platter',
-    blurb: 'The flagship vinyl face — a reference turntable is the interface, needle tracking and all.',
+    blurb: 'One big record cut from the song on air: a groove is as wide as the song is loud there, so you can see a chorus coming. Press F and you drop down to the needle and ride the groove, with the words written along its wall. Requests and what just played are in the sleeve at the edge.',
   },
   {
     name: 'AXO-1',

@@ -25,10 +25,15 @@ export function newStyleStandDown(): 'pair-drain-off' | 'grids-off' | null {
 const stemMixesRun = () => stemMixesOn() && newStyleStandDown() === null;
 
 // One switch allows both mixes; which one a pair gets is decided for the pair
-// (stem-blend.ts stemBlendSuits). So these two answer alike, and a caller asks
-// about the mix it is about to make.
+// (stem-beats-prep-policy.ts stemBeatsGoFirst). So these two answer alike, and a
+// caller asks about the mix it is about to make.
 export const regularStemBlendsEnabled = (): boolean => stemMixesRun();
 export const stemBeatsEnabled = (): boolean => stemMixesRun();
+
+/** Whether the operator wants Stem Beats tried first for a pair that suits both. */
+export function stemBeatsPreferred(): boolean {
+  return settings.get()?.transitions?.stemMixFirst === 'beats';
+}
 
 /** Whether the DJ's searches lean towards the tempo of the track a pick follows
  *  (music/tempo-lean.ts): only while a Stem Blend can run, because that is the

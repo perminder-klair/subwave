@@ -200,7 +200,9 @@ export async function prepareQueuedWholeBeatGrid(
   cancelAnalyzerJobWait('pick-time-grid');
   if (!wholeBeatGridEnabled() || !getDb()) return;
   const dbNonce = getDbNonce();
-  if (preparing) {
+  // A stem mix holds the analyzer for half a minute and more. Trying anyway
+  // fails at once and is tried again on every tick, a warning each time.
+  if (preparing || analyzerJobActive('pick-time-stems')) {
     if (firstQueuedGridUpgrade(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
     return;
   }
@@ -323,7 +325,7 @@ export async function prepareQueuedWholeBeatGrid(
 
 /** Fill only missing evidence for the selected pair before attempting a stem
  *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
- *  (asked once the grids are in) skips for a pair Stem Blend can mix. */
+ *  (asked once the grids are in) skips for a pair left to Stem Blend. */
 export async function prepareStemPairEvidence(
   tracks: readonly QueuedBeatGridTrack[],
   deadlineMs: number,

@@ -64,7 +64,8 @@ router.get('/lyrics/current', lyricsEnabled, requireStationAuth, async (req, res
     // An LRCLIB file is moved by the same cue and corrected by the same
     // offset: both are properties of the play and the track, not the source.
     const offsetMs = await library.getLyricOffset(songId);
-    const cueInSec = cueInFor(play, () => resolveSilenceTrim(library.get(songId)).cueInSec);
+    const cueInSec = cueInFor(play, () => resolveSilenceTrim(library.get(songId)).cueInSec,
+      play ? queue.stemClipsOf(play).headSec : 0);
     res.json(toPublicLyricsPayload(songId, chosen.lyrics, {
       offsetMs,
       cueInSec,

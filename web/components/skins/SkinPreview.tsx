@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { AXO, type DrawnBlock, type RackLevel } from './axo/geometry';
 import { ROWS as CIPHER_ROWS } from './cipher/cipher';
-import { ARM, DECK, PLATTER, RECORD, RECORD_LIFT, VIEWBOX as PLATTER_VIEWBOX, armAngle, ringTicks, stylusAt } from './platter/iso';
+import { DISC, armAt } from './platter/groove';
 
 // A pure-CSS miniature of each skin's real layout, shared by the admin's station
 // skin gallery and the listener's Appearance menu. The host card must be a
@@ -180,66 +180,40 @@ function TtyPreview() {
   );
 }
 
-// Platter's deck at 30° isometric — the turntable as its focus mode draws it,
-// from the skin's own geometry (platter/iso.ts) so the card can't drift from
-// the player — with the record's sleeve propped behind it, beside a slab card
-// for the column of facts. The record turns under the shared play-state gate.
-const PL_TOP = 'fill-bg';
-const PL_LEFT = 'fill-[color-mix(in_oklab,var(--ink)_6%,var(--bg))]';
-const PL_RIGHT = 'fill-[color-mix(in_oklab,var(--ink)_13%,var(--bg))]';
-const PL_MAT = 'fill-[color-mix(in_oklab,var(--ink)_72%,var(--bg))]';
-const PL_RING = ringTicks(0.62).lit;
-const PL_STYLUS = stylusAt(armAngle('play', 0.4));
+// Platter's record, bigger than its half of the page: rings lit where the song
+// has played, the arm where the skin's own geometry (platter/groove.ts) puts it,
+// and the sleeve's spines at the right edge. A record is black in every theme.
+const PL_AT = 0.66;
+const PL_ARM = armAt(PL_AT);
+const PL_R = 50;
+const PL_NEEDLE = { x: PL_AT * Math.cos(PL_ARM.angle) * PL_R, y: -PL_AT * Math.sin(PL_ARM.angle) * PL_R };
+const PL_RINGS = Array.from({ length: 11 }, (_, i) => DISC.out - (i / 10) * (DISC.out - DISC.in));
 
 function PlatterPreview() {
-  const { plinth, plinthBox: p, sleeve, sleeveBox: s } = DECK;
-  const rx = PLATTER.cx - RECORD_LIFT, ry = PLATTER.cy - RECORD_LIFT;
   return (
-    <div className="flex h-full w-full items-stretch bg-field">
-      <div className="relative flex-1 bg-[radial-gradient(circle,var(--soft-border)_1px,transparent_1.5px)] bg-size-[9px_5.2px]">
-        <svg
-          viewBox={String(PLATTER_VIEWBOX)}
-          className="absolute inset-0 size-full fill-none stroke-ink [&_*]:[vector-effect:non-scaling-stroke]"
-          strokeWidth={0.7}
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <g transform={sleeve.L}>
-            <rect width={s.w} height={s.h} className="fill-surface" />
-            <rect x="18" y="18" width={s.w - 36} height={s.h - 70} className="fill-vermilion stroke-none" />
-            <rect x="18" y={s.h - 40} width={s.w * 0.55} height="9" className="fill-ink stroke-none" />
-          </g>
-          <path d={sleeve.sil} strokeWidth={1.2} />
-          <rect transform={plinth.L} width={p.w} height={p.h} className={PL_LEFT} />
-          <rect transform={plinth.R} width={p.d} height={p.h} className={PL_RIGHT} />
-          <rect transform={plinth.T} width={p.w} height={p.d} className={PL_TOP} />
-          <g transform={plinth.T}>
-            <path d={PL_RING} strokeWidth={1.4} className="stroke-vermilion" />
-            <circle cx={PLATTER.cx} cy={PLATTER.cy} r={PLATTER.r} className={PL_MAT} />
-            <g className={cn('origin-center [transform-box:fill-box]', REEL)}>
-              <circle cx={rx} cy={ry} r={RECORD.r} className="fill-[#0c0a09]" />
-              <circle cx={rx} cy={ry} r="34" className="fill-vermilion stroke-none" />
-              <line x1={rx} y1={ry - RECORD.r + 6} x2={rx} y2={ry - RECORD.r + 20} className="stroke-bg" strokeWidth={1} />
-            </g>
-            <line
-              x1={ARM.px - ARM.lift}
-              y1={ARM.py - ARM.lift}
-              x2={PL_STYLUS[0] - ARM.lift}
-              y2={PL_STYLUS[1] - ARM.lift}
-              strokeWidth={1.6}
-            />
-            <circle cx={ARM.px - ARM.lift} cy={ARM.py - ARM.lift} r="9" className="fill-bg" />
-          </g>
-          <path d={plinth.sil} strokeWidth={1.2} />
-        </svg>
+    <div className="relative flex h-full w-full overflow-hidden bg-bg">
+      <svg viewBox="-54 -46 118 92" className="h-full w-[62%] flex-none fill-none" aria-hidden="true">
+        <circle r={PL_R} className="fill-[#0c0a09]" />
+        {PL_RINGS.map((r, i) => (
+          <circle key={r} r={r * PL_R} strokeWidth={i % 3 === 1 ? 1.7 : 0.8} className={r > PL_AT ? 'stroke-vermilion' : 'stroke-[#3a3532]'} />
+        ))}
+        <g className={cn('origin-center [transform-box:fill-box]', REEL)}>
+          <circle r={DISC.label * PL_R} className="fill-vermilion" />
+          <path d="M-9-5H9M-6 6H6" strokeWidth={2} className="stroke-bg" />
+        </g>
+        <circle r="1.4" className="fill-bg" />
+        <path d={`M59-36L${PL_NEEDLE.x.toFixed(1)} ${PL_NEEDLE.y.toFixed(1)}`} strokeWidth={2} strokeLinecap="round" className="stroke-muted" />
+        <circle cx="59" cy="-36" r="4" className="fill-ink" />
+      </svg>
+      <div className="grid flex-1 content-center gap-1.5 pr-5">
+        <span className="h-[7px] w-full bg-ink" />
+        <span className="h-[7px] w-3/5 bg-ink" />
+        <span className="mt-1 h-[3px] w-2/3 bg-muted" />
+        <span className="h-[3px] w-1/2 bg-soft-border" />
       </div>
-      {/* The column, as a slab: its side and foot in the card's own shade. */}
-      <div className="my-2.5 mr-3 grid w-[34%] content-start gap-1.5 border border-ink bg-surface p-1.5 shadow-[2.6px_1.5px_0_color-mix(in_oklab,var(--surface)_60%,#000)]">
-        <span className="h-[3px] w-1/2 bg-vermilion" />
-        <span className="h-[4px] w-full bg-ink" />
-        <span className="h-[3px] w-2/3 bg-muted" />
-        <span className="mt-1 h-[3px] w-full bg-soft-border" />
-        <span className="h-[3px] w-4/5 bg-soft-border" />
+      <div className="absolute inset-y-0 right-0 grid w-2 content-center gap-0.5">
+        <span className="h-5 bg-vermilion" />
+        <span className="h-5 bg-ink" />
       </div>
     </div>
   );

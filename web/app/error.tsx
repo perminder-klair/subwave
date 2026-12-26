@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Masthead from '@/components/landing/MastheadView';
-import DialFooter from '@/components/landing/DialFooter';
+import DialFooter from '@/components/landing/DialFooterView';
 
 // reset() clears the boundary but does not refetch failed server data. Pair it with
 // router.refresh() to retry the server render.

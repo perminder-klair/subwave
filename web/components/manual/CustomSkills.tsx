@@ -59,8 +59,8 @@ export default function CustomSkills() {
         </p>
         <ManualFigure
           src="/screenshots/admin-skills.webp"
-          alt="The admin Skills page: a table of skills with their briefs, cooldowns and assigned DJs, each with a Run now button and an on/off switch, above buttons for the community catalog, New skill, and Rescan"
-          caption="The admin Skills page. Custom ones carry a CUSTOM tag; each row shows its brief, its cooldown, and how many DJs may run it. Run now fires one on demand, ignoring both."
+          alt="The admin Skills page: buttons for the community catalog, New skill and Rescan, a search row, then a card for each skill with its brief, cooldown and assigned DJs, a Run now button and an on/off switch"
+          caption="The admin Skills page. Custom ones carry a CUSTOM tag; each card shows its brief, its cooldown, and how many DJs may run it. Run now fires one on demand, ignoring both."
           width={2732}
           height={2048}
         />

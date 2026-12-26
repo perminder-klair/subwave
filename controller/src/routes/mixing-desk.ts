@@ -458,12 +458,13 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
   const timing = planned && beatsPlayback.handoverSec !== undefined
     ? { ...planned, handoverFrame: Math.round(beatsPlayback.handoverSec * planned.sampleRate) } : planned;
   const incomingAtSec = timing ? timing.incomingEntryFrame / timing.sampleRate
-    : regular ? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
+    : regular ? regular.handover?.lineEndsSec ?? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
   const stemTransition = pairTiming ? {
     ...transitionInfo,
     durationSec: pairTiming.clipSec,
     incomingAtSec,
-    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate : pairTiming.clipSec,
+    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate
+      : regular?.handover?.arrivesSec ?? pairTiming.clipSec,
     ...(pairTiming.clipAiredAt ? { incomingAiredAt: new Date(Date.parse(pairTiming.clipAiredAt) + incomingAtSec * 1000).toISOString() } : {}),
     ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb,
       ...(beatsPlayback.vocalSwapSec === undefined ? {} : { vocalSwapSec: beatsPlayback.vocalSwapSec }) } : {}),

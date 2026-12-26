@@ -138,6 +138,7 @@ import {
   preparedRenderWaitable,
   STEM_BEATS_SEAM_VETO_WORDS,
   stemBeatsEvidenceBudgetMs,
+  stemBeatsGoFirst,
   stemBeatsOccurrence,
   stemBeatsOutCueInSec,
   stemBeatsSeamVeto,
@@ -159,7 +160,7 @@ import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { newStyleStandDown, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, stemBeatsEnabled, stemBeatsPreferred } from './regular-stem-mode.js';
 import type {
   DjGestures,
   DjLogEntry,
@@ -208,7 +209,10 @@ import {
   pendingStemCueInSec,
   seamStartSec,
   stemClipExtraSec,
+  stemClips,
   stemOutgoingLeadSec,
+  onAirSecWith,
+  type StemClips,
   voiceChannelFor,
 } from './queue/pure.js';
 import {
@@ -697,8 +701,8 @@ class Queue {
     successor: QueueItem;
     result: Promise<Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>>>;
     abandoned: boolean;
-    // Stem Blend can mix the pair, so nothing rendered here: the drain renders
-    // the Blend, and Stem Beats is still untried if that fails.
+    // The pair gets a Stem Blend (stemBeatsGoFirst), so nothing rendered here:
+    // the drain renders it, and Stem Beats is still untried if that fails.
     leftToBlend: boolean;
   }>();
   // Background renders abandoned while still running, until each settles
@@ -2370,23 +2374,19 @@ class Queue {
     this.persist();
   }
 
-  // Seconds until ITEM airs: the on-air clock extended past every sent-but-
-  // unaired item ahead of it in `upcoming`. An unknown length anywhere in the
-  // chain makes the answer unknowable (null → callers take the safe path).
+  // Seconds until the track ITEM follows ends: the on-air clock extended past
+  // every sent-but-unaired item ahead of it in `upcoming`, by the one walk every
+  // forecast reads (runningOrder), so a stem clip or a bed on the way counts and
+  // each crossfade comes off. An unknown length anywhere in the chain makes the
+  // answer unknowable (null → callers take the safe path).
   // Live — call it again after any await; the sender's TTS/render waits can
   // stretch tens of seconds and a stale value overstates the real window.
   remainingUntilItemAirs(item: QueueItem): number | null {
     const idx = this.upcoming.indexOf(item);
     if (idx < 0) return null;
-    let remaining = this.remainingSecOnAir();
-    if (remaining == null || idx === 0) return remaining;
-    for (const ahead of this.upcoming.slice(0, idx)) {
-      if (!ahead.sent) continue; // unsent ahead items drain first anyway
-      const playable = this.playableSecOf(ahead);
-      if (playable == null) return null;
-      remaining += playable;
-    }
-    return remaining;
+    // Unsent items ahead drain first anyway.
+    const ahead = this.upcoming.slice(0, idx).filter(i => i.sent);
+    return this.runningOrder(ahead, { endSec: this.remainingSecOnAir(), prev: this.current }).endSec;
   }
 
   // The seconds ITEM will air, or null when its length is unknown: the track's
@@ -2400,6 +2400,23 @@ class Queue {
     const d = item.track ? knownDurationSec(item.track) : 0;
     if (!d) return null;
     return playableDurationSec(d, item.cueOutSec ?? null, item.cueInSec ?? null);
+  }
+
+  // onAirSecWith for the row on air: null when no stem clip adds to it.
+  private currentOnAirSec(): number | null {
+    return this.current
+      ? onAirSecWith(this.playableSecOf(this.current), this.current, this.stemClipsOf(this.current)) : null;
+  }
+
+  // What stem clips add to a play's time on air (queue/pure.ts stemClips). ITEM
+  // is the row on air, one just before it, or the first up next: the plays a
+  // listener can ask about (heard-play-policy.ts).
+  stemClipsOf(item: QueueItem): StemClips {
+    const played = this.history.indexOf(item);
+    const preceding = played >= 0 ? this.history[played + 1]
+      : item === this.current ? this.history[0]
+      : item === this.upcoming[0] ? this.current : null;
+    return stemClips(preceding, item, Number(settings.get()?.crossfadeDuration) || 0);
   }
 
   // Seconds of hidden timeline (a bed, a pause-and-talk silence) that play
@@ -2678,6 +2695,16 @@ class Queue {
       || this.closedShowHolding(item, preparing) != null;
   }
 
+  // Which mix the held pair ITEM → INCOMING gets first, on the clock now. Asked
+  // by the background start and the drain, so neither can judge it another way.
+  private beatsGoFirst(item: QueueItem, outgoing: Track, incoming: Track, outTrimEndSec: number | null): boolean {
+    return stemBeatsGoFirst({
+      blendSuits: () => this._stemBlendSuits(outgoing, incoming, { outTrimEndSec }),
+      preferred: stemBeatsPreferred(),
+      remainingSec: this.remainingUntilItemAirs(item),
+    });
+  }
+
   private startBackgroundBeats(item: QueueItem, successor: QueueItem) {
     if (backgroundStartVeto({
       enabled: stemBeatsEnabled() && this.pairDrainActive(),
@@ -2710,16 +2737,16 @@ class Queue {
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
-        const suits = () => this._stemBlendSuits(outgoing, successor.track, { outTrimEndSec: trim.cueOutSec });
+        const beatsFirst = () => this.beatsGoFirst(item, outgoing, successor.track, trim.cueOutSec);
         await this.settleAbandonedBeats(item);
         // The clock now, not at push: a skip may have moved it meanwhile.
         const budget = stemBeatsEvidenceBudgetMs(this.remainingUntilItemAirs(item));
         if (budget > 0 && adjacent()) {
           await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
-            (kind, message) => this.log(kind, message), () => !suits());
+            (kind, message) => this.log(kind, message), beatsFirst);
         }
         if (!adjacent()) return null;
-        if (suits()) {
+        if (!beatsFirst()) {
           // Still this pair's own job: adjacent() has just checked it.
           const own = this._backgroundBeats.get(item);
           if (own) own.leftToBlend = true;
@@ -3089,12 +3116,12 @@ class Queue {
                 const { track: incoming } = successor;
                 await prepareStemPairEvidence([item.track, incoming], Date.now() + prepBudgetMs,
                   pairStillAdjacent, (kind, message) => this.log(kind, message),
-                  () => !this._stemBlendSuits(item.track, incoming, { outTrimEndSec: trim.cueOutSec }));
+                  () => this.beatsGoFirst(item, item.track, incoming, trim.cueOutSec));
               }
-              // Stem Blend first, Stem Beats for the pairs it can't mix. A
-              // prepared Stem Beats render exists only for a pair Stem Blend
-              // turned down, so it is looked at first; a second Stem Beats
-              // attempt never follows it.
+              // A prepared Stem Beats render exists only for a pair that gets
+              // Stem Beats first (stemBeatsGoFirst), so it is looked at first; a
+              // second Stem Beats attempt never follows it. Whichever mix goes
+              // first, the other is still tried if it fails with time left.
               let beatsTried = false;
               let beats: Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>> = null;
               if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
@@ -3129,6 +3156,20 @@ class Queue {
                   }
                 }
               }
+              const incoming = successor;
+              const renderBeats = () => {
+                beatsTried = true;
+                return this._renderStemBeats(item.track, incoming.track, this.remainingUntilItemAirs(item),
+                  (kind, message) => this.log(kind, message), {
+                    occurrence: stemBeatsOccurrence(item, incoming),
+                    pairStillAdjacent,
+                    outTrimEndSec: trim.cueOutSec,
+                    outCueInSec: stemBeatsOutCueInSec(item, trim),
+                  });
+              };
+              // No background render to take: a queue recovered at a restart.
+              if (!beats && !beatsTried && canRenderStemBeats && pairStillAdjacent() && stemBeatsPreferred()
+                && this.beatsGoFirst(item, item.track, successor.track, trim.cueOutSec)) beats = await renderBeats();
               const regular = !beats && pairStillAdjacent() ? await this._renderBlend(
                 item.track, successor.track, this.remainingUntilItemAirs(item), {
                   // A boundary cut is a capped exit as far as the blend is
@@ -3141,15 +3182,7 @@ class Queue {
                   log: message => this.log('mix', message),
                 },
               ) : null;
-              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) {
-                beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
-                  (kind, message) => this.log(kind, message), {
-                    occurrence: stemBeatsOccurrence(item, successor),
-                    pairStillAdjacent,
-                    outTrimEndSec: trim.cueOutSec,
-                    outCueInSec: stemBeatsOutCueInSec(item, trim),
-                  });
-              }
+              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) beats = await renderBeats();
               const blend = beats ?? regular;
               if (blend && item.track.id && successor.track.id
                 && pairStillAdjacent() && !this.drainIneligible(successor)) {
@@ -7350,14 +7383,14 @@ class Queue {
 
   // When will this queued item reach air? A FORECAST, and named as one.
   //
-  // Deliberately NOT `remainingUntilItemAirs`, which walks only the SENT chain
-  // ahead of an item. That is right for its own caller — the drain only ever
-  // asks about the first UNSENT item, so nothing unsent is ever ahead of it,
-  // and the skip there is a defensive no-op. It is wrong here: this answers a
+  // Deliberately NOT `remainingUntilItemAirs`, which counts only the SENT chain
+  // ahead of an item, to the end of the track before it. That is right for its
+  // own caller — the drain only ever asks about the first UNSENT item, so
+  // nothing unsent is ever ahead of it, and the skip there is a defensive
+  // no-op. It is wrong here: this answers a
   // listener's "when does my request play", where an unsent album track sitting
-  // in front of them is very much going to play first. Two questions, two
-  // walks, both stated — rather than one walk that means different things to
-  // its two callers.
+  // in front of them is very much going to play first. Two questions over one
+  // walk (runningOrder), each naming the items it counts.
   //
   // Null when unknowable, and that is the whole of its error handling: no
   // start stamp (boot, recover, an untracked auto play), or any item ahead with
@@ -7402,8 +7435,9 @@ class Queue {
   // The walk itself, over ITEMS from a starting point: `endSec` is when the
   // playable span before the first item ends (null: unknown), `prev` the item
   // that span belongs to, and `idle` says nothing is airing, so the first item
-  // starts at `endSec` with no seam to overlap. `nextStartSec` is when a plain
-  // track queued behind the last item would fade in.
+  // starts at `endSec` with no seam to overlap. The returned `endSec` is
+  // when the last item's own span ends, and `nextStartSec` when a plain track
+  // queued behind it would fade in.
   //
   // What an item's start means for the items behind it: a SENT item's bed or
   // break is on the mixer's timeline and pushes them back; an unsent one's is
@@ -7421,7 +7455,7 @@ class Queue {
   private runningOrder(
     items: readonly QueueItem[],
     start: { endSec: number | null; prev: QueueItem | null; idle?: boolean },
-  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; nextStartSec: number | null } {
+  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; endSec: number | null; nextStartSec: number | null } {
     const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
     let { endSec, prev } = start;
     let idle = !!start.idle;
@@ -7443,7 +7477,7 @@ class Queue {
       idle = false;
       return { durationSec, airsInSec };
     });
-    return { rows, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
+    return { rows, endSec, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
   }
 
   // Tracks played in the last `hours` hours — used by the picker to block
@@ -8292,6 +8326,9 @@ class Queue {
               return ms == null ? undefined : new Date(ms).toISOString();
             })(),
             duration: seconds(this.playableSecOf(this.current)),
+            // How long it is on air from `startedAt`, where stem clips add to
+            // `duration`: what a progress bar runs to. Absent when they don't.
+            onAirSec: seconds(this.currentOnAirSec()),
           }
         : null,
       upcoming: this.upcoming.map((item, n) => ({
@@ -8359,6 +8396,7 @@ class Queue {
       currentHeardAtMs: heardAtMs(this.current, nowMs),
       currentSeamLabel: this.current && this._airedSeam?.item === this.current ? this._airedSeam.label : undefined,
       currentDurationSec: this.current ? this.playableSecOf(this.current) : null,
+      currentOnAirSec: this.currentOnAirSec(),
       upcoming: this.upcoming,
       timing: this.upcomingTiming(),
       crossfadeSec: Number.isFinite(crossfade) && crossfade >= 0 ? crossfade : null,

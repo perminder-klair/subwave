@@ -13,6 +13,7 @@ import * as library from '../music/library.js';
 import * as blocklist from '../music/blocklist.js';
 import * as settings from '../settings.js';
 import { getFullContext, geocodePlace } from '../context.js';
+import { onAirSecWith } from '../broadcast/queue/pure.js';
 import { queue } from '../broadcast/queue.js';
 import * as session from '../broadcast/session.js';
 import { getStreamStatus } from '../broadcast/listeners.js';
@@ -262,6 +263,13 @@ router.get('/now-playing', async (req, res) => {
           nowPlaying.duration = playable != null && playable > 0 ? playable : duration;
         }
       }
+    }
+    // `duration` is the file's own span. Where stem clips bring the track in or
+    // take it out it is on air longer, and a progress bar runs to this instead.
+    const onAir = queue.current;
+    if (nowPlaying && onAir && onAir.track?.id === nowPlaying.subsonic_id) {
+      const onAirSec = onAirSecWith(nowPlaying.duration, onAir, queue.stemClipsOf(onAir));
+      if (onAirSec != null) nowPlaying.onAirSec = Math.round(onAirSec * 1000) / 1000;
     }
     // cueOutSec and gridCrossSec are mixer/queue coordination state, not
     // listener metadata, so the raw stamps stay off this poll. A player that

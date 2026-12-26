@@ -24,8 +24,10 @@ at `eb79ea7` (2026-12-16), MIT (`LICENSE`). Only the files SUB/WAVE uses are her
   Colours come from the theme tokens: tinted glass takes the element's `bg-[var(--accent)]`, and
   `RangeSlider`, which draws its fill in WebGL, takes an `rgb()` read through `lib/theme-rgb.ts`.
 - **Lite mode is ours to honour.** The engine knows reduced motion (its springs stand still) and a
-  missing WebGL2 (the plain CSS look), but not `html.lite`. A caller renders plain controls there
-  through `hooks/useGlassOn.ts`.
+  missing WebGL2 (the plain CSS look), but not `html.lite`, nor WebGL2 drawn by the processor with
+  no GPU behind it. A caller renders plain controls in both through `hooks/useGlassOn.ts`.
+- **`glass-badge` never rests.** Its words run for as long as it is on screen, and the engine draws
+  every frame while they do, so the Glass skin shows it only while the station is playing.
 - **Clear glass needs something behind it.** It repaints the DOM behind it: background colours,
   linear and radial gradients, `<img>`, text, inline SVG. It does not see shadows,
   `::before`/`::after`, conic gradients, masks or CSS filters. Over a flat panel, use tinted glass.

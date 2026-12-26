@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import * as settings from '../src/settings.js';
 import { setCache } from '../src/settings/store.js';
-import { newStyleStandDown, regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../src/broadcast/regular-stem-mode.js';
+import { newStyleStandDown, regularStemBlendsEnabled, stemBeatsEnabled, stemBeatsPreferred, stemMixesOn } from '../src/broadcast/regular-stem-mode.js';
 import { beatGridStatus } from '../src/music/beat-grid-backfill.js';
 import { wholeBeatGridEnabled } from '../src/music/whole-beat-grid.js';
 
@@ -123,4 +123,17 @@ test('the switches it replaced are ignored in a patch, and the next save drops t
   await assert.rejects(settings.update({ transitions: { stemMixes: 'on' } }), /stemMixes must be true or false/);
   // The one switch wins over a stale file.
   assert.equal((await restart({ transitions: { stemMixes: false, stemsStyle: 'new-style', newStyleStemBlends: true } })).transitions.stemMixes, false);
+});
+
+test('Stem Blend goes first until a station saves Stem Beats, and the choice survives a restart', async () => {
+  for (const stored of [undefined, { transitions: { stemMixes: true } }, { transitions: { stemMixFirst: 'both' } },
+    { transitions: { stemsStyle: 'new-style', newStyleStemBeats: true } }]) {
+    assert.equal((await restart(stored)).transitions.stemMixFirst, 'blend', JSON.stringify(stored));
+  }
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  assert.equal(stemBeatsPreferred(), true);
+  assert.equal((await restart()).transitions.stemMixFirst, 'beats');
+  await settings.update({ transitions: { stemMixes: true } });
+  assert.equal(settings.get().transitions.stemMixFirst, 'beats', 'a save that names another switch leaves it');
+  await assert.rejects(settings.update({ transitions: { stemMixFirst: 'drums' } }), /stemMixFirst must be "blend" or "beats"/);
 });

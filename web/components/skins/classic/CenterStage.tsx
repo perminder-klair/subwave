@@ -2,14 +2,13 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { Captions, CaptionsOff, Coins, Heart } from 'lucide-react';
+import { Captions, CaptionsOff, Heart } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useTrackLike } from '@/components/skins/sharedHooks';
 import { fmtTime } from '@/lib/format';
 import { useDynamicStyle } from '@/hooks/useDynamicStyle';
 import { useElapsed } from '@/hooks/useElapsed';
 import DjThinkingLine from './DjThinkingLine';
-import CountUp from './CountUp';
 import { Ripple } from '@/components/ui/ripple';
 import { isDjTurn } from '@/lib/sessionFeed';
 import type { TrackLyrics } from '@/components/skins/lyrics';
@@ -48,9 +47,16 @@ function buildMoodPhrase(t: NowPlayingTrack | null): string {
   return parts.join(SEP);
 }
 
+/** The stage's keys: like and lyrics. A thumb's size on a phone, smaller
+ *  under a mouse and in the phone's one-row lyrics view. */
+const STAGE_KEY =
+  'v3-focus inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-transparent px-2.5 transition-colors sm:h-9 sm:min-w-9';
+const STAGE_KEY_IDLE = 'border-separator-strong hover:border-ink hover:text-ink';
+
 /** The like heart (#991). Renders nothing when likes are disabled or nothing
- *  likeable is on air. */
-export function LikeHeart() {
+ *  likeable is on air. `boxed` is the stage's key; without it the heart sits
+ *  in a line of text (RecordStage). */
+export function LikeHeart({ boxed = false, className }: { boxed?: boolean; className?: string }) {
   const { available, liked, pending, count, like } = useTrackLike();
   if (!available) return null;
   return (
@@ -62,12 +68,17 @@ export function LikeHeart() {
       aria-label={liked ? 'Liked' : 'Like this track'}
       title={liked ? 'Liked — saved to the station favourites' : 'Like this track'}
       className={cn(
-        'v3-focus ml-[10px] inline-flex cursor-pointer items-center gap-[4px] border-0 bg-transparent p-0 align-middle transition-colors',
-        liked ? 'text-vermilion' : 'text-muted hover:text-ink',
+        boxed
+          ? cn(STAGE_KEY, liked ? 'border-vermilion text-vermilion' : cn(STAGE_KEY_IDLE, 'text-ink'))
+          : cn(
+            'v3-focus ml-[10px] inline-flex cursor-pointer items-center gap-[4px] border-0 bg-transparent p-0 align-middle transition-colors',
+            liked ? 'text-vermilion' : 'text-muted hover:text-ink',
+          ),
         pending && 'opacity-60',
+        className,
       )}
     >
-      <Heart size={15} strokeWidth={1.75} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
+      <Heart size={boxed ? 17 : 15} strokeWidth={1.75} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
       {count > 0 && <span className="v3-tab-num text-[11px]">{count}</span>}
     </button>
   );
@@ -84,11 +95,12 @@ export interface StageLyrics {
 /** The lyrics button beside the heart: shown whenever the station offers
  *  lyrics, so they can be turned back on from where they were. It opens the
  *  lyrics settings; L still shows and hides them at once. */
-function LyricsButton({ shown, open, onOpen, buttonRef }: {
+function LyricsButton({ shown, open, onOpen, buttonRef, className }: {
   shown: boolean;
   open: boolean;
   onOpen: () => void;
   buttonRef: RefObject<HTMLButtonElement | null>;
+  className?: string;
 }) {
   const Icon = shown ? Captions : CaptionsOff;
   return (
@@ -101,11 +113,13 @@ function LyricsButton({ shown, open, onOpen, buttonRef }: {
       aria-label="Lyrics settings"
       title="Lyrics (L shows or hides them)"
       className={cn(
-        'v3-focus ml-[10px] inline-flex cursor-pointer items-center border-0 bg-transparent p-0 align-middle transition-colors',
-        shown || open ? 'text-ink' : 'text-muted hover:text-ink',
+        STAGE_KEY,
+        open ? 'border-ink' : STAGE_KEY_IDLE,
+        shown || open ? 'text-ink' : 'text-muted',
+        className,
       )}
     >
-      <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+      <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
 }
@@ -114,8 +128,8 @@ export interface CenterStageProps {
   nowPlaying: NowPlayingTrack | null;
   /** Epoch ms when the current track started (from useStationFeed). */
   trackStartedAt: number | null;
-  /** Cumulative since-boot LLM token total, or null before the first poll. */
-  llmTokens: number | null;
+  /** The station's moment (`buildTagline`): time of day, vibe, weather. */
+  moment: string | null;
   feed: SessionTurn[];
   djLineOn: boolean;
   /** Station-wide toggle for the Booth Sprite mascot; the DJ line falls back to
@@ -139,7 +153,7 @@ export interface CenterStageProps {
   onOpenCover?: (thumbnail: HTMLElement) => void;
 }
 
-export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens, feed, djLineOn, boothBuddyOn, offline, upNext, lyricsShown = false, lyrics = null, onOpenBooth, onOpenTimeline, onOpenCover }: CenterStageProps) {
+export default memo(function CenterStage({ nowPlaying, trackStartedAt, moment, feed, djLineOn, boothBuddyOn, offline, upNext, lyricsShown = false, lyrics = null, onOpenBooth, onOpenTimeline, onOpenCover }: CenterStageProps) {
   // The 1s elapsed tick lives here, in the component that displays it, so it
   // only re-renders this subtree — not the whole player (see useElapsed).
   const elapsed = useElapsed(trackStartedAt);
@@ -205,6 +219,8 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
   }, [latestDjTurnT]);
 
   const rippleActive = trackBurst || djBurst;
+  // The phone's one-row lyrics view has the title beside the keys.
+  const keyClass = cn(lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:h-8 [@media(max-width:639px)_and_(min-height:700px)]:min-w-8 [@media(max-width:639px)_and_(min-height:700px)]:px-1.5');
 
   // The lyrics settings hang under the track info, outside the title's swap,
   // so a new track leaves them open rather than remounting them.
@@ -224,11 +240,12 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
     // A bounded region rather than a viewport-centred block: centred in the
     // viewport it grew downward freely and a long DJ line spilled over the
     // bottom-pinned Waveform (issue #576). The bottom reserve tracks whichever
-    // waveform shape that breakpoint renders. Short/wide windows bottom-align
-    // so long DJ lines grow upward, never over the band. The right reserve
+    // waveform shape that breakpoint renders. Short/wide windows
+    // centre by auto margins over a bottom alignment: the margins go to nothing
+    // when a long DJ line fills the room, so it grows upward, never over the band. The right reserve
     // tracks the DotRail width (slimmed on phones, see DotRail's <sm sizing).
     // While lyrics show (AmbientLyrics), lg and up splits the stage: the
-    // track info stacks in a 360px column on the left, ruled off from the
+    // track info stacks in a column on the left (AmbientLyrics starts at its width), ruled off from the
     // lyrics beside it, and keeps only the cover, the title and the artist
     // line. Narrower screens add --lyrics-band to the bottom reserve for the
     // band above the waveform. That band is left out on a short screen below
@@ -241,21 +258,21 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
     // starts the lyrics at a fixed 152px below it, so the row stays ~65px.
     <div
       className={cn(
-        'absolute top-[72px] right-[80px] bottom-[calc(220px+var(--lyrics-band,0px))] left-4 flex flex-col items-start justify-center sm:right-24 sm:left-8 [@media(min-width:640px)_and_(max-height:759px)]:bottom-[calc(212px+var(--lyrics-band,0px))] [@media(min-width:640px)_and_(max-height:759px)]:justify-end [@media(min-width:640px)_and_(min-height:760px)]:bottom-[calc(300px+var(--lyrics-band,0px))]',
+        "absolute top-[72px] right-[80px] bottom-[calc(220px+var(--lyrics-band,0px))] left-4 flex flex-col items-start justify-center sm:right-24 sm:left-8 [@media(min-width:640px)_and_(max-height:759px)]:bottom-[calc(212px+var(--lyrics-band,0px))] [@media(min-width:640px)_and_(max-height:759px)]:justify-end [@media(min-width:640px)_and_(max-height:759px)]:before:mb-auto [@media(min-width:640px)_and_(max-height:759px)]:before:content-[''] [@media(min-width:640px)_and_(max-height:759px)]:after:mt-auto [@media(min-width:640px)_and_(max-height:759px)]:after:content-[''] [@media(min-width:640px)_and_(min-height:760px)]:bottom-[calc(300px+var(--lyrics-band,0px))]",
         lyricsShown && '[--lyrics-band:132px] lg:[--lyrics-band:0px] [@media(max-width:1023px)_and_(max-height:699px)]:[--lyrics-band:0px]',
         // The column's rule runs up to the top bar's (49px at lg).
-        lyricsShown && 'lg:top-[49px] lg:right-auto lg:left-0 lg:w-[360px] lg:border-r lg:border-separator-strong lg:px-8',
-        lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:bottom-auto',
+        lyricsShown && 'lg:top-[49px] lg:right-auto lg:left-0 lg:w-[clamp(360px,32vw,480px)] lg:border-r lg:border-separator-strong lg:px-8',
+        // The rail's keys start well below this row, so it needs no reserve.
+        lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:right-4 [@media(max-width:639px)_and_(min-height:700px)]:bottom-auto',
       )}
     >
       {/* Above the stage's lyrics (z-[1]), which the lyrics settings can
           overlap on a narrow screen. */}
       <div
         className={cn(
-          'relative isolate z-[2] flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-6',
-          lyricsShown && 'lg:flex-col lg:items-start lg:gap-5',
-          // Full width, so the one-line title truncates rather than widening the row.
-          lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:w-full [@media(max-width:639px)_and_(min-height:700px)]:flex-row [@media(max-width:639px)_and_(min-height:700px)]:items-center',
+          'relative isolate z-[2] grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-3 sm:content-center sm:gap-x-6',
+          lyricsShown && 'lg:grid-cols-1 lg:gap-y-5 [@media(min-width:1024px)_and_(max-height:759px)]:gap-y-3',
+          lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:grid-cols-[auto_minmax(0,1fr)_auto] [@media(max-width:639px)_and_(min-height:700px)]:items-center',
         )}
       >
         {/* Reserve the artwork slot even without a cover to prevent layout shifts. */}
@@ -275,8 +292,10 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
             // short/wide window doesn't spend a third of its height on the
             // cover. The 96px floor is what phones get: 14vw is only ~55px on a
             // 390px screen, too small a target for the tap to enlarge it.
-            'v3-cover-frame v3-focus relative h-[clamp(96px,min(14vw,20vh),240px)] w-[clamp(96px,min(14vw,20vh),240px)] shrink-0 appearance-none border-0 bg-transparent p-0',
-            lyricsShown && 'lg:h-[min(200px,24vh)] lg:w-[min(200px,24vh)] [@media(max-width:639px)_and_(min-height:700px)]:size-16',
+            'v3-cover-frame v3-focus relative col-start-1 row-start-1 h-[clamp(96px,min(14vw,20vh),240px)] w-[clamp(96px,min(14vw,20vh),240px)] shrink-0 appearance-none border-0 bg-transparent p-0 sm:row-span-2 sm:self-center',
+            // Smaller in a short window, where the keys below need the height.
+            lyricsShown && '[@media(min-width:1024px)_and_(max-height:759px)]:size-[18vh]',
+            lyricsShown && 'lg:row-span-1 lg:h-[min(200px,24vh)] lg:w-[min(200px,24vh)] [@media(max-width:639px)_and_(min-height:700px)]:size-16',
             rippleActive && 'v3-cover-live',
             showArt && onOpenCover && 'cursor-zoom-in',
           )}
@@ -312,10 +331,14 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
           <span className="v3-cover-tick v3-cover-tick--bl" aria-hidden="true" />
           <span className="v3-cover-tick v3-cover-tick--br" aria-hidden="true" />
         </button>
-        {/* Static in the phone view, so the lyrics settings hang from the
-            whole row rather than from beside the cover. */}
-        <div className={cn('relative min-w-0', lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:static')}>
-          <div className={cn('v3-caption mb-[14px] text-muted', lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:mb-1 [@media(max-width:639px)_and_(min-height:700px)]:truncate')}>
+        <div
+          className={cn(
+            'relative col-span-2 row-start-2 mt-3 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:mt-0 sm:self-end',
+            lyricsShown && 'lg:col-start-1 lg:row-start-2',
+            lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:col-span-1 [@media(max-width:639px)_and_(min-height:700px)]:col-start-2 [@media(max-width:639px)_and_(min-height:700px)]:row-start-1 [@media(max-width:639px)_and_(min-height:700px)]:mt-0',
+          )}
+        >
+          <div className={cn('v3-caption mb-[10px] text-muted', lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:mb-1 [@media(max-width:639px)_and_(min-height:700px)]:truncate')}>
             {offline ? (
               'Off air'
             ) : (
@@ -338,19 +361,6 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
                       : `${fmtTime(elapsed)} / ${fmtTime(duration)}`}
                   </button>
                 ) : live ? fmtTime(elapsed) : ''}
-                {llmTokens != null && (
-                  <span className={cn(lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:hidden')}>
-                    {' · '}
-                    <span
-                      className="inline-flex items-center gap-1 align-middle text-ink-faint"
-                      title="LLM tokens generated since the station booted"
-                      aria-label={`${llmTokens.toLocaleString('en-US')} AI tokens generated`}
-                    >
-                      <Coins size={12} strokeWidth={1.75} aria-hidden="true" />
-                      <CountUp value={llmTokens} className="v3-tab-num" />
-                    </span>
-                  </span>
-                )}
               </>
             )}
           </div>
@@ -376,11 +386,9 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
                   >
                     {nowPlaying?.title}
                   </h1>
-                  {/* One line in the phone view: the artist truncates so the
-                      heart and the lyrics button stay on it. */}
                   <div
                     className={cn(
-                      'mt-[4px] text-[clamp(13px,1.4vw,18px)] leading-snug font-medium text-muted',
+                      'text-[clamp(13px,1.4vw,18px)] leading-snug font-medium text-muted',
                       lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:flex [@media(max-width:639px)_and_(min-height:700px)]:items-center',
                     )}
                   >
@@ -389,15 +397,6 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
                     </span>
                     {nowPlaying?.album && <span className={cn(lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:hidden')}> · {nowPlaying.album}</span>}
                     {nowPlaying?.year && <span className={cn(lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:hidden')}> · {nowPlaying.year}</span>}
-                    <LikeHeart />
-                    {lyrics && (
-                      <LyricsButton
-                        shown={lyrics.shown}
-                        open={lyricsOpen}
-                        onOpen={toggleLyricsOpen}
-                        buttonRef={lyricsButtonRef}
-                      />
-                    )}
                   </div>
                   {hasMeta && (
                     <div className={cn('v3-caption mt-[10px] text-muted', lyricsShown && 'lg:hidden [@media(max-width:639px)_and_(min-height:700px)]:hidden')}>
@@ -418,6 +417,37 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, llmTokens
               )}
             </m.div>
           </AnimatePresence>
+        </div>
+        {/* The keys, and the station's moment beside them. On a phone they take
+            the room beside the cover, so they cost the stage no height; there
+            the lyrics settings hang from the whole block, not from this. */}
+        <div
+          className={cn(
+            'col-start-2 row-start-1 flex min-w-0 flex-col justify-between gap-2 self-stretch sm:relative sm:row-start-2 sm:mt-4 sm:flex-row sm:items-center sm:justify-start sm:gap-4 sm:self-start',
+            lyricsShown && 'lg:col-start-1 lg:row-start-3 lg:mt-0 lg:flex-col lg:items-start lg:gap-3',
+            lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:col-start-3 [@media(max-width:639px)_and_(min-height:700px)]:self-center',
+          )}
+        >
+          <div className={cn('flex shrink-0 gap-2', lyricsShown && '[@media(max-width:639px)_and_(min-height:700px)]:gap-1.5')}>
+            {live && <LikeHeart boxed className={keyClass} />}
+            {live && lyrics && (
+              <LyricsButton
+                shown={lyrics.shown}
+                open={lyricsOpen}
+                onOpen={toggleLyricsOpen}
+                buttonRef={lyricsButtonRef}
+                className={keyClass}
+              />
+            )}
+          </div>
+          {moment && (
+            <span
+              className={cn('v3-caption line-clamp-2 min-w-0 text-muted sm:line-clamp-1', lyricsShown && 'lg:line-clamp-2 [@media(max-width:639px)_and_(min-height:700px)]:hidden [@media(min-width:1024px)_and_(max-height:759px)]:hidden')}
+              title={moment}
+            >
+              {moment}
+            </span>
+          )}
           {lyrics && lyricsOpen && live && (
             <div
               ref={lyricsPopoverRef}
