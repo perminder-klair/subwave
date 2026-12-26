@@ -7,6 +7,7 @@ import * as settings from '../../../settings.js';
 import { djText } from '../strategy/text.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
+import { cleanRuArtistName, cleanRuTrackTitle, isRussianPersona, pickRuLinkStyle, ruCountryEligible } from './ru-speech-guard.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, decoratePrompt, pickTimePhrase, randomSeed, steerLine } from './context.js';
@@ -93,7 +94,7 @@ export const REQUESTER_GREETING_CLAUSE = ' When the request comes with a name, s
 
 const PERSONA_GROUNDING_RULE = 'FACTUAL GROUNDING: Treat supplied facts, including Sleeve Notes, as the factual ground truth for the current task. For factual claims about music, supplied facts are your only source of truth. Do not supplement them with your own knowledge of an artist, track, album or music history, even when you believe that knowledge is correct. You may naturally rephrase supplied facts, but do not expand, strengthen, upgrade or generalise them into unsupported claims, explanations, causes, relationships or historical context. “First station play” is not a premiere or a world premiere, and an album title does not make that album belong to the station or presenter. Do not invent or assume release dates, albums, chart history, credits, artist biography, lyrics, instrumentation, production details or other music trivia unless supplied. Sleeve Notes are optional material for natural conversation, not a checklist. Use only what helps the current on-air line. You do not need to mention them at all. You may freely express subjective, in-character reactions and musical impressions provided they are not presented as additional facts; describe the presenter’s response to the music, not an invented world around the station. Do not invent weather, season, date, clock time, programme state, people being present or events around the station. If approximate air time is supplied, you may infer the corresponding time of day but never make it more precise than supplied. Style or Tone instructions never override these factual-grounding rules. Use local colour, time, weather or other contextual texture only when the necessary information has been supplied.';
 
-function verifiedContextPacket(context: any, current: any = null, clockIsAirTime = false, previous: any = null): string {
+function verifiedContextPacket(context: any, current: any = null, clockIsAirTime = false, previous: any = null, speaker: any = null): string {
   const moment: string[] = [];
   const day = String(context?.date?.dayLabel || "").trim();
   if (day) moment.push("Day: " + day + ".");
@@ -123,11 +124,15 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
     ? (library as any).getTrack(current.id)
     : null;
   const enrichedCurrent = libTrack ? { ...libTrack, ...current, genres: current?.genres ?? libTrack.genres, moods: current?.moods ?? libTrack.moods, energy: current?.energy ?? libTrack.energy } : current;
+  const isRu = isRussianPersona(speaker);
   const releaseYearMentions = settings.get().djBehaviour.releaseYearMentions;
-  const sleeves = selectSleeveNotes(
+  const rawSleeves = selectSleeveNotes(
     contextSleeveNotesFor(enrichedCurrent, stationHistoryNote, stationYear(context?.date)),
     releaseYearMentionEligible(enrichedCurrent, context, releaseYearMentions),
   );
+  const countrySeed = [current?.id || current?.title || '', current?.artist || '', context?.clock?.hhmm || ''].join('|');
+  const includeCountry = !isRu || ruCountryEligible(countrySeed, context?.activeShow?.id ?? null);
+  const sleeves = includeCountry ? rawSleeves : rawSleeves.filter((n) => !n.startsWith('Country:'));
   const sections = [
     "Verified Facts:",
     "Current Context:\n" + (moment.length ? moment.map((fact) => "- " + fact).join("\n") : "- No additional verified moment facts."),
@@ -143,10 +148,14 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
     }
     const prevClub = briefClubMetaSummary(prevLib ? { ...prevLib, ...previous } : previous);
     const prevMeta = [prevGenreStr, prevClub].filter(Boolean).join('; ');
-    sections.push("Previous track (just finished):\n- " + String(previous.title) + " by " + String(previous.artist) + (prevMeta ? " [" + prevMeta + "]" : "") + ".");
+    const prevArtist = isRu ? cleanRuArtistName(previous.artist) : String(previous.artist);
+    const prevTitle = isRu ? cleanRuTrackTitle(previous.title, prevArtist) : String(previous.title);
+    sections.push("Previous track (just finished):\n- " + prevTitle + " by " + prevArtist + (prevMeta ? " [" + prevMeta + "]" : "") + ".");
   }
   if (current?.title || current?.artist) {
-    sections.push("Track on air:\n- " + String(current?.title || "Unknown") + " by " + String(current?.artist || "unknown") + ".");
+    const curArtist = isRu ? cleanRuArtistName(current?.artist) : String(current?.artist || "unknown");
+    const curTitle = isRu ? cleanRuTrackTitle(current?.title, curArtist) : String(current?.title || "Unknown");
+    sections.push("Track on air:\n- " + (curTitle || "Unknown") + " by " + (curArtist || "unknown") + ".");
   }
   if (hasFollowingShow) {
     sections.push("If you mention the approaching change, describe it as the incoming presenter's show — never as your own or \"our\" show. Do not make it a required signpost, state remaining minutes, describe it as a fraction of the show, or repeat it mechanically.");
@@ -407,7 +416,7 @@ export function linkPrompt({
   const speaker = persona || settings.getEffectivePersona();
   const rules = [
     'Output only the words to be spoken on air.',
-    'The named track is already playing. When Previous track is supplied, weave a natural FM-host bridge from what just finished into what is playing now (for example, naming the previous artist/country/genre and smoothly landing on the new track). Speak conversationally like a live human DJ — NEVER read Sleeve Notes as a mechanical checklist or spec sheet (pick at most 1–2 natural details, not every field). Never invent a time of day or claim a track is being repeated.',
+    'The named track is already playing. Speak conversationally like a live human FM DJ — pick at most 1 natural detail from Sleeve Notes (never read them as a spec sheet), and NEVER invent cities, unverified instruments, tempo, or time of day.',
     'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
@@ -429,7 +438,12 @@ export function linkPrompt({
     : '';
   if (budget) rules.push(budget);
 
-  const facts = verifiedContextPacket(context, current, clockIsAirTime, previous);
+  const isRu = isRussianPersona(speaker);
+  if (isRu) {
+    rules.push(pickRuLinkStyle([current?.id || current?.title || '', current?.artist || ''].join('|')));
+    rules.push('НЕ называй города, инструменты или темп трека, если они прямо не указаны в Sleeve Notes (например, не додумывай город по стране и не упоминай клавиши/гитары, которых нет в списке).');
+  }
+  const facts = verifiedContextPacket(context, current, clockIsAirTime, previous, speaker);
   if (clockIsAirTime && fuzzyAirTime(context?.clock)) {
     rules.push("If you mention the time, use only the approximate phrase supplied in Current Context; do not turn it into an exact minute.");
   } else {

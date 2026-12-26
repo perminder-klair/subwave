@@ -14,6 +14,7 @@ import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/sc
 import { rememberWriterSources } from '../../../util/script-leak-sources.js';
 import { logEvent } from '../../../observability/events.js';
 import { judgeHostNames } from '../../../broadcast/host-name-guard.js';
+import { findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../prompts/ru-speech-guard.js';
 import type { WrongHost } from '../../../util/host-name-policy.js';
 
 // Hard output-token cap. A reasoning model with no cap can generate until it
@@ -61,8 +62,9 @@ export async function djText(args: any): Promise<string> {
   };
   const languages = personaLanguages(args.speaker);
   const kind = args.kind || 'sdk.djText';
+  const isRu = isRussianPersona(args.speaker) && kind !== 'generateAnnounceLinkFallback';
   const verdict = scriptLeakVerdict(out, { languages, names: sources, surface: 'speech', retry: true });
-  let text = out;
+  let text = isRu ? sanitizeRuSpokenLine(out) : out;
   let note = '';
   // Look-alike letters, or a space missing before a name, are mended in
   // place: the line is right once they are, so it costs no second call.
@@ -82,16 +84,26 @@ export async function djText(args: any): Promise<string> {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);
   }
+  if (isRu) {
+    const ruViolations = findRuSpeechViolations(text, {
+      ignoreNames: Array.isArray(args.suppliedNames) ? args.suppliedNames.map((v: unknown) => String(v ?? '')) : [],
+    });
+    if (ruViolations.length) {
+      logEvent('speech.ruGuard', { kind, stage: 'retry', violations: ruViolations });
+      note += ruSpeechRetryNote(ruViolations);
+    }
+  }
   if (!note) return answer(text);
   try {
-    return answer(await djTextOnce({
+    const retried = await djTextOnce({
       ...args,
       prompt: `${args.prompt}${note}`,
       seed: typeof args.seed === 'number' ? (args.seed + 1) % 2147483647 : args.seed,
-    }));
+    });
+    return answer(isRu ? sanitizeRuSpokenLine(retried) : retried);
   } catch {
     // The first answer goes on to the gate, which drops it.
-    return answer(out);
+    return answer(isRu ? text : out);
   }
 }
 

@@ -8,6 +8,7 @@ import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
   id: string;
@@ -75,7 +76,9 @@ export async function runCohostedCapability({
   const schema = cohostedSkillSchema(cast);
   const ask = 'Write the complete co-hosted discussion now.';
 
+  const isRu = isRussianPersona(host);
   let out: CohostedObject;
+  let capturedToolData: unknown = null;
 
   if (settings.get().llm?.segmentRuntime === 'direct') {
     // Pool mode: fetch in code, decide in code, one structured call. A skill
@@ -85,6 +88,7 @@ export async function runCohostedCapability({
     // so there is no model call at all. Same rule, same wording, as the solo
     // pool path in runCapability.
     const data = await fetchSegmentData(capability, context, segmentState);
+    capturedToolData = data;
     try { onData?.(capability.kind, data); } catch { /* observation is never fatal */ }
     const blocked = standDownReason(capability, data);
     if (blocked) return { aired: false, lines: null, reason: blocked };
@@ -104,6 +108,7 @@ export async function runCohostedCapability({
     let blocked: string | null = null;
     const tools = buildSegmentTools(context, segmentState, [capability], {
       onResult: (kind, data) => {
+        capturedToolData = data;
         try { onData?.(kind, data); } catch { /* observation is never fatal */ }
         const why = standDownReason(capability, data);
         if (why) blocked = why;
@@ -144,12 +149,38 @@ export async function runCohostedCapability({
   }
 
   const byId = new Map(cast.map((persona) => [persona.id, persona]));
-  const lines = (out?.lines || []).map((line) => ({
+  const mapCohostLines = (raw: CohostedObject) => (raw?.lines || []).map((line) => ({
     persona: byId.get(String(line.speaker || '')),
-    text: String(line.text || '').trim(),
+    text: isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim(),
   }));
+  let lines = mapCohostLines(out);
   if (lines.length !== cast.length || lines.some((line) => !line.persona || !line.text)) {
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
+  }
+  if (isRu) {
+    const violations = findRuSpeechViolations(lines.map((l) => l.text).join(' '), {
+      ignoreNames: [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist].filter(Boolean).map(String),
+    });
+    if (violations.length) {
+      try {
+        const retryPrompt = `${situation}${capturedToolData && !(capturedToolData as any).error ? dataBlock(capturedToolData) : ''}\n\n${ask}${ruSpeechRetryNote(violations)}`;
+        const retryOut = await deadlinedObject(runObject, {
+          system,
+          prompt: retryPrompt,
+          schema,
+          temperature: 0.85,
+          kind: 'generateCohostedSkill',
+        }) as CohostedObject;
+        if (retryOut?.air !== false) {
+          const retryLines = mapCohostLines(retryOut);
+          if (retryLines.length === cast.length && retryLines.every((l) => l.persona && l.text)) {
+            lines = retryLines;
+          }
+        }
+      } catch {
+        // Keep sanitized first co-hosted output on retry failure.
+      }
+    }
   }
   // The gate drops a stand-in before TTS (queue.speakable), so `lines` leaves
   // it out: callers report and record these lines as what aired. A discussion

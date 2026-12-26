@@ -363,7 +363,10 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // pick's look-ahead moment (showAt) so the anchored playlist is the show's
   // that will be on air when the pick plays — same clock as pickSystem's brief
   // and buildTools' locks.
-  const activeShow = settings.resolvePickShow(showAt ?? new Date());
+  const lookaheadShow = settings.resolvePickShow(showAt ?? new Date());
+  const currentShow = settings.resolvePickShow(new Date());
+  // RADIO-37: keep a strict show genre lock active until the hour actually ends when the next hour is empty
+  const activeShow = lookaheadShow ?? (currentShow?.filtersStrict ? currentShow : null);
   const playlistPool = activeShow ? await timePhase('pick.playlistPool', () => resolveShowPlaylistPool(activeShow)) : null;
   const playlistLock = playlistPool && activeShow?.playlistStrict ? playlistPool.ids : null;
   const playlistTracks = playlistPool?.tracks ?? null;

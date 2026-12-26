@@ -8,11 +8,12 @@ import { soulBrief } from '../core/pure.js';
 import { djObject } from '../strategy/object.js';
 import { buildContextLines } from './context.js';
 import { onAirLocationGrounding } from './grounding.js';
+import { cleanRuArtistName, cleanRuTrackTitle, findRuSpeechViolations, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471 — it dominated every segment); the dedicated
 // weather skill owns that beat.
-const BANTER_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival', 'show', 'listeners'];
+const BANTER_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival', 'show'];
 
 // The exchange stays short by construction: radio banter that runs past ~6
 // lines stops being a break and starts being a podcast.
@@ -76,24 +77,58 @@ export async function generateBanter({
   // owns the language and spoken-name policy so pure prompt tests cover it.
   const system = banterSystem({ host, guests, show });
 
+  const isRu = isRussianPersona(host);
+  const cleanArtist = isRu ? cleanRuArtistName(current?.artist) : String(current?.artist || '');
+  const cleanTitle = isRu ? cleanRuTrackTitle(current?.title, cleanArtist) : String(current?.title || '');
+
   const ctxLines = buildContextLines(context, { contextFields: BANTER_CONTEXT_FIELDS, steer: true });
-  if (current?.title) ctxLines.push(`Track that just finished (this dialogue airs AFTER it ends, over a different track — if you mention it, speak strictly in PAST tense, NEVER say "playing now" or "listening to this right now", and NEVER promise what plays next): "${current.title}" by ${current.artist || 'unknown'}`);
+  if (cleanTitle) ctxLines.push(`Track that just finished (this dialogue airs AFTER it ends, over a different track — if you mention it, speak strictly in PAST tense, NEVER say "playing now", "а теперь из..." or "listening to this right now", and NEVER promise what plays next): "${cleanTitle}" by ${cleanArtist || 'unknown'}`);
+  if (isRu) {
+    ctxLines.push('Правила диалога в середине часа: реплики спикеров строго чередуются (не ставь две реплики одного спикера подряд). Обсуждайте только что отзвучавший трек и музыку часа живо, с лёгкой пикировкой характеров. Про чат клуба и заказы в середине часа НЕ упоминайте — чат звучит только в открытии шоу.');
+  }
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);
   const prompt = `${ctxLines.join('\n')}\n\nWrite the exchange.`;
+
+  const byId = new Map(cast.map((p: any) => [p.id, p]));
+  const mapLines = (rawOut: any) => {
+    const mapped = (rawOut?.lines || [])
+      .map((l: any) => ({ persona: byId.get(l.speaker), text: String(l.text || '').trim() }))
+      .filter((l: any) => l.persona && l.text);
+    return isRu ? normalizeRuExchangeLines(mapped) : mapped;
+  };
 
   const out = await djObject({
     system,
     prompt,
     schema,
-    temperature: 0.95,
+    temperature: isRu ? 0.88 : 0.95,
     kind: 'generateBanter',
   });
 
-  const byId = new Map(cast.map((p: any) => [p.id, p]));
-  const lines = (out?.lines || [])
-    .map((l: any) => ({ persona: byId.get(l.speaker), text: String(l.text || '').trim() }))
-    .filter((l: any) => l.persona && l.text);
+  let lines = mapLines(out);
+  if (isRu && lines.length >= 2) {
+    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join(' '), {
+      recap,
+      ignoreNames: [cleanTitle, cleanArtist, show?.name].filter(Boolean),
+    });
+    if (violations.length) {
+      try {
+        const retried = await djObject({
+          system,
+          prompt: `${prompt}${ruSpeechRetryNote(violations)}`,
+          schema,
+          temperature: 0.85,
+          kind: 'generateBanter',
+        });
+        const retryLines = mapLines(retried);
+        const retrySpeakers = new Set(retryLines.map((l: any) => l.persona.id));
+        if (retryLines.length >= 2 && retrySpeakers.size >= 2) lines = retryLines;
+      } catch {
+        // Keep sanitized first exchange on retry failure.
+      }
+    }
+  }
   const speakers = new Set(lines.map((l: any) => l.persona.id));
   if (lines.length < 2 || speakers.size < 2) return null;
   return lines;

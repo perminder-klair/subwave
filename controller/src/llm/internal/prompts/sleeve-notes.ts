@@ -6,6 +6,7 @@ import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
+import { cleanRuTrackTitle } from './ru-speech-guard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -80,8 +81,9 @@ export function briefClubMetaSummary(track: any): string {
   const meta = lookupClubTrackMeta(track);
   if (!meta) return '';
   const parts: string[] = [];
-  if (meta.country) parts.push(meta.country);
-  if (meta.album) parts.push(`album "${meta.album}"`);
+  // RADIO-39: omit country from previous-track summary so links never pair two
+  // countries into the mechanical "From Country A to Country B" stamp.
+  if (meta.album) parts.push(`album "${cleanRuTrackTitle(meta.album)}"`);
   const inst = distinctiveInstruments(meta.instruments);
   if (inst.length) parts.push(inst.slice(0, 2).join(', '));
   return parts.join('; ');
@@ -136,10 +138,11 @@ export function sleeveNotesFor(track: any, stationYear: number | null = null): s
   const club = lookupClubTrackMeta(track);
   const rawAlbum = text(track?.album);
   const title = text(track?.title);
-  const album =
+  const album = cleanRuTrackTitle(
     rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase())
       ? rawAlbum
-      : text(club?.album);
+      : text(club?.album),
+  );
   const albumLower = album.toLocaleLowerCase();
   if (
     album &&
@@ -163,9 +166,8 @@ export function sleeveNotesFor(track: any, stationYear: number | null = null): s
   if (specialInst.length) {
     notes.push(`Notable instruments: ${specialInst.slice(0, 3).join(', ')}.`);
   }
-  if (club?.lyricsExcerpt) {
-    notes.push(`Lyric snippet: "${text(club.lyricsExcerpt, 160)}".`);
-  }
+  // RADIO-39: omit raw Jamendo/external lyric snippets from routine link Sleeve
+  // Notes — DeepSeek translated them word-for-word into clumsy Russian calques.
   const year = trackEraYear(track) ?? (typeof club?.year === 'number' ? club.year : null);
   if (year != null && Number.isInteger(year) && year >= 1880 && (stationYear == null || year <= stationYear)) {
     const ago = releaseYearAgo(year, stationYear);

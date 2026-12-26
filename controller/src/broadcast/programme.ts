@@ -22,6 +22,7 @@ import { handoverOffsetMinutes } from './handover-policy.js';
 import { nextShowBoundaryMs } from './show-boundary.js';
 import { withoutStandIns } from './stand-in-policy.js';
 import { placementRefused } from './placed-line.js';
+import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -475,8 +476,11 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
     const reserved = automaticHostSpeech && kind === preparationSkillAt(ctx);
     if (kind && !reserved) {
       try {
+        const featureBrief = isRussianPersona(speaker)
+          ? `Разговорный музыкальный выход программы «${show.name}» (${show.topic || ''}): обязательно вызови инструмент скилла и построй живой, содержательный диалог только на проверенных данных об артисте, треке и музыке этого часа — без выдуманных биографий, без объявления рубрик и без приглашений в чат.`
+          : `This segment is the planned feature of the programme "${show.name}". Today's feature: ${topic}${plan?.angle ? ` (episode angle: ${plan.angle})` : ''}. Build the segment around it.`;
         const run = await runCapability(kind, ctx, {
-          brief: `This segment is the planned feature of the programme "${show.name}". Today's feature: ${topic}${plan?.angle ? ` (episode angle: ${plan.angle})` : ''}. Build the segment around it.`,
+          brief: featureBrief,
           persona: speaker,
           // Programme beats keep their established ducked/boundary placement;
           // pause-and-talk is for director/skill segments, not the feature arc.

@@ -11,6 +11,7 @@ import { buildContextLines, decoratePrompt, randomSeed } from './context.js';
 import { clipText } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
+import { findRuSpeechViolations, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
@@ -226,8 +227,12 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
 
 export async function generateProgrammeIntro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
   const speaker = persona || settings.getEffectivePersona();
+  const isRu = isRussianPersona(speaker);
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS });
-  ctxLines.push(introTask({ show, plan, speaker, episodeSubject }));
+  ctxLines.push(introTask({ show, plan: isRu ? null : plan, speaker, episodeSubject }));
+  if (isRu) {
+    ctxLines.push('Один раз ненавязчиво напомни слушателям, что впечатлениями и заявками можно делиться в чате лобби клуба. Без приветствий по времени суток («добрый вечер/утро/день»).');
+  }
   return djText({
     system: djSystem(speaker),
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'programme-intro', recap, recentOpeners }),
@@ -247,8 +252,12 @@ export function outroTask({ show, plan = null, speaker = null, nextShowName = nu
 
 export async function generateProgrammeOutro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, nextShowName = null }: any) {
   const speaker = persona || settings.getEffectivePersona();
+  const isRu = isRussianPersona(speaker);
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS });
-  ctxLines.push(outroTask({ show, plan, speaker, nextShowName }));
+  ctxLines.push(outroTask({ show, plan: isRu ? null : plan, speaker, nextShowName }));
+  if (isRu) {
+    ctxLines.push('Закрой час спокойно и просто: без выдуманных итогов, без повторных приглашений в чат и без дежурного «спасибо, что были с нами».');
+  }
   return djText({
     system: djSystem(speaker),
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'programme-outro', recap, recentOpeners }),
@@ -274,9 +283,11 @@ export function featureTask({ show, topic, plan = null, speaker = null }: any): 
 
 export async function generateProgrammeFeature({ show, topic, plan = null, persona = null, context = null, recap = null, recentOpeners = null }: any) {
   const speaker = persona || settings.getEffectivePersona();
+  const isRu = isRussianPersona(speaker);
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS, steer: true });
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
-  ctxLines.push(featureTask({ show, topic, plan, speaker }));
+  ctxLines.push(featureTask({ show, topic, plan: isRu ? null : plan, speaker }));
+  ctxLines.push('Solo segment: you are alone on the mic for this beat. Address the listener directly; NEVER address a co-host by name or ask them a question.');
   return djText({
     system: djSystem(speaker),
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'programme-feature', recap, recentOpeners }),
@@ -376,26 +387,67 @@ export async function generateProgrammeExchange({
     ...guests.map((g: any) => `- ${g.id} — ${g.name} (GUEST): ${soulBrief(g.soul) || 'no notes'}`),
   ].join('\n');
 
-  const beatTask = beat === 'outro'
-    ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
-    : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`;
+  const isRu = isRussianPersona(host);
+  const beatTask = isRu
+    ? (beat === 'outro'
+      ? `Финал часа «${show.name}»: 2–3 короткие чередующиеся реплики (никогда не ставь две реплики одного спикера подряд). Спокойное, живое прощание со слушателями — БЕЗ выдуманных итогов, БЕЗ повторного приглашения в чат, БЕЗ взаимных благодарностей между ведущими и БЕЗ дежурного «спасибо, что были с нами».${nextShowName ? ` Следом в сетке «${nextShowName}» — можно коротко упомянуть.` : ' После этого шоу эфир уходит на паузу — просто попрощайтесь до следующего выпуска, не говорите, что музыка продолжит играть.'}`
+      : `Начало часа «${show.name}»: 3–4 короткие чередующиеся реплики (начинает ведущий шоу, спикеры строго чередуются, никогда две реплики одного спикера подряд). Живо откройте программу, покажите химию характеров ведущих вокруг музыки этого часа. ОДИН раз ненавязчиво скажите СЛУШАТЕЛЯМ (именно в зал, а не соведущему, чтобы соведущий не отвечал на это), что впечатлениями и заказами можно делиться в чате лобби клуба. Без пересказа формата лозунгами, без анонса рубрик и без приветствий по времени суток («добрый вечер/утро/день»).`)
+    : (beat === 'outro'
+      ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
+      : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`);
 
   const system = exchangeSystem({ host, show, castBlock, beatTask });
 
-  const ctxLines = exchangeContextLines({ beat, show, plan, context, recap, recentOpeners, episodeSubject });
+  const ctxLines = exchangeContextLines({
+    beat,
+    show,
+    plan: isRu ? null : plan,
+    context,
+    recap,
+    recentOpeners,
+    episodeSubject,
+  });
+
+  const prompt = `${ctxLines.join('\n')}\n\nWrite the exchange.`;
+  const kind = beat === 'outro' ? 'generateProgrammeOutroExchange' : 'generateProgrammeIntroExchange';
+  const byId = new Map(cast.map((p: any) => [p.id, p]));
+  const mapLines = (rawOut: any) => {
+    const mapped = (rawOut?.lines || [])
+      .map((l: any) => ({ persona: byId.get(l.speaker), text: String(l.text || '').trim() }))
+      .filter((l: any) => l.persona && l.text);
+    return isRu ? normalizeRuExchangeLines(mapped) : mapped;
+  };
 
   const out = await djObject({
     system,
-    prompt: `${ctxLines.join('\n')}\n\nWrite the exchange.`,
+    prompt,
     schema,
-    temperature: 0.95,
-    kind: beat === 'outro' ? 'generateProgrammeOutroExchange' : 'generateProgrammeIntroExchange',
+    temperature: isRu ? 0.88 : 0.95,
+    kind,
   });
 
-  const byId = new Map(cast.map((p: any) => [p.id, p]));
-  const lines = (out?.lines || [])
-    .map((l: any) => ({ persona: byId.get(l.speaker), text: String(l.text || '').trim() }))
-    .filter((l: any) => l.persona && l.text);
+  let lines = mapLines(out);
+  if (isRu && lines.length) {
+    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join(' '), {
+      recap,
+      ignoreNames: [show?.name].filter(Boolean),
+    });
+    if (violations.length) {
+      try {
+        const retried = await djObject({
+          system,
+          prompt: `${prompt}${ruSpeechRetryNote(violations)}`,
+          schema,
+          temperature: 0.85,
+          kind,
+        });
+        const retryLines = mapLines(retried);
+        if (retryLines.length) lines = retryLines;
+      } catch {
+        // Keep sanitized first exchange on retry failure.
+      }
+    }
+  }
   // Unlike banter, a single-voice result is still a usable open/close — it
   // just airs as the host alone. Only an empty exchange is a failure.
   if (!lines.length) return null;
