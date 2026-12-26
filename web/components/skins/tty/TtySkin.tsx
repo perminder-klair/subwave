@@ -68,7 +68,7 @@ import { createTuiScreen } from './term/tuiScreen';
 import { useSignal } from './term/useSignal';
 import { useAsciiCover } from './useAsciiCover';
 import {
-  createTtyMotion, drawTty, type ScrollId, type TargetId, type TtyLayout, type TtyModel,
+  bootRest, createTtyMotion, drawTty, type ScrollId, type TargetId, type TtyLayout, type TtyModel,
 } from './view';
 
 const isFlag = (v: unknown): v is '1' | '0' => v === '1' || v === '0';
@@ -386,7 +386,7 @@ export default function TtySkin(_props: SkinProps) {
 
   const [grid, setGrid] = useState<GridLayout | null>(null);
   const [layout, setLayout] = useState<TtyLayout>(EMPTY_LAYOUT);
-  const painter = useRef<{ paint: (g: Grid, t: number, env: PaintEnv) => void } | null>(null);
+  const painter = useRef<{ paint: (g: Grid, t: number, env: PaintEnv) => number } | null>(null);
   painter.current ??= (() => {
     let model: TtyModel | null = null;
     let out: TtyLayout = EMPTY_LAYOUT;
@@ -443,6 +443,7 @@ export default function TtySkin(_props: SkinProps) {
           published = key;
           setLayout(out);
         }
+        return bootRest(model);
       },
     };
   })();
@@ -514,7 +515,7 @@ export default function TtySkin(_props: SkinProps) {
           fps={20}
           still={calm}
           stillAt={focus ? 7.3 : 4}
-          frame={still}
+          frame={still ?? covered}
           lineHeight={LINE_HEIGHT}
           glow
           onLayout={setGrid}

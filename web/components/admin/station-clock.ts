@@ -20,6 +20,12 @@ export interface ClockFace {
   day: boolean;
 }
 
+/** Where the seconds sit in a printed time, whatever follows them ("9:41:07 pm"). */
+export function secondsAt(time: string): [from: number, to: number] {
+  const m = /^\d+:\d+:/.exec(time);
+  return m ? [m[0].length, m[0].length + 2] : [0, 0];
+}
+
 export function clockFace(now: number, tz: string | null, locale: StationLocale): ClockFace {
   const at = (type: Intl.DateTimeFormatPartTypes): number => {
     const parts = new Intl.DateTimeFormat('en-GB', {

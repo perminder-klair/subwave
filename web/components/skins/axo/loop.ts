@@ -67,6 +67,13 @@ export function frameGate(minMs: number): (now: number) => boolean {
   };
 }
 
+/** Whether the loop can stop: nothing is playing or tuning, and everything it
+ *  moves has landed. A cone's scale is written to a thousandth, so a kick this
+ *  small already draws as none. */
+export function atRest(s: { phase: string; arm: number; armTarget: number; punch: number; scrolling: boolean }): boolean {
+  return s.phase !== 'live' && s.phase !== 'connecting' && s.arm === s.armTarget && s.punch < 0.004 && !s.scrolling;
+}
+
 /** What the speakers hear each frame. `bins` is the analyser's frame, null
  *  where it can't be read (iOS). Once it has carried a sound its silence is
  *  believed and the speakers rest; until then all zeros may be a WebKit build
