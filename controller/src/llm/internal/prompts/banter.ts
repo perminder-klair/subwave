@@ -134,7 +134,7 @@ export async function generateBanter({
 
   let lines = mapLines(out);
   if (isRu && lines.length >= 2) {
-    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join(' '), {
+    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join('\n'), {
       recap,
       ignoreNames: [cleanTitle, cleanArtist, show?.name].filter(Boolean),
     });

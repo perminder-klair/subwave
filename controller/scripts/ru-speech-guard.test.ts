@@ -66,7 +66,11 @@ assert.equal(merged[1].text, 'Ответ Джимми.');
 
 // Cliché & parasite detection (Wave 1 + Wave 2)
 assert.ok(findRuSpeechViolations('Ну что, поехали в новый час!').includes('ну что'));
-assert.ok(findRuSpeechViolations('Это был тот самый трек, который держит.').includes('тот самый'));
+assert.ok(findRuSpeechViolations('Это был тот самый трек, который держит.').includes('тот самый / тот случай'));
+assert.ok(findRuSpeechViolations('Панк без наворотов, ровно тот случай, когда группе хватает пары аккордов.').includes('тот самый / тот случай'));
+assert.ok(findRuSpeechViolations('Predator отыграл, и это тот случай, когда название простенькое.').includes('тот самый / тот случай'));
+assert.ok(findRuSpeechViolations('Джимми сказал фразу.\nИменно. RIDDIMPERIALISM держали ритм.').includes('именно / вот именно'));
+assert.ok(findRuSpeechViolations('Держит крепко, без лишних украшений.').includes('без лишних слов'));
 assert.ok(findRuSpeechViolations('А теперь Sinkhole с новым треком.').includes('дикторский штамп «а теперь»'));
 assert.ok(findRuSpeechViolations('Как раз то, что нужно для субботы.').includes('как раз то, что нужно'));
 assert.ok(findRuSpeechViolations('Держим гитары погромче!').includes('погромче'));

@@ -260,7 +260,7 @@ export async function generateProgrammeOutro({ show, plan = null, persona = null
   }
   return djText({
     system: djSystem(speaker),
-    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'programme-outro', recap, recentOpeners }),
+    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'programme-outro', recap: isRu ? null : recap, recentOpeners }),
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateProgrammeOutro',
     speaker,
@@ -403,7 +403,7 @@ export async function generateProgrammeExchange({
     show,
     plan: isRu ? null : plan,
     context,
-    recap,
+    recap: isRu && beat === 'outro' ? null : recap,
     recentOpeners,
     episodeSubject,
   });
@@ -428,7 +428,7 @@ export async function generateProgrammeExchange({
 
   let lines = mapLines(out);
   if (isRu && lines.length) {
-    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join(' '), {
+    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join('\n'), {
       recap,
       ignoreNames: [show?.name].filter(Boolean),
     });

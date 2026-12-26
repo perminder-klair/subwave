@@ -163,7 +163,7 @@ export async function runCohostedCapability({
   if (isRu) {
     const npArtist = cleanRuArtistName(context?.nowPlaying?.artist);
     const npTitle = cleanRuTrackTitle(context?.nowPlaying?.title, npArtist);
-    const violations = findRuSpeechViolations(lines.map((l) => l.text).join(' '), {
+    const violations = findRuSpeechViolations(lines.map((l) => l.text).join('\n'), {
       ignoreNames: [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist, npArtist, npTitle].filter(Boolean).map(String),
     });
     if (countRuChatMentions(lines) > 0) violations.push('упоминание чата в рубрике середины часа');
