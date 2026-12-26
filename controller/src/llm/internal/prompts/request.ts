@@ -21,6 +21,7 @@ const VIBE_MOODS: ReadonlyArray<readonly [vibe: string, ...moods: string[]]> = [
   ['late night, midnight, after hours', 'night'],
   ['morning coffee, breakfast, sunrise', 'morning'],
   ['evening, sundown, dusk', 'evening'],
+  ['pumped up, hype, high energy', 'energetic'],
   ['working out, gym, run', 'workout'],
   ['focus, deep work, study', 'focus'],
   ['driving, road trip, motorway, late-night drive', 'driving'],

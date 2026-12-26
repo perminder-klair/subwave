@@ -31,7 +31,7 @@ Each candidate carries a "source" tag — a hint about where it came from:
 - mood-library: matches the room's mood
 - mood-wildcard: from a different mood than the room's — a small detour, for when the set has earned a change
 - listener-liked: listeners hit the like button on this recently — a proven crowd-pleaser on this station
-- explore: drawn from the whole library, least recently aired first — a way out of a familiar lane
+- explore: a random draw from the whole library, leaning towards tracks not aired lately — a way out of a familiar lane
 - random: a wildcard for breaking a predictable run
 Use it to balance familiarity against discovery. An embedding-similar or
 audio-similar candidate may carry a "similarity" (0–1, higher = closer) — a high

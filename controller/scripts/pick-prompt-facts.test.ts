@@ -17,13 +17,14 @@ const fieldText = (schema: z.ZodType) => JSON.stringify(z.toJSONSchema(schema, {
 const mapped = () => [...requestMatcherSystem(null).matchAll(/^- .+ → (.+)$/gm)].map((m) => m[1]);
 const exampleMoods = () => [...requestMatcherSystem(null).matchAll(/"mood":"([^"]+)"/g)].map((m) => m[1]);
 
-test('the default station is offered every shipped mood, one per vibe', () => {
+test('the default station is offered every shipped mood, and each vibe maps to one it has', () => {
   const vocab = settings.moodVocab();
   assert.ok(moodTool().includes(vocab.join(', ')));
   assert.ok(fieldText(requestMatchSchema()).includes(vocab.join('|')));
-  assert.equal(mapped().length, 17, 'every vibe line is there');
+  assert.equal(mapped().length, 18, 'every vibe line is there');
   for (const mood of [...mapped(), ...exampleMoods()]) assert.ok(vocab.includes(mood), `"${mood}" is one mood the station has`);
   assert.match(requestMatcherSystem(null), /late-night drive → driving/);
+  assert.match(requestMatcherSystem(null), /pumped up, hype, high energy → energetic/);
 });
 
 test('an edited vocabulary reaches the mood tool and the request matcher', async () => {
