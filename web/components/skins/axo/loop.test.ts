@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FRAME_MS, createEar, createWriter, frameGate, type LoopNode } from './loop';
+import { FRAME_MS, atRest, createEar, createWriter, frameGate, type LoopNode } from './loop';
 
 function node() {
   const calls: string[] = [];
@@ -93,4 +93,15 @@ test('an analyser that has never carried a sound, or is not there, gets the stan
     }
     assert.ok(top - low > 0.3, 'the pulse beats');
   }
+});
+
+test('the loop stops only when nothing plays or tunes and everything has landed', () => {
+  const parked = { phase: 'standby', arm: 4, armTarget: 4, punch: 0, scrolling: false };
+  assert.ok(atRest(parked));
+  assert.ok(atRest({ ...parked, phase: 'offline' }));
+  assert.ok(!atRest({ ...parked, phase: 'live' }));
+  assert.ok(!atRest({ ...parked, phase: 'connecting' }), 'the needle is sweeping');
+  assert.ok(!atRest({ ...parked, arm: 4.2 }), 'the arm is on its way back');
+  assert.ok(!atRest({ ...parked, punch: 0.2 }), 'a cone is still out');
+  assert.ok(!atRest({ ...parked, scrolling: true }), 'a long line still scrolls');
 });

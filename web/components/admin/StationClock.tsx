@@ -5,11 +5,13 @@ import { Moon, Sun } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { StationLocale } from '@/lib/format';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card';
-import { clockFace, viewerTime, type ClockFace } from './station-clock';
+import { clockFace, secondsAt, viewerTime, type ClockFace } from './station-clock';
 import styles from './StationClock.module.css';
 
 // The station's clock in the top bar, a broadcast studio's: a small dial whose
-// rim fills with the seconds, and digits that roll. In the last five seconds of
+// rim fills with the seconds, and minutes and hours that roll. The seconds only
+// change: a roll a second had every admin page drawing for a quarter of its
+// life. In the last five seconds of
 // an hour and on the hour it pulses with the six pips. Hovering (or focusing)
 // it brings down the full dial, with a lamp for every second.
 //
@@ -73,28 +75,34 @@ function StudioDial({ face, time }: { face: ClockFace; time: string }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
         {face.day ? <Sun size={14} aria-hidden="true" className="text-muted" /> : <Moon size={14} aria-hidden="true" className="text-muted" />}
-        <Digits text={time} className={cn('text-[24px] leading-none font-bold tabular-nums', face.pip && styles.pip)} />
+        <Digits text={time} rolls="all" className={cn('text-[24px] leading-none font-bold tabular-nums', face.pip && styles.pip)} />
         <span className="text-[11px] text-muted">{face.date}</span>
       </div>
     </div>
   );
 }
 
-/** Each character keyed by itself, so only the digits that change roll. */
-function Digits({ text, className }: { text: string; className?: string }) {
+/** A rolling character is keyed by itself, so only the digits that change roll;
+ *  a still one keeps its node. */
+function Digits({ text, rolls, className }: { text: string; rolls: 'all' | 'minutes' | 'none'; className?: string }) {
+  const [from, to] = secondsAt(text);
   return (
     <span className={cn('inline-flex overflow-hidden whitespace-pre', className)} aria-hidden="true">
-      {[...text].map((ch, i) => <span key={`${i}${ch}`} className={styles.digit}>{ch}</span>)}
+      {[...text].map((ch, i) => {
+        const roll = rolls === 'all' || (rolls === 'minutes' && (i < from || i >= to));
+        return <span key={roll ? `${i}${ch}` : i} className={cn(styles.digit, roll && styles.roll)}>{ch}</span>;
+      })}
     </span>
   );
 }
 
-function Face({ face, fit }: { face: ClockFace | null; fit: Fit }) {
+/** `still` for the copies that are only measured: hidden, a roll still draws. */
+function Face({ face, fit, still }: { face: ClockFace | null; fit: Fit; still?: boolean }) {
   return (
     <>
       <MiniDial face={face} />
       {fit === 'full' && face && <span className="font-normal text-muted">{face.date}</span>}
-      {fit !== 'dial' && <Digits text={face?.time ?? PLACEHOLDER} className={cn(!face && 'text-muted', face?.pip && styles.pip)} />}
+      {fit !== 'dial' && <Digits text={face?.time ?? PLACEHOLDER} rolls={still ? 'none' : 'minutes'} className={cn(!face && 'text-muted', !still && face?.pip && styles.pip)} />}
     </>
   );
 }
@@ -145,8 +153,8 @@ export default function StationClock({ tz, locale, show }: StationClockProps) {
   return (
     <span ref={slotRef} className="relative flex min-w-0 flex-1 items-center justify-end">
       <span className="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true">
-        <span ref={fullRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="full" /></span>
-        <span ref={shortRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="short" /></span>
+        <span ref={fullRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="full" still /></span>
+        <span ref={shortRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="short" still /></span>
       </span>
       {fit && (
         <HoverCard openDelay={180} closeDelay={120} open={open && !!face} onOpenChange={setOpen}>

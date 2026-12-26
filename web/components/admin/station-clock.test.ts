@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clockFace, viewerTime } from './station-clock';
+import { clockFace, secondsAt, viewerTime } from './station-clock';
 
 const t = (iso: string) => Date.parse(iso);
 
@@ -40,4 +40,13 @@ test('the viewer’s own time shows only when it differs', () => {
   assert.equal(viewerTime(now, 'Europe/London', 'en-GB', 'UTC'), null);
   assert.equal(viewerTime(now, 'Europe/London', 'en-GB', 'Europe/Paris'), '17:48');
   assert.equal(viewerTime(now, null, 'en-GB', 'Europe/Paris'), null);
+});
+
+test('the seconds are found in either convention, and nowhere in a placeholder', () => {
+  const seconds = (time: string) => time.slice(...secondsAt(time));
+  assert.equal(seconds('16:48:03'), '03');
+  assert.equal(seconds('9:41:07 pm'), '07');
+  assert.equal(seconds(clockFace(t('2026-12-22T16:48:03Z'), 'UTC', 'en-GB').time), '03');
+  assert.equal(seconds(clockFace(t('2026-12-22T16:48:09Z'), 'UTC', 'en-US').time), '09');
+  assert.equal(seconds('--:--:--'), '');
 });

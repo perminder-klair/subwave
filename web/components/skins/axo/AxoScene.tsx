@@ -22,7 +22,7 @@ import { cn } from '@/lib/cn';
 import { useAnalyser } from '@/lib/hooks';
 import { round2 } from '@/components/iso/geometry';
 import { AXO, LID_SHEET, VIEWBOX, arcOpacity, arcPath, armAngle, knobAngle, type DrawnBlock, type RackLevel } from './geometry';
-import { FRAME_MS, createEar, createWriter, frameGate } from './loop';
+import { atRest, createEar, createWriter, FRAME_MS, frameGate } from './loop';
 import { SIDE_SIZE, lidWords, lidWordsLayout } from './lidLyrics';
 import { EYEBROW_CHARS, ROW, SCREEN, SEGMENTS, clip, screenLayout, type LidScreenInfo } from './screen';
 import { isPowered, type ListenPhase } from '../shared';
@@ -157,6 +157,7 @@ function AxoScene(props: AxoSceneProps) {
   const { ready, read } = useAnalyser(audioRef, audible && !calm);
   const analyser = useRef({ ready, read });
   analyser.current = { ready, read };
+  const wake = useRef<() => void>(() => {});
 
   useEffect(() => {
     const root = rootRef.current;
@@ -177,7 +178,7 @@ function AxoScene(props: AxoSceneProps) {
 
     let visible = true;
     const io = 'IntersectionObserver' in window
-      ? new IntersectionObserver(es => { visible = es.some(e => e.isIntersecting); })
+      ? new IntersectionObserver(es => { visible = es.some(e => e.isIntersecting); if (visible) wake.current(); })
       : null;
     io?.observe(root);
 
@@ -191,8 +192,9 @@ function AxoScene(props: AxoSceneProps) {
     let raf = 0;
 
     const tick = (now: number) => {
+      raf = 0;
+      if (!visible) return;
       raf = requestAnimationFrame(tick);
-      if (!visible) { last = now; return; }
       if (!due(now)) return;
       const p = latest.current;
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -252,6 +254,7 @@ function AxoScene(props: AxoSceneProps) {
         for (const el of lcds) w.style(el, 'opacity', null);
       }
 
+      let scrolling = false;
       for (const m of marquees) {
         // Re-measure on a new line, and now and then besides: the web font
         // may land after the first measure, and a tree that was hidden
@@ -261,15 +264,32 @@ function AxoScene(props: AxoSceneProps) {
         if (t - m.measured > 3) { m.len = m.el.getComputedTextLength(); m.measured = t; }
         const over = m.len - LCD_ROOM;
         if (over <= 0) { w.attr(m.el, 'transform', null); continue; }
+        scrolling = true;
         const run = over / MARQUEE_SPEED;
         const u = (t - m.t0) % (MARQUEE_HOLD * 2 + run);
         const x = u < MARQUEE_HOLD ? 0 : Math.min(over, (u - MARQUEE_HOLD) * MARQUEE_SPEED);
         w.attr(m.el, 'transform', `translate(${(-x).toFixed(1)} 0)`);
       }
+      // Waiting for a press, the loop itself is the cost: an empty frame, 60
+      // times a second. It stops here and `wake` starts it again.
+      if (atRest({ phase: p.phase, arm, armTarget, punch, scrolling })) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
     };
-    raf = requestAnimationFrame(tick);
+    wake.current = () => {
+      // The line may be a new one, or in a face that has only now landed.
+      for (const m of marquees) m.measured = -Infinity;
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
+    wake.current();
+    // A resting loop would never notice the display's face arriving late.
+    const onFonts = () => wake.current();
+    document.fonts?.addEventListener('loadingdone', onFonts);
 
     return () => {
+      document.fonts?.removeEventListener('loadingdone', onFonts);
+      wake.current = () => {};
       cancelAnimationFrame(raf);
       io?.disconnect();
       // Hand every node back to the still frame the render paints.
@@ -282,6 +302,9 @@ function AxoScene(props: AxoSceneProps) {
       }
     };
   }, [calm]);
+
+  // What can move a resting drawing: the phase, and the line on the display.
+  useEffect(() => { wake.current(); }, [phase, drawn.lcd]);
 
   const tick = useMemo(() => ({ ratio, counter, screen, song }), [ratio, counter, screen, song]);
 
