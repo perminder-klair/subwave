@@ -6,7 +6,7 @@ import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
-import { cleanRuTrackTitle } from './ru-speech-guard.js';
+import { cleanRuTrackTitle, formatRuGenres, formatRuInstruments } from './ru-speech-guard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -77,14 +77,16 @@ export function lookupClubTrackMeta(track: any): ClubTrackMeta | null {
   return null;
 }
 
-export function briefClubMetaSummary(track: any): string {
+export function briefClubMetaSummary(track: any, russian = false): string {
   const meta = lookupClubTrackMeta(track);
   if (!meta) return '';
   const parts: string[] = [];
   // RADIO-39: omit country from previous-track summary so links never pair two
   // countries into the mechanical "From Country A to Country B" stamp.
   if (meta.album) parts.push(`album "${cleanRuTrackTitle(meta.album)}"`);
-  const inst = distinctiveInstruments(meta.instruments);
+  const inst = russian
+    ? formatRuInstruments(meta.instruments, { notableOnly: true })
+    : distinctiveInstruments(meta.instruments);
   if (inst.length) parts.push(inst.slice(0, 2).join(', '));
   return parts.join('; ');
 }
@@ -124,6 +126,7 @@ function parseTagList(raw: unknown): string[] {
 const GENERIC_INSTRUMENTS = new Set([
   'electricguitar', 'guitar', 'acousticguitar', 'drums', 'bass', 'bassguitar',
   'synthesizer', 'synth', 'voice', 'vocal', 'vocals', 'beat', 'computer',
+  'electroamplified',
 ]);
 
 function distinctiveInstruments(list?: string[]): string[] {
@@ -133,7 +136,11 @@ function distinctiveInstruments(list?: string[]): string[] {
     .filter((x) => x && !GENERIC_INSTRUMENTS.has(x));
 }
 
-export function sleeveNotesFor(track: any, stationYear: number | null = null): string[] {
+export function sleeveNotesFor(
+  track: any,
+  stationYear: number | null = null,
+  opts: { russian?: boolean } = {},
+): string[] {
   const notes: string[] = [];
   const club = lookupClubTrackMeta(track);
   const rawAlbum = text(track?.album);
@@ -157,12 +164,17 @@ export function sleeveNotesFor(track: any, stationYear: number | null = null): s
   }
   const genres = parseTagList(track?.genres);
   if (genres.length) {
-    notes.push(`Genre: ${genres.map((g) => g.replace(/_/g, ' / ')).join(', ')}.`);
+    const formattedGenres = opts.russian
+      ? formatRuGenres(genres, club?.tags)
+      : genres.map((g) => g.replace(/_/g, ' / '));
+    if (formattedGenres.length) notes.push(`Genre: ${formattedGenres.join(', ')}.`);
   }
   if (club?.language === 'instrumental') {
     notes.push('Instrumental track (no vocals).');
   }
-  const specialInst = distinctiveInstruments(club?.instruments);
+  const specialInst = opts.russian
+    ? formatRuInstruments(club?.instruments, { notableOnly: true })
+    : distinctiveInstruments(club?.instruments);
   if (specialInst.length) {
     notes.push(`Notable instruments: ${specialInst.slice(0, 3).join(', ')}.`);
   }
@@ -203,8 +215,9 @@ export function contextSleeveNotesFor(
   track: any,
   stationHistoryNote: string | null = null,
   stationYear: number | null = null,
+  opts: { russian?: boolean } = {},
 ): string[] {
-  const notes = sleeveNotesFor(track, stationYear);
+  const notes = sleeveNotesFor(track, stationYear, opts);
   // A qualifying first play is a deliberately scarce current-music cue, so it
   // takes one of the two link slots ahead of routine album/year metadata.
   if (stationHistoryNote) notes.unshift(stationHistoryNote);

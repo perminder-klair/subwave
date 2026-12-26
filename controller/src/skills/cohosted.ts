@@ -8,7 +8,7 @@ import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { requiresGrounding, standDownReason } from './abstain-policy.js';
-import { findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../llm/internal/prompts/ru-speech-guard.js';
+import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
   id: string;
@@ -158,9 +158,12 @@ export async function runCohostedCapability({
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
   }
   if (isRu) {
+    const npArtist = cleanRuArtistName(context?.nowPlaying?.artist);
+    const npTitle = cleanRuTrackTitle(context?.nowPlaying?.title, npArtist);
     const violations = findRuSpeechViolations(lines.map((l) => l.text).join(' '), {
-      ignoreNames: [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist].filter(Boolean).map(String),
+      ignoreNames: [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist, npArtist, npTitle].filter(Boolean).map(String),
     });
+    if (countRuChatMentions(lines) > 0) violations.push('упоминание чата в рубрике середины часа');
     if (violations.length) {
       try {
         const retryPrompt = `${situation}${capturedToolData && !(capturedToolData as any).error ? dataBlock(capturedToolData) : ''}\n\n${ask}${ruSpeechRetryNote(violations)}`;

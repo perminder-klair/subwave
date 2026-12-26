@@ -8,7 +8,9 @@ import { soulBrief } from '../core/pure.js';
 import { djObject } from '../strategy/object.js';
 import { buildContextLines } from './context.js';
 import { onAirLocationGrounding } from './grounding.js';
-import { cleanRuArtistName, cleanRuTrackTitle, findRuSpeechViolations, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
+import * as library from '../../../music/library.js';
+import { lookupClubTrackMeta } from './sleeve-notes.js';
+import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471 — it dominated every segment); the dedicated
@@ -83,6 +85,30 @@ export async function generateBanter({
 
   const ctxLines = buildContextLines(context, { contextFields: BANTER_CONTEXT_FIELDS, steer: true });
   if (cleanTitle) ctxLines.push(`Track that just finished (this dialogue airs AFTER it ends, over a different track — if you mention it, speak strictly in PAST tense, NEVER say "playing now", "а теперь из..." or "listening to this right now", and NEVER promise what plays next): "${cleanTitle}" by ${cleanArtist || 'unknown'}`);
+  if (isRu && current) {
+    const libTrack = current?.id && typeof (library as any).getTrack === 'function' ? (library as any).getTrack(current.id) : null;
+    const enriched = libTrack ? { ...libTrack, ...current, genres: current?.genres ?? libTrack.genres } : current;
+    const club = lookupClubTrackMeta(enriched);
+    const rawGenres = Array.isArray(enriched?.genres)
+      ? enriched.genres.map(String)
+      : (typeof enriched?.genres === 'string' && enriched.genres.startsWith('[') ? (() => { try { return JSON.parse(enriched.genres); } catch { return []; } })() : []);
+    const ruGenres = formatRuGenres(rawGenres, club?.tags);
+    const cardParts: string[] = [];
+    if (ruGenres.length) cardParts.push(`жанр: ${ruGenres.join(', ')}`);
+    const rawAlb = String(club?.album || enriched?.album || '').trim();
+    if (rawAlb && !/^\[?unknown/i.test(rawAlb)) cardParts.push(`альбом «${cleanRuTrackTitle(rawAlb, cleanArtist)}»`);
+    if (club?.country) cardParts.push(`страна: ${club.country}`);
+    const yr = club?.year || enriched?.year;
+    if (yr) cardParts.push(`год: ${yr}`);
+    if (club?.language === 'instrumental') cardParts.push('инструментал без вокала');
+    const ruInst = formatRuInstruments(club?.instruments, { notableOnly: false });
+    if (cardParts.length) ctxLines.push(`Проверенная карточка отзвучавшего трека: ${cardParts.join('; ')}.`);
+    if (ruInst.length) {
+      ctxLines.push(`Проверенные инструменты в записи: ${ruInst.join(', ')} (ЗАПРЕЩЕНО упоминать гитары, клавиши, духовые или любые другие инструменты, которых нет в этом списке!).`);
+    } else {
+      ctxLines.push('Инструменты в карточке трека НЕ указаны — ЗАПРЕЩЕНО додумывать конкретные инструменты (гитары, клавиши, бочку, духовые и т.д.), обсуждайте общее настроение, ритм или подачу.');
+    }
+  }
   if (isRu) {
     ctxLines.push('Правила диалога в середине часа: реплики спикеров строго чередуются (не ставь две реплики одного спикера подряд). Обсуждайте только что отзвучавший трек и музыку часа живо, с лёгкой пикировкой характеров. Про чат клуба и заказы в середине часа НЕ упоминайте — чат звучит только в открытии шоу.');
   }
@@ -112,6 +138,7 @@ export async function generateBanter({
       recap,
       ignoreNames: [cleanTitle, cleanArtist, show?.name].filter(Boolean),
     });
+    if (countRuChatMentions(lines) > 0) violations.push('упоминание чата/заявок в середине часа');
     if (violations.length) {
       try {
         const retried = await djObject({

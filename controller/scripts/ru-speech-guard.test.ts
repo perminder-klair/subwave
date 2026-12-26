@@ -3,9 +3,13 @@ import {
   isRussianPersona,
   cleanRuArtistName,
   cleanRuTrackTitle,
+  formatRuInstruments,
+  formatRuGenres,
   sanitizeRuSpokenLine,
   normalizeRuExchangeLines,
   findRuSpeechViolations,
+  countRuChatMentions,
+  hasRuDoubleSignoff,
   ruSpeechRetryNote,
   pickRuLinkStyle,
 } from '../src/llm/internal/prompts/ru-speech-guard.js';
@@ -31,6 +35,22 @@ assert.equal(
   cleanRuTrackTitle('Walk alone (The Red Stone and The Last Stop)', 'Ground & Leaves'),
   'Walk alone (The Red Stone and The Last Stop)',
 );
+assert.equal(cleanRuTrackTitle('- 01 - Quien Sabe', 'ZAPATRUS'), 'Quien Sabe');
+assert.equal(cleanRuTrackTitle('03. Night Train', 'Some Band'), 'Night Train');
+assert.equal(cleanRuTrackTitle('7 Seconds', 'Youssou N Dour'), '7 Seconds');
+
+// Instruments & genres formatting
+assert.deepEqual(
+  formatRuInstruments(['electricguitar', 'electroamplified', 'saxophone', 'computer']),
+  ['электрогитара', 'саксофон'],
+);
+assert.deepEqual(
+  formatRuInstruments(['electricguitar', 'electroamplified', 'saxophone'], { notableOnly: true }),
+  ['саксофон'],
+);
+assert.deepEqual(formatRuGenres(['funk_soul'], ['funk', 'groove']), ['фанк']);
+assert.deepEqual(formatRuGenres(['funk_soul'], ['soul']), ['соул']);
+assert.deepEqual(formatRuGenres(['rock_and_roll', 'new_wave']), ['рок-н-ролл', 'нью-вейв']);
 
 // Speaker prefix sanitizer & exchange merger
 assert.equal(sanitizeRuSpokenLine('Марта: Привет, слушатели.'), 'Привет, слушатели.');
@@ -44,16 +64,24 @@ assert.equal(merged.length, 2);
 assert.equal(merged[0].text, 'Первая фраза. Вторая фраза.');
 assert.equal(merged[1].text, 'Ответ Джимми.');
 
-// Cliché & parasite detection
+// Cliché & parasite detection (Wave 1 + Wave 2)
 assert.ok(findRuSpeechViolations('Ну что, поехали в новый час!').includes('ну что'));
-assert.ok(findRuSpeechViolations('Это был тот самый случай, когда песня держит.').includes('тот самый случай'));
+assert.ok(findRuSpeechViolations('Это был тот самый трек, который держит.').includes('тот самый'));
+assert.ok(findRuSpeechViolations('А теперь Sinkhole с новым треком.').includes('дикторский штамп «а теперь»'));
 assert.ok(findRuSpeechViolations('Как раз то, что нужно для субботы.').includes('как раз то, что нужно'));
 assert.ok(findRuSpeechViolations('Держим гитары погромче!').includes('погромче'));
-assert.ok(findRuSpeechViolations('Ставь на неё ухо — она ответит.').includes('ставь ухо'));
+assert.ok(findRuSpeechViolations('Ставь на неё ухо — она ответит.').includes('калька про ухо/уши'));
+assert.ok(findRuSpeechViolations('Слушатель, держи уши открытыми.').includes('калька про ухо/уши'));
 assert.ok(findRuSpeechViolations('Доживи остаток дня в том же темпе.').includes('доживи остаток'));
 assert.ok(findRuSpeechViolations('Добрый вечер, ты в эфире.').includes('приветствие по времени суток'));
 assert.ok(findRuSpeechViolations('А теперь переносимся в Австралию.').includes('переносимся в страну'));
 assert.ok(findRuSpeechViolations('Вот именно, гитара тут главная.').includes('именно / вот именно'));
+assert.ok(findRuSpeechViolations('Хорошая нота для пустого эфира.').includes('пустой зал/эфир'));
+assert.ok(findRuSpeechViolations('И дышать, честно говоря, некогда.').includes('вводный паразит'));
+assert.ok(findRuSpeechViolations('Спасибо за компанию, было круто.').includes('дежурные благодарности'));
+assert.ok(findRuSpeechViolations('Эта музыка не про форму, а про суть.').includes('штамп «не про X, а про Y»'));
+assert.ok(findRuSpeechViolations('А в сети про эту группу только фильмы.').includes('мета-комментарий про поиск в сети'));
+assert.ok(findRuSpeechViolations('Здесь звук electroamplified и плотный бас.').includes('сырой тег electroamplified'));
 
 // Legal song titles are ignored when passed in ignoreNames
 assert.deepEqual(
@@ -67,13 +95,54 @@ assert.deepEqual(
   [],
 );
 
-// Stem repetition across recap
-const recap = [
+// Stem repetition across recap (2+ lines)
+const recapStems = [
   'Какая неожиданная пластинка в эфире.',
   'Ещё одна неожиданная работа из Австралии.',
-  'Очень неожиданная подача у вокалиста.',
 ].join('\n');
-assert.ok(findRuSpeechViolations('Совсем неожиданная концовка трека.', { recap }).some((v) => v.includes('повтор')));
+assert.ok(findRuSpeechViolations('Совсем неожиданная концовка трека.', { recap: recapStems }).some((v) => v.includes('повтор')));
+
+// Bigram repetition across recap (even 1 prior line)
+const recapBigrams = [
+  'Если что, я за иронию, без соплей.',
+  'Гитары шершавые, бочка дышит.',
+].join('\n');
+assert.ok(
+  findRuSpeechViolations('Гитары гудели, бочка дышала.', { recap: recapBigrams }).some((v) => v.includes('повтор оборота')),
+);
+assert.ok(
+  findRuSpeechViolations('Час прошёл без соплей.', { recap: recapBigrams }).some((v) => v.includes('повтор оборота')),
+);
+
+// Exchange structural guards
+assert.equal(
+  countRuChatMentions([
+    { text: 'Пиши в чат лобби клуба.' },
+    { text: 'Да, заявки там читаем.' },
+  ]),
+  2,
+);
+assert.equal(
+  countRuChatMentions([
+    { text: 'Пиши в чат лобби клуба.' },
+    { text: 'Поехали слушать музыку.' },
+  ]),
+  1,
+);
+assert.equal(
+  hasRuDoubleSignoff([
+    { text: 'До следующего выпуска, слушатель.' },
+    { text: 'Увидимся в подвале.' },
+  ]),
+  true,
+);
+assert.equal(
+  hasRuDoubleSignoff([
+    { text: 'Час вышел плотный и громкий.' },
+    { text: 'Увидимся в подвале.' },
+  ]),
+  false,
+);
 
 // Retry note & link style rotation
 assert.match(ruSpeechRetryNote(['ну что']), /РЕДАКТУРА ЭФИРА/);

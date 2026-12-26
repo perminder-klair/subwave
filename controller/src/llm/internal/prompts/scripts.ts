@@ -7,7 +7,7 @@ import * as settings from '../../../settings.js';
 import { djText } from '../strategy/text.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
-import { cleanRuArtistName, cleanRuTrackTitle, isRussianPersona, pickRuLinkStyle, ruCountryEligible } from './ru-speech-guard.js';
+import { cleanRuArtistName, cleanRuTrackTitle, formatRuGenres, isRussianPersona, pickRuLinkStyle, ruCountryEligible } from './ru-speech-guard.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, decoratePrompt, pickTimePhrase, randomSeed, steerLine } from './context.js';
@@ -127,7 +127,7 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   const isRu = isRussianPersona(speaker);
   const releaseYearMentions = settings.get().djBehaviour.releaseYearMentions;
   const rawSleeves = selectSleeveNotes(
-    contextSleeveNotesFor(enrichedCurrent, stationHistoryNote, stationYear(context?.date)),
+    contextSleeveNotesFor(enrichedCurrent, stationHistoryNote, stationYear(context?.date), { russian: isRu }),
     releaseYearMentionEligible(enrichedCurrent, context, releaseYearMentions),
   );
   const countrySeed = [current?.id || current?.title || '', current?.artist || '', context?.clock?.hhmm || ''].join('|');
@@ -141,12 +141,15 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   if (previous?.title && previous?.artist && (previous.title !== current?.title || previous.artist !== current?.artist)) {
     const prevLib = previous?.id && typeof (library as any).getTrack === 'function' ? (library as any).getTrack(previous.id) : null;
     const prevGenresRaw = previous?.genres ?? prevLib?.genres;
-    let prevGenreStr = '';
-    if (Array.isArray(prevGenresRaw) && prevGenresRaw.length) prevGenreStr = prevGenresRaw.join(', ').replace(/_/g, ' / ');
+    let prevGenresArr: string[] = [];
+    if (Array.isArray(prevGenresRaw) && prevGenresRaw.length) prevGenresArr = prevGenresRaw.map(String);
     else if (typeof prevGenresRaw === 'string' && prevGenresRaw.startsWith('[')) {
-      try { const a = JSON.parse(prevGenresRaw); if (Array.isArray(a) && a.length) prevGenreStr = a.join(', ').replace(/_/g, ' / '); } catch {}
+      try { const a = JSON.parse(prevGenresRaw); if (Array.isArray(a) && a.length) prevGenresArr = a.map(String); } catch {}
     }
-    const prevClub = briefClubMetaSummary(prevLib ? { ...prevLib, ...previous } : previous);
+    const prevGenreStr = prevGenresArr.length
+      ? (isRu ? formatRuGenres(prevGenresArr).join(', ') : prevGenresArr.join(', ').replace(/_/g, ' / '))
+      : '';
+    const prevClub = briefClubMetaSummary(prevLib ? { ...prevLib, ...previous } : previous, isRu);
     const prevMeta = [prevGenreStr, prevClub].filter(Boolean).join('; ');
     const prevArtist = isRu ? cleanRuArtistName(previous.artist) : String(previous.artist);
     const prevTitle = isRu ? cleanRuTrackTitle(previous.title, prevArtist) : String(previous.title);
@@ -442,6 +445,7 @@ export function linkPrompt({
   if (isRu) {
     rules.push(pickRuLinkStyle([current?.id || current?.title || '', current?.artist || ''].join('|')));
     rules.push('НЕ называй города, инструменты или темп трека, если они прямо не указаны в Sleeve Notes (например, не додумывай город по стране и не упоминай клавиши/гитары, которых нет в списке).');
+    rules.push('НЕ добавляй в конец пустые дежурные хвосты («так что устраивайся поудобнее», «держи уши открытыми», «честно говоря») — заканчивай подводку конкретной мыслью о треке.');
   }
   const facts = verifiedContextPacket(context, current, clockIsAirTime, previous, speaker);
   if (clockIsAirTime && fuzzyAirTime(context?.clock)) {

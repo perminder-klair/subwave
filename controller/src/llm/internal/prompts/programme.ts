@@ -11,7 +11,7 @@ import { buildContextLines, decoratePrompt, randomSeed } from './context.js';
 import { clipText } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
-import { findRuSpeechViolations, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
+import { countRuChatMentions, findRuSpeechViolations, hasRuDoubleSignoff, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
@@ -390,7 +390,7 @@ export async function generateProgrammeExchange({
   const isRu = isRussianPersona(host);
   const beatTask = isRu
     ? (beat === 'outro'
-      ? `Финал часа «${show.name}»: 2–3 короткие чередующиеся реплики (никогда не ставь две реплики одного спикера подряд). Спокойное, живое прощание со слушателями — БЕЗ выдуманных итогов, БЕЗ повторного приглашения в чат, БЕЗ взаимных благодарностей между ведущими и БЕЗ дежурного «спасибо, что были с нами».${nextShowName ? ` Следом в сетке «${nextShowName}» — можно коротко упомянуть.` : ' После этого шоу эфир уходит на паузу — просто попрощайтесь до следующего выпуска, не говорите, что музыка продолжит играть.'}`
+      ? `Финал часа «${show.name}»: 2–3 короткие чередующиеся реплики (никогда не ставь две реплики одного спикера подряд). Первые 1–2 реплики — живая точка по настроению часа без повторения фраз из прошлых выходов, и ТОЛЬКО ПОСЛЕДНЯЯ реплика произносит финальное прощание («до встречи» / «увидимся» и т.п.), чтобы ведущие никогда не прощались дважды подряд. БЕЗ выдуманных итогов, БЕЗ повторного приглашения в чат, БЕЗ взаимных благодарностей между ведущими и БЕЗ дежурного «спасибо, что были с нами».${nextShowName ? ` Следом в сетке «${nextShowName}» — можно коротко упомянуть.` : ' После этого шоу эфир уходит на паузу — попрощайтесь только в финальной реплике, не говорите, что музыка продолжит играть.'}`
       : `Начало часа «${show.name}»: 3–4 короткие чередующиеся реплики (начинает ведущий шоу, спикеры строго чередуются, никогда две реплики одного спикера подряд). Живо откройте программу, покажите химию характеров ведущих вокруг музыки этого часа. ОДИН раз ненавязчиво скажите СЛУШАТЕЛЯМ (именно в зал, а не соведущему, чтобы соведущий не отвечал на это), что впечатлениями и заказами можно делиться в чате лобби клуба. Без пересказа формата лозунгами, без анонса рубрик и без приветствий по времени суток («добрый вечер/утро/день»).`)
     : (beat === 'outro'
       ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
@@ -432,6 +432,16 @@ export async function generateProgrammeExchange({
       recap,
       ignoreNames: [show?.name].filter(Boolean),
     });
+    const chatMentions = countRuChatMentions(lines);
+    if (beat === 'intro' && chatMentions > 1) {
+      violations.push('чат/заказы упомянуты более чем в одной реплике (оставь упоминание чата строго у одного спикера)');
+    }
+    if (beat === 'outro' && chatMentions > 0) {
+      violations.push('приглашение в чат в закрытии шоу');
+    }
+    if (beat === 'outro' && hasRuDoubleSignoff(lines)) {
+      violations.push('двойное прощание в двух репликах подряд (попрощаться должен только последний спикер)');
+    }
     if (violations.length) {
       try {
         const retried = await djObject({

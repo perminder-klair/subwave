@@ -1,8 +1,9 @@
-// Russian FM speech-quality guard for Underground Hall (RADIO-39).
-// Pure, side-effect-free helpers: track title/artist cleanup, speaker-prefix
-// sanitizer, consecutive-turn merger for free-length exchanges, cliché/parasite
-// and stem-repetition detector with targeted retry note, rotating link styles,
-// and deterministic country-mention gating.
+// Russian FM speech-quality guard for Underground Hall (RADIO-39 / RADIO-39b).
+// Pure, side-effect-free helpers: track title/artist cleanup, humanized Russian
+// genre & instrument formatters, speaker-prefix sanitizer, consecutive-turn
+// merger for free-length exchanges, cliché/parasite & recap repetition detector
+// with targeted retry note, exchange structural guards (chat & double-signoff),
+// rotating link styles, and deterministic country-mention gating.
 //
 // Scoped strictly to Russian-language personas (`isRussianPersona`) so all
 // upstream English SUB/WAVE unit tests stay byte-identical.
@@ -27,6 +28,8 @@ export function cleanRuArtistName(artist: unknown): string {
 const TECH_PARENS_RE =
   /\s*(?:\([^)]*(?:\bremaster\w*|\bdemo\b|\bfull\s+track\b|\bradio\s+edit\b|\bclean\s+version\b|\bbonus\s+track\b|\btake\s*\d+\b|\b80s\b|\bretro\s*wave\b|\bsynthwave\b|\bofficial\b|\baudio\b|\bvideo\b|\boriginal\s+mix\b|\bextended\s+mix\b)[^)]*\)|\[[^\]]*(?:\bremaster\w*|\bdemo\b|\bfull\s+track\b|\bradio\s+edit\b|\bclean\s+version\b|\bbonus\s+track\b|\btake\s*\d+\b|\bep\b|\bofficial\b)[^\]]*\])/gi;
 
+const LEADING_TRACK_NUM_RE = /^(?:[-–—]\s*)?\d{1,2}\s*(?:[-–—.]\s+|\s+[-–—]\s+)/;
+
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -38,11 +41,17 @@ export function cleanRuTrackTitle(title: unknown, artist?: unknown): string {
   let out = raw;
   const cleanArtist = cleanRuArtistName(artist);
 
+  // Strip leading track numbers with explicit punctuation separator ("- 01 - Song", "03. Song").
+  out = out.replace(LEADING_TRACK_NUM_RE, '').trim();
+
   // Strip duplicated "Artist - Title" / "Artist — Title" prefix.
   if (cleanArtist.length >= 2) {
     const prefixRe = new RegExp(`^${escapeRe(cleanArtist)}\\s*[-–—]\\s+`, 'i');
     out = out.replace(prefixRe, '');
   }
+
+  // Strip track number if it followed the artist prefix ("Artist - 02. Song").
+  out = out.replace(LEADING_TRACK_NUM_RE, '').trim();
 
   // Strip technical / SEO suffixes in parentheses or brackets.
   out = out.replace(TECH_PARENS_RE, '').trim();
@@ -65,6 +74,141 @@ export function cleanRuTrackTitle(title: unknown, artist?: unknown): string {
 
   out = out.replace(/\s+/g, ' ').trim();
   return out || raw;
+}
+
+const RU_GENERIC_INSTRUMENT_KEYS = new Set([
+  'guitar', 'chitarra', 'gitarre',
+  'electricguitar', 'acousticguitar',
+  'drums', 'bass', 'bassguitar', 'electricbass',
+  'synthesizer', 'synth',
+]);
+
+const RU_INSTRUMENT_MAP: Record<string, string> = {
+  guitar: 'гитара',
+  chitarra: 'гитара',
+  gitarre: 'гитара',
+  electricguitar: 'электрогитара',
+  acousticguitar: 'акустическая гитара',
+  drums: 'ударные',
+  bass: 'бас-гитара',
+  bassguitar: 'бас-гитара',
+  electricbass: 'бас-гитара',
+  synthesizer: 'синтезатор',
+  synth: 'синтезатор',
+  strings: 'струнные',
+  piano: 'фортепиано',
+  electricpiano: 'электропиано',
+  saxophone: 'саксофон',
+  wind: 'духовые',
+  brass: 'медные духовые',
+  percussion: 'перкуссия',
+  drummachine: 'драм-машина',
+  classicalguitar: 'классическая гитара',
+  slideguitar: 'слайд-гитара',
+  acousticbass: 'акустический бас',
+  doublebass: 'контрабас',
+  banjo: 'банджо',
+  harmonica: 'губная гармоника',
+  sampler: 'сэмплер',
+  organ: 'орган',
+  electricorgan: 'орган',
+  hammond: 'орган Хаммонд',
+  flute: 'флейта',
+  mandolin: 'мандолина',
+  trumpet: 'труба',
+  cello: 'виолончель',
+  glockenspiel: 'колокольчики',
+  bells: 'колокола',
+  ukulele: 'укулеле',
+  orchestra: 'оркестр',
+};
+
+/**
+ * Map raw Jamendo / club-track-meta instrument tags into clean Russian names.
+ * Drops non-instruments (`electroamplified`, `computer`, `voice`, `beat`) and
+ * unmapped raw ASCII tags so they never leak on air.
+ */
+export function formatRuInstruments(
+  rawList?: readonly string[] | null,
+  opts: { notableOnly?: boolean } = {},
+): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawList) {
+    const key = String(raw ?? '').trim().toLowerCase();
+    if (!key) continue;
+    if (opts.notableOnly && RU_GENERIC_INSTRUMENT_KEYS.has(key)) continue;
+    const mapped = RU_INSTRUMENT_MAP[key];
+    if (!mapped || seen.has(mapped)) continue;
+    seen.add(mapped);
+    out.push(mapped);
+  }
+  return out;
+}
+
+const RU_GENRE_MAP: Record<string, string> = {
+  rock: 'рок',
+  rock_and_roll: 'рок-н-ролл',
+  'rock-and-roll': 'рок-н-ролл',
+  punk: 'панк',
+  post_punk: 'пост-панк',
+  'post-punk': 'пост-панк',
+  new_wave: 'нью-вейв',
+  'new-wave': 'нью-вейв',
+  indie: 'инди',
+  alternative: 'альтернатива',
+  metal: 'метал',
+  blues: 'блюз',
+  jazz: 'джаз',
+  reggae: 'регги',
+  dub: 'даб',
+  folk: 'фолк',
+  bard: 'авторская песня',
+  country: 'кантри',
+  electronic: 'электроника',
+  ambient: 'эмбиент',
+  trip_hop: 'трип-хоп',
+  'trip-hop': 'трип-хоп',
+  triphop: 'трип-хоп',
+  hip_hop: 'хип-хоп',
+  'hip-hop': 'хип-хоп',
+  hiphop: 'хип-хоп',
+  pop: 'поп',
+  classical: 'классика',
+  world: 'этническая сцена',
+  funk: 'фанк',
+  soul: 'соул',
+};
+
+/**
+ * Format internal SUB/WAVE genre slugs into natural Russian labels.
+ * Disambiguates `funk_soul` using `clubTags` so DeepSeek never says «фанк с соулом».
+ */
+export function formatRuGenres(
+  genres?: readonly string[] | null,
+  clubTags?: readonly string[] | null,
+): string[] {
+  if (!Array.isArray(genres)) return [];
+  const tags = new Set((Array.isArray(clubTags) ? clubTags : []).map((t) => String(t ?? '').trim().toLowerCase()));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of genres) {
+    const key = String(raw ?? '').trim().toLowerCase();
+    if (!key) continue;
+    let label: string;
+    if (key === 'funk_soul' || key === 'funk / soul') {
+      const hasFunk = tags.has('funk') || tags.has('afrobeat') || tags.has('disco');
+      const hasSoul = tags.has('soul') || tags.has('rnb');
+      label = hasFunk && !hasSoul ? 'фанк' : hasSoul && !hasFunk ? 'соул' : 'соул-фанк';
+    } else {
+      label = RU_GENRE_MAP[key] ?? key.replace(/_/g, ' ');
+    }
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    out.push(label);
+  }
+  return out;
 }
 
 const SPEAKER_PREFIX_RE = /^\s*(?:Джимми|Марта|Jimmy|Marta|Ведущий|Ведущая|DJ)\s*:\s*/gimu;
@@ -108,7 +252,11 @@ export function normalizeRuExchangeLines<
 
 export const RU_SPEECH_CLICHES: readonly { label: string; match: RegExp }[] = [
   { label: 'ну что', match: /(?:^|[.!?…]\s+)ну\s+что(?=[\s,!.:;—-]|$)/iu },
-  { label: 'тот самый случай', match: /(?:тот\s+самый|ровно\s+тот|как\s+раз\s+тот|это\s+тот)\s+случай/iu },
+  {
+    label: 'тот самый',
+    match: /(?:^|[^а-яё])(?:тот\s+сам[а-яё]*|та\s+сам[а-яё]*|то\s+сам[а-яё]*|те\s+сам[а-яё]*|того\s+сам[а-яё]*|той\s+сам[а-яё]*|(?:с|в|на)\s+тем\s+самым|(?:в|на)\s+том\s+самом)(?![а-яё])/iu,
+  },
+  { label: 'дикторский штамп «а теперь»', match: /(?:^|[.!?…]\s+)(?:а\s+теперь(?:\s+у\s+нас)?|далее\s+в\s+эфире)(?=[\s,:;—-])/iu },
   { label: 'как раз то, что нужно', match: /(?:как\s+раз|ровно)\s+то,\s*что\s+нужно/iu },
   { label: 'именно / вот именно', match: /^\s*(?:вот\s+именно|именно[.,!]|тут\s+не\s+поспорю)(?=[\s,!.:;—-]|$)/iu },
   { label: 'врываемся', match: /врыва/iu },
@@ -121,7 +269,10 @@ export const RU_SPEECH_CLICHES: readonly { label: string; match: RegExp }[] = [
   { label: 'без лишних слов', match: /без\s+лишних\s+(?:слов|расшаркиван)/iu },
   { label: 'вайб', match: /(?:^|[^а-яё])вайб/iu },
   { label: 'мурашки', match: /мурашк/iu },
-  { label: 'ставь ухо', match: /став[а-яё]*\s+(?:на\s+[а-яё]+\s+)?ухо/iu },
+  {
+    label: 'калька про ухо/уши',
+    match: /(?:став|держ|востр)[а-яё]*\s+(?:[^\s.,!?;:()«»"]+\s+){0,2}ух[оа]|держ[а-яё]*\s+уши\s+(?:открыт[а-яё]*|на\s+месте|востро)/iu,
+  },
   { label: 'доживи остаток', match: /дожив[а-яё]*\s+остаток/iu },
   { label: 'на воздухе', match: /(?:звуч|трек|игра)[а-яё]*\s+на\s+воздухе/iu },
   { label: 'с низкой/высокой энергией', match: /с\s+(?:низкой|высокой|средней)\s+энергией/iu },
@@ -130,7 +281,21 @@ export const RU_SPEECH_CLICHES: readonly { label: string; match: RegExp }[] = [
   { label: 'переносимся в страну', match: /переносимся\s+в\s+[А-ЯЁ]|прыгаем\s+прямиком/u },
   { label: 'год в кривом падеже', match: /год\s+две\s+тысячи\s+[а-яё]+ого/iu },
   { label: 'приветствие по времени суток', match: /(?:^|[^а-яё])добр(?:ое\s+утр|ого\s+утр|ый\s+ден|ого\s+дн|ый\s+вечер|ого\s+вечер|ой\s+ноч|ая\s+ноч)/iu },
-  { label: 'пустой зал', match: /(?:зал|клуб|бар|лобби|эфир)[а-яё]*\s+пуст|пуст[а-яё]*\s+(?:зал|клуб|бар|лобби)|никого\s+нет|ни\s+души|пока\s+(?:народ|люди|гости)\s+не\s+подтян/iu },
+  {
+    label: 'пустой зал/эфир',
+    match: /(?:зал|клуб|бар|лобби|эфир)[а-яё]*\s+(?:[^\s.,!?;:()«»"]+\s+){0,2}пуст[а-яё]*|пуст[а-яё]+\s+(?:[^\s.,!?;:()«»"]+\s+){0,2}(?:зал|клуб|бар|лобби|эфир)[а-яё]*|никого\s+нет|ни\s+души|пока\s+(?:народ|люди|гости)\s+не\s+подтян/iu,
+  },
+  { label: 'вводный паразит', match: /кстати,\s*слушател|слушател[а-яё]*,\s*кстати|честно\s+говоря/iu },
+  {
+    label: 'дежурные благодарности',
+    match: /спасибо\s+(?:тебе\s+)?за\s+(?:компан|эфир|разговор)|спасибо,\s*(?:джимми|марта)|спасибо,\s*что\s+(?:были|оставал[а-яё]*)\s+с\s+нами/iu,
+  },
+  { label: 'штамп «не про X, а про Y»', match: /не\s+про\s+[а-яё]+,\s*а\s+про\s+[а-яё]+/iu },
+  {
+    label: 'мета-комментарий про поиск в сети',
+    match: /(?:в\s+сети|в\s+интернете|в\s+поиске)\s+про\s+(?:эту\s+группу|них|него|неё|нее|артиста|команду)|поиск\s+выда[её]т/iu,
+  },
+  { label: 'сырой тег electroamplified', match: /electroamplified|electricguitar|acousticguitar|drummachine/i },
 ];
 
 const STEM_STOPWORDS = new Set([
@@ -139,9 +304,21 @@ const STEM_STOPWORDS = new Set([
   'марте', 'марту', 'эфире', 'эфира', 'клуба', 'клубе', 'сегод', 'сейча',
   'прост', 'очень', 'более', 'котор', 'можно', 'нужно', 'будет', 'здесь',
   'после', 'перед', 'между', 'через', 'дальш', 'потом', 'снова', 'опять',
-  'всегд', 'никог', 'когда', 'потом', 'почти', 'вмест', 'рядом', 'только',
-  'вообщ', 'кстат', 'знаеш', 'давай', 'звучи', 'звуча', 'играе', 'играл',
-  'гитар', 'вокал', 'голос', 'ритма', 'жанра', 'сцена', 'сцены', 'сцене',
+  'всегд', 'никог', 'когда', 'почти', 'вмест', 'рядом', 'тольк', 'вообщ',
+  'кстат', 'знаеш', 'давай', 'звучи', 'звуча', 'играе', 'играл', 'гитар',
+  'вокал', 'голос', 'ритма', 'жанра', 'сцена', 'сцены', 'сцене',
+]);
+
+const BIGRAM_STOPWORDS = new Set([
+  'анде', 'холл', 'прог', 'музы', 'слуш', 'альб', 'груп', 'песн', 'трек',
+  'студ', 'джим', 'март', 'эфир', 'клуб', 'сего', 'сейч', 'прос', 'очен',
+  'боле', 'кото', 'можн', 'нужн', 'буде', 'здес', 'посл', 'пере', 'межд',
+  'чере', 'даль', 'снов', 'опят', 'всег', 'когд', 'почт', 'вмес', 'рядо',
+  'толь', 'вооб', 'кста', 'знае', 'дава', 'звуч', 'игра', 'гита', 'вока',
+  'голо', 'ритм', 'жанр', 'сцен', 'след', 'выпу', 'часа', 'часе', 'стой',
+  'лобб', 'этот', 'этой', 'этом', 'этих', 'наши', 'наше', 'ваши', 'ваше',
+  'свои', 'свое', 'свой', 'если', 'ведь', 'даже', 'было', 'были', 'быть',
+  'меня', 'тебя', 'себя', 'него', 'ними', 'один', 'одна', 'одно', 'пару',
 ]);
 
 function cyrWords(text: string): string[] {
@@ -149,6 +326,32 @@ function cyrWords(text: string): string[] {
     .toLowerCase()
     .replace(/ё/g, 'е')
     .match(/[а-я]{6,}/g) ?? [];
+}
+
+function extractContentBigrams(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const clauses = text.toLowerCase().replace(/ё/g, 'е').split(/[.!?;:—–\n]+/);
+  for (const clause of clauses) {
+    const words = clause.match(/[а-я]+/g) ?? [];
+    for (let i = 0; i < words.length - 1; i += 1) {
+      const w1 = words[i];
+      const w2 = words[i + 1];
+      const biStem = (w: string) => w.slice(0, w.length <= 6 ? 3 : 4);
+      if (w1 === 'без' && w2.length >= 5 && !STEM_STOPWORDS.has(w2.slice(0, 5))) {
+        const key = `без_${biStem(w2)}`;
+        if (!out.has(key)) out.set(key, `${w1} ${w2}`);
+      } else if (
+        w1.length >= 4 &&
+        w2.length >= 4 &&
+        !BIGRAM_STOPWORDS.has(w1.slice(0, 4)) &&
+        !BIGRAM_STOPWORDS.has(w2.slice(0, 4))
+      ) {
+        const key = `${biStem(w1)}_${biStem(w2)}`;
+        if (!out.has(key)) out.set(key, `${w1} ${w2}`);
+      }
+    }
+  }
+  return out;
 }
 
 function stripIgnored(text: string, ignoreNames: readonly string[]): string {
@@ -177,6 +380,7 @@ export function findRuSpeechViolations(
       .map((l) => l.trim())
       .filter(Boolean);
     const stemCounts = new Map<string, { word: string; lines: number }>();
+    const recapBigrams = new Map<string, string>();
     for (const line of recapLines) {
       const stripped = stripIgnored(line, opts.ignoreNames ?? []);
       const seenInLine = new Map<string, string>();
@@ -189,14 +393,25 @@ export function findRuSpeechViolations(
         const cur = stemCounts.get(stem);
         stemCounts.set(stem, { word: cur?.word ?? word, lines: (cur?.lines ?? 0) + 1 });
       }
+      for (const [k, phrase] of extractContentBigrams(stripped)) {
+        if (!recapBigrams.has(k)) recapBigrams.set(k, phrase);
+      }
     }
     const ownStems = new Set(cyrWords(cleaned).map((w) => w.slice(0, 5)));
     let stemHits = 0;
     for (const [stem, info] of stemCounts) {
-      if (info.lines >= 3 && ownStems.has(stem)) {
+      if (info.lines >= 2 && ownStems.has(stem)) {
         found.push(`повтор «${info.word}»`);
         stemHits += 1;
         if (stemHits >= 2) break;
+      }
+    }
+    let bigramHits = 0;
+    for (const [k, phrase] of extractContentBigrams(cleaned)) {
+      if (recapBigrams.has(k)) {
+        found.push(`повтор оборота «${phrase}»`);
+        bigramHits += 1;
+        if (bigramHits >= 2) break;
       }
     }
   }
@@ -204,8 +419,28 @@ export function findRuSpeechViolations(
   return found;
 }
 
+const CHAT_MENTION_RE = /(?:^|[^а-яё])(?:чат[а-яё]*|лобби|заявк[а-яё]*|заказывай[а-яё]*)(?![а-яё])/iu;
+const SIGNOFF_RE =
+  /(?:^|[^а-яё])(?:до\s+(?:встречи|следующ[а-яё]+\s+(?:раз[а-яё]*|выпуск[а-яё]*|эфир[а-яё]*)|связи|скорого)|увидимся|услышимся|прощаемся|всего\s+доброго)(?![а-яё])/iu;
+
+export function countRuChatMentions(lines: readonly { text: string }[]): number {
+  let count = 0;
+  for (const l of lines) {
+    if (CHAT_MENTION_RE.test(String(l?.text ?? ''))) count += 1;
+  }
+  return count;
+}
+
+export function hasRuDoubleSignoff(lines: readonly { text: string }[]): boolean {
+  let count = 0;
+  for (const l of lines) {
+    if (SIGNOFF_RE.test(String(l?.text ?? ''))) count += 1;
+  }
+  return count >= 2;
+}
+
 export function ruSpeechRetryNote(violations: readonly string[]): string {
-  return `\n\nРЕДАКТУРА ЭФИРА: В черновике проскочили заезженные штампы или запрещённые обороты (${violations.join(', ')}). Перепиши заново живым, естественным языком профессионального FM-ведущего БЕЗ этих слов и их прямых синонимов.`;
+  return `\n\nРЕДАКТУРА ЭФИРА: В черновике проскочили заезженные штампы или нарушения (${violations.join(', ')}). Перепиши заново живым, естественным языком профессионального FM-ведущего БЕЗ этих слов, повторов и нарушений.`;
 }
 
 const RU_LINK_STYLES: readonly string[] = [
