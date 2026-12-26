@@ -730,7 +730,7 @@ The review is also an API, for scripting it:
 | Route | |
 | --- | --- |
 | `GET /api/dj/skills/:slug/tool/pending` | `{ source, sha256, bytes }` of the held code |
-| `POST /api/dj/skills/:slug/tool/trust` | body `{ "sha256": "…" }` — renames it to `tool.mjs` and reloads; `409` if the file changed since you read it |
+| `POST /api/dj/skills/:slug/tool/trust` | body `{ "sha256": "…" }` — renames it to `tool.mjs` and reloads; `409` if the file changed since you read it. Admin password only: an operator token gets `403` `password-only` |
 | `DELETE /api/dj/skills/:slug/tool/pending` | discards it without loading it |
 
 ### Restoring a backup
