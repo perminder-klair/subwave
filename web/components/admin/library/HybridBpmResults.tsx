@@ -3,6 +3,7 @@
 import { PreviewBar, PreviewButton, type usePreviewControls } from './PreviewControls';
 import { BpmTapper } from './BpmTapper';
 import { VisualMetronome } from './VisualMetronome';
+import { Btn } from '../ui';
 import type { Track } from './types';
 
 export type HybridResult = Track & { basic: number; proposed: number; disposition: 'increase' | 'largeIncrease' | 'aboveCeiling' | 'nearDouble' | 'decrease' };
@@ -21,8 +22,11 @@ export function HybridSummary({ counts }: { counts: HybridCounts }) {
   </span>;
 }
 
-// Suggestions have playback controls only. They carry no approval token.
-export function HybridBpmRow({ row, controls }: { row: HybridResult; controls: ReturnType<typeof usePreviewControls> }) {
+// The same row in both lists: a suggestion can be accepted, a saved one undone.
+export function HybridBpmRow({ row, controls, saved = false, disabled, onDecide }: {
+  row: HybridResult; controls: ReturnType<typeof usePreviewControls>;
+  saved?: boolean; disabled?: boolean; onDecide: (action: 'accept' | 'undo') => void;
+}) {
   const { snap, player, linkFor } = controls;
   return (
     <li key={row.id} className="px-3 py-2">
@@ -30,10 +34,12 @@ export function HybridBpmRow({ row, controls }: { row: HybridResult; controls: R
         <PreviewButton track={row} snap={snap} onPress={() => player?.toggle(row.id, linkFor(row.id))} />
         <div className="min-w-0 flex-1">
           <div className="text-sm text-ink">{row.title} <span className="text-muted">· {row.artist}</span></div>
-          <div className="text-xs text-muted">{row.basic} → {row.proposed} BPM · {
+          <div className="text-xs text-muted">{row.basic} → {row.proposed} BPM · {saved ? 'Saved' :
             { increase: 'Increase candidate', largeIncrease: 'Big jump, check by ear', aboveCeiling: 'Review above 180 BPM', nearDouble: 'Check double time', decrease: 'Check lower tempo' }[row.disposition]
           }</div>
         </div>
+        {saved ? <Btn sm disabled={disabled} aria-label={`Undo BPM for ${row.title}`} onClick={() => onDecide('undo')}>Undo</Btn>
+          : <Btn sm disabled={disabled} aria-label={`Accept ${row.proposed} BPM for ${row.title}`} onClick={() => onDecide('accept')}>Accept</Btn>}
       </div>
       {snap.id === row.id && player && <>
         <PreviewBar track={row} snap={snap} player={player} />

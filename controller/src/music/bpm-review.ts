@@ -1,5 +1,5 @@
 import { undoHybridIncreases } from './hybrid-upgrade.js';
-import { assessHybridRow, hybridCounts, hybridScanScope } from './hybrid-scan.js';
+import { acceptHybrid, assessHybridRow, hybridCounts, hybridScanScope, undoHybrid } from './hybrid-scan.js';
 // Preview and apply BPM-only changes. Catalogue writes require an explicit
 // decision and recheck the track and grid revision inside the transaction.
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
@@ -234,6 +234,14 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
 function clearBpmCaches() {
   clearPoolCache();
   clearPlaylistCache();
+}
+
+// One Hybrid suggestion, saved or undone by the operator.
+export function decideHybrid(id: string, action: 'accept' | 'undo', basic: number, proposed: number) {
+  if (bpmReviewBusy()) return false;
+  const saved = action === 'accept' ? acceptHybrid(id, basic, proposed) : undoHybrid(id);
+  if (saved) clearBpmCaches();
+  return saved;
 }
 
 // Only individual Track decisions may supply a numeric tempo.
@@ -506,7 +514,7 @@ export function undoBpmScan(batch: string) {
       WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade} AND NOT ${protectedGrid()} AND r.decision IS NULL
       AND (r.track_id IS NULL OR u.token IS NOT NULL)`).all(batch) as
       { id: string; prior: string | null; token: string | null }[];
-    let count = undoHybridIncreases(batch);
+    let count = undoHybridIncreases({ batch });
     for (const row of rows) {
       if (isHeld(row.id)) continue;
       const prior = row.prior ? JSON.parse(row.prior) as Values & {

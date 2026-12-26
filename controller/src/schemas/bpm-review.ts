@@ -70,6 +70,17 @@ export const bpmUndoBodySchema = z.preprocess(
 );
 export type BpmUndoBody = z.infer<typeof bpmUndoBodySchema>;
 
+/** POST /library/suspect-bpm/hybrid: save one Hybrid suggestion as listed, or undo a saved one. */
+export const bpmHybridBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    id: bpmTrackId,
+    action: z.enum(['accept', 'undo'], { error: BPM_DECISION_ERROR }),
+    basic: bpmPositive,
+    proposed: bpmPositive,
+  }, { error: BPM_DECISION_ERROR }),
+);
+export type BpmHybridBody = z.infer<typeof bpmHybridBodySchema>;
 
 export const bpmUndoScanSchema = z.object({ batch: z.string().uuid() });
 export type BpmUndoScan = z.infer<typeof bpmUndoScanSchema>;

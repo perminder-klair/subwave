@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HybridBpmRow, HybridSummary } from './HybridBpmResults';
 
-test('Hybrid suggestions provide playback and flag the pulse direction without offering a write', () => {
+test('Hybrid suggestions provide playback and flag the pulse direction, with one decision each', () => {
   const controls = {
     snap: { id: null, time: 0, duration: 0, status: null, volume: 1, muted: false },
     player: null, linkFor: () => async () => { throw new Error('unexpected playback'); },
@@ -13,9 +13,14 @@ test('Hybrid suggestions provide playback and flag the pulse direction without o
     ['increase', 105, 'Increase candidate'], ['largeIncrease', 80, 'Big jump, check by ear'], ['aboveCeiling', 129.2, 'Review above 180 BPM'], ['nearDouble', 60, 'Check double time'], ['decrease', 150, 'Check lower tempo'],
   ] as const) {
     const row = { id: 'test', title: 'Song', artist: 'Artist', basic, proposed: disposition === 'aboveCeiling' ? 194.25 : 120, disposition };
-    const html = renderToStaticMarkup(createElement(HybridBpmRow, { row, controls }));
+    const html = renderToStaticMarkup(createElement(HybridBpmRow, { row, controls, onDecide: () => {} }));
     assert.match(html, /aria-label="Play Song"/);
-    assert.equal(html.match(/<button/g)?.length, 1);
+    assert.equal(html.match(/<button/g)?.length, 2);
+    assert.ok(html.includes(`aria-label="Accept ${row.proposed} BPM for Song"`));
+    const saved = renderToStaticMarkup(createElement(HybridBpmRow, { row, controls, saved: true, onDecide: () => {} }));
+    assert.ok(saved.includes(`${basic} → ${row.proposed} BPM · Saved`));
+    assert.match(saved, /aria-label="Undo BPM for Song"/);
+    assert.doesNotMatch(saved, /Accept/);
     assert.ok(html.includes(`${basic} → ${row.proposed} BPM · ${label}`));
   }
 });
