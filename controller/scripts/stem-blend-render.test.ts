@@ -10,6 +10,8 @@
 //   and an analyzer too old for the map falls back;
 // - a pair with countable bars is heard wider, and the handover the renderer
 //   chose airs in two parts, its cues checked against what was separated;
+// - a blend waits for a short analyzer job, never into its render's own time,
+//   and never for another render;
 // - a fallback names the pair, the cause and both tempos in the booth log;
 // - Stem Beats takes a pair too far apart for a Stem Blend, and its clip carries
 //   where the singers change over;
@@ -256,6 +258,67 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
     assert.deepEqual(readdirSync(path.dirname(clip.clipPath)), [path.basename(clip.clipPath)]);
   } finally {
     onWorkerStart = null;
+  }
+});
+
+test('a Stem Blend waits for a short analyzer job, and gives up where waiting would cost the render', async () => {
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const out = { id: 'regular-out', gainDb: 0, replayGain: null };
+  const inn = { id: 'regular-in', gainDb: 0, replayGain: null };
+  const said: string[] = [];
+  const log = (line: string) => said.push(line);
+  const held = (job: Parameters<typeof slot.claimAnalyzerJob>[0]) => assert.equal(slot.claimAnalyzerJob(job), true);
+
+  // A background cue fit, let go while the blend waits.
+  held('beat-grid');
+  const before = seen.analyze.length;
+  setTimeout(() => {
+    assert.equal(seen.analyze.length, before, 'nothing is asked of a busy analyzer');
+    slot.releaseAnalyzerJob('beat-grid');
+  }, 250);
+  const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log });
+  assert.ok(clip);
+  assert.match(said[0]!, /^Regular Stem Blend: waited 0\.\ds for the analyzer$/);
+  assert.equal(slot.anyAnalyzerJobActive(), false);
+
+  // The job waited for measured one of the two again: the plan is read anew.
+  held('pick-time-grid');
+  setTimeout(() => {
+    db.requireDb().prepare("UPDATE whole_track_beat_grids SET revision = 'newer' WHERE track_id = 'regular-in'").run();
+    slot.releaseAnalyzerJob('pick-time-grid');
+  }, 150);
+  assert.ok(await stemBlend.maybeRenderBlend(out, inn, 300, { log }), 'a newer grid is used, not refused as changed');
+
+  // 80 s before air leaves 30 s of render time: no room to wait.
+  held('beat-grid');
+  try {
+    said.length = 0;
+    const asked = Date.now();
+    assert.equal(await stemBlend.maybeRenderBlend(out, inn, 80, { log }), null);
+    assert.ok(Date.now() - asked < 100);
+    assert.deepEqual(said, ['Regular Stem Blend fallback: the analyzer slot is busy']);
+
+    // The pair comes apart during the wait.
+    said.length = 0;
+    let adjacent = true;
+    setTimeout(() => { adjacent = false; }, 120);
+    assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300, { log, pairStillAdjacent: () => adjacent }), null);
+    assert.deepEqual(said, ['Regular Stem Blend fallback: the pair changed while waiting for the analyzer']);
+
+    // The wait ends at its limit, and leaves the other job its slot.
+    const until = Date.now() + 150;
+    assert.equal(await slot.claimAnalyzerJobBy('pick-time-stems', until, () => true), false);
+    assert.ok(Date.now() >= until && slot.analyzerJobActive('beat-grid'));
+  } finally {
+    slot.releaseAnalyzerJob('beat-grid');
+  }
+
+  // Another render takes minutes: it is never waited for.
+  held('pick-time-stems');
+  try {
+    assert.equal(await slot.claimAnalyzerJobBy('pick-time-stems', Date.now() + 60_000, () => true), false);
+  } finally {
+    slot.releaseAnalyzerJob('pick-time-stems');
   }
 });
 
