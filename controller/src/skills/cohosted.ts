@@ -74,13 +74,16 @@ export async function runCohostedCapability({
   const grounded = requiresGrounding(capability);
   const system = cohostedSkillSystem({ capability, host, guests, grounded });
   const schema = cohostedSkillSchema(cast);
-  const ask = 'Write the complete co-hosted discussion now.';
-
   const isRu = isRussianPersona(host);
+  const ask = isRu
+    ? `Write the complete co-hosted discussion now. CRITICAL: when air is true, lines MUST contain EXACTLY ${cast.length} items in exact order [${cast.map((p) => p.id).join(', ')}] — one turn per host, never ${cast.length + 1} items.`
+    : 'Write the complete co-hosted discussion now.';
+
   let out: CohostedObject;
   let capturedToolData: unknown = null;
+  const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
 
-  if (settings.get().llm?.segmentRuntime === 'direct') {
+  if (settings.get().llm?.segmentRuntime === 'direct' || (isRu && hasZeroInputTool)) {
     // Pool mode: fetch in code, decide in code, one structured call. A skill
     // that writes from the moment survives a failed fetch (it writes from its
     // brief, as it always could); a GROUNDED one doesn't get that degradation

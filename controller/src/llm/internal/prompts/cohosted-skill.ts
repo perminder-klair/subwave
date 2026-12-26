@@ -25,7 +25,7 @@ export function cohostedSkillSchema(cast: CastPersona[]) {
   return z.object({
     reason: z.string().describe('one short internal sentence explaining why this discussion should air, or why it should stand down'),
     air: z.boolean().describe('true to air the complete discussion; false only when there is no usable source material or nothing responsible to discuss'),
-    lines: z.array(line).describe('when air is true: exactly one contribution per cast member, in the cast order; when false: an empty array'),
+    lines: z.array(line).max(cast.length).describe('when air is true: exactly one contribution per cast member, in the cast order; when false: an empty array'),
   }).superRefine((value, ctx) => {
     if (!value.air) {
       if (value.lines.length) ctx.addIssue({ code: 'custom', path: ['lines'], message: 'lines must be empty when air is false' });
