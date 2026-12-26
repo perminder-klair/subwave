@@ -245,6 +245,7 @@ export default function AxoSkin(_props: SkinProps) {
     tapeLabel: fit((artist || stationName).toUpperCase(), 22),
     djName,
     bpm: typeof nowPlaying?.bpm === 'number' ? nowPlaying.bpm : null,
+    songId: nowPlaying?.subsonic_id ?? null,
     cover,
     calm,
     audioRef,

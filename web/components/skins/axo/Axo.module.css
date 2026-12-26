@@ -275,7 +275,7 @@
   scrollbar-color: color-mix(in oklab, var(--ink) 35%, transparent) transparent;
 }
 
-/* The ring round the power button: spreading while it waits to be pressed,
+/* The ring round the power button: spreading three times to ask for a press,
    breathing while the stream locks. The still frame is the ring at rest. It
    moves in steps of under a pixel, about 15 a second: no browser composites
    it inside the drawing, so a smooth ring repainted every frame of standby. */
@@ -294,7 +294,7 @@
   .draw { transition: stroke 1.2s ease, stroke-dasharray 1.6s ease; }
   .sweep { animation: axo-sweep 1.5s ease-out 0.1s both; }
   .screenIn { animation: axo-screen-in 0.7s ease-out both; }
-  .ringCall { animation: axo-ring-call 1.6s steps(24) infinite; }
+  .ringCall { animation: axo-ring-call 1.6s steps(24) 3; }
   .ringWait { animation: axo-ring-wait 1s steps(8) infinite; }
   .sideMoves { transition: width 0.55s cubic-bezier(0.65, 0, 0.35, 1), border-color 0.55s ease; }
   .sideMoves > * { transition: opacity 0.3s ease; }
