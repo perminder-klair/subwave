@@ -43,6 +43,8 @@ let cueRequests = 0;
 let replaceWhileFittingCues = false;
 let measured = 0;
 let facetRequests = 0;
+let tailRequests: Array<{ tail_vocals?: boolean; tail_window?: { end_ms: number } }> = [];
+let tailAnswer: (() => object) | undefined;
 let lastGridDevice: string | undefined;
 let lastGridOptIn: boolean | undefined;
 let lastGridPath: string | undefined;
@@ -64,6 +66,10 @@ const sidecar = createServer(async (req, res) => {
   }
   if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
+  if (facet === 'tail') {
+    tailRequests.push(payload);
+    return tailAnswer ? answer(tailAnswer()) : send({ ok: true, facets: { tail: { status: 'failed', reason: 'fixture' } } });
+  }
   if (facet === 'stem_beats_window') {
     const { destination, ...window } = payload.stem_beats_window;
     for (const name of ['drums', 'bass', 'other', 'vocals']) {
@@ -922,4 +928,86 @@ test('an open with no grid work to do takes no write lock', async () => {
     rival.close();
   }
   assert.ok(db.requireDb().prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_whole_track_beat_grids_status'`).get());
+});
+
+test('pair preparation retakes an outgoing tail that describes another file than its grid', async () => {
+  const { prepareStemPairEvidence } = await import('../src/music/whole-beat-grid.js');
+  const settings = await import('../src/settings.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const paused = settings.get().audio.beatGridBackgroundPaused;
+  const stemMixes = settings.get().transitions.stemMixes;
+  const previousSource = current;
+  current = fingerprint('d');
+  measureFixture = async () => ({ ...playbackGrid, source: current });
+  const durationMs = playbackGrid.durationMs;
+  const provenance = (source: object) => ({
+    version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256: beatThisModelSha256.small0[0], preprocessingVersion: 1,
+    windowStartMs: 0, windowEndMs: durationMs, evidence: { medianBpm: 120, intervalSupport: 1, librosaBeatSupport: 1 }, source,
+  });
+  const outro = (startMs: number, bpm: number, source: object) =>
+    ({ startMs, ending: 'cold' as const, lufs: null, bpm, beats: null, bars: null, gridProvenance: provenance(source) });
+  const old = fingerprint('e');
+  const pair = (name: string) => ['out', 'in'].map(side => {
+    const id = canonicalId(`${name}-${side}`);
+    db.upsertTrackMeta(id, { title: id, artist: 'Fixture', duration: durationMs / 1000, fileSize: 123 });
+    db.writeFacetResults(id, { source: 'url', edges: { leadMs: 0, tailMs: 1000, durationMs } });
+    db.writeFacetResults(id, { source: 'url', tail: { version: 2, tailSilenceMs: 1000, tailStartMs: durationMs - 1000,
+      outro: outro(5000, 123, old) as never } });
+    db.requireDb().prepare('UPDATE tracks SET tail_bpm = 125 WHERE id = ?').run(id);
+    return { id, duration: durationMs / 1000 };
+  });
+  const answers = (source: object) => () => ({ tail_window: 'edges', tail_silence_ms: 1000, tail_start_ms: durationMs - 1000,
+    outro: outro(6000, 130, source) });
+  const stored = (id: string) => db.getTrack(id)?.outro;
+  const prepare = (tracks: ReturnType<typeof pair>, adjacent = () => true) =>
+    prepareStemPairEvidence(tracks, Date.now() + 5000, adjacent, undefined, () => false);
+  try {
+    await updateSettings({ audio: { beatGridBackgroundPaused: false }, transitions: { stemMixes: true } });
+
+    // The same recording as the grid: the new tail is stored, both tempos kept.
+    const good = pair('tail-good');
+    tailAnswer = answers(current);
+    await prepare(good);
+    assert.equal(tailRequests.length, 1, 'only the outgoing tail is asked for');
+    assert.equal(tailRequests[0]!.tail_window?.end_ms, durationMs - 1000);
+    assert.ok(!tailRequests[0]!.tail_vocals, 'no vocal separation this close to air');
+    assert.deepEqual(stored(good[0]!.id)?.gridProvenance?.source, current);
+    assert.equal(stored(good[0]!.id)?.startMs, 6000);
+    assert.equal(db.getTrack(good[0]!.id)?.tailBpm, 125);
+    assert.equal(db.requireDb().prepare("SELECT json_extract(outro_json, '$.bpm') FROM tracks WHERE id = ?").pluck().get(good[0]!.id), 123);
+    assert.deepEqual(stored(good[1]!.id)?.gridProvenance?.source, old, 'the incoming tail is not this pair\'s');
+    await prepare(good);
+    assert.equal(tailRequests.length, 1, 'a tail that matches is not asked for again');
+
+    // Another recording: nothing is written, and it is not asked again at once.
+    const other = pair('tail-other');
+    tailAnswer = answers(fingerprint('f'));
+    await prepare(other);
+    await prepare(other);
+    assert.equal(tailRequests.length, 2);
+    assert.deepEqual(stored(other[0]!.id)?.gridProvenance?.source, old);
+    assert.equal(stored(other[0]!.id)?.startMs, 5000);
+
+    // The pair came apart while the analyzer worked: nothing is written.
+    const parted = pair('tail-parted');
+    let adjacent = true;
+    tailAnswer = () => { adjacent = false; return answers(current)(); };
+    await prepare(parted, () => adjacent);
+    assert.equal(tailRequests.length, 3);
+    assert.deepEqual(stored(parted[0]!.id)?.gridProvenance?.source, old);
+
+    // An analyzer that fails costs the pair nothing but the ask.
+    const failing = pair('tail-failing');
+    tailAnswer = undefined;
+    await prepare(failing);
+    assert.equal(tailRequests.length, 4);
+    assert.deepEqual(stored(failing[0]!.id)?.gridProvenance?.source, old);
+    assert.equal(slot.analyzerJobActive('pick-time-grid'), false, 'the analyzer is let go every time');
+  } finally {
+    measureFixture = undefined;
+    tailAnswer = undefined;
+    tailRequests = [];
+    current = previousSource;
+    await updateSettings({ audio: { beatGridBackgroundPaused: paused }, transitions: { stemMixes } });
+  }
 });

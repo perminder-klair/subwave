@@ -3112,11 +3112,11 @@ class Queue {
               // This pass renders the pair itself, so an abandoned render must
               // not be holding the analyzer when it starts.
               if (!reusable) await this.settleAbandonedBeats(item);
-              if (!reusable && canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
+              if (!reusable && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
                 const { track: incoming } = successor;
                 await prepareStemPairEvidence([item.track, incoming], Date.now() + prepBudgetMs,
                   pairStillAdjacent, (kind, message) => this.log(kind, message),
-                  () => this.beatsGoFirst(item, item.track, incoming, trim.cueOutSec));
+                  () => canRenderStemBeats && this.beatsGoFirst(item, item.track, incoming, trim.cueOutSec));
               }
               // A prepared Stem Beats render exists only for a pair that gets
               // Stem Beats first (stemBeatsGoFirst), so it is looked at first; a
