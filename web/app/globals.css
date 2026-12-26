@@ -542,8 +542,8 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
 /* Tune-in gate — expanding ink ring on the play disc. A disc behind the 92px
    button scales out to 144px and fades, the same ring the 26px box-shadow
    spread drew, but on transform + opacity: an animated box-shadow repainted
-   the full-viewport, backdrop-blurred overlay every frame until the tap, which
-   WebKit does on the CPU. */
+   the full-viewport overlay every frame until the tap, which WebKit does on
+   the CPU. */
 @keyframes v3-tunein-pulse {
     0% {
         transform: scale(1);
@@ -1426,7 +1426,7 @@ html.lite .sw-ripple-circle {
 }
 /* The ring is its own layer on transform + opacity, like .v3-tunein-pulse: as a
    box-shadow it repainted whatever the dot sits on every frame, which on the
-   tune-in gate is the whole blurred overlay. */
+   tune-in gate is the whole overlay. */
 .bs-live-dot::after {
     content: "";
     position: absolute;

@@ -291,6 +291,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
           track={lyricsTrack}
           trackStartedAt={trackStartedAt}
           focus={focus}
+          covered={showOverlay}
           onPresenceChange={setLyricsPresent}
         />
       )}

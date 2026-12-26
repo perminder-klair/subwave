@@ -816,15 +816,6 @@
   );
 }
 /* The receiver around the player: what it is tuned to, the preset keys, the screen. */
-/* On a phone the tune-in gate lies over the player as a veil, not a lens
-   (classic/TuneInOverlay.tsx): the lens re-samples the player on every frame of
-   a scroll. */
-@media (max-width: 700px) {
-  .rx {
-    --tunein-veil: 86%;
-    --tunein-lens: none;
-  }
-}
 .rx {
   position: relative;
   isolation: isolate;

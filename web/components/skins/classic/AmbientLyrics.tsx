@@ -250,12 +250,15 @@ export interface AmbientLyricsProps {
   trackStartedAt: number | null;
   /** Focus mode's record has the stage (RecordStage). */
   focus?: boolean;
+  /** Under the tune-in screen: nobody hears the song yet, so its lines change
+   *  in step but nothing glides or lights word by word. */
+  covered?: boolean;
   /** Called with whether lyrics are showing, so the stage can make room. */
   onPresenceChange: (shown: boolean) => void;
 }
 
-export default memo(function AmbientLyrics({ track, trackStartedAt, focus = false, onPresenceChange }: AmbientLyricsProps) {
-  const calm = useSkinCalm();
+export default memo(function AmbientLyrics({ track, trackStartedAt, focus = false, covered = false, onPresenceChange }: AmbientLyricsProps) {
+  const calm = useSkinCalm() || covered;
   const positionMs = useLyricClock(track, trackStartedAt, TICK_MS);
   const { lyrics } = track;
 
