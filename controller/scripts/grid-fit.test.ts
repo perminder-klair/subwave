@@ -29,7 +29,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { GRID_MIN_BEATS, fitGrid, fitWholeTrackGrid, gridMissReason, roundHalfEven } from '../src/music/grid-fit.js';
+import { GRID_MIN_BEATS, fitGrid, fitGridTempo, fitWholeTrackGrid, gridMissReason, roundHalfEven } from '../src/music/grid-fit.js';
 import { fittedGridDecision } from '../src/music/fitted-grid-policy.js';
 import { compareCase, type ParityCase } from './grid-fit-parity.js';
 
@@ -135,6 +135,15 @@ test('a short part landing back on an early line never drops the longer body bet
   assert.ok(fit, 'a grid');
   assert.equal(fit.coverage, 1);
   assert.deepEqual(fit.segments.map((s) => s.hits), [53, 459, 36, 246, 18]);
+});
+
+test('the Hybrid BPM reading keeps the join its limits were chosen on', () => {
+  const ms = (beats: number[]) => beats.map((t) => Math.round(t * 1000));
+  const jumping = ms(jumpingLine());
+  assert.equal(fitGridTempo(jumping, 392_000), null, 'the two joins drop the longer body: no grid');
+  const steady = Array.from({ length: 400 }, (_, i) => i * 480);
+  assert.deepEqual(fitGridTempo(steady, 200_000), { bpm: 125, coverage: 1, steadyShare: 0.9576, segmentCount: 1, mainShare: 0.9576 });
+  assert.equal(fitGridTempo(steady, 0), null);
 });
 
 test('a breakdown shorter than the part the beat comes back with is still the lost beat', () => {
