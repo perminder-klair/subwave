@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { useAdminMutation } from '../../../lib/admin-query';
 import { Card, Btn } from '../ui';
@@ -12,7 +12,7 @@ import { oneLine } from './format';
 import { CallSection, FilterChip, JsonBlock } from './bits';
 import { debugKeys } from './queries';
 
-export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefined }) {
+export const SubsonicCalls = memo(function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefined }) {
   const { adminFetch } = useAdminAuth();
   const [filter, setFilter] = useState('all');
   const resetMutation = useAdminMutation<void, void>({
@@ -123,5 +123,5 @@ export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefine
       </div>
     </Card>
   );
-}
+});
 
