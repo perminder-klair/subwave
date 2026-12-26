@@ -8,7 +8,7 @@ import { requireDb } from './library-db/handle.js';
 import { BPM_STAMP_SQL, BPM_VERSION, state } from './library-db/bpm-review.js';
 import { HYBRID_POLICY, noHybridOverrides } from './library-db/hybrid-observations.js';
 import { assessSavedHybrid } from './hybrid-shadow.js';
-import { hybridDisposition, MAX_HYBRID_INCREASE_BPM, MAX_HYBRID_INCREASE_RATIO } from './hybrid-review-reason.js';
+import { hybridDisposition, MAX_HYBRID_INCREASE_BPM, NEAR_DOUBLE_FROM } from './hybrid-review-reason.js';
 
 export function hybridCounts() {
   return { applied: 0, increase: 0, largeIncrease: 0, aboveCeiling: 0, nearDouble: 0, decrease: 0, agreement: 0, weak: 0, unsupported: 0, deferred: 0, outdated: 0, cached: 0 };
@@ -37,11 +37,12 @@ function available() {
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hybrid_observations'").get();
 }
 
-// A stored preview can predate today's limits, so they are read again here
-// rather than trusting the word it was saved under.
-const savable = `json_extract(h.evidence_json,'$.disposition')='increase'
+// hybridDisposition's 'increase', read from the stored tempo and not from the
+// word a preview was saved under: that can predate today's limits.
+const savable = `json_extract(h.evidence_json,'$.decision.reason')='observed'
+  AND json_extract(h.evidence_json,'$.decision.bpm') > h.control
   AND json_extract(h.evidence_json,'$.decision.bpm') <= ${MAX_HYBRID_INCREASE_BPM}
-  AND json_extract(h.evidence_json,'$.decision.bpm') <= h.control * ${MAX_HYBRID_INCREASE_RATIO}`;
+  AND json_extract(h.evidence_json,'$.decision.bpm') < h.control * ${NEAR_DOUBLE_FROM}`;
 
 const writable = "u.track_id IS NOT NULL AND u.deferred_json IS NULL";
 type HybridRow = {

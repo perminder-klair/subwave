@@ -135,7 +135,7 @@ export default function SuspectBpmTab() {
       <Card title="BPM Analysis">
         <div className="grid gap-3 text-sm">
           {gridStatus.data?.pickTimeHybrid != null && <p className="text-xs text-muted">
-            Pick-time Hybrid · {gridStatus.data.pickTimeHybrid ? (!gridStatus.data.enabled || gridStatus.data.paused ? 'Paused' : 'Enabled') : 'Off'} · Automatic increases up to 15%
+            Pick-time Hybrid · {gridStatus.data.pickTimeHybrid ? (!gridStatus.data.enabled || gridStatus.data.paused ? 'Paused' : 'Enabled') : 'Off'} · Automatic increases up to 180 BPM
           </p>}
           <label className="flex flex-wrap items-center gap-2">
             <span>Tracks to scan</span>
@@ -154,10 +154,10 @@ export default function SuspectBpmTab() {
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={guardedIncreases} disabled={pending || running || !gridsOn}
                 onChange={e => setGuardedIncreases(e.target.checked)} />
-              Also save guarded Hybrid increases of up to 15%
+              Also save guarded Hybrid increases up to 180 BPM
             </label>
             {gridStatus.data && !gridsOn && <p className="text-xs text-muted">Turn on Beat Grids to use this.</p>}
-            {guardedIncreases && <p className="text-xs text-muted">Applies to this scan only. Bigger jumps, decreases and tempos above 180 BPM remain available for review.</p>}
+            {guardedIncreases && <p className="text-xs text-muted">Applies to this scan only. Near-doubles, decreases and tempos above 180 BPM remain available for review.</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Btn tone="solid" disabled={pending || running || !validScope} onClick={() => scan('preview')}>Preview BPM</Btn>

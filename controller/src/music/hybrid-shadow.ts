@@ -57,7 +57,9 @@ function hybridObserver(env = runtime) {
     }) | null
     if (saved && saved.durationMs === metadata.durationMs && saved.sourceBytes === metadata.sourceBytes
       && saved.filePath === metadata.filePath && saved.modelSha256 === metadata.modelSha256) {
-      if (typeof job.increaseBatch !== 'string' || saved.undone || saved.disposition !== 'increase') return { reason: 'cached' }
+      // Judged by today's limits, not by the word it was saved under.
+      if (typeof job.increaseBatch !== 'string' || saved.undone
+        || hybridDisposition(key.control, saved.decision?.bpm, saved.decision?.reason) !== 'increase') return { reason: 'cached' }
       // A cached proposal can select a track, never authorize the write.
       if (!saved.decision?.token) return { reason: 'stale' }
       preview = saved.decision

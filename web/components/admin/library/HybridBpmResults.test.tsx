@@ -10,7 +10,7 @@ test('Hybrid suggestions provide playback and flag the pulse direction, with one
     player: null, linkFor: () => async () => { throw new Error('unexpected playback'); },
   };
   for (const [disposition, basic, label] of [
-    ['increase', 105, 'Increase candidate'], ['largeIncrease', 80, 'Big jump, check by ear'], ['aboveCeiling', 129.2, 'Review above 180 BPM'], ['nearDouble', 60, 'Check double time'], ['decrease', 150, 'Check lower tempo'],
+    ['increase', 105, 'Increase candidate'], ['largeIncrease', 50, 'More than double, check by ear'], ['aboveCeiling', 129.2, 'Review above 180 BPM'], ['nearDouble', 60, 'Check double time'], ['decrease', 150, 'Check lower tempo'],
   ] as const) {
     const row = { id: 'test', title: 'Song', artist: 'Artist', basic, proposed: disposition === 'aboveCeiling' ? 194.25 : 120, disposition };
     const html = renderToStaticMarkup(createElement(HybridBpmRow, { row, controls, onDecide: () => {} }));
@@ -38,7 +38,7 @@ test('an opt-in upgrade distinguishes saved increases and suggestions', () => {
     applied: 4, largeIncrease: 7, aboveCeiling: 2, outdated: 3, increase: 1, nearDouble: 2, decrease: 3, agreement: 5, weak: 6, unsupported: 0, deferred: 0, cached: 0,
   } }));
   assert.match(html, /4 increases applied · 1 suggested/);
-  assert.match(html, /Increases over 15% 7 · Above 180 BPM 2/);
+  assert.match(html, /More than double 7 · Above 180 BPM 2/);
   assert.match(html, /3 not checked: update the analyzer/);
   assert.doesNotMatch(html, /preview only/);
 });

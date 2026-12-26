@@ -1,13 +1,14 @@
 // What a Hybrid tempo may do. The one place that decides it: preview,
 // assessment, the listing and the transactional write guard all ask here.
 export const MAX_HYBRID_INCREASE_BPM = 180
-// The section check only says the grid fits better than a Basic reading that is
-// already off, and a wrong multiple passes it too: with Basic 4% low, twice the
-// true tempo passed on 19 of 19 measured songs and 1.5 times on 22 of 23. So
-// only a correction the size of a Basic error is saved unasked, never a jump.
-export const MAX_HYBRID_INCREASE_RATIO = 1.15
-// Basic itself can be a few percent off, so its double rarely lands on exactly 2.
-const NEAR_DOUBLE = 0.05
+// The section check compares the grid with a Basic reading that is already off,
+// so it cannot tell a double from the true tempo: with Basic 4% low, twice the
+// true tempo passed on 19 of 19 measured songs. From here up it is the
+// operator's call. A smaller jump is usually Basic's own mistake, 1.5 times
+// included: of 46 suggestions more than 15% up, 44 were within 2% of Rekordbox
+// and all 46 were closer to it than Basic.
+export const NEAR_DOUBLE_FROM = 1.9
+const NEAR_DOUBLE_TO = 2.1
 
 export function hybridDisposition(basic: number, proposed: number, reason: string) {
   if (reason === 'agreement') return 'agreement'
@@ -15,7 +16,8 @@ export function hybridDisposition(basic: number, proposed: number, reason: strin
   if (reason === 'insufficient-support') return 'unsupported'
   if (reason !== 'observed' || !Number.isFinite(proposed) || proposed <= 0 || proposed === basic) return 'deferred'
   if (proposed < basic) return 'decrease'
-  if (Math.abs(proposed / basic / 2 - 1) <= NEAR_DOUBLE) return 'nearDouble'
+  const belowDouble = proposed < basic * NEAR_DOUBLE_FROM
+  if (!belowDouble && proposed <= basic * NEAR_DOUBLE_TO) return 'nearDouble'
   if (proposed > MAX_HYBRID_INCREASE_BPM) return 'aboveCeiling'
-  return proposed > basic * MAX_HYBRID_INCREASE_RATIO ? 'largeIncrease' : 'increase'
+  return belowDouble ? 'increase' : 'largeIncrease'
 }
