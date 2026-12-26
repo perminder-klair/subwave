@@ -1034,7 +1034,16 @@ once edges exist. Six rules:
    analyzer that speaks the facet protocol (an older one would run a full
    analysis per track) and knows placed tails (it reports the tail curve, true
    or false): `analyzer.ts` `tailRetakeSupport`; otherwise it plans nothing. A
-   library with nothing due never wakes the local worker for it. The Library's
+   library with nothing due never wakes the local worker for it. Places left
+   under the cap go to tails whose recorded source is not the recording their
+   ready whole-track grid was measured from, which Stem Blend refuses. Such a
+   retake keeps both saved tempos and skips vocal separation, and is stored
+   only if it describes the grid's recording. If it doesn't, the old tail
+   stands with the grid's hash on it (`retakeTriedFor`), and it is not asked
+   again until the grid or the tail is measured anew: without that, the same
+   tracks took every place on every run and those behind them were never
+   reached. It is not counted as a failed attempt, because those count per
+   track and three would stop all its other analysis. The Library's
    "to re-measure" count reads the same rule in SQL (`library-overview.ts`
    `remeasure`, through `acoustics-plan.ts` `sqlTailRetakeDue`, which a test
    pins to the planner): ok and unmeasurable tails below v3, failed ones with
