@@ -12,6 +12,7 @@ import {
 } from './whole-beat-grid.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { halfBarDropClear } from './grid-fit.js';
+import { sliceYielder } from '../util/slice-yielder.js';
 
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 // The run's pacing: how long it sleeps while it waits (paused, not quiet, a
@@ -145,13 +146,24 @@ export function startBeatGridBackfill(
       const trackNames = db.prepare('SELECT title, artist FROM tracks WHERE id = ?');
       const served = servedFilter();
       const ids: string[] = [];
+      const pause = sliceYielder();
       if (selected) {
         for (const chunk of Array.from({ length: Math.ceil(selected.length / 500) }, (_, i) => selected.slice(i * 500, i * 500 + 500))) {
           if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
           if (!chunk.length) continue;
           const placeholders = chunk.map(() => '?').join(',');
           const found = db.prepare(`SELECT id FROM tracks WHERE id IN (${placeholders})`).pluck().all(...chunk) as string[];
-          ids.push(...found.filter(id => !served || served(id)));
+          const own = found.filter(id => !served || served(id));
+          if (!halfBarDropsOnly) {
+            ids.push(...own);
+            continue;
+          }
+          // The drop-only run of a list takes what wants it, as its scan does.
+          for (const id of own) {
+            if (run.status !== 'running') break;
+            if (gridEvidenceDue(id)) ids.push(id);
+            if (pause.due()) await pause.now();
+          }
         }
       } else {
         let from = 0;
@@ -164,7 +176,9 @@ export function startBeatGridBackfill(
           for (const row of rows) {
             if (!row.eligible || (served && !served(row.id))) continue;
             if (halfBarDropsOnly) {
+              // Fits the grid: 1 to 4 ms a track, far more for a long mix.
               if (gridEvidenceDue(row.id)) ids.push(row.id);
+              if (pause.due()) await pause.now();
               continue;
             }
             if (row.gridEligible || !row.cueEligible) {

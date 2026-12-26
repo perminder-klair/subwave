@@ -98,7 +98,7 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 
 const db = await import('../src/music/library-db.js');
 const settings = await import('../src/settings.js');
-const { cachedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { cachedWholeBeatGrid, gridEvidenceDue, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
 const fitted = await import('../src/music/fitted-grid.js');
 const backfill = await import('../src/music/beat-grid-backfill.js');
 await db.open({ embeddingDim: 8 });
@@ -179,6 +179,15 @@ test('a new grid in the half-bar case gets its drop in the same preparation; out
   }
   assert.deepEqual(requests.map(r => r.facet), ['beat_grid'], 'outside the half-bar case no drop is measured');
   assert.equal('halfBarDrop' in rawOf('fresh-agree'), false);
+});
+
+test('a grid measured at pick time never asks for its drop; the drop-only path measures it later', async () => {
+  db.upsertTrackMeta('pick-half', { title: 'Pick', artist: 'Fixture', fileSize: BYTES });
+  requests.length = 0;
+  assert.equal((await prepareWholeBeatGrid('pick-half', 'cpu', false, 'pick-time-grid')).outcome, 'measured');
+  assert.deepEqual(requests.map(r => r.facet), ['beat_grid'], 'no second read of the recording before a seam');
+  assert.equal('halfBarDrop' in rawOf('pick-half'), false);
+  assert.equal(gridEvidenceDue('pick-half'), true);
 });
 
 test('a failed drop request still saves the grid, without a drop: its bars stay held', async () => {

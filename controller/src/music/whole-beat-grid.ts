@@ -470,8 +470,9 @@ export async function prepareWholeBeatGrid(
       // are held only for their downbeat phase its kicks, before it is saved,
       // in the same turn of the analyzer. What could not be measured leaves
       // the grid saved without it (its bars held); the drop-only Backfill
-      // measures it later.
-      const measured = answer?.status === 'ok' ? wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid).data : undefined;
+      // measures it later. So it does for a grid measured for a coming seam:
+      // a second read of the recording there could cost that seam its blend.
+      const measured = job !== 'pick-time-grid' && answer?.status === 'ok' ? wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid).data : undefined;
       if (measured && (before.bytes == null || measured.source.bytes === before.bytes)) {
         const due = evidenceDueFor(measured, headBpmOf(trackId));
         if (due) {
@@ -542,8 +543,8 @@ export async function prepareWholeBeatGrid(
 // on the grid line the fit gives (analyze_worker.py half_bar_drop) and the
 // grid stores it as `halfBarDrop`; grid-fit.ts placeHalfBar applies it (a jump
 // of at least 15 dB places the bar line, a weaker one leaves the bars held).
-// A new grid gets it as it is measured (prepareWholeBeatGrid). A grid stored
-// before, or one whose drop request failed, gets it from prepareHalfBarDrop,
+// A new grid gets it as it is measured (prepareWholeBeatGrid), except at pick
+// time. That one, a grid stored before, or one whose drop request failed, gets it from prepareHalfBarDrop,
 // which the Backfill runs on its own (beat-grid-backfill.ts, `halfBarDropsOnly`):
 // it reads the audio again but never runs Beat This and never changes a beat,
 // so no library rescan is needed. It rewrites only the stored blob with the
