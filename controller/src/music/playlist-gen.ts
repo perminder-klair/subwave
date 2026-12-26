@@ -382,7 +382,7 @@ function curatorSystem(input: GenerateInput, targetCount: number): string {
     `Keep the same artist at least ${knobs.artistSpacing ?? 2} tracks apart; never repeat a track.`,
     'Prefer a coherent, flowing set over cramming in every candidate. Only use ids present in CANDIDATES.',
   ];
-  if (input.prompt?.trim()) lines.push(`The listener asked for: "${input.prompt.trim()}". Honour that vibe above all.`);
+  if (input.prompt?.trim()) lines.push(`The operator asked for: "${input.prompt.trim()}". Honour that vibe above all.`);
   if (knobs.instrumentalOnly) lines.push('Instrumental only — avoid tracks with prominent vocals.');
   if (knobs.moods?.length) lines.push(`Lean into these moods: ${knobs.moods.join(', ')}.`);
   if (knobs.genres?.length) lines.push(`Favour these genres: ${knobs.genres.join(', ')}.`);
