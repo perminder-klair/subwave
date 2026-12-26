@@ -19,7 +19,7 @@ import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { CLIP_SEAM_CROSS_SEC, clipSeamCues, type ClipSeamCues } from './stem-seam.js';
-import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
+import { analyzerJobActive, claimAnalyzerJobBy, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
 import { gridBpm } from '../music/bar-metre.js';
 import { z } from 'zod';
 import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
@@ -153,7 +153,43 @@ export function stemBlendSuits(
     && regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec) != null;
 }
 
+// A grid or cue job holds the analyzer for seconds, and the blend is usually
+// asked for minutes before it airs, so a busy slot is waited for. Never into the
+// last minute of the render's own time: a separation and a render take half of it.
+const SLOT_WAIT_MS = 30_000;
+const SLOT_WAIT_LEAVES_MS = 60_000;
+
 async function renderRegularBlend(
+  outTrack: BlendTrack,
+  inTrack: BlendTrack,
+  deadlineMs: number,
+  opts: BlendOptions,
+): Promise<BlendPlan | null> {
+  const readPlan = (refused?: Refused) => regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec, refused);
+  const refused: Refused = why => opts.log?.(
+    `Regular Stem Blend fallback: "${outTrack.title ?? outTrack.id}" → "${inTrack.title ?? inTrack.id}": ${why}`);
+  if (!readPlan(refused)) return null;
+  const asked = Date.now();
+  const adjacent = () => opts.pairStillAdjacent?.() !== false;
+  if (!await claimAnalyzerJobBy('pick-time-stems', Math.min(asked + SLOT_WAIT_MS, deadlineMs - SLOT_WAIT_LEAVES_MS), adjacent)) {
+    opts.log?.(`Regular Stem Blend fallback: ${adjacent() ? 'the analyzer slot is busy' : 'the pair changed while waiting for the analyzer'}`);
+    return null;
+  }
+  try {
+    const waitedMs = Date.now() - asked;
+    if (waitedMs >= 100) opts.log?.(`Regular Stem Blend: waited ${(waitedMs / 1000).toFixed(1)}s for the analyzer`);
+    // Read again: the job waited for may have measured one of these two.
+    const plan = readPlan(refused);
+    return plan && await renderClaimedBlend(plan, readPlan, outTrack, inTrack, deadlineMs, opts);
+  } finally {
+    releaseAnalyzerJob('pick-time-stems');
+  }
+}
+
+// The render itself, with the analyzer slot held by the caller.
+async function renderClaimedBlend(
+  plan: NonNullable<ReturnType<typeof regularBlendPlan>>,
+  readPlan: () => ReturnType<typeof regularBlendPlan>,
   outTrack: BlendTrack,
   inTrack: BlendTrack,
   deadlineMs: number,
@@ -161,10 +197,6 @@ async function renderRegularBlend(
 ): Promise<BlendPlan | null> {
   const outId = outTrack.id!;
   const inId = inTrack.id!;
-  const readPlan = (refused?: Refused) => regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec, refused);
-  const plan = readPlan(why => opts.log?.(
-    `Regular Stem Blend fallback: "${outTrack.title ?? outId}" → "${inTrack.title ?? inId}": ${why}`));
-  if (!plan) return null;
   const { stretch } = plan;
   // Room to hear more of both songs, so the renderer can hand over between two
   // lines? Without it the plain blend is still made, from its own windows.
@@ -178,10 +210,6 @@ async function renderRegularBlend(
   const stillCurrent = () => opts.pairStillAdjacent?.() !== false
     && regularStemBlendsEnabled()
     && JSON.stringify(readPlan()) === evidence;
-  if (!claimAnalyzerJob('pick-time-stems')) {
-    opts.log?.('Regular Stem Blend fallback: the analyzer slot is busy');
-    return null;
-  }
 
   const clipPath = path.join(transitionsDir(), `stemblend-${randomUUID()}.wav`);
   const stagedPath = `${clipPath}.tmp`;
@@ -287,8 +315,6 @@ async function renderRegularBlend(
     await Promise.all([clipPath, leadPath, entryPath].map(file => unlink(file).catch(() => {})));
     opts.log?.(`Regular Stem Blend fallback: ${err instanceof Error ? err.message : String(err)}`);
     return null;
-  } finally {
-    releaseAnalyzerJob('pick-time-stems');
   }
 }
 
