@@ -1,8 +1,9 @@
 // An operator scan supplies its running batch. A separately opted-in pick
 // creates its undo history atomically with the guarded change.
+import { randomUUID } from 'node:crypto';
 import { get as settings } from '../settings/store.js';
 import { requireDb } from './library-db/handle.js';
-import { BPM_VERSION, currentUpgrade, state } from './library-db/bpm-review.js';
+import { BPM_STAMP_SQL, BPM_VERSION, currentUpgrade, state } from './library-db/bpm-review.js';
 import { HYBRID_POLICY, noHybridOverrides, type ObservationKey } from './library-db/hybrid-observations.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
 import { hybridDisposition } from './hybrid-review-reason.js';
@@ -33,6 +34,31 @@ export function commitHybridIncrease(target: IncreaseBatch, key: ObservationKey,
         AND json_extract(summary,'$.mode')='upgrade' AND json_extract(summary,'$.guardedIncreases')=1
         AND json_extract(summary,'$.status')='running'`).get(batch) ||
       hybridDisposition(key.control, bpm, 'observed') !== 'increase' || !token) throw new Error('Invalid Hybrid commit');
+  writeHybridTempo(batch, key, bpm, token, modelSha);
+  if (typeof target !== 'string') {
+    requireOne(db.prepare(`UPDATE bpm_scan SET summary=json_set(summary,'$.status','complete',
+      '$.processed',1,'$.applied',1,'$.hybrid.applied',1) WHERE id=?`).run(batch));
+  }
+}
+
+// An operator who listened may save any suggestion, a jump or a decrease
+// included: the 15% limit is for what is saved unasked. It joins no scan, so
+// Scan History keeps its scans, and it is undone by track instead.
+export function commitHybridChoice(key: ObservationKey, bpm: number, token: string, modelSha: string) {
+  const db = requireDb();
+  if (!db.inTransaction || key.policy !== HYBRID_POLICY || !token
+      || hybridDisposition(key.control, bpm, 'observed') === 'deferred') throw new Error('Invalid Hybrid commit');
+  const batch = randomUUID();
+  // A Basic reading no scan has recorded yet gets the record undo returns to.
+  db.prepare(`INSERT OR IGNORE INTO bpm_upgrade (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
+    SELECT t.id, ${BPM_STAMP_SQL}, ?, ?, 'estimated', ?, ${state}, t.bpm, NULL, NULL FROM tracks t WHERE t.id=?`)
+    .run(BPM_VERSION, batch, key.revision, key.trackId);
+  writeHybridTempo(batch, key, bpm, token, modelSha);
+}
+
+// The outcome is called hybrid-increase for every saved Hybrid tempo.
+function writeHybridTempo(batch: string, key: ObservationKey, bpm: number, token: string, modelSha: string) {
+  const db = requireDb();
   const previous = db.prepare(`SELECT u.batch, u.revision, u.prior, u.state FROM bpm_upgrade u
     JOIN whole_track_beat_grids g ON g.track_id=u.track_id
     WHERE u.track_id=? AND u.version=? AND u.outcome='estimated' AND u.bpm=? AND u.token IS NULL
@@ -45,26 +71,31 @@ export function commitHybridIncrease(target: IncreaseBatch, key: ObservationKey,
   requireOne(db.prepare(`UPDATE bpm_upgrade SET batch=?, revision=?, prior=?, outcome='hybrid-increase',
     bpm=?, state=(SELECT ${state} FROM tracks t WHERE t.id=?) WHERE track_id=?`)
     .run(batch, key.revision, JSON.stringify(prior), bpm, key.trackId, key.trackId));
-  if (typeof target !== 'string') {
-    requireOne(db.prepare(`UPDATE bpm_scan SET summary=json_set(summary,'$.status','complete',
-      '$.processed',1,'$.applied',1,'$.hybrid.applied',1) WHERE id=?`).run(batch));
-  }
   markTextVectorDirtyIfSoundChanged(key.trackId, ['measured']);
 }
 
+// A saved Hybrid tempo that is still exactly as it was saved.
+const unchanged = () => `FROM bpm_upgrade u JOIN tracks t ON t.id=u.track_id
+    JOIN whole_track_beat_grids g ON g.track_id=t.id LEFT JOIN bpm_review r ON r.track_id=t.id
+    WHERE u.outcome='hybrid-increase' AND u.version=${BPM_VERSION} AND u.token IS NULL
+      AND ${currentUpgrade} AND ${noHybridOverrides(requireDb())} AND r.track_id IS NULL AND t.track_bpm_estimate='hybrid' AND t.track_bpm=u.bpm
+      AND g.status='ready' AND g.model='small0' AND g.source_bytes=t.file_size AND json_valid(u.prior) AND json_type(u.prior)='object'`;
+
+export function savedHybridTempos() {
+  return requireDb().prepare(`SELECT t.id, t.title, t.artist, json_extract(u.prior,'$.key.control') AS basic, u.bpm AS proposed
+    ${unchanged()} ORDER BY t.artist, t.title, t.id`).all() as { id: string; basic: number; proposed: number }[];
+}
+
 // Ordinary undo cannot touch ready grids. This separate branch can restore
-// only our own unchanged increase and the precise upgrade record it replaced.
-export function undoHybridIncreases(batch: string) {
+// only our own unchanged tempo and the precise upgrade record it replaced:
+// every one a scan saved, or one track's.
+export function undoHybridIncreases(target: { batch: string } | { id: string }) {
   const db = requireDb();
   if (!db.inTransaction) throw new Error('Hybrid undo requires a transaction');
   const rows = db.prepare(`SELECT t.id, u.prior, u.bpm, g.revision, g.model_sha256 AS modelSha,
       g.grid_json AS json, g.grid_blob AS blob, g.encoding_version AS encoding, t.file_size AS bytes
-    FROM bpm_upgrade u JOIN tracks t ON t.id=u.track_id
-    JOIN whole_track_beat_grids g ON g.track_id=t.id LEFT JOIN bpm_review r ON r.track_id=t.id
-    WHERE u.batch=? AND u.outcome='hybrid-increase' AND u.version=? AND u.token IS NULL
-      AND ${currentUpgrade} AND ${noHybridOverrides(db)} AND r.track_id IS NULL AND t.track_bpm_estimate='hybrid' AND t.track_bpm=u.bpm
-      AND g.status='ready' AND g.model='small0' AND g.source_bytes=t.file_size AND json_valid(u.prior) AND json_type(u.prior)='object'`)
-    .all(batch, BPM_VERSION) as { id: string; prior: string; bpm: number; revision: string; modelSha: string;
+    ${unchanged()} AND ${'batch' in target ? 'u.batch' : 'u.track_id'}=?`)
+    .all('batch' in target ? target.batch : target.id) as { id: string; prior: string; bpm: number; revision: string; modelSha: string;
       json: string; blob: Buffer | null; encoding: number; bytes: number }[];
   let count = 0;
   for (const row of rows) {

@@ -42,10 +42,10 @@ import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wh
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
 import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
-import { listHybridResults } from '../../music/hybrid-scan.js';
-import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import { listHybridResults, listSavedHybrid } from '../../music/hybrid-scan.js';
+import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, decideHybrid, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
 import {
-  bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
+  bpmHybridBodySchema, type BpmHybridBody, bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
   type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
 } from '../../schemas/bpm-review.js';
 
@@ -89,6 +89,9 @@ router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
   if (req.query.view === 'hybrid') {
     return res.json({ ...listHybridResults(offset, limit), job: bpmReviewJob(), history: bpmScanHistory() });
   }
+  if (req.query.view === 'hybrid-saved') {
+    return res.json({ ...listSavedHybrid(offset, limit), job: bpmReviewJob(), history: bpmScanHistory() });
+  }
   return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
     req.query.view === 'no-beat' ? 'no-beat' : req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
 });
@@ -131,6 +134,13 @@ router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecis
   if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
     return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
   }
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/hybrid', requireAdmin, validateBody(bpmHybridBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, action, basic, proposed } = req.body as BpmHybridBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideHybrid(id, action, basic, proposed)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
   return res.json({ ok: true });
 });
 
