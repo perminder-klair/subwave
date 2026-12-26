@@ -58,7 +58,7 @@ test('hidden boxes survive storage without losing their row positions', () => {
   assert.deepEqual(saved.hidden, ['booth']);
 });
 
-test('custom cards are restored from storage', () => {
+test('custom cards are restored and legacy playhead preferences ignored', () => {
   const customCards = [
     { id: 'custom-one', kind: 'artwork', name: 'Album cover' },
     { id: 'custom-two', kind: 'cartwall', name: 'Live carts' },

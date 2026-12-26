@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../../ui/button';
-import { Check, LayoutGrid, RotateCcw, X } from 'lucide-react';
+import { Check, PanelsTopLeft, LayoutGrid, RotateCcw, X } from 'lucide-react';
 import { parseLayouts, STORAGE_KEY, type GridSize, type SavedDashLayouts, type DashRow, CUSTOM_CARD_TYPES, type CustomCardKind, type CartRef } from './grid-layout';
 
 const CHANGE_EVENT = 'subwave-dash-layout-change';
@@ -121,6 +121,7 @@ export function DashLayoutControls({ available }: { available: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5" aria-label="Dashboard layout">
       {editing ? <>
+        <Button type="button" size="sm" variant="ghost" onClick={() => window.dispatchEvent(new Event('subwave-open-dash-cards'))}><PanelsTopLeft size={13} /> Cards</Button>
         <Button type="button" size="sm" variant="ghost" onClick={restore}><RotateCcw size={13} /> Default</Button>
         <Button type="button" size="sm" variant="ghost" onClick={cancel}><X size={13} /> Cancel</Button>
         <Button type="button" size="sm" variant="ghost" onClick={save}><Check size={13} /> Save</Button>

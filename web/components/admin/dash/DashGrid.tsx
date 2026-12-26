@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, GripVertical, MoveVertical } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, MoveVertical, Ellipsis, Link2 } from 'lucide-react';
 import { buttonVariants } from '../../ui/button';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { useDashLayout } from './DashLayoutControls';
+import { Sheet } from '../../ui/sheet';
 import { PlaceBoxControl } from './PlaceBoxControl';
 import { DashCustomCardsControls } from './DashCustomCardsControls';
 import { defaultRows as makeRows, mergeRows, moveBox, singleColumnRows, resizeBox, resizeLockedRow, setRowLock, type CustomDashCard, type DashRow, type BoxMeasure, type DashDefaultRows, type DashDefaultStacks, type DropTarget, type Slot } from './grid-layout';
@@ -24,19 +25,33 @@ function BoxContent({ id, height, editing, dragging, children }: {
   </div>;
 }
 
+function AlignmentGuide({ y }: { y: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDynamicStyle(ref, { '--guide-y': `${y}px` });
+  return <div ref={ref} className={styles.alignGuide} aria-hidden="true" />;
+}
+
 export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderCustom }: {
   boxes: DashBox[];
   defaultRows?: DashDefaultRows;
   defaultStacks?: DashDefaultStacks;
   renderCustom?: (card: CustomDashCard) => ReactNode;
 }) {
-  const { editing, layouts, update, toggleHidden, narrow: mobile, setNarrow } = useDashLayout();
+  const { editing, layouts, update, toggleHidden, restore, narrow: mobile, setNarrow } = useDashLayout();
   const boxes = [...baseBoxes, ...(renderCustom ? (layouts.customCards ?? []).map(card => ({
     id: card.id, label: card.name, content: renderCustom(card),
   })) : [])];
   const [target, setTarget] = useState<DropTarget | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [previewRows, setPreviewRows] = useState<DashRow[] | null>(null);
+  const [cardsOpen, setCardsOpen] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [guide, setGuide] = useState<number | null>(null);
+  useEffect(() => {
+    const open = () => setCardsOpen(true);
+    window.addEventListener('subwave-open-dash-cards', open);
+    return () => window.removeEventListener('subwave-open-dash-cards', open);
+  }, []);
   const gridRef = useRef<HTMLDivElement>(null);
   const size = mobile ? 'mobile' : 'desktop';
   const ids = boxes.map(box => box.id);
@@ -143,10 +158,21 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
     event.preventDefault();
     const start = event.clientY;
     const measured = measure();
+    const initialEdge = id ? [...(gridRef.current?.querySelectorAll<HTMLElement>('[data-dash-box]') ?? [])]
+      .find(el => el.dataset.dashBox === id)?.getBoundingClientRect().bottom : undefined;
+    const candidates = [...(gridRef.current?.querySelectorAll<HTMLElement>('[data-dash-box]') ?? [])]
+      .filter(el => el.dataset.dashBox !== id).map(el => el.getBoundingClientRect().bottom);
     let result = rows;
     const onMove = (e: PointerEvent) => {
-      result = id ? resizeBox(rows, row, id, e.clientY - start, measured)
-        : resizeLockedRow(rows, row, e.clientY - start, measured);
+      let delta = e.clientY - start;
+      // The preview changes the DOM, so use the initial edge throughout the gesture.
+      if (initialEdge !== undefined) {
+        const near = candidates.find(y => Math.abs(y - (initialEdge + delta)) <= 6);
+        if (near !== undefined) delta = near - initialEdge;
+        setGuide(near ?? null);
+      }
+      result = id ? resizeBox(rows, row, id, delta, measured)
+        : resizeLockedRow(rows, row, delta, measured);
       setPreviewRows(result);
     };
     const cleanup = () => {
@@ -154,6 +180,7 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       setPreviewRows(null);
+      setGuide(null);
     };
     const onUp = () => { update(size, result); cleanup(); };
     const onCancel = () => cleanup();
@@ -187,39 +214,39 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
     if (!box) return null;
     return (
       <div key={id} data-dash-box={id} className={styles.box}>
-        {editing && <div className={styles.toolbar}>
-          {mobile ? <span>{box.label}</span> : <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost', className: styles.grip })}
-            onClick={event => event.currentTarget.parentElement?.querySelector('select')?.focus()}
-            onPointerDown={event => startDrag(event, id)}
-            aria-label={`Drag or place ${box.label}`} title="Drag or choose a placement">
-            <GripVertical size={16} /> {box.label}
-          </button>}
-          {!mobile && <PlaceBoxControl id={id} rows={rows} labels={new Map(boxes.map(box => [box.id, box.label]))}
-            onPlace={destination => { move(id, destination); focusControl(id, 'select'); }} />}
-          {!mobile && SLOTS.map(option => <button key={option} type="button" className={buttonVariants({ size: 'sm', variant: 'ghost' })}
-            aria-pressed={slot === option}
-            onClick={() => move(id, { row: option === 'full' ? row + 1 : row, slot: option, insert: option === 'full' && slot !== 'full' })}>
-            {option.toUpperCase()}
-          </button>)}
-          <button type="button" className={buttonVariants({ size: 'icon-sm', variant: 'ghost' })} disabled={mobile && !rows.slice(0, row).some(item => item.full.some(box => visible.has(box)))}
-            onClick={() => mobile ? moveNarrow(id, row, -1) : move(id, { row: Math.max(0, row - 1), slot, insert: true })} aria-label={`Move ${box.label} up`}><ArrowUp aria-hidden /></button>
-          <button type="button" className={buttonVariants({ size: 'icon-sm', variant: 'ghost' })} disabled={mobile && !rows.slice(row + 1).some(item => item.full.some(box => visible.has(box)))}
-            onClick={() => mobile ? moveNarrow(id, row, 1) : move(id, { row: row + 2, slot, insert: true })} aria-label={`Move ${box.label} down`}><ArrowDown aria-hidden /></button>
+        {editing && <div className={styles.editChrome}>
+          {mobile ? <>
+            <button type="button" onClick={() => moveNarrow(id, row, -1)} aria-label={`Move ${box.label} up`} disabled={!rows.slice(0, row).some(item => item.full.some(b => visible.has(b)))}><ArrowUp size={16} /></button>
+            <button type="button" onClick={() => moveNarrow(id, row, 1)} aria-label={`Move ${box.label} down`} disabled={!rows.slice(row + 1).some(item => item.full.some(b => visible.has(b)))}><ArrowDown size={16} /></button>
+          </> : <>
+            <button type="button" className={styles.grip} onPointerDown={event => startDrag(event, id)}
+              onClick={() => setMenu(menu === id ? null : id)} aria-label={`Drag or place ${box.label}`}><GripVertical size={16} /></button>
+            <button type="button" aria-expanded={menu === id} aria-label={`Options for ${box.label}`} onClick={() => setMenu(menu === id ? null : id)}><Ellipsis size={16} /></button>
+            {menu === id && <div className={styles.boxMenu}>
+              <strong>{box.label}</strong>
+              <PlaceBoxControl id={id} rows={rows} labels={new Map(boxes.map(b => [b.id, b.label]))}
+                onPlace={destination => { move(id, destination); setMenu(null); }} />
+              {SLOTS.map(option => <button type="button" key={option} aria-pressed={slot === option} onClick={() => {
+                move(id, { row: option === 'full' ? row + 1 : row, slot: option, insert: option === 'full' && slot !== 'full' }); setMenu(null);
+              }}>{option}</button>)}
+              <button type="button" onClick={() => { autoHeight(row, id); setMenu(null); }}>Auto height</button>
+              <button type="button" onClick={() => { toggleHidden(id); setMenu(null); }}>Hide card</button>
+              <button type="button" onClick={() => setMenu(null)}>Close</button>
+            </div>}
+          </>}
         </div>}
         <BoxContent id={id} height={(previewRows ?? rows)[row]?.heights?.[id]} editing={editing} dragging={dragging === id}>
           {box.content}
         </BoxContent>
         {editing && !mobile && <div className={styles.heightTools}>
-          {rows[row]?.heights?.[id] !== undefined && <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost' })} onClick={() => autoHeight(row, id)}
-            aria-label={`Restore automatic height for ${box.label}`}>Auto</button>}
-          <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost', className: styles.resize })} onPointerDown={event => startResize(event, row, id)}
+          <button type="button" className={styles.edgeHandle} onPointerDown={event => startResize(event, row, id)}
+            onDoubleClick={() => autoHeight(row, id)}
             onKeyDown={event => {
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
               event.preventDefault();
               update(size, resizeBox(rows, row, id, event.key === 'ArrowUp' ? -16 : 16, measure()));
-            }} aria-label={`Resize height of ${box.label}`} title="Drag vertically or use arrow keys to resize">
-            <MoveVertical aria-hidden /> Height
-          </button>
+            }} aria-label={`Resize height of ${box.label}`} title="Drag or use arrow keys. Double-click for automatic height." />
+
         </div>}
       </div>
     );
@@ -227,14 +254,15 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
 
   return (
     <div ref={attach} className={styles.grid}>
-      {editing && renderCustom && <DashCustomCardsControls />}
-      {editing && <div className={styles.visibilityTools} role="group" aria-label="Dashboard boxes">
-        <span>Show or hide boxes</span>
-        {boxes.map(box => <button key={box.id} type="button" className={buttonVariants({ size: 'sm', variant: 'ghost' })} aria-pressed={!hidden.has(box.id)}
-          onClick={() => toggleHidden(box.id)}>
-          {hidden.has(box.id) ? 'Show' : 'Hide'} {box.label}
-        </button>)}
-      </div>}
+      <Sheet open={editing && cardsOpen} onOpenChange={setCardsOpen} title="Dashboard cards">
+        <div className={styles.visibilityTools}>
+          {boxes.map(box => <label key={box.id}><input type="checkbox" checked={!hidden.has(box.id)}
+            onChange={() => toggleHidden(box.id)} />{box.label}</label>)}
+        </div>
+        {renderCustom && <DashCustomCardsControls />}
+        <button type="button" onClick={restore}>Restore default layout</button>
+      </Sheet>
+      {guide !== null && <AlignmentGuide y={guide} />}
       {(previewRows ?? rows).map((row, index) => {
         const full = row.full.filter(id => visible.has(id));
         const left = row.left.filter(id => visible.has(id));
@@ -249,7 +277,7 @@ export function DashGrid({ boxes: baseBoxes, defaultRows, defaultStacks, renderC
             {editing && !mobile && left.length > 0 && right.length > 0 && <div className={styles.rowTools}>
               <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost' })} aria-pressed={!!row.locked}
                 onClick={() => update(size, setRowLock(rows, index, measure(), !row.locked))}>
-                {row.locked ? 'Unlock column heights' : 'Lock column heights'}
+                <><Link2 size={14} aria-hidden /> {row.locked ? 'Heights linked' : 'Link heights'}</>
               </button>
               {row.locked && <button type="button" className={buttonVariants({ size: 'sm', variant: 'ghost', className: styles.resize })}
                 onPointerDown={event => startResize(event, index)}

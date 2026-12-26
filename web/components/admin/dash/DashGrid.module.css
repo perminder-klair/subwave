@@ -224,3 +224,72 @@
   overflow: auto;
   padding: .5rem;
 }
+
+.editorBar { display: flex; justify-content: flex-end; }
+.editorBar button, .editChrome button, .boxMenu button {
+  border: 1px solid var(--separator-strong);
+  background: var(--bar-bg);
+  color: var(--ink);
+  padding: .35rem .6rem;
+  font-size: .75rem;
+}
+.editChrome {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  background: var(--bar-bg);
+}
+.editChrome button { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; }
+.editChrome .grip { touch-action: none; cursor: grab; }
+.boxMenu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  display: grid;
+  gap: .35rem;
+  min-width: 12rem;
+  padding: .6rem;
+  background: var(--bar-bg);
+  border: 1px solid var(--separator-strong);
+  color: var(--ink);
+  box-shadow: 0 6px 20px #0004;
+}
+.heightTools { position: absolute; bottom: -8px; left: 0; right: 0; justify-content: center; padding: 0; background: transparent; pointer-events: none; }
+.edgeHandle {
+  pointer-events: auto;
+  width: 48px;
+  height: 16px;
+  border: 0;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.edgeHandle::after {
+  content: '';
+  display: block;
+  height: 4px;
+  background: var(--accent);
+  border: 1px solid var(--bar-bg);
+}
+.edgeHandle:focus-visible, .editChrome button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.visibilityTools { display: grid; gap: .4rem; }
+.visibilityTools label { display: flex; gap: .6rem; align-items: center; min-height: 32px; }
+.guideLabel { position: sticky; bottom: 1rem; justify-self: end; z-index: 5; color: var(--accent); background: var(--bar-bg); padding: .25rem .5rem; }
+.rowTools { position: absolute; right: 0; bottom: 0; z-index: 3; background: var(--bar-bg); }
+@media (pointer: coarse) {
+  .editChrome button { min-width: 44px; min-height: 44px; }
+  .edgeHandle { height: 32px; }
+  .heightTools { bottom: -16px; }
+}
+.alignGuide {
+  position: fixed;
+  top: var(--guide-y);
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--accent);
+  pointer-events: none;
+  z-index: 8;
+}
