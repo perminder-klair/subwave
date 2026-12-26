@@ -113,7 +113,7 @@ export default function Overview() {
           />
           <ManualFigure
             src="/screenshots/admin-dash.webp"
-            alt="The SUB/WAVE admin Dash: what's on air, listener and latency gauges, the queue, the booth log, and manual voice controls"
+            alt="The SUB/WAVE admin Dash: the Mixing Desk with a waveform running from the song on air into the next, the queue and its transitions, and below it the manual voice desk beside the booth log"
             caption="The operator's side — the admin console at /admin."
             width={2732}
             height={2048}

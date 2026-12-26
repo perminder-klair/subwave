@@ -8,6 +8,8 @@
   position: relative;
   width: 100%;
   height: clamp(200px, 33vw, 540px);
+  --sun: clamp(140px, 24vw, 400px);
+  --rings: clamp(420px, 78vw, 1280px);
   view-timeline: --sky block;
 }
 /* The sun stands over the middle of the town, where it is lowest, half hidden
@@ -23,12 +25,12 @@
   translate: -50% 0;
 }
 .sun {
-  width: clamp(140px, 24vw, 400px);
+  width: var(--sun);
   background: var(--accent);
 }
 .rings {
-  width: clamp(420px, 78vw, 1280px);
-  bottom: calc(12% - (clamp(420px, 78vw, 1280px) - clamp(140px, 24vw, 400px)) / 2);
+  width: var(--rings);
+  bottom: calc(12% - (var(--rings) - var(--sun)) / 2);
   background: repeating-radial-gradient(
     circle,
     transparent 0 clamp(14px, 2.1vw, 34px),
@@ -87,20 +89,21 @@
   fill: var(--bg);
 }
 
+/* The sun and its rings travel the same distance, so they keep one centre. */
 @keyframes sunrise {
   from {
-    transform: translateY(62%);
+    transform: translateY(calc(var(--sun) * 0.85));
   }
 }
 @keyframes spread {
   from {
     opacity: 0;
-    transform: scale(0.55);
+    transform: translateY(calc(var(--sun) * 0.85)) scale(0.55);
   }
 }
 @keyframes rise {
   from {
-    transform: translateY(9%);
+    transform: translateY(var(--travel));
   }
 }
 @keyframes turn {
@@ -114,15 +117,18 @@
     transform-origin: 50% 50%;
   }
   /* Parallax: each layer comes into place at its own pace as the band scrolls
-     in. The near town does not move, so it is the ground the rest moves
-     against. Needs scroll-driven animations; elsewhere the picture is still. */
+     in, and the further back it is the further it has to come: the near town a
+     little, the far town a good way, the sun the most. They all start low,
+     behind the section that follows, so no foot ever shows. The near town's
+     paper and lamps travel with its ink. Needs scroll-driven animations;
+     elsewhere the picture is still. */
   @supports (animation-timeline: view()) {
     .sun,
     .rings,
-    .skyline [data-layer^='far'] {
+    .skyline [data-layer] {
       animation: linear both;
       animation-timeline: --sky;
-      animation-range: entry 10% cover 62%;
+      animation-range: entry 0% cover 72%;
     }
     .sun {
       animation-name: sunrise;
@@ -130,8 +136,12 @@
     .rings {
       animation-name: spread;
     }
-    .skyline [data-layer^='far'] {
+    .skyline [data-layer] {
+      --travel: 9%;
       animation-name: rise;
+    }
+    .skyline [data-layer^='far'] {
+      --travel: 30%;
     }
   }
 }

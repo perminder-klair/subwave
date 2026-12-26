@@ -1,11 +1,10 @@
 import Landing from '../../components/Landing';
 import { getShowcaseStations } from '@/lib/stations';
-import { pageMeta } from '@/lib/seo';
+import { LANDING_DESCRIPTION, pageMeta } from '@/lib/seo';
 
 export const metadata = pageMeta({
   title: 'SUB/WAVE — A real internet radio station',
-  description:
-    'A real internet radio station. Single Icecast stream — every listener hears the same broadcast at the same time, picked and announced by an LLM-driven DJ.',
+  description: LANDING_DESCRIPTION,
   path: '/landing',
 });
 

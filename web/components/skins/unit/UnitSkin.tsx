@@ -395,7 +395,7 @@ export default function UnitSkin(_props: SkinProps) {
                   <span className="flex items-center gap-1 font-mono text-[9px] font-bold tracking-[0.16em] text-[var(--accent)] uppercase">
                     now
                   </span>
-                  <span className="line-clamp-2 h-[2.3em] font-display text-[clamp(13px,1.25vw,20px)] leading-[1.15] font-extrabold break-words text-[var(--u-keytext)]">
+                  <span className="line-clamp-2 h-[2.37em] pb-[0.07em] font-display text-[clamp(13px,1.25vw,20px)] leading-[1.15] font-extrabold break-words text-[var(--u-keytext)]">
                     {title}
                   </span>
                   <span className="truncate font-mono text-[9px] tracking-[0.12em] text-[var(--u-keytext-dim)] uppercase">
@@ -425,7 +425,7 @@ export default function UnitSkin(_props: SkinProps) {
                   <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[var(--u-keytext-dim)]">
                     {turnClock(entryTime(h), timezone, stationLocale)}
                   </span>
-                  <span className="line-clamp-2 h-[2.3em] font-display text-[clamp(13px,1.25vw,20px)] leading-[1.15] font-extrabold break-words text-[var(--u-keytext)]">
+                  <span className="line-clamp-2 h-[2.37em] pb-[0.07em] font-display text-[clamp(13px,1.25vw,20px)] leading-[1.15] font-extrabold break-words text-[var(--u-keytext)]">
                     {h.title ?? '—'}
                   </span>
                   <span className="truncate font-mono text-[9px] tracking-[0.12em] text-[var(--u-keytext-dim)] uppercase">

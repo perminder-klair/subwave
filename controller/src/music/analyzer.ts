@@ -1333,6 +1333,7 @@ export interface FacetRequestOpts {
   complete?: boolean;
   // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS.
   timeoutMs?: number;
+  deadlineMs?: number;
 }
 
 // null = unknown (not probed / old backend). Callers use the facet protocol
@@ -1432,8 +1433,8 @@ async function rawFacetRequest(
   return msg;
 }
 
-async function facetRequest(body: Record<string, unknown>, timeoutMs?: number): Promise<FacetAnalysis> {
-  return parseFacetAnswer(await rawFacetRequest(body, { timeoutMs }));
+async function facetRequest(body: Record<string, unknown>, timeoutMs?: number, deadlineMs?: number): Promise<FacetAnalysis> {
+  return parseFacetAnswer(await rawFacetRequest(body, { timeoutMs, deadlineMs }));
 }
 
 export interface LibrosaTempos {
@@ -1580,7 +1581,7 @@ export async function analyzeFacets(
   }
   const url = subsonic.getRawStreamUrl(songId);
   const timeoutMs = opts.timeoutMs; // undefined: facetRequest's default
-  if (!localPath) return facetRequest({ url, ...body }, timeoutMs);
+  if (!localPath) return facetRequest({ url, ...body }, timeoutMs, opts.deadlineMs);
   try {
     return await facetRequest({
       path: localPath,
@@ -1589,10 +1590,10 @@ export async function analyzeFacets(
       // The whole-file facets read the stream URL unless the staged copy is
       // known to be complete; the worker decides, never the sidecar.
       ...(readsStream(body) ? { stream_url: url } : {}),
-    }, timeoutMs);
+    }, timeoutMs, opts.deadlineMs);
   } catch (err) {
     if (!(err instanceof AnalyzerPathUnavailableError)) throw err;
-    return facetRequest({ url, ...body }, timeoutMs);
+    return facetRequest({ url, ...body }, timeoutMs, opts.deadlineMs);
   }
 }
 

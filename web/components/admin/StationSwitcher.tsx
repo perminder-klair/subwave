@@ -166,7 +166,7 @@ export default function StationSwitcher({
               >
                 <RadioTower className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
                 <span className="flex min-h-6 items-center gap-1.5 pl-7 group-data-[collapsible=icon]:hidden">
-                  <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.15] font-extrabold tracking-[0.06em] break-words">
+                  <span className="line-clamp-2 min-w-0 flex-1 pb-[0.07em] text-[13px] leading-[1.15] font-extrabold tracking-[0.06em] break-words">
                     {name}
                   </span>
                   <ChevronsUpDown className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />

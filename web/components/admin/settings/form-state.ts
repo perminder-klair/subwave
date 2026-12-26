@@ -49,6 +49,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
     },
     transitions: {
       stemMixes: v.transitions?.stemMixes === true,
+      stemMixFirst: v.transitions?.stemMixFirst === 'beats' ? 'beats' : 'blend',
       pairDrain: v.transitions?.pairDrain ?? true,
       cacheNewStyleStems: v.transitions?.cacheNewStyleStems === true,
       equalPowerCrossfade: v.transitions?.equalPowerCrossfade !== false,

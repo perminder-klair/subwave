@@ -2,9 +2,9 @@
 
 // Settings → Stems, the card that holds the one switch (`transitions.stemMixes`,
 // controller settings/stem-mixes.ts). The station decides for each pair of
-// songs, so there is no style or mix to choose here. Turning it on also turns on
-// whole-track beat grids (the controller does it in the same save), and says so
-// first; the notes above it read the SAVED settings, never the unsaved form.
+// songs; the one say an operator has is which mix it tries first
+// (`transitions.stemMixFirst`). Turning it on also turns on whole-track beat
+// grids (the controller does it in the same save), and says so first; the notes above it read the SAVED settings, never the unsaved form.
 import { useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { Input } from '../../ui/input';
@@ -80,11 +80,28 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
             }}
           />
           <div className="field-hint">
-            The station matches the tempo of two songs and mixes them by part: a Stem Blend first, or Stem Beats for
-            songs too far apart in tempo for one. A pair that suits neither gets the normal transition. While this is on, the DJ also leans towards songs close in tempo to the
-            one before. Needs the heavy analyzer and a presenter in DJ mode. Applies live.
+            The station matches the tempo of two songs and mixes them by part, with a Stem Blend or Stem Beats. A pair
+            that suits neither gets the normal transition. While this is on, the DJ also leans towards songs close in
+            tempo to the one before. Needs the heavy analyzer and a presenter in DJ mode. Applies live.
           </div>
         </div>
+
+        {t.stemMixes && (
+          <div className="field">
+            <Label>Try first</Label>
+            <Seg
+              aria-label="Try first"
+              options={[{ id: 'blend', label: 'Stem Blend' }, { id: 'beats', label: 'Stem Beats' }]}
+              value={t.stemMixFirst}
+              onChange={id => set({ stemMixFirst: id === 'beats' ? 'beats' : 'blend' })}
+            />
+            <div className="field-hint">
+              Which mix a pair that suits both gets. The other one is the backup. Stem Beats is a longer mix built on
+              the beat, made with dance music in mind, and it takes the analyzer a minute or more, so a pair with too
+              little time left gets a Stem Blend instead. Applies live, from the next pair.
+            </div>
+          </div>
+        )}
 
         <div className="field">
           <Label>Pair-aware transitions</Label>

@@ -43,6 +43,8 @@ let cueRequests = 0;
 let replaceWhileFittingCues = false;
 let measured = 0;
 let facetRequests = 0;
+let tailRequests: Array<{ tail_vocals?: boolean; tail_window?: { end_ms: number } }> = [];
+let tailAnswer: (() => object) | undefined;
 let lastGridDevice: string | undefined;
 let lastGridOptIn: boolean | undefined;
 let lastGridPath: string | undefined;
@@ -64,6 +66,10 @@ const sidecar = createServer(async (req, res) => {
   }
   if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
+  if (facet === 'tail') {
+    tailRequests.push(payload);
+    return tailAnswer ? answer(tailAnswer()) : send({ ok: true, facets: { tail: { status: 'failed', reason: 'fixture' } } });
+  }
   if (facet === 'stem_beats_window') {
     const { destination, ...window } = payload.stem_beats_window;
     for (const name of ['drums', 'bass', 'other', 'vocals']) {
@@ -147,6 +153,14 @@ test('whole-track preparation respects the opt-in and persists only verified rec
     const beforeBusyRequest = facetRequests;
     assert.partialDeepStrictEqual(await prepareWholeBeatGrid(legacy), { outcome: 'conflict', code: 'stems-busy' });
     assert.equal(facetRequests, beforeBusyRequest);
+    // The queue asks on every tick. While a mix holds the analyzer it waits
+    // without a word, and keeps the next turn for the grid.
+    const said: string[] = [];
+    await prepareQueuedWholeBeatGrid([{ id: legacy, duration: 120 }], (_, line) => said.push(line));
+    assert.deepEqual(said, []);
+    assert.equal(facetRequests, beforeBusyRequest);
+    assert.equal(slot.analyzerJobWaiting('pick-time-grid'), true);
+    slot.cancelAnalyzerJobWait('pick-time-grid');
   } finally {
     slot.releaseAnalyzerJob('pick-time-stems');
   }
@@ -624,11 +638,11 @@ test('retagged transition refresh re-measures the grid and clears its due marker
   const previousMount = process.env.MUSIC_LIBRARY_PATH;
   const mount = join(state, 'retagged-refresh-mount');
   await mkdir(mount, { recursive: true });
-  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(122));
   process.env.MUSIC_LIBRARY_PATH = mount;
-  current = fingerprint('f');
+  current = { ...fingerprint('f'), bytes: 122 };
   measureFixture = async () => ({ ...playbackGrid, source: current });
-  db.upsertTrackMeta(id, { ...file, filePath: 'Fixture.flac' });
+  db.upsertTrackMeta(id, { ...file, fileSize: 122, filePath: 'Fixture.flac' });
   await updateSettings({
     audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false },
     transitions: { stemMixes: true },
@@ -638,7 +652,17 @@ test('retagged transition refresh re-measures the grid and clears its due marker
   t.after(() => _setBackfillPacingForTests(null));
   try {
     assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
-    db.requireDb().prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(id);
+    const original = current;
+    const outro = { startMs: 100000, ending: 'cold', gridProvenance: {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256: playbackGrid.modelSha256,
+      preprocessingVersion: 1, windowStartMs: 90000, windowEndMs: 120000,
+      evidence: { medianBpm: 120, intervalSupport: 1, librosaBeatSupport: 1 }, source: original,
+    } };
+    db.requireDb().prepare('UPDATE tracks SET outro_json = ? WHERE id = ?').run(JSON.stringify(outro), id);
+    current = fingerprint('e');
+    await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+    db.acceptReplacedFiles(new Map([[id, current.bytes]]));
+    assert.equal(db.getTrack(id)?.outro?.blendRetag, undefined);
     assert.equal(beatGridStatus().retaggedCount, 1);
     const before = measured;
     assert.equal(startBeatGridBackfill(0, true, () => false, [id], true, undefined, false, true), true);
@@ -647,6 +671,17 @@ test('retagged transition refresh re-measures the grid and clears its due marker
     assert.equal(beatGridStatus().job?.kind, 'retagged-refresh');
     assert.equal(measured, before + 1);
     assert.equal(beatGridStatus().retaggedCount, 0);
+    const accepted = { from: original, to: current };
+    assert.deepEqual(db.getTrack(id)?.outro?.gridProvenance?.source, original);
+    assert.deepEqual(db.getTrack(id)?.outro?.blendRetag, accepted);
+
+    // A migration can set this bit too. Another file of identical size
+    // must never inherit the earlier acceptance.
+    current = fingerprint('b');
+    db.requireDb().prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(id);
+    assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    assert.deepEqual(db.getTrack(id)?.outro?.blendRetag, accepted);
+    db.clearTransitionRefreshDue(id);
   } finally {
     measureFixture = undefined;
     current = previousSource;
@@ -893,4 +928,86 @@ test('an open with no grid work to do takes no write lock', async () => {
     rival.close();
   }
   assert.ok(db.requireDb().prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_whole_track_beat_grids_status'`).get());
+});
+
+test('pair preparation retakes an outgoing tail that describes another file than its grid', async () => {
+  const { prepareStemPairEvidence } = await import('../src/music/whole-beat-grid.js');
+  const settings = await import('../src/settings.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const paused = settings.get().audio.beatGridBackgroundPaused;
+  const stemMixes = settings.get().transitions.stemMixes;
+  const previousSource = current;
+  current = fingerprint('d');
+  measureFixture = async () => ({ ...playbackGrid, source: current });
+  const durationMs = playbackGrid.durationMs;
+  const provenance = (source: object) => ({
+    version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256: beatThisModelSha256.small0[0], preprocessingVersion: 1,
+    windowStartMs: 0, windowEndMs: durationMs, evidence: { medianBpm: 120, intervalSupport: 1, librosaBeatSupport: 1 }, source,
+  });
+  const outro = (startMs: number, bpm: number, source: object) =>
+    ({ startMs, ending: 'cold' as const, lufs: null, bpm, beats: null, bars: null, gridProvenance: provenance(source) });
+  const old = fingerprint('e');
+  const pair = (name: string) => ['out', 'in'].map(side => {
+    const id = canonicalId(`${name}-${side}`);
+    db.upsertTrackMeta(id, { title: id, artist: 'Fixture', duration: durationMs / 1000, fileSize: 123 });
+    db.writeFacetResults(id, { source: 'url', edges: { leadMs: 0, tailMs: 1000, durationMs } });
+    db.writeFacetResults(id, { source: 'url', tail: { version: 2, tailSilenceMs: 1000, tailStartMs: durationMs - 1000,
+      outro: outro(5000, 123, old) as never } });
+    db.requireDb().prepare('UPDATE tracks SET tail_bpm = 125 WHERE id = ?').run(id);
+    return { id, duration: durationMs / 1000 };
+  });
+  const answers = (source: object) => () => ({ tail_window: 'edges', tail_silence_ms: 1000, tail_start_ms: durationMs - 1000,
+    outro: outro(6000, 130, source) });
+  const stored = (id: string) => db.getTrack(id)?.outro;
+  const prepare = (tracks: ReturnType<typeof pair>, adjacent = () => true) =>
+    prepareStemPairEvidence(tracks, Date.now() + 5000, adjacent, undefined, () => false);
+  try {
+    await updateSettings({ audio: { beatGridBackgroundPaused: false }, transitions: { stemMixes: true } });
+
+    // The same recording as the grid: the new tail is stored, both tempos kept.
+    const good = pair('tail-good');
+    tailAnswer = answers(current);
+    await prepare(good);
+    assert.equal(tailRequests.length, 1, 'only the outgoing tail is asked for');
+    assert.equal(tailRequests[0]!.tail_window?.end_ms, durationMs - 1000);
+    assert.ok(!tailRequests[0]!.tail_vocals, 'no vocal separation this close to air');
+    assert.deepEqual(stored(good[0]!.id)?.gridProvenance?.source, current);
+    assert.equal(stored(good[0]!.id)?.startMs, 6000);
+    assert.equal(db.getTrack(good[0]!.id)?.tailBpm, 125);
+    assert.equal(db.requireDb().prepare("SELECT json_extract(outro_json, '$.bpm') FROM tracks WHERE id = ?").pluck().get(good[0]!.id), 123);
+    assert.deepEqual(stored(good[1]!.id)?.gridProvenance?.source, old, 'the incoming tail is not this pair\'s');
+    await prepare(good);
+    assert.equal(tailRequests.length, 1, 'a tail that matches is not asked for again');
+
+    // Another recording: nothing is written, and it is not asked again at once.
+    const other = pair('tail-other');
+    tailAnswer = answers(fingerprint('f'));
+    await prepare(other);
+    await prepare(other);
+    assert.equal(tailRequests.length, 2);
+    assert.deepEqual(stored(other[0]!.id)?.gridProvenance?.source, old);
+    assert.equal(stored(other[0]!.id)?.startMs, 5000);
+
+    // The pair came apart while the analyzer worked: nothing is written.
+    const parted = pair('tail-parted');
+    let adjacent = true;
+    tailAnswer = () => { adjacent = false; return answers(current)(); };
+    await prepare(parted, () => adjacent);
+    assert.equal(tailRequests.length, 3);
+    assert.deepEqual(stored(parted[0]!.id)?.gridProvenance?.source, old);
+
+    // An analyzer that fails costs the pair nothing but the ask.
+    const failing = pair('tail-failing');
+    tailAnswer = undefined;
+    await prepare(failing);
+    assert.equal(tailRequests.length, 4);
+    assert.deepEqual(stored(failing[0]!.id)?.gridProvenance?.source, old);
+    assert.equal(slot.analyzerJobActive('pick-time-grid'), false, 'the analyzer is let go every time');
+  } finally {
+    measureFixture = undefined;
+    tailAnswer = undefined;
+    tailRequests = [];
+    current = previousSource;
+    await updateSettings({ audio: { beatGridBackgroundPaused: paused }, transitions: { stemMixes } });
+  }
 });

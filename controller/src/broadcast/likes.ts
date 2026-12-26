@@ -69,6 +69,19 @@ function airingKeyFor(songId: string, startedAt?: string | null): string {
   return `${songId}|${startedAt || 'unknown'}`;
 }
 
+// Two starts this close are one airing. A play with no queue row yet is keyed on
+// the mixer's timestamp and then on its row's start, which can land tens of
+// seconds later when a slow render holds the drain. No song airs twice this fast.
+const SAME_AIRING_MS = 60_000;
+
+function likedThisAiring(songId: string, startedAt: string | null | undefined, listenerKey: string): boolean {
+  const airingKey = airingKeyFor(songId, startedAt);
+  const at = Date.parse(startedAt || '');
+  // A key with no time in it ('unknown') parses to NaN and matches only itself.
+  return records.some((r) => r.listenerKey === listenerKey && r.songId === songId
+    && (r.airingKey === airingKey || Math.abs(Date.parse(r.airingKey.slice(songId.length + 1)) - at) < SAME_AIRING_MS));
+}
+
 function scheduleFlush() {
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
@@ -239,15 +252,14 @@ export async function recordLike({ track, startedAt, ip }: RecordLikeInput): Pro
   await load();
   const songId = String(track?.id || '');
   if (!songId) return { ok: false, duplicate: false, count: 0 };
-  const airingKey = airingKeyFor(songId, startedAt);
   const listenerKey = listenerKeyFor(ip);
-  if (records.some((r) => r.airingKey === airingKey && r.listenerKey === listenerKey)) {
+  if (likedThisAiring(songId, startedAt, listenerKey)) {
     return { ok: true, duplicate: true, count: countForSong(songId) };
   }
   records.push({
     songId,
     track: slimTrack(track),
-    airingKey,
+    airingKey: airingKeyFor(songId, startedAt),
     listenerKey,
     likedAt: new Date().toISOString(),
   });
@@ -355,10 +367,8 @@ export function likedSongs(): LikedSong[] {
 // Liked-state + count for one airing, from one listener's point of view.
 export async function status({ songId, startedAt, ip }: { songId: string; startedAt?: string | null; ip: string }) {
   await load();
-  const airingKey = airingKeyFor(songId, startedAt);
-  const listenerKey = listenerKeyFor(ip);
   return {
-    liked: records.some((r) => r.airingKey === airingKey && r.listenerKey === listenerKey),
+    liked: likedThisAiring(songId, startedAt, listenerKeyFor(ip)),
     count: countForSong(songId),
   };
 }

@@ -38,6 +38,12 @@ newgrp docker`}</CodeBlock>
               the current shell. Verify with{' '}
               <code className="bs-code-inline">docker compose version</code>.
             </p>
+            <p>
+              On a Linux desktop you can stop here and let the{' '}
+              <Link href="/setup/desktop" className="bs-link">desktop app</Link> install the
+              station. That route has had less testing on Linux than on a Mac. On a server,
+              carry on with the CLI.
+            </p>
           </div>
         </div>
 

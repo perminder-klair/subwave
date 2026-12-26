@@ -77,7 +77,8 @@ let renders: { out: string; in: string; settle: (value: Render | null) => void }
 let plan: Record<string, unknown> | null = readyPlan();
 let booth: string[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
+  await settings.update({ transitions: { stemMixFirst: 'blend' } });
   renders = [];
   plan = readyPlan();
   booth = [];
@@ -141,6 +142,42 @@ test('a pair Stem Blend can mix renders no Stem Beats in the background', async 
   await until(() => x.sent, 'X to be sent');
   assert.equal(renders.length, 0);
   assert.equal(x.stemBlend?.kind, 'stem-blend');
+});
+
+test('Stem Beats first: a pair both suit renders it in the background, and never a Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  let blends = 0;
+  q._renderBlend = async () => { blends++; return null; };
+  const x = await queuePair();
+  renders[0].settle(fakeRender());
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
+  assert.deepEqual([renders.length, blends], [1, 0]);
+});
+
+test('Stem Beats first: a render that fails leaves the pair its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  const x = await queuePair();
+  renders[0].settle(null);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 1);
+});
+
+test('Stem Beats first, without time for a whole render: the pair gets its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  q.current.startedAt = new Date(Date.now() - 250_000).toISOString(); // 150 s left
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 0);
 });
 
 test('Stem Beats is still tried when a pair left to Stem Blend fails to render', async () => {

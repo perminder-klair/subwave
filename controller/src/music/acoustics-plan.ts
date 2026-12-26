@@ -107,6 +107,7 @@ export interface FacetPlanCount {
 }
 
 export interface AcousticsPlan {
+  preserveTailTempoIds?: Set<string>;
   where: Where;
   facets: Facet[];
   inScope: number;

@@ -23,7 +23,7 @@ import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
-import { planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
+import { blendOutro, planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
 
 const RATE = 8_000;
 const BIN_SAMPLES = 800;
@@ -102,7 +102,7 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
 function trackEdgeReadiness(id: string) {
   const grid = cachedWholeBeatGrid(id);
   const track = libraryDb.getTrack(id);
-  const outro = track ? library.get(id)?.outro ?? track.outro : null;
+  const outro = track ? blendOutro(track.outro, library.get(id)?.outro) : null;
   const stemMixes = stemMixesOn();
   const headGrid = stemMixes ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
   const tailGrid = stemMixes
@@ -458,12 +458,13 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
   const timing = planned && beatsPlayback.handoverSec !== undefined
     ? { ...planned, handoverFrame: Math.round(beatsPlayback.handoverSec * planned.sampleRate) } : planned;
   const incomingAtSec = timing ? timing.incomingEntryFrame / timing.sampleRate
-    : regular ? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
+    : regular ? regular.handover?.lineEndsSec ?? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
   const stemTransition = pairTiming ? {
     ...transitionInfo,
     durationSec: pairTiming.clipSec,
     incomingAtSec,
-    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate : pairTiming.clipSec,
+    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate
+      : regular?.handover?.arrivesSec ?? pairTiming.clipSec,
     ...(pairTiming.clipAiredAt ? { incomingAiredAt: new Date(Date.parse(pairTiming.clipAiredAt) + incomingAtSec * 1000).toISOString() } : {}),
     ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb,
       ...(beatsPlayback.vocalSwapSec === undefined ? {} : { vocalSwapSec: beatsPlayback.vocalSwapSec }) } : {}),

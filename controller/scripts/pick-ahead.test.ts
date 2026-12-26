@@ -36,6 +36,7 @@ await settings.update({
   transitions: { pairDrain: true, stemMixes: true },
 });
 const base = settings.get();
+const CROSS = base.crossfadeDuration;
 
 const consumer = setInterval(() => rmSync(config.liquidsoap.queueFile, { force: true }), 20);
 after(async () => {
@@ -71,10 +72,12 @@ const change = (inSec: number) => setCache({
 } as never);
 
 test('a short track ahead: the successor is chosen before that track starts, and no sooner than needed', () => {
-  stage({ left: 80 });
+  // NEXT fades in over the end of NOW, so the tail is one crossfade nearer
+  // than the two spans together.
+  stage({ left: 80 + CROSS });
   q.maybeDeadlinePick();
   assert.deepEqual(anchors, [], '215s before the tail airs is early enough to wait');
-  stage({ left: 70 });
+  stage({ left: 70 + CROSS });
   q.maybeDeadlinePick();
   assert.deepEqual(anchors, ['TAIL']);
   q.maybeDeadlinePick();
@@ -109,6 +112,50 @@ test('a show change the pick could reach leaves it to the ordinary deadline', ()
   assert.deepEqual(anchors, ['TAIL']);
 });
 
+// A clip into NEXT plays before NEXT's own file, and this forecast used to leave
+// it out: seen live, a 96s Stem Beats mix had the pick made 254s before the held
+// track aired. Every song picked early is one more a listener request waits
+// behind.
+const clipIntoNext = () => {
+  q.current.stemBlend = { clipSec: 96, clipPath: '/x.wav', outCueSec: 190, inCueSec: 20 };
+  Object.assign(q.upcoming[0], { stemSeam: true, stemCueInSec: 20, cueInSec: 20 });
+};
+
+test('a mix clip on the way to the track ahead counts', () => {
+  stage({ left: 60 });
+  clipIntoNext();
+  // 60 left, 96 of clip and 135 - 20 of file, less the fade at each end of the clip.
+  const until = q.remainingUntilItemAirs(q.upcoming[1]);
+  assert.ok(Math.abs(until - (60 + 96 + 115 - 2 * CROSS)) < 1, `${until}s`);
+  q.maybeDeadlinePick();
+  assert.deepEqual(anchors, []);
+  stage({ left: 15 });
+  clipIntoNext();
+  q.maybeDeadlinePick();
+  assert.deepEqual(anchors, ['TAIL']);
+});
+
+test('a show change is judged with the mix clip counted', () => {
+  // The tail ends 206 + 200s out, 526s with the look-ahead. Without the clip it
+  // would seem to clear a change at 500s.
+  stage({ left: 15 });
+  clipIntoNext();
+  change(500);
+  q.maybeDeadlinePick();
+  assert.deepEqual(anchors, []);
+  change(560);
+  q.maybeDeadlinePick();
+  assert.deepEqual(anchors, ['TAIL']);
+});
+
+test('a bed on the way to the track ahead counts', () => {
+  stage({ left: 60 });
+  const plain = q.remainingUntilItemAirs(q.upcoming[1]);
+  Object.assign(q.upcoming[0], { bedded: true, bedDelaySec: 12 });
+  // The bed's delay, and no crossfade between the two songs either side of it.
+  assert.ok(Math.abs(q.remainingUntilItemAirs(q.upcoming[1]) - plain - 12 - CROSS) < 1);
+});
+
 test('stem mixes off: nothing is picked ahead', () => {
   setCache({ ...base, transitions: { ...base.transitions, stemMixes: false } } as never);
   stage({ left: 60 });
@@ -117,7 +164,7 @@ test('stem mixes off: nothing is picked ahead', () => {
 });
 
 test('the pick made ahead gives the render its whole budget', async () => {
-  stage({ left: 60 });
+  stage({ left: 60 + CROSS });
   const budgets: number[] = [];
   q._stemBlendSuits = () => false;
   q._renderBlend = async () => null;

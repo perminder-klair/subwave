@@ -28,6 +28,7 @@ import { probeListenerCount } from '../broadcast/listeners.js';
 import {
   planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
+import { decodeWholeBeatGrid } from './beat-grid-codec.js';
 import { servedFilter } from './held-rows.js';
 
 // Status events for the panel, mirrored to the `[analyze] …` console line.
@@ -285,6 +286,18 @@ export function wholeFileSkipNotice(capability: boolean | null): string {
       'still starting; skipped this run, asked again next run';
 }
 
+interface StoredGridRow { grid_json: string; grid_blob: Buffer | null; encoding_version: number }
+
+// The recording a stored whole-track grid was measured from.
+function storedGridSource(row: StoredGridRow): { sha256: string; bytes: number } | null {
+  try {
+    const grid = decodeWholeBeatGrid(row.grid_json, row.grid_blob, row.encoding_version) as {
+      source?: { sha256: string; bytes: number };
+    } | null;
+    return grid?.source ?? null;
+  } catch { return null; }
+}
+
 // The automatic tail retake (#2482): `tail` ('needs') over every stored tail
 // whose edges can place the window (acoustics-plan placeableTailIds), the same
 // planning `--facets tail` does, over the rows the source serves now. A tail
@@ -299,15 +312,45 @@ export function wholeFileSkipNotice(capability: boolean | null): string {
 export async function tailRetakePlan(limit?: number): Promise<AcousticsPlan | null> {
   const state = db.loadFacetState(TAIL_RETAKE_FACETS);
   const ids = placeableTailIds(db.allTrackIdsOrdered(), state);
-  if (ids.length === 0) return null;
   const cap = Math.min(limit && limit > 0 ? limit : Infinity, config.analyzer.tailRetakePerRun);
-  const plan = (tailLoudnessCurve: boolean | null) => automaticPlan({
-    ids,
-    facets: ['tail'],
-    state,
-    capabilities: { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve },
-    limit: cap,
-  });
+  if (!ids.length) return null;
+  // A placed tail can be current by version and still refer to an older file.
+  // A grid the library already knows is of an older file proves nothing, so
+  // that row is left to grid maintenance.
+  const mismatches = new Set<string>();
+  const rows = db.requireDb().prepare(`SELECT t.id, t.outro_json, g.grid_json, g.grid_blob, g.encoding_version
+    FROM whole_track_beat_grids g JOIN tracks t ON t.id=g.track_id
+    WHERE g.status='ready' AND (t.file_size IS NULL OR g.source_bytes IS NULL OR t.file_size = g.source_bytes)
+      AND CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.gridProvenance.source.complete') END = 1`)
+    .iterate() as Iterable<{ id: string; outro_json: string } & StoredGridRow>;
+  const placeable = new Set(ids);
+  const served = servedFilter();
+  for (const row of rows) {
+    if (!placeable.has(row.id)) continue;
+    const cell = state.get(row.id)?.get('tail');
+    if (!cell || cell.attempts >= db.FACET_MAX_ATTEMPTS) continue;
+    const grid = storedGridSource(row);
+    if (!grid) continue; // Unreadable evidence is left to normal grid maintenance.
+    const outro = JSON.parse(row.outro_json);
+    // Asked already against this grid, and the answer was another recording:
+    // asking again would only hold a place under the cap.
+    if (outro.retakeTriedFor === grid.sha256) continue;
+    const old = outro.gridProvenance.source;
+    if (old.sha256 !== grid.sha256 || old.bytes !== grid.bytes) mismatches.add(row.id);
+  }
+  const plan = (tailLoudnessCurve: boolean | null) => {
+    const capabilities = { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve };
+    const result = automaticPlan({ ids, facets: ['tail'], state, capabilities, limit: cap });
+    const extra = planAcoustics({
+      ids: ids.filter(id => mismatches.has(id) && !result.items.some(item => item.id === id)
+        && (!served || served(id))),
+      facets: ['tail'], state, capabilities, where: { kind: 'all' },
+    });
+    const room = Math.max(0, cap - result.items.length);
+    result.items.push(...extra.items.slice(0, room));
+    result.preserveTailTempoIds = new Set(result.items.filter(item => mismatches.has(item.id)).map(item => item.id));
+    return result;
+  };
   // Asked first with the curve answer already known, else as if the analyzer
   // could add it, so a library with nothing due never wakes the local worker
   // to find out.
@@ -647,7 +690,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     // station uses vocal activity — otherwise the vocal facet turns head-only
     // and the regular vocal backfill would chase these tracks forever.
     const wantsVocal = facets.includes('vocal');
-    const tailVocals = facets.includes('tail') && !wantsVocal && vocalBackfill;
+    const preserveTailTempo = !!plan?.preserveTailTempoIds?.has(id);
+    const tailVocals = facets.includes('tail') && !wantsVocal && vocalBackfill && !preserveTailTempo;
     const lyricVocal = await lyricVocalFor(id, wantsVocal || tailVocals);
     // The tail window ends where the music stops, when the edges are known
     // (also for the Demucs tail pass behind vocal: TAIL_WINDOW_FACETS).
@@ -667,7 +711,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         : res?.source.kind === 'whole-file' ? 'url'
         : localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown';
 
-    const w: db.FacetWrite = { source, tailUnplaced: facets.includes('tail') && !tailWindow };
+    const w: db.FacetWrite = { source, preserveTailTempo, tailUnplaced: facets.includes('tail') && !tailWindow };
     const failures: string[] = [];
     // Facets whose answer counts as a failure although the backend said
     // 'unmeasurable' (see below): not "answered".
@@ -759,6 +803,19 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     if (wroteClap && !audioMetaStamped) {
       db.setAudioEmbeddingMeta(audioModelLabel, db.AUDIO_EMBEDDING_DIM);
       audioMetaStamped = true;
+    }
+    if (preserveTailTempo && w.tail) {
+      // A retake must describe the same recording as the saved grid.
+      const source = !('unmeasurable' in w.tail) && w.tail.outro?.gridProvenance?.source;
+      const row = db.requireDb().prepare('SELECT grid_json, grid_blob, encoding_version FROM whole_track_beat_grids WHERE track_id=?')
+        .get(id) as StoredGridRow | undefined;
+      const gridSource = row && storedGridSource(row);
+      if (!source || !gridSource || source.sha256 !== gridSource.sha256 || source.bytes !== gridSource.bytes) {
+        // Leave the previous tail intact. Not a failed attempt: those count
+        // per track, and three would stop every other measurement of it.
+        if (gridSource) db.markTailRetakeTried(id, gridSource.sha256);
+        return { kind: 'skipped' };
+      }
     }
     if (w.head) await writeWithTempo(id, () => db.writeFacetResults(id, w), localComplete ? localPath ?? undefined : undefined,
       w.edges ? analyzer.tailWindowFor({ edgeTailMs: Math.max(0, Math.round(w.edges.tailMs)),

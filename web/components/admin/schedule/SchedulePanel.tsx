@@ -856,7 +856,7 @@ function NowCell({
       </div>
       <div className="flex items-baseline gap-2">
         <ColorChip color={color} className="size-[11px] self-center" />
-        <span title={name} className="max-w-[calc(100%-19px)] min-w-0 flex-none overflow-hidden font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
+        <span title={name} className="-mb-[0.16em] max-w-[calc(100%-19px)] min-w-0 flex-none overflow-hidden pb-[0.16em] font-display text-[17px] leading-none font-semibold text-ellipsis whitespace-nowrap text-ink">
           {name}
         </span>
         <Mu className="min-w-0 truncate text-[8.5px]">{meta}</Mu>
