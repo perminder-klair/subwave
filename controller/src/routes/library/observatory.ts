@@ -10,7 +10,8 @@ import { usableDescriptors } from '../../music/audio-descriptors.js';
 import { crowdTagGroups } from '../../music/crowd-tags-policy.js';
 import { mixesAfter } from '../../music/library-mixes.js';
 import { playableSpanSec, resolveTrimAndAudibleEnd } from '../../music/silence-trim.js';
-import { fingerprintOf, observatoryNodes, packNodes } from '../../music/observatory-payload.js';
+import { fingerprintOf, observatoryNodes, packHistory, packNodes } from '../../music/observatory-payload.js';
+import { heldMap, observatoryMap } from '../../music/observatory-map.js';
 import * as likes from '../../broadcast/likes.js';
 import { queue } from '../../broadcast/queue.js';
 
@@ -40,16 +41,35 @@ function likeDigest(index: Record<string, { count: number; operator: boolean }>)
   return `${n}.${sum.toString(36)}`;
 }
 
+function requestedMax(value: unknown): number {
+  const requested = Number(value);
+  return Math.min(
+    OBSERVATORY_HARD_MAX,
+    Math.max(500, Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : OBSERVATORY_DEFAULT_MAX),
+  );
+}
+
+function tagMatches(req: express.Request, etag: string): boolean {
+  const inm = req.headers['if-none-match'];
+  return !!inm && inm.split(',').some((v) => v.trim() === etag);
+}
+
 router.get('/library/observatory', requireAdmin, async (req, res) => {
   try {
     await library.load();
-    const requested = Number(req.query.max);
-    const max = Math.min(
-      OBSERVATORY_HARD_MAX,
-      Math.max(500, Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : OBSERVATORY_DEFAULT_MAX),
-    );
-    // `?shape=columns` is the packed form the map asks for (observatory-payload.ts);
-    // rows stay the default for any other reader.
+    const max = requestedMax(req.query.max);
+    // `?shape=map` is what the web map asks for: the rows alone, tagged by their
+    // content, with the history in its own read below (music/observatory-map.ts).
+    if (req.query.shape === 'map') {
+      const map = observatoryMap(max, { defaultMax: OBSERVATORY_DEFAULT_MAX, hardMax: OBSERVATORY_HARD_MAX });
+      const etag = `W/"obsmap-${map.rev}"`;
+      res.set('ETag', etag);
+      res.set('Cache-Control', 'private, no-cache');
+      if (tagMatches(req, etag)) return res.status(304).end();
+      return res.type('json').send(map.json);
+    }
+    // `?shape=columns` is both halves in one packed answer, for a web page older
+    // than the split; rows stay the default for any other reader.
     const columns = req.query.shape === 'columns';
 
     // The payload is library rows + max, plus the sound-map job's status. A token
@@ -65,10 +85,7 @@ router.get('/library/observatory', requireAdmin, async (req, res) => {
     const etag = `W/"obs-${db.changeToken()}-${max}-${columns ? 'c' : 'r'}-${likeDigest(likeIndex)}-${proj.running ? 1 : 0}-${last}"`;
     res.set('ETag', etag);
     res.set('Cache-Control', 'private, no-cache');
-    const inm = req.headers['if-none-match'];
-    if (inm && inm.split(',').some((v) => v.trim() === etag)) {
-      return res.status(304).end();
-    }
+    if (tagMatches(req, etag)) return res.status(304).end();
 
     const stats = library.stats();
     const total = stats.total;
@@ -99,6 +116,28 @@ router.get('/library/observatory', requireAdmin, async (req, res) => {
         withAudioEmbedding: stats.withAudioEmbedding,
         updatedAt: stats.updatedAt,
       },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// The half of the map that moves on its own: the airings and likes, by place in
+// the map `rev` names, and the sound-map job's status. It answers for the map
+// last built, never building a newer one: the page asks for both at once, and
+// under a tagging run every read would otherwise see a different library.
+router.get('/library/observatory/history', requireAdmin, async (req, res) => {
+  try {
+    await library.load();
+    await likes.load();
+    const max = requestedMax(req.query.max);
+    const map = heldMap(max) ?? observatoryMap(max, { defaultMax: OBSERVATORY_DEFAULT_MAX, hardMax: OBSERVATORY_HARD_MAX });
+    res.set('Cache-Control', 'private, no-cache');
+    res.json({
+      rev: map.rev,
+      ...packHistory(map.rows, (t) => library.trackPlayStatsFor(t), likes.index()),
+      mapProjection: mapProjection.projectionStatus(),
+      moodVocab: settings.moodVocab(),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
