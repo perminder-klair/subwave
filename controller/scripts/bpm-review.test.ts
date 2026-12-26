@@ -87,6 +87,19 @@ test('individual tempo choices are validated and undo restores all readings', as
   assert.equal(review.hasEligibleBpmPreview(0, ['a']), false);
   const row = review.listBpmReviews(0, 50).rows.find(r => r.id === 'adjust') as { token: string };
   assert.ok(row);
+  const custom = { track: 86.25, head: 'stored', tail: 'stored' } as const;
+  for (const track of [NaN, 29.99, 300.01]) {
+    assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, row.token, { ...custom, track }, true), false);
+  }
+  assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, 'stale', custom, true), false);
+  assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, row.token, custom), false);
+  assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, row.token, custom, true), true);
+  assert.deepEqual(sql.prepare("SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id='adjust'").get(),
+    { bpm: 86.25, track_bpm: 86.25, head_bpm: 118, tail_bpm: 62 });
+  assert.equal(review.undoBpmDecision('adjust', 86.25, row.token), true);
+  assert.equal(review.startBpmReview('preview', 0, ['adjust'], () => false), true);
+  await waitForJob();
+  row.token = (review.listBpmReviews(0, 50).rows.find(r => r.id === 'adjust') as { token: string }).token;
   assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, row.token,
     { track: 'proposed', head: 'double', tail: 'half' }, true), true);
   assert.equal(review.bpmTrustStats()['head:unchanged']?.doubles, 1);

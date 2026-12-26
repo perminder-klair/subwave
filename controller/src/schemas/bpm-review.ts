@@ -24,6 +24,7 @@ export const bpmScanBodySchema = z.preprocess(
   body => body ?? {},
   z.object({
     mode: z.enum(['upgrade', 'remeasure', 'preview', 'apply'], { error: BPM_SCAN_ERROR }),
+    guardedIncreases: z.boolean().optional(),
     approvalToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     limit: bpmScanLimit(BPM_SCAN_ERROR),
     ids: bpmScanIds(BPM_SCAN_ERROR),
@@ -36,10 +37,10 @@ const bpmTrackId = z.string({ error: BPM_DECISION_ERROR }).min(1, { error: BPM_D
 // The preview token the tab was shown; null for a row without a preview.
 const bpmPreviewToken = z.string({ error: BPM_DECISION_ERROR }).nullish();
 
-/** Which reading each section keeps: the stored one, the proposal, or the proposal halved or doubled. */
+/** Track also accepts an explicit BPM for an individual review. */
 export const bpmTempoChoiceSchema = z.enum(['stored', 'proposed', 'half', 'double'], { error: BPM_DECISION_ERROR });
 export const bpmTempoChoicesSchema = z.object({
-  track: bpmTempoChoiceSchema, head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
+  track: z.union([bpmTempoChoiceSchema, z.number().min(30).max(300)], { error: BPM_DECISION_ERROR }), head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
 }, { error: BPM_DECISION_ERROR });
 export type BpmTempoChoices = z.infer<typeof bpmTempoChoicesSchema>;
 

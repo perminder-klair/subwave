@@ -55,11 +55,16 @@ let job: Backfill | null = null;
 
 // A pure read: the counts are the stored figure (beat-grid-coverage.ts),
 // never counted here.
+export function beatGridBackfillBusy() {
+  return job?.status === 'running' || job?.status === 'cancelling';
+}
+
 export function beatGridStatus() {
   const stemMixes = settings.get().transitions.stemMixes;
   return {
     enabled: wholeBeatGridEnabled(), paused: settings.get().audio.beatGridBackgroundPaused,
     retaggedCount: transitionRefreshDueCount(),
+    pickTimeHybrid: settings.get().audio.pickTimeHybrid,
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
     prepareCues: stemMixes,
     prepareBlend: stemMixes,

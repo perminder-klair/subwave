@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { claimStemCacheGate } from './stem-cache-gate.js';
 
-export type AnalyzerJob = 'pick-time-grid' | 'beat-grid' | 'pick-time-stems';
+export type AnalyzerJob = 'pick-time-grid' | 'beat-grid' | 'pick-time-stems' | 'hybrid-observation';
 
 let releaseGate: (() => void) | null = null;
 let active: AnalyzerJob | null = null;

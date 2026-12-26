@@ -2,6 +2,7 @@
 
 import Database from 'better-sqlite3';
 import { ensureBpmReviewTable } from './bpm-review.js';
+import { ensureHybridObservations } from './hybrid-observations.js';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureFacetStatus } from './facets.js';
@@ -721,6 +722,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
   ensureBpmReviewTable(d);
+  ensureHybridObservations(d);
   // Stem Beats cues and the transition-refresh seed: by name and never
   // throwing, like the grids above.
   ensureStemBeatsCues(d);

@@ -1,3 +1,5 @@
+import { undoHybridIncreases } from './hybrid-upgrade.js';
+import { assessHybridRow, hybridCounts, hybridScanScope } from './hybrid-scan.js';
 // Preview and apply BPM-only changes. Catalogue writes require an explicit
 // decision and recheck the track and grid revision inside the transaction.
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
@@ -5,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
 import { assessFreshLibrosa, freshTrackEstimate } from './new-track-bpm.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
-import { claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
+import { analyzerJobWaiting, anyAnalyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
 import { BPM_STAMP_SQL, BPM_VERSION, currentUpgrade, noSuitableBeat, outroTempo, state } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
@@ -57,7 +59,7 @@ interface Preview {
   measurement?: { version: 'librosa-refined-v1'; scoring: 'scored' | 'failed'; raw: Values; refined: Values };
 }
 type TempoChoices = BpmTempoChoices;
-type TempoChoice = TempoChoices['track'];
+type TempoChoice = TempoChoices['head'];
 interface Snapshot {
   head: number | null; tail: number | null; outro: number | null; state: string;
   edgeTailMs: number | null; decodedDurationMs: number | null;
@@ -234,11 +236,18 @@ function clearBpmCaches() {
   clearPlaylistCache();
 }
 
-// Resolve choices from the saved preview, so clients cannot submit arbitrary BPMs.
+// Only individual Track decisions may supply a numeric tempo.
 function chosenTempos(s: Snapshot, r: Review, preview: Preview, choices: TempoChoices) {
   const keys = ['track', 'head', 'tail'] as const;
   const allowed = ['stored', 'proposed', 'half', 'double'];
-  if (!choices || !keys.every(k => allowed.includes(choices[k]))) return null;
+  if (!choices || !keys.every(k => {
+    const value = choices[k];
+    return typeof value === 'number' ? k === 'track' && valid(value) != null : allowed.includes(value);
+  })) return null;
+  if (typeof choices.track === 'number') {
+    if (choices.head !== 'stored' || choices.tail !== 'stored') return null;
+    return { bpm: choices.track, values: { ...preview.before, track: choices.track } };
+  }
   const scale = (value: number | null, choice: TempoChoice) =>
     value == null ? null : choice === 'proposed' ? valid(value)
       : valid(Math.round(value * (choice === 'half' ? .5 : 2) * 10) / 10);
@@ -273,6 +282,7 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
     const preview = checkedPreview(r, s, token);
     if (preview === false || (accept && !preview)) return false;
     if (choices && (!accept || !preview)) return false;
+    if (typeof choices?.track === 'number' && (!individual || !token)) return false;
     const selected = choices && preview ? chosenTempos(s, r, preview, choices) : null;
     if (choices && !selected) return false;
     if (individual && preview && token) {
@@ -283,14 +293,16 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
       for (const reading of BPM_READINGS) {
         const [before, after] = readings[reading];
         if (preview.automatic?.includes(reading) && (!choices || choices[reading] === 'proposed')) continue;
-        const choice = accept ? choices?.[reading] ?? 'proposed' : 'stored';
+        const manual = typeof choices?.track === 'number';
+        if (manual && reading !== 'track') continue;
+        const choice = manual ? 'manual' : accept ? choices?.[reading] ?? 'proposed' : 'stored';
         const category = categoryFor(reading, before, after);
         // An explicit octave adjustment matters even if the estimator agreed
         // with the catalogue. Never count an untouched fallback as confirmation.
-        if (!category && choice !== 'half' && choice !== 'double'
+        if (!category && choice !== 'manual' && choice !== 'half' && choice !== 'double'
           && (!preview.measured?.[reading] || choice !== 'proposed')) continue;
         insert.run(id, s.stamp, token, reading, category ?? `${reading}:unchanged`,
-          choice === 'proposed' ? 0 : 1, choice);
+          choice === 'proposed' || (manual && choices?.track === r.proposed_bpm) ? 0 : 1, choice);
       }
     }
     const chosen = accept ? selected?.bpm ?? r.proposed_bpm : s.bpm;
@@ -314,8 +326,11 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
 }
 
 type Job = {
+  hybrid?: ReturnType<typeof hybridCounts>;
+  guardedIncreases?: boolean;
   library?: boolean;
   pickTime?: boolean;
+  pickTrackId?: string;
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   batch: string; mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
   protectedGrid: number;
@@ -355,21 +370,30 @@ function latestUndoableBatch() {
     ORDER BY coalesce(json_extract(s.summary, '$.pickTime'), 0), s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
 }
 
+// Keep the last automatic Hybrid change reachable alongside the operator scan.
+function latestHybridPick() {
+  return requireDb().prepare(`SELECT s.id FROM bpm_scan s WHERE s.undone IS NULL
+    AND json_extract(s.summary, '$.pickTime')=1 AND json_extract(s.summary,'$.guardedIncreases')=1
+    AND EXISTS (SELECT 1 FROM bpm_upgrade u WHERE u.batch=s.id AND u.outcome='hybrid-increase')
+    ORDER BY s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
+}
+
 export function bpmScanHistory() {
   const undoable = latestUndoableBatch();
+  const pick = latestHybridPick();
   return requireDb().prepare(`SELECT id, started, summary, undone FROM bpm_scan
-    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id = ?
-    ORDER BY rowid DESC`).all(undoable ?? null).map(row => {
+    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id IN (?, ?)
+    ORDER BY rowid DESC`).all(undoable ?? null, pick ?? null).map(row => {
     const r = row as { id: string; started: string; summary: string; undone: number | null };
     const summary = JSON.parse(r.summary) as Job;
-    if (job?.batch === r.id) return { ...r, summary: job, canUndo: r.id === undoable };
+    if (job?.batch === r.id) return { ...r, summary: job, canUndo: r.id === undoable || r.id === pick };
     if (summary.status === 'running') {
       // A process restart can interrupt the scan between commits.
       const totals = requireDb().prepare(`SELECT count(*) AS processed, count(prior) AS applied,
         count(token) AS manual FROM bpm_upgrade WHERE batch = ?`).get(r.id);
       Object.assign(summary, totals, { status: 'cancelled' });
     }
-    return { ...r, summary, canUndo: r.id === undoable };
+    return { ...r, summary, canUndo: r.id === undoable || r.id === pick };
   });
 }
 
@@ -475,14 +499,14 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
 export function undoBpmScan(batch: string) {
   const db = requireDb();
   const restored = db.transaction(() => {
-    if (latestUndoableBatch() !== batch || bpmReviewBusy()) return null;
+    if (bpmReviewBusy() || (latestUndoableBatch() !== batch && latestHybridPick() !== batch)) return null;
     const rows = db.prepare(`SELECT u.track_id AS id, u.prior, u.token FROM bpm_upgrade u
       JOIN tracks t ON t.id = u.track_id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
       LEFT JOIN bpm_review r ON r.track_id = t.id
-      WHERE u.batch = ? AND ${currentUpgrade} AND NOT ${protectedGrid()} AND r.decision IS NULL
+      WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade} AND NOT ${protectedGrid()} AND r.decision IS NULL
       AND (r.track_id IS NULL OR u.token IS NOT NULL)`).all(batch) as
       { id: string; prior: string | null; token: string | null }[];
-    let count = 0;
+    let count = undoHybridIncreases(batch);
     for (const row of rows) {
       if (isHeld(row.id)) continue;
       const prior = row.prior ? JSON.parse(row.prior) as Values & {
@@ -720,6 +744,53 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
 
 }
 
+// Background work cannot preempt a running decode. Reserve transition time
+// and reject late results if the pair or playback budget changes.
+const hybridAttempts = new Map<string, number>();
+let hybridPicking = false;
+// An analyzer image without the check cannot answer for any track.
+let hybridOutdatedUntil = 0;
+export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => number | null) {
+  const db = getDb();
+  if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid || Date.now() < hybridOutdatedUntil) return;
+  const nonce = getDbNonce();
+  const safe = () => {
+    const audio = settings().audio;
+    if (!audio.pickTimeHybrid || !audio.wholeTrackBeatGrids || audio.beatGridBackgroundPaused
+      || quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio) || bpmReviewBusy()
+      || db !== getDb() || nonce !== getDbNonce() || analyzerJobWaiting('pick-time-grid')) return false;
+    const left = secondsLeft();
+    return left != null && Number.isFinite(left) && left >= 90;
+  };
+  if (anyAnalyzerJobActive() || !safe()) return;
+  for (const id of hybridAttempts.keys()) if (!ids.includes(id)) hybridAttempts.delete(id);
+  const served = servedFilter();
+  const pending = ids.filter(id => (hybridAttempts.get(id) ?? 0) <= Date.now() && (!served || served(id))
+    && db.prepare('SELECT 1 FROM tracks WHERE id=? AND duration_sec > 0 AND duration_sec <= 900 AND file_size <= 134217728').get(id));
+  if (!pending.length) return;
+  const rows = hybridScanScope(pending);
+  const row = pending.map(id => rows.find(r => r.id === id && r.batch)).find(Boolean);
+  if (!row) return;
+  const run = newRun('upgrade');
+  run.pickTime = true;
+  run.pickTrackId = row.id;
+  run.guardedIncreases = true;
+  run.total = 1;
+  run.hybrid = hybridCounts();
+  hybridPicking = true;
+  try {
+    const result = await assessHybridRow(row, safe, { batch: run.batch, summary: run });
+    if (result === 'applied') clearBpmCaches();
+    if (result === 'outdated') {
+      hybridOutdatedUntil = Date.now() + 60 * 60_000;
+      console.warn('[hybrid] the analyzer predates Hybrid BPM checks; update it to use them. Trying again in an hour.');
+    }
+  } finally {
+    hybridPicking = false;
+    hybridAttempts.set(row.id, Date.now() + 15 * 60_000);
+  }
+}
+
 // One speculative measurement per watcher tick. Bound retries to the two
 // queue positions so a failed request cannot monopolise the analyzer.
 const nextBpmAttempt = new Map<string, number>();
@@ -907,29 +978,54 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
 export function startBpmReview(
   mode: Job['mode'], limit: number, ids: string[] | null, maintenanceBusy: () => boolean,
   mustWait: () => boolean = maintenanceBusy, approvalToken?: string,
+  guardedIncreases = false,
 ) {
   const db = getDb();
   if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
+  if (guardedIncreases && (guardedIncreases !== true || mode !== 'upgrade' || !settings().audio.wholeTrackBeatGrids)) return false;
   const approval = mode === 'apply' ? bpmApprovalBatch(limit, ids) : null;
   if (mode === 'apply' && (!approval?.count || approval.token !== approvalToken)) return false;
   const approvalTokens = new Map(approval?.entries.map(e => [e.id, e.token]));
   const stats = bpmTrustStats();
   const nonce = getDbNonce();
   const run = newRun(mode);
+  if (guardedIncreases) run.guardedIncreases = true;
   const upgrade = mode === 'upgrade' || mode === 'remeasure';
   job = run;
   void (async () => {
     let quiet: QuietState = { quietSince: null };
     try {
       const selected = selectedScope(limit, ids);
-      const rows = approval ? approval.entries : upgrade ? upgradeScope(limit, ids, mode === 'remeasure')
-        : db.prepare(`${selected.sql} SELECT id FROM selected`).all(...selected.args) as { id: string }[];
+      const withHybrid = settings().audio.wholeTrackBeatGrids && (mode === 'upgrade' || mode === 'preview');
+      let rows: { id: string; hybrid?: ReturnType<typeof hybridScanScope>[number] }[];
+      if (approval) rows = approval.entries;
+      else if (upgrade) rows = upgradeScope(limit, ids, mode === 'remeasure');
+      else {
+        // Preserve the existing scope of Apply eligible changes. With grids on,
+        // preview only outstanding Librosa work within that selection.
+        rows = db.prepare(`${selected.sql} SELECT id FROM selected`).all(...selected.args) as { id: string }[];
+        if (withHybrid) {
+          const outstanding = new Set(upgradeScope(0, ids, false).map(row => row.id));
+          rows = rows.filter(row => outstanding.has(row.id));
+        }
+      }
+      if (withHybrid) {
+        run.hybrid = hybridCounts();
+        // A single track limit across both paths, with normal upgrades first.
+        if (!limit || rows.length < limit) {
+          const pending = hybridScanScope(ids, guardedIncreases);
+          for (const hybrid of pending) {
+            if (limit && rows.length >= limit) break;
+            rows.push({ id: hybrid.id, hybrid });
+          }
+        }
+      }
       const served = servedFilter();
       run.total = rows.length;
       if (upgrade && run.total) {
         db.prepare('INSERT INTO bpm_scan (id, summary) VALUES (?, ?)').run(run.batch, JSON.stringify(run));
       }
-      for (const { id } of rows) {
+      for (const { id, hybrid } of rows) {
         await yieldTurn();
         while (run.status === 'running') {
           const audio = settings().audio;
@@ -946,6 +1042,17 @@ export function startBpmReview(
         if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
         try {
           if ((served && !served(id)) || isHeld(id)) { run.skipped++; continue; }
+          // Never fall through to a catalogue write if a grid disappears or
+          // permission changes mid-scan. Apply and re-measure never enter here.
+          if (hybrid && run.hybrid) {
+            // One answer covers the whole scan: the same image serves them all.
+            if (run.hybrid.outdated) { run.hybrid.outdated++; continue; }
+            const outcome = await assessHybridRow(hybrid, () => run.status === 'running'
+              && db === getDb() && nonce === getDbNonce() && !maintenanceBusy(), guardedIncreases ? run.batch : undefined);
+            run.hybrid[outcome]++;
+            if (outcome === 'applied') run.applied++;
+            continue;
+          }
           const s = snapshot(id);
           if (!s || (!s.bpm && !upgrade)) { run.skipped++; continue; }
           if (s.protectedGrid) { run.protectedGrid++; run.skipped++; continue; }

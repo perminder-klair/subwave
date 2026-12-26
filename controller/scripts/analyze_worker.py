@@ -2925,7 +2925,17 @@ def compare_librosa_tempos(librosa, req):
             if edge and edge.get("candidate") is not None:
                 edge.pop("rejection", None)
         track["accent"] = accent
+        # Asked is always answered, null when it could not be measured: a missing
+        # answer tells the controller this image predates the check.
+        hybrid_sections = None
+        if req.get("hybrid_sections") is not None:
+            try:
+                from hybrid_sections import section_scores
+                hybrid_sections = section_scores(librosa, y, sr, req["hybrid_sections"], digest.hexdigest())
+            except Exception as exc:
+                log(f"Optional Hybrid sections unavailable ({type(exc).__name__})")
         return {"librosa_tempos": {
+            **({"hybrid_sections": hybrid_sections} if req.get("hybrid_sections") is not None else {}),
             **({"legacy_head": legacy_head} if legacy_head is not None else {}),
             **({"exit_pulse": exit_evidence} if exit_evidence else {}),
             **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),

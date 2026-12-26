@@ -781,6 +781,7 @@ class AnalyzeRequest(BaseModel):
     compare_librosa_tempos: bool = False
     include_pulse_evidence: bool = False
     include_legacy_fallback: bool = False
+    hybrid_sections: dict[str, Any] | None = None
     score_librosa_pulse: bool = False
     pulse_evidence: str | None = Field(default=None, max_length=700000)
     pulse_context: dict[str, Any] | None = None
@@ -857,6 +858,8 @@ async def analyze(req: AnalyzeRequest):
             payload["include_pulse_evidence"] = True
         if req.include_legacy_fallback:
             payload["include_legacy_fallback"] = True
+        if req.hybrid_sections is not None:
+            payload["hybrid_sections"] = req.hybrid_sections
     if req.score_librosa_pulse:
         payload["score_librosa_pulse"] = True
         payload["pulse_evidence"] = req.pulse_evidence

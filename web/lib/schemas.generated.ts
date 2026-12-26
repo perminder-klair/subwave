@@ -249,15 +249,16 @@ export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
 const BEAT_GRID_SETTING_ERROR = 'Invalid Beat grids setting.';
 const BEAT_GRID_BACKFILL_ERROR = 'Invalid beat grid backfill limit or mode.';
 
-/** PATCH /library/beat-grids: at least one of the three. */
+/** PATCH /library/beat-grids: at least one setting. */
 export const beatGridSettingsBodySchema = z.preprocess(
   body => body ?? {},
   z.object({
     paused: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    pickTimeHybrid: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
     enabled: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
     pickTimeDevice: z.enum(['cpu', 'gpu'], { error: BEAT_GRID_SETTING_ERROR }).optional(),
   }, { error: BEAT_GRID_SETTING_ERROR }).refine(
-    body => body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
+    body => body.pickTimeHybrid !== undefined || body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
     { error: BEAT_GRID_SETTING_ERROR },
   ),
 );
@@ -479,6 +480,7 @@ export const bpmScanBodySchema = z.preprocess(
   body => body ?? {},
   z.object({
     mode: z.enum(['upgrade', 'remeasure', 'preview', 'apply'], { error: BPM_SCAN_ERROR }),
+    guardedIncreases: z.boolean().optional(),
     approvalToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     limit: bpmScanLimit(BPM_SCAN_ERROR),
     ids: bpmScanIds(BPM_SCAN_ERROR),
@@ -491,10 +493,10 @@ const bpmTrackId = z.string({ error: BPM_DECISION_ERROR }).min(1, { error: BPM_D
 // The preview token the tab was shown; null for a row without a preview.
 const bpmPreviewToken = z.string({ error: BPM_DECISION_ERROR }).nullish();
 
-/** Which reading each section keeps: the stored one, the proposal, or the proposal halved or doubled. */
+/** Track also accepts an explicit BPM for an individual review. */
 export const bpmTempoChoiceSchema = z.enum(['stored', 'proposed', 'half', 'double'], { error: BPM_DECISION_ERROR });
 export const bpmTempoChoicesSchema = z.object({
-  track: bpmTempoChoiceSchema, head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
+  track: z.union([bpmTempoChoiceSchema, z.number().min(30).max(300)], { error: BPM_DECISION_ERROR }), head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
 }, { error: BPM_DECISION_ERROR });
 export type BpmTempoChoices = z.infer<typeof bpmTempoChoicesSchema>;
 
@@ -5661,6 +5663,7 @@ export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
   wholeFile: settingsBoolLike(),
+  pickTimeHybrid: settingsBoolLike(),
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),

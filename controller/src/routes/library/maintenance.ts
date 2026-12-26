@@ -42,6 +42,7 @@ import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wh
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
 import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
+import { listHybridResults } from '../../music/hybrid-scan.js';
 import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
 import {
   bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
@@ -85,6 +86,9 @@ function bpmReviewMustWait() {
 router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
   const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
   const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
+  if (req.query.view === 'hybrid') {
+    return res.json({ ...listHybridResults(offset, limit), job: bpmReviewJob(), history: bpmScanHistory() });
+  }
   return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
     req.query.view === 'no-beat' ? 'no-beat' : req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
 });
@@ -103,11 +107,14 @@ router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmA
 });
 
 router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { mode, limit, ids, approvalToken } = req.body as BpmScanBody;
+  const { mode, limit, ids, approvalToken, guardedIncreases } = req.body as BpmScanBody;
+  if (guardedIncreases && (mode !== 'upgrade' || !settings.get().audio.wholeTrackBeatGrids)) {
+    return res.status(400).json({ error: 'Guarded Hybrid increases require Scan & Upgrade BPM with Beat Grids enabled.' });
+  }
   if (mode === 'apply' && (!approvalToken || bpmApprovalBatch(limit, ids ?? null).token !== approvalToken)) {
     return res.status(409).json({ error: 'The eligible previews changed. Refresh and confirm again.' });
   }
-  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait, approvalToken)) {
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait, approvalToken, guardedIncreases)) {
     return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
   }
   return res.status(202).json({ job: bpmReviewJob() });
@@ -147,8 +154,9 @@ router.get('/library/stem-beats/candidates', requireAdmin, (_req, res) => {
 });
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
-  const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
+  const { paused, enabled, pickTimeDevice, pickTimeHybrid } = req.body as BeatGridSettingsBody;
   await settings.update({ audio: {
+    ...(pickTimeHybrid !== undefined ? { pickTimeHybrid } : {}),
     ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
     ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
     ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),

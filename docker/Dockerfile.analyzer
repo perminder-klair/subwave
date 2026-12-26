@@ -129,7 +129,7 @@ ENV PATH=/opt/analyzer/venv/bin:/opt/server/venv/bin:$PATH \
 WORKDIR /app
 COPY docker/analyzer/server.py /app/server.py
 # The SAME worker the controller runs in-process — single source of truth.
-COPY controller/scripts/analyze_worker.py /app/workers/analyze_worker.py
+COPY controller/scripts/analyze_worker.py controller/scripts/hybrid_sections.py /app/workers/
 COPY controller/scripts/bpm_pulse.py controller/scripts/bpm_pulse_model.json /app/workers/
 COPY controller/scripts/beat_this_grid.py /app/workers/beat_this_grid.py
 COPY controller/scripts/stem_beats_cues.py /app/workers/stem_beats_cues.py

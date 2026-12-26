@@ -774,6 +774,7 @@ export const DEFAULTS = {
     // with its curve (the waveform bars) and edges, on every analysis run. On
     // by default (#2585); ANALYZE_WHOLE_FILE, when set, wins either way.
     wholeFile: true,
+    pickTimeHybrid: false,
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,

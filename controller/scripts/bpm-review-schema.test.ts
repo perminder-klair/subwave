@@ -27,6 +27,9 @@ test('a decision names a track, positive tempos, the preview token and known cho
   const ok = { id: 't1', accept: true, bpm: 120, proposed: 60, token: 'tok',
     choices: { track: 'proposed', head: 'stored', tail: 'half' } };
   assert.deepEqual(bpmDecisionBodySchema.parse(ok), ok);
+  for (const track of [29.9, 30, 86.25, 300, 301]) {
+    assert.equal(bpmDecisionBodySchema.safeParse({ ...ok, choices: { track, head: "stored", tail: "stored" } }).success, track >= 30 && track <= 300);
+  }
   assert.equal(bpmDecisionBodySchema.parse({ ...ok, token: null, choices: undefined }).token, null);
   for (const bad of [{ id: '' }, { accept: 'yes' }, { bpm: 0 }, { proposed: -1 }, { bpm: '120' },
     { token: 5 }, { choices: { track: 'proposed', head: 'stored' } }, { choices: { track: 'triple', head: 'stored', tail: 'stored' } }]) {
@@ -40,4 +43,11 @@ test('an undo names a track and its stored tempo; releaseOnly is a boolean', () 
   for (const bad of [{ id: 't1' }, { id: 't1', bpm: 120, releaseOnly: 'true' }, { bpm: 120 }]) {
     assert.equal(firstError(bpmUndoBodySchema.safeParse(bad)), 'Invalid BPM decision.', JSON.stringify(bad));
   }
+});
+
+test('guarded increases require an explicit boolean', () => {
+  const scan = { mode: 'upgrade', limit: 100 };
+  assert.equal(bpmScanBodySchema.parse(scan).guardedIncreases, undefined);
+  assert.equal(bpmScanBodySchema.parse({ ...scan, guardedIncreases: true }).guardedIncreases, true);
+  assert.equal(bpmScanBodySchema.safeParse({ ...scan, guardedIncreases: 'true' }).success, false);
 });

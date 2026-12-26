@@ -190,15 +190,16 @@ export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
 const BEAT_GRID_SETTING_ERROR = 'Invalid Beat grids setting.';
 const BEAT_GRID_BACKFILL_ERROR = 'Invalid beat grid backfill limit or mode.';
 
-/** PATCH /library/beat-grids: at least one of the three. */
+/** PATCH /library/beat-grids: at least one setting. */
 export const beatGridSettingsBodySchema = z.preprocess(
   body => body ?? {},
   z.object({
     paused: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    pickTimeHybrid: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
     enabled: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
     pickTimeDevice: z.enum(['cpu', 'gpu'], { error: BEAT_GRID_SETTING_ERROR }).optional(),
   }, { error: BEAT_GRID_SETTING_ERROR }).refine(
-    body => body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
+    body => body.pickTimeHybrid !== undefined || body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
     { error: BEAT_GRID_SETTING_ERROR },
   ),
 );

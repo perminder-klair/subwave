@@ -21,6 +21,7 @@ type Status = {
   retaggedCount: number;
   prepareCues: boolean;
   prepareBlend: boolean;
+  pickTimeHybrid?: boolean;
   pickTimeDevice: 'cpu' | 'gpu';
   counts: { total: number; whole: number; legacy: number; blendOutgoing?: number } | null;
   job: {
@@ -66,7 +67,7 @@ function useBeatGrids(adminFetch: AdminFetch, ready = true) {
       }),
     onSuccess: (value, request) => {
       client.setQueryData(queryKey, value);
-      if (request.body && 'pickTimeDevice' in request.body) {
+      if (request.body && ('pickTimeDevice' in request.body || 'pickTimeHybrid' in request.body)) {
         void client.invalidateQueries({ queryKey: settingsKeys.detail() });
       }
     },
@@ -215,6 +216,18 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
           Eligible tracks can be upgraded to whole-track grids when they’re queued, if automatic preparation is running.
           To process tracks ahead of time, start a batch from the <a className="font-bold text-vermilion underline" href="/admin/library">Library Tagger</a>.
         </p>
+        {data.pickTimeHybrid !== undefined && (data.enabled || data.pickTimeHybrid) && (
+          <div className="grid gap-1">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={data.pickTimeHybrid} disabled={action.isPending}
+                onChange={event => action.mutate({ method: 'PATCH', body: { pickTimeHybrid: event.target.checked } })} />
+              Automatically save guarded Hybrid BPM increases at pick time
+            </label>
+            <p className="text-muted">Checks new Basic assessments when the analyzer is free and at least 90 seconds remain before transition.
+              Increases of up to 15% (and up to 180 BPM) can be saved. Bigger jumps and decreases stay suggestions. Undo in BPM Analysis → Scan History.</p>
+            {(!data.enabled || data.paused) && <p>Paused until automatic grid preparation resumes.</p>}
+          </div>
+        )}
         {data.enabled ? (
           <div className="flex flex-wrap items-center gap-3">
             <div className="lib-batch w-fit">

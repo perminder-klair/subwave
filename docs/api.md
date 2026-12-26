@@ -305,9 +305,9 @@ and a malformed one gets a `400` with one request-level `error`.
 
 | Route | Body / query | Answer |
 | --- | --- | --- |
-| `GET /library/suspect-bpm` | `offset`, `limit` (1–100, default 50), `reviewed=1` for decided rows, `view=all\|review\|eligible\|no-beat` | `{ total, rows, trust, job, history, noBeat? }`: `trust` is each correction kind's listening evidence and the bar it must clear |
+| `GET /library/suspect-bpm` | `offset`, `limit` (1–100, default 50), `reviewed=1` for decided rows, `view=all\|review\|eligible\|no-beat\|hybrid` | `{ total, rows, trust, job, history, noBeat?, hybrid? }`: `trust` is each correction kind's listening evidence and the bar it must clear |
 | `POST /library/suspect-bpm/availability` | `{ limit, ids? }` | `{ canApply, count, token }`: whether the scope holds a preview that apply would save |
-| `POST /library/suspect-bpm/scan` | `{ mode: "preview"\|"apply"\|"upgrade"\|"remeasure", limit, ids?, approvalToken? }` | `202 { job }`; `409` when maintenance or another run is going, or, for `apply`, nothing in scope is eligible |
+| `POST /library/suspect-bpm/scan` | `{ mode: "preview"\|"apply"\|"upgrade"\|"remeasure", limit, ids?, approvalToken?, guardedIncreases? }` | `202 { job }`; `400` for `guardedIncreases` outside `upgrade` or with Beat Grids off; `409` when maintenance or another run is going, or, for `apply`, nothing in scope is eligible |
 | `POST /library/suspect-bpm/cancel` | — | `{ job }`; `409` with no run going |
 | `POST /library/suspect-bpm/decision` | `{ id, accept, bpm, proposed, token?, choices? }` | `{ ok: true }`; `409` when the track or its preview changed |
 | `POST /library/suspect-bpm/undo` | `{ id, bpm, token?, releaseOnly? }` | `{ ok: true }`; `409` when the track changed |
@@ -320,7 +320,12 @@ and a malformed one gets a `400` with one request-level `error`.
 - `token` is the row's preview token, `null` for a row without a preview.
   `choices` picks a value per reading, each `stored`, `proposed`, `half` or
   `double`: `{ track, head, tail }`. The server works out the tempos from the
-  saved preview, so a client never sends a BPM to save.
+  saved preview. The one BPM a client may send is its own Track tempo (30 to
+  300, with `head` and `tail` both `stored`), for a single previewed track.
+- `view=hybrid` lists Hybrid suggestions in `hybrid`, read-only: each has
+  `basic`, `proposed` and a `disposition` (`increase`, `largeIncrease`,
+  `aboveCeiling`, `nearDouble`, `decrease`). `guardedIncreases: true` lets that
+  one upgrade save the `increase` ones, and nothing else.
 - `releaseOnly: true` clears a decision a later analysis made stale without
   rewriting any tempo.
 - Apply requires the current availability token as `approvalToken`. A preview never writes `tracks`. A scan runs in the background; poll

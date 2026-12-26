@@ -192,6 +192,18 @@ function mergeRow(plan: ColumnPlan, oldRow: Row, newRow: Row, movedTextVector: b
   return merged;
 }
 
+// An upgrade's undo record names its track: in the review it would put back, in
+// a Hybrid increase's own key, and in the earlier record that increase replaced.
+function undoRecordFor(json: string | null | undefined, id: string, stamp: string): string | null {
+  if (!json) return null;
+  let prior;
+  try { prior = JSON.parse(json); } catch { return json; }
+  if (prior?.review) Object.assign(prior.review, { track_id: id, stamp });
+  if (prior?.key) prior.key.trackId = id;
+  if (prior?.previous?.prior) prior.previous.prior = undoRecordFor(prior.previous.prior, id, stamp);
+  return JSON.stringify(prior);
+}
+
 export interface AdoptionResult {
   adopted: number;
   map: Map<string, string>;
@@ -256,11 +268,13 @@ export function adoptRotatedIds(
   const decided = d.prepare('SELECT 1 FROM bpm_review WHERE track_id=? AND stamp=? AND chosen_bpm IS NOT NULL');
   const moveReview = d.prepare('UPDATE OR IGNORE bpm_review SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
   const moveEvidence = d.prepare('UPDATE OR IGNORE bpm_listening_evidence SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
-  const moveUpgrade = d.prepare(`UPDATE OR IGNORE bpm_upgrade SET track_id=?, stamp=?,
-    prior=CASE WHEN json_type(prior, '$.review')='object'
-      THEN json_set(prior, '$.review.track_id', ?, '$.review.stamp', ?) ELSE prior END
-    WHERE track_id=? AND stamp=?`);
+  const upgradePrior = d.prepare('SELECT prior FROM bpm_upgrade WHERE track_id=? AND stamp=?').pluck();
+  const moveUpgrade = d.prepare('UPDATE OR IGNORE bpm_upgrade SET track_id=?, stamp=?, prior=? WHERE track_id=? AND stamp=?');
   const dropUpgrade = d.prepare('DELETE FROM bpm_upgrade WHERE track_id=?');
+  // Undoing a Hybrid increase needs the observation it was saved from. The
+  // table's build is not fatal at open, so it can be absent here.
+  const moveHybrid = d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hybrid_observations'").get()
+    ? d.prepare('UPDATE OR IGNORE hybrid_observations SET track_id=? WHERE track_id=?') : null;
   const movePlays = d.prepare('UPDATE plays SET track_id = ? WHERE track_id = ?');
   // The operator's lyric timing fix follows the track. The new id's own row
   // wins when it already has one (the `new ?? old` rule the columns follow).
@@ -329,7 +343,8 @@ export function adoptRotatedIds(
 
       moveReview.run(neu, newStamp, old, oldStamp);
       moveEvidence.run(neu, newStamp, old, oldStamp);
-      moveUpgrade.run(neu, newStamp, neu, newStamp, old, oldStamp);
+      moveUpgrade.run(neu, newStamp, undoRecordFor(upgradePrior.get(old, oldStamp) as string | null | undefined, neu, newStamp as string), old, oldStamp);
+      moveHybrid?.run(neu, old);
       dropUpgrade.run(old);
       movePlays.run(neu, old);
       moveLyricOffset.run(neu, old);

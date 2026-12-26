@@ -222,6 +222,7 @@ export interface BtnProps {
   'aria-label'?: string;
   /** Disclosure state, when this button opens a panel/menu it owns. */
   'aria-expanded'?: boolean;
+  'aria-pressed'?: boolean;
   'aria-haspopup'?: boolean | 'menu' | 'dialog' | 'listbox' | 'true';
 }
 

@@ -1268,6 +1268,15 @@ librosa reads a track's tempo three times, and each reading answers a different 
 
 **Library → BPM Analysis** upgrades eligible recordings. Preview first saves proposals for approval. Scan History supports undo of the latest eligible batch. Library re-scans preserve existing tempos during analysis and protect listening decisions. With Beat Grids off (the default), the queue watcher can also measure a due track in the background. With Beat Grids on it prepares grids instead, regardless of the Stems master switch. See [admin routes](../api.md#bpm-analysis-admin).
 
+### Hybrid BPM: checking a Basic reading against the beat grid
+
+A **Basic** Track BPM (`track_bpm_estimate = 'legacy-head'`) is the opening's tempo, used when the whole-track pass found none, and it can be several percent off. When such a track has a ready Beat This grid for the same audio, a Preview or Scan & Upgrade also fits a tempo to the grid (`music/grid-fit.ts`) and asks the analyzer which of the two tempos the onsets follow, in 30-second sections (`hybrid_sections.py`). The grid must win at least two thirds of them, and at least two.
+
+- **It suggests; it saves only on one of two opt-ins**: `guardedIncreases` on one Scan & Upgrade, or `audio.pickTimeHybrid` (off by default) for the current and next track. Both need Beat Grids on. A pick-time check takes the shared analyzer slot, only with at least 90 seconds left before the transition, and is refused if the pair changed meanwhile.
+- **Only an increase of up to 15%, ending at 180 BPM or less, is ever saved** (`hybrid-review-reason.ts` `hybridDisposition`, asked by the preview, the listing and the write). The section check cannot catch a wrong multiple, because it only compares the grid with a reading that is already off. Measured on 24 songs with Basic set 4% low, it accepted the true tempo on all 24, twice the tempo on 19 of 19, and 1.5 times on 22 of 23. An exact-double test is not enough either: a Basic of 83.35 doubles to 174, a ratio of 2.09.
+- **An undo follows the track to a new id.** An id adoption moves the observation and rewrites the ids inside the undo record (`id-adoption.ts` `undoRecordFor`), since undo refuses a record that names another track. An undone increase is marked, so the same evidence never saves it again.
+- **An analyzer image from before this check is reported as `outdated`**, once per scan: a current one always answers `hybrid_sections`, with null when it could not measure.
+
 ## Mixes (Library): what plays well after a track
 
 `GET /library/mixes?after=<trackId>&limit=` (admin, `routes/library/mixes.ts`) ranks the library by how well each track plays after one, for a client that lists them (the desktop player's Mixes, which by default follows the last track in the on-air queue). It answers `{ target, analysed, missing, against, rows }`: the target and each row are Library rows (`library.adminRow`, with `blockedBy`, and `likeCount` and `likedByOperator` stamped in the route by `likes.annotate`), each row plus `fit`, `closeEnough`, `compat`, `deltaBpm`, `factor`, `keySteps` and `why`. `limit` is 40 by default and 200 at most, the browse page's most.
