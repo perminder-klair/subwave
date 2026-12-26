@@ -286,6 +286,18 @@ export function wholeFileSkipNotice(capability: boolean | null): string {
       'still starting; skipped this run, asked again next run';
 }
 
+interface StoredGridRow { grid_json: string; grid_blob: Buffer | null; encoding_version: number }
+
+// The recording a stored whole-track grid was measured from.
+function storedGridSource(row: StoredGridRow): { sha256: string; bytes: number } | null {
+  try {
+    const grid = decodeWholeBeatGrid(row.grid_json, row.grid_blob, row.encoding_version) as {
+      source?: { sha256: string; bytes: number };
+    } | null;
+    return grid?.source ?? null;
+  } catch { return null; }
+}
+
 // The automatic tail retake (#2482): `tail` ('needs') over every stored tail
 // whose edges can place the window (acoustics-plan placeableTailIds), the same
 // planning `--facets tail` does, over the rows the source serves now. A tail
@@ -301,27 +313,31 @@ export async function tailRetakePlan(limit?: number): Promise<AcousticsPlan | nu
   const state = db.loadFacetState(TAIL_RETAKE_FACETS);
   const ids = placeableTailIds(db.allTrackIdsOrdered(), state);
   const cap = Math.min(limit && limit > 0 ? limit : Infinity, config.analyzer.tailRetakePerRun);
+  if (!ids.length) return null;
   // A placed tail can be current by version and still refer to an older file.
+  // A grid the library already knows is of an older file proves nothing, so
+  // that row is left to grid maintenance.
   const mismatches = new Set<string>();
   const rows = db.requireDb().prepare(`SELECT t.id, t.outro_json, g.grid_json, g.grid_blob, g.encoding_version
     FROM whole_track_beat_grids g JOIN tracks t ON t.id=g.track_id
-    WHERE g.status='ready' AND json_valid(t.outro_json)
-      AND json_extract(t.outro_json, '$.gridProvenance.source.complete')=1`).iterate() as Iterable<{
-        id: string; outro_json: string; grid_json: string; grid_blob: Buffer | null; encoding_version: number;
-      }>;
+    WHERE g.status='ready' AND (t.file_size IS NULL OR g.source_bytes IS NULL OR t.file_size = g.source_bytes)
+      AND CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.gridProvenance.source.complete') END = 1`)
+    .iterate() as Iterable<{ id: string; outro_json: string } & StoredGridRow>;
   const placeable = new Set(ids);
   const served = servedFilter();
   for (const row of rows) {
     if (!placeable.has(row.id)) continue;
     const cell = state.get(row.id)?.get('tail');
     if (!cell || cell.attempts >= db.FACET_MAX_ATTEMPTS) continue;
-    try {
-      const old = JSON.parse(row.outro_json).gridProvenance.source;
-      const grid = decodeWholeBeatGrid(row.grid_json, row.grid_blob, row.encoding_version) as { source?: { sha256: string; bytes: number } };
-      if (grid?.source && (old.sha256 !== grid.source.sha256 || old.bytes !== grid.source.bytes)) mismatches.add(row.id);
-    } catch { /* Unreadable evidence is left to normal grid maintenance. */ }
+    const grid = storedGridSource(row);
+    if (!grid) continue; // Unreadable evidence is left to normal grid maintenance.
+    const outro = JSON.parse(row.outro_json);
+    // Asked already against this grid, and the answer was another recording:
+    // asking again would only hold a place under the cap.
+    if (outro.retakeTriedFor === grid.sha256) continue;
+    const old = outro.gridProvenance.source;
+    if (old.sha256 !== grid.sha256 || old.bytes !== grid.bytes) mismatches.add(row.id);
   }
-  if (!ids.length) return null;
   const plan = (tailLoudnessCurve: boolean | null) => {
     const capabilities = { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve };
     const result = automaticPlan({ ids, facets: ['tail'], state, capabilities, limit: cap });
@@ -792,14 +808,12 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       // A retake must describe the same recording as the saved grid.
       const source = !('unmeasurable' in w.tail) && w.tail.outro?.gridProvenance?.source;
       const row = db.requireDb().prepare('SELECT grid_json, grid_blob, encoding_version FROM whole_track_beat_grids WHERE track_id=?')
-        .get(id) as { grid_json: string; grid_blob: Buffer | null; encoding_version: number } | undefined;
-      let gridSource: { sha256: string; bytes: number } | undefined;
-      try {
-        gridSource = row && (decodeWholeBeatGrid(row.grid_json, row.grid_blob, row.encoding_version) as {
-          source?: { sha256: string; bytes: number };
-        })?.source;
-      } catch { /* Leave the previous tail intact. */ }
+        .get(id) as StoredGridRow | undefined;
+      const gridSource = row && storedGridSource(row);
       if (!source || !gridSource || source.sha256 !== gridSource.sha256 || source.bytes !== gridSource.bytes) {
+        // Leave the previous tail intact. Not a failed attempt: those count
+        // per track, and three would stop every other measurement of it.
+        if (gridSource) db.markTailRetakeTried(id, gridSource.sha256);
         return { kind: 'skipped' };
       }
     }
