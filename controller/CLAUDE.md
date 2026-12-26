@@ -74,4 +74,5 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 
 - `middleware/http.ts` sets helmet with three deliberate choices: CORP `cross-origin` (artwork, avatars and previews load cross-origin), CSP off (no documents are served here) and HSTS off (TLS belongs to the edge).
 - With `NODE_ENV=production` the admin gate is mandatory: the controller exits on boot without `ADMIN_USER`/`ADMIN_PASS`.
+- `GET /debug` is polled every 2 s and carries whole LLM prompts, so a caller names what it holds (`?have=`) and gets only the sections whose digest moved (`routes/debug-delta.ts`); without `have` it is the whole snapshot. Put nothing that ticks inside a large section, and read a log by its tail (`util/file-tail.ts`), never whole.
 - Keep the station archive (`state/archive`) out of the Navidrome library. `subsonic.isStationArchive` is only the second guard.

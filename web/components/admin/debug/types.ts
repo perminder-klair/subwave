@@ -29,7 +29,7 @@ interface DjLogEntry {
   message?: string;
 }
 
-interface DebugQueue {
+export interface DebugQueue {
   current?: Record<string, unknown> | null;
   upcoming?: DebugQueueEntry[];
   djLog?: DjLogEntry[];
@@ -263,6 +263,8 @@ export interface DebugBudget {
 }
 
 export interface DebugData {
+  /** The digest of every section, sent back so the next poll skips the unchanged ones (delta.ts). */
+  tags?: Record<string, string>;
   /** Station IANA zone — render DJ-log timestamps in it (issue #418). */
   timezone?: string;
   locale?: StationLocale;
