@@ -210,8 +210,8 @@ function planTempoMatched(
     || Math.max(outEnd, inEnd) > 1200 * SAMPLE_RATE) return no(OUTSIDE);
   const stretch = tempoMatchMap(outEnd - outStart, inEnd - inStart, BLEND_BARS, SAMPLE_RATE);
   if (!stretch) return no(OUTSIDE);
-  const handover = octave === 1 && out.metre === 4
-    ? handoverWindows(outGrid, inGrid, out.barsMs[out.bars], inn.barsMs[0], earliestMs, latestMs, SAMPLE_RATE) : null;
+  const handover = out.metre === 4
+    ? handoverWindows(outGrid, inGrid, out.barsMs[out.bars], inn.barsMs[0], earliestMs, latestMs, SAMPLE_RATE, octave) : null;
   return {
     outgoing: { trackId: outId, source: outGrid.source, startSample: outStart, endSample: outEnd },
     incoming: { trackId: inId, source: inGrid.source, startSample: inStart, endSample: inEnd },

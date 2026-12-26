@@ -211,7 +211,7 @@ async function renderRegularBlend(
             incoming: { startSample: plan.incoming.startSample, endSample: plan.incoming.endSample },
           },
           handover: { outgoingLines: plan.handover.outgoingLines, incomingLines: plan.handover.incomingLines,
-            outgoingGoesOn: plan.handover.outgoingGoesOn },
+            outgoingGoesOn: plan.handover.outgoingGoesOn, ...(plan.handover.doubled ? { doubled: true } : {}) },
         } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);

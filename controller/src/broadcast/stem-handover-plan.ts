@@ -19,7 +19,14 @@ export interface HandoverWindows {
   /** The outgoing song has more bars than were searched. One still being sung
    *  at the last of them has no last line to hand over after. */
   outgoingGoesOn: boolean;
+  /** Half or double time: both songs are counted at the faster one's beat, so
+   *  two of these bars are one of the slower song's. */
+  doubled?: true;
 }
+
+/** How the incoming tempo sits against the outgoing one (music/mix.ts
+ *  `tempoMatch`): 2 is an incoming song at half time, 0.5 one at double. */
+export type Octave = 1 | 2 | 0.5;
 
 const BEATS = 4;
 const FIT_BARS = 4;
@@ -33,6 +40,21 @@ const IN_AFTER = 8;
 const IN_SPARE = 5;
 // The first bar line may be the one the clip starts on, give or take a rounding.
 const EDGE_SEC = .05;
+
+/** The slower song of a half or double time pair, counted at the faster one's
+ *  beat: a beat between every two, and a bar line in the middle of every bar. */
+function atDoubleTime(grid: WholeTrackBeatGrid): WholeTrackBeatGrid {
+  const { beatsMs } = grid;
+  const downbeats = new Set(grid.downbeatsMs);
+  beatsMs.forEach((ms, i) => {
+    if (downbeats.has(ms) && i + BEATS / 2 < beatsMs.length) downbeats.add(beatsMs[i + BEATS / 2]);
+  });
+  return {
+    ...grid,
+    beatsMs: beatsMs.flatMap((ms, i) => i + 1 < beatsMs.length ? [ms, (ms + beatsMs[i + 1]) / 2] : [ms]),
+    downbeatsMs: [...downbeats].sort((a, b) => a - b),
+  };
+}
 
 function lines(
   grid: WholeTrackBeatGrid, anchorMs: number, from: number, to: number, side: 'before' | 'after', sampleRate: number,
@@ -63,22 +85,31 @@ function lines(
  * The wider windows around a planned blend, or null when a handover cannot be
  * counted there. `outEndMs` and `inStartMs` are the planned windows' own bar
  * lines; `earliestMs` and `latestMs` bound what of the outgoing song may air.
+ * At half or double time both songs are counted at the faster one's beat, over
+ * twice the bars, which is the same stretch of the slower song.
  */
 export function handoverWindows(
   outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
   outEndMs: number, inStartMs: number, earliestMs: number, latestMs: number, sampleRate: number,
+  octave: Octave = 1,
 ): HandoverWindows | null {
+  const times = octave === 1 ? 1 : 2;
+  const outBefore = OUT_BEFORE * times;
+  const outAfter = OUT_AFTER * times;
+  const outBeats = octave === 0.5 ? atDoubleTime(outGrid) : outGrid;
+  const inBeats = octave === 2 ? atDoubleTime(inGrid) : inGrid;
   const inside = (line: HandoverLine, endMs: number) => line.at <= endMs * sampleRate / 1000;
-  const outgoingLines = lines(outGrid, outEndMs, -OUT_BEFORE - FIT_BARS, OUT_AFTER, 'before', sampleRate)
+  const outgoingLines = lines(outBeats, outEndMs, -outBefore - FIT_BARS, outAfter, 'before', sampleRate)
     .filter(line => line.at > earliestMs * sampleRate / 1000 && inside(line, latestMs));
-  const incomingLines = lines(inGrid, inStartMs, 0, IN_AFTER + IN_SPARE, 'after', sampleRate)
+  const incomingLines = lines(inBeats, inStartMs, 0, (IN_AFTER + IN_SPARE) * times, 'after', sampleRate)
     .filter(line => line.at >= 0 && inside(line, inGrid.durationMs));
   if (outgoingLines.length <= FIT_BARS || incomingLines.length < 3) return null;
   return {
     outgoing: { startSample: Math.max(0, outgoingLines[0].at - Math.round(EDGE_SEC * sampleRate)), endSample: outgoingLines.at(-1)!.at },
     incoming: { startSample: incomingLines[0].at, endSample: incomingLines.at(-1)!.at },
     outgoingLines, incomingLines,
-    outgoingGoesOn: outgoingLines.length === OUT_BEFORE + FIT_BARS + OUT_AFTER + 1,
+    outgoingGoesOn: outgoingLines.length === outBefore + FIT_BARS + outAfter + 1,
+    ...(octave === 1 ? {} : { doubled: true as const }),
   };
 }
 

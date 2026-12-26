@@ -10,6 +10,10 @@ incoming singer and bass arrive together on the bar line it ends on.
 `choose` picks the bars from the separated vocals; `render` mixes them. Both
 raise NoHandover when the songs do not say clearly enough, and the caller then
 makes the plain blend from the same audio and passes the reason on.
+
+At half or double time both songs come counted at the faster one's beat
+(`doubled`): two of these bars are one of the slower song's, so what is judged
+in the slower song's bars is judged in twos.
 """
 import numpy as np
 
@@ -20,10 +24,13 @@ NoHandover = audition.NoHandover
 INSTRUMENTS = ("drums", "bass", "other")
 LEAD_BARS = 4                 # the outgoing song alone, singing its last line
 RUN_BARS = (4, 2)             # sixteen beats, or eight where sixteen has no music
+DOUBLED_RUN_BARS = (4,)       # sixteen of the faster beats; eight of those is no gap
 ARRIVED_BARS = 1              # the incoming song alone, so the seam is its own audio
 SUNG_UNDER_LOUDEST_DB = 10    # a bar is sung this close to the singer's own level
 SUNG_UNDER_MIX_DB = 13        # and no further than this under everything else
 MUSIC_UNDER_USUAL_DB = 7      # outgoing music this far under its own level has stopped
+DOUBLED_REPEAT_BARS = 3       # how far back past a stopped ending the repeat is looked for
+STOPPED_BEAT_DB = 15          # one beat this far under its music's own level is a stop
 INTRO_UNDER_USUAL_DB = 9      # an intro this quiet leaves a hole under the handover
 MADE_INTRO_UNDER_USUAL_DB = 6
 LATE_BEAT_UNDER_USUAL_DB = 8  # a first sung bar this bare: the beat lands a bar later
@@ -72,20 +79,33 @@ def _sung(stems, bars):
     return [voice >= loudest - SUNG_UNDER_LOUDEST_DB and against >= -SUNG_UNDER_MIX_DB for voice, against, _ in bars]
 
 
-def _bar_at(lines, index, before, after):
+def _stopped(stems, lines, index, usual):
+    """Whether the music gives out in the bar at `index`: all of it, or a beat."""
+    start, end = max(0, lines[index][0]), lines[index + 1][0]
+    music = sum(stems[name][:, start:end] for name in INSTRUMENTS)
+    beats = [_db(part) for part in np.array_split(music, 4, axis=1)]
+    return _db(music) <= usual - MUSIC_UNDER_USUAL_DB or min(beats) <= usual - STOPPED_BEAT_DB
+
+
+def _bar_at(lines, index, before, after, doubled=False):
     """The bar line at `index` and the bar length there, off every steady line
     around it: one line's own four bars leave its tempo a few parts in a
-    thousand out, which is a flam by the end of a sixteen-beat run."""
+    thousand out, which is a flam by the end of a sixteen-beat run. `doubled`:
+    a line's four bars are only two of the slower song's, so one that is not
+    steady by itself still counts where the steady ones around it meet it, or
+    when it is the last one heard: nothing plays from after it."""
     at, beat = lines[index]
-    if beat is None:
+    if beat is None and not doubled:
         return None
     near = [(i - index, line[0]) for i, line in enumerate(lines) if -before <= i - index <= after and line[1] is not None]
     if len(near) >= 4:
         bars, places = np.array(near, dtype=float).T
         slope, start = np.polyfit(bars, places, 1)
-        if np.max(np.abs(start + slope * bars - places)) <= MAX_LINE_GAP_SEC * SR:
+        if np.max(np.abs(start + slope * bars - places)) <= MAX_LINE_GAP_SEC * SR \
+                and (beat is not None or index == len(lines) - 1
+                     or abs(start - at) <= MAX_LINE_GAP_SEC * SR):
             return float(start), float(slope)
-    return float(at), 4 * beat
+    return None if beat is None else (float(at), 4 * beat)
 
 
 def _runs_on(lines, start, bars, bar, at=None):
@@ -100,7 +120,7 @@ def _runs_on(lines, start, bars, bar, at=None):
     return count
 
 
-def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
+def choose(outgoing, incoming, out_lines, in_lines, goes_on=False, doubled=False):
     """The handover as frames in the two windows, or NoHandover. `out_lines` and
     `in_lines` are (frame, frames a beat or None) from the windows' starts;
     `goes_on` says the outgoing song has more after the last of them."""
@@ -117,12 +137,12 @@ def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
         # Still singing where the search stops: no last line.
         raise NoHandover("the outgoing song is still being sung where the search ends")
     in_usual = float(np.median([bar[2] for bar in in_bars]))
-    pickup_beats = 1
+    pickup_beats, late = 1, 2 if doubled else 1
     # Some songs open on the voice alone and drop the beat a bar later. The
     # beat is what lands on the bar line; the voice leads into it.
     if in_bars[enters][2] < in_usual - LATE_BEAT_UNDER_USUAL_DB and enters + 1 < len(in_bars):
-        enters, pickup_beats = enters + 1, 2
-    leaves, comes = _bar_at(out_lines, ends, 4, 2), _bar_at(in_lines, enters, 2, 5)
+        enters, pickup_beats = min(enters + late, len(in_bars) - 1), 2 * late
+    leaves, comes = _bar_at(out_lines, ends, 4, 2, doubled), _bar_at(in_lines, enters, 2, 5, doubled)
     if leaves is None:
         raise NoHandover("no steady beat where the outgoing song's last line ends")
     if comes is None:
@@ -136,13 +156,24 @@ def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
         raise NoHandover("the incoming singer starts too late in what was heard")
 
     out_usual = float(np.median([bar[2] for bar in out_bars[max(0, ends - 8):ends]]))
-    steady = _runs_on(out_lines, ends, RUN_BARS[0], out_bar, end_at)
+    runs = DOUBLED_RUN_BARS if doubled else RUN_BARS
+    steady = _runs_on(out_lines, ends, runs[0], out_bar, end_at)
     own = 0
     while own < steady and out_bars[ends + own][2] > out_usual - MUSIC_UNDER_USUAL_DB:
         own += 1
     own -= own % 2  # so that what repeats after it is always two whole bars
+    # Then its last two bars repeat. At the faster count a last chord ringing
+    # out, or a dead stop, is much of a bar: the two before it repeat instead,
+    # from that bar on, so the last word is sung over music and nothing is empty.
+    back, under = 2, 0
+    if doubled and own == 0 and _stopped(outgoing, out_lines, ends - 1, out_usual):
+        under = 1
+        back = next((back for back in range(3, 3 + DOUBLED_REPEAT_BARS) if back <= ends and not any(
+            _stopped(outgoing, out_lines, ends - back + bar, out_usual) for bar in range(2))), None)
+        if back is None:
+            raise NoHandover("the outgoing song has no music to carry on with after its last line")
 
-    for run in RUN_BARS:
+    for run in runs:
         # Its own intro when that has music in it, else its first full bars
         # with the voice taken out, so not a word of the song is skipped.
         intro = None
@@ -158,9 +189,10 @@ def choose(outgoing, incoming, out_lines, in_lines, goes_on=False):
         if intro is None:
             continue
         keeps = min(own, run)
-        out_from = [end_at + k * out_bar if k < keeps else end_at + (k % 2 - 2) * out_bar for k in range(run)]
+        out_from = [end_at + k * out_bar if 0 <= k < keeps else end_at + ((k + under) % 2 - back) * out_bar
+                    for k in range(-under, run)]
         return {"run": run, "end_at": end_at, "enter_at": enter_at, "out_bar": out_bar, "in_bar": in_bar,
-                "out_from": out_from, "in_from": intro, "pickup_beats": pickup_beats}
+                "out_from": out_from, "under": under, "in_from": intro, "pickup_beats": pickup_beats}
     raise NoHandover("the incoming song has too little steady music for an intro")
 
 
@@ -222,16 +254,20 @@ def render(req, outgoing, incoming, levels, started):
     if (len(out_lines) < 2 or len(in_lines) < 3 or out_lines[0][0] < 0 or in_lines[0][0] < 0
             or out_lines[-1][0] > outgoing["vocals"].shape[1] or in_lines[-1][0] > incoming["vocals"].shape[1]):
         raise ValueError("Handover bar lines are outside their windows")
-    plan = choose(outgoing, incoming, out_lines, in_lines, wanted.get("outgoingGoesOn") is True)
-    run, out_bar, in_bar = plan["run"], plan["out_bar"], plan["in_bar"]
+    plan = choose(outgoing, incoming, out_lines, in_lines, wanted.get("outgoingGoesOn") is True,
+                  wanted.get("doubled") is True)
+    run, out_bar, in_bar, under = plan["run"], plan["out_bar"], plan["in_bar"], plan["under"]
     out_level, in_level = levels
     join = round(JOIN_SEC * SR)
     out_at = [round((LEAD_BARS + k) * out_bar) for k in range(run + 1)]
     first = round(plan["end_at"] - LEAD_BARS * out_bar)
-    pieces = [(0, first, _cut(outgoing, first, out_at[0] + join))]
+    turns = [round((LEAD_BARS - under) * out_bar)] * under + out_at  # where each repeated bar starts
+    pieces = [(0, first, _cut(outgoing, first, turns[0] + join))]
     for k, source in enumerate(map(round, plan["out_from"])):
-        pieces.append((out_at[k], source, _cut(outgoing, source, out_at[k + 1] - out_at[k] + join)))
+        pieces.append((turns[k], source, _cut(outgoing, source, turns[k + 1] - turns[k] + join)))
     tail = _joined(pieces, out_at[-1])
+    if under:
+        tail["vocals"] = _cut(outgoing, first, out_at[-1], ("vocals",))["vocals"]
 
     lead, arrive = round(LEAD_BARS * in_bar), round((LEAD_BARS + run) * in_bar)
     enter = round(plan["enter_at"])
@@ -276,7 +312,7 @@ def render(req, outgoing, incoming, levels, started):
         mix += out_part + in_part
         placed["out"][name], placed["in"][name] = audition._mono(out_part), audition._mono(in_part)
 
-    clip_at = [0, *(round((LEAD_BARS + k) * in_bar) for k in range(run))]
+    clip_at = [0, *(round((LEAD_BARS + k) * in_bar) for k in range(-under, run))]
     return {
         "mix": mix, "placed": placed, "tail": tail, "head": head, "entry": lead, "shift": shift, "bars_sec": bars_sec,
         "answer": {
