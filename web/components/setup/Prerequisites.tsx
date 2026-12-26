@@ -29,6 +29,11 @@ export default function Prerequisites() {
               <Link href="/setup/linux" className="bs-link">Linux</Link> is the
               first step of each platform page.
             </p>
+            <p>
+              Installing on a Mac with the{' '}
+              <Link href="/setup/desktop" className="bs-link">desktop app</Link>? Skip this
+              one: the app brings its own engine. On Linux it still needs Docker.
+            </p>
           </li>
           <li>
             <strong>Your music: Navidrome, Jellyfin or Plex.</strong>
@@ -83,8 +88,10 @@ export default function Prerequisites() {
         <p>
           With your music server (or the demo library) and an LLM reachable, head to{' '}
           <Link href="/setup/quick-start" className="bs-link">Quick Start</Link> for
-          the wizard, or <Link href="/setup/manual" className="bs-link">Manual
-          Install</Link> to run the commands yourself.
+          the wizard, <Link href="/setup/manual" className="bs-link">Manual
+          Install</Link> to run the commands yourself, or the{' '}
+          <Link href="/setup/desktop" className="bs-link">Desktop App</Link> page to do it
+          without a terminal on macOS or Linux.
         </p>
         <p>
           Want it spelled out for the machine in front of you? The platform pages

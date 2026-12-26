@@ -1,24 +1,21 @@
 // Tests for the stem-cache budget enforcement seams (music/stem-cache.ts):
-// the LRU sweep's failure/shortfall reporting, the measured per-track size
-// estimate, and the per-track write decision the analysis pass gates
-// ride-along stems on. Parallel scan accounting also pins every directory
+// the sweep's failure/shortfall reporting. Parallel scan accounting also pins every directory
 // and byte exactly once, ignoring stray files at the cache root.
 //
 // Pins the fixes for discussion #1257 ("stems cache feedback from a power
-// user"): a 500 GB budget stood at 674 GB for a week because (1) stems rode
-// along with every analysis without ever consulting the budget, and (2) the
+// user"): a 500 GB budget stood at 674 GB for a week because the
 // sweep swallowed per-dir delete failures and returned {removed: 0}, which
 // both call sites read as "nothing to do" — so a sweep that could not evict
-// was indistinguishable from a cache that fit. Neither may regress silently.
+// was indistinguishable from a cache that fit. That may not regress silently.
 //
 // Runs against a temp STATE_DIR, so STATE_DIR is set before stem-cache is
-// imported (dynamic import below), matching scripts/stem-backfill.test.ts.
+// imported (dynamic import below).
 // Run: `npm test -- stem-cache-sweep`.
 
 import { createTempDir } from './test-utils/temp-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,9 +28,10 @@ async function main() {
   const stemCache = await import('../src/music/stem-cache.js');
   const stemsRoot = join(stateDir, 'stems');
 
-  // Dirs made by hand, not by an analysis pass: the usage snapshot only learns
+  // Dirs made by hand: the usage snapshot only learns
   // about them at its next full walk, so every change here drops it
   // (stem-cache.ts; the snapshot itself is pinned by stem-cache-snapshot.test.ts).
+  const cachedDirs = () => readdirSync(stemsRoot).filter(n => !n.startsWith('.'));
   const forgetSnapshot = () => rmSync(join(stateDir, 'stem-cache-usage.json'), { force: true });
   const resetCache = () => { rmSync(stemsRoot, { recursive: true, force: true }); forgetSnapshot(); };
   // One track dir with a single payload file at a controlled size + mtime.
@@ -49,59 +47,6 @@ async function main() {
     return dir;
   };
 
-  await test('below MEASURED_MIN_DIRS the fixed guess wins', () => {
-    // A handful of dirs is not a sample — a couple of outliers must not
-    // swing the backfill sizing.
-    assert.equal(stemCache.estimateTrackBytes(0, 0), stemCache.APPROX_TRACK_BYTES);
-    assert.equal(
-      stemCache.estimateTrackBytes(100 * MB, stemCache.MEASURED_MIN_DIRS - 1),
-      stemCache.APPROX_TRACK_BYTES,
-    );
-  });
-
-  await test('at MEASURED_MIN_DIRS the cache’s own average takes over', () => {
-    // The #1257 field report: ~13 MB/track over 53k dirs, roughly half the
-    // 25 MB guess — the estimate must follow the disk, not the constant.
-    const dirs = stemCache.MEASURED_MIN_DIRS;
-    assert.equal(stemCache.estimateTrackBytes(dirs * 13 * MB, dirs), 13 * MB);
-  });
-
-  await test('the measured average is floored so empty dirs can’t explode headroom', () => {
-    // 8 MB mirrors MIN_TRACK_BYTES in stem-cache.ts: a cache polluted by
-    // failed/near-empty dirs must not report a tiny per-track cost and size
-    // a backfill far past what the budget really holds.
-    assert.equal(stemCache.estimateTrackBytes(50 * 1024, 50), 8 * MB);
-  });
-
-  await test('cache off → never wants stems', () => {
-    assert.deepEqual(
-      stemCache.stemWriteDecision({ cacheOn: false, slotsLeft: 100, hasExistingDir: false }),
-      { want: false, consumesSlot: false },
-    );
-  });
-
-  await test('a net-new dir spends a slot; exhausted slots refuse it', () => {
-    assert.deepEqual(
-      stemCache.stemWriteDecision({ cacheOn: true, slotsLeft: 1, hasExistingDir: false }),
-      { want: true, consumesSlot: true },
-    );
-    // This is the #1257 overshoot path: before the gate, a ride-along here
-    // wrote a fresh dir no matter what the budget said.
-    assert.deepEqual(
-      stemCache.stemWriteDecision({ cacheOn: true, slotsLeft: 0, hasExistingDir: false }),
-      { want: false, consumesSlot: false },
-    );
-  });
-
-  await test('a rewrite of an existing dir is free, even at zero slots', () => {
-    // Re-analysis rewrites in place — no net-new bytes, so blocking it would
-    // just lose stems the separation already paid for.
-    assert.deepEqual(
-      stemCache.stemWriteDecision({ cacheOn: true, slotsLeft: 0, hasExistingDir: true }),
-      { want: true, consumesSlot: false },
-    );
-  });
-
   await test('evicts oldest-first down to the budget and reports a clean bill', async () => {
     resetCache();
     makeDir('old', 10 * MB, 3000);
@@ -115,7 +60,7 @@ async function main() {
     assert.equal(res.freedBytes, 10 * MB);
     assert.equal(res.failedDirs, 0);
     assert.equal(res.overBudgetBytes, 0);
-    assert.deepEqual([...(await stemCache.cachedTrackIdSet())].sort(), ['mid', 'new']);
+    assert.deepEqual([...cachedDirs()].sort(), ['mid', 'new']);
   });
 
   await test('a sweep whose walk overlapped another writer: a journaled change is re-measured, an unknown one leaves it stale', async () => {
@@ -144,7 +89,7 @@ async function main() {
     assert.equal(after.stale, undefined, 'a journaled change is re-measured, not a reason to distrust the walk');
     assert.equal((await stemCache.storedUsage())?.fresh, true);
     assert.deepEqual([after.bytes, after.dirs], [20 * MB, 2], 'the disk\'s figure: w0 evicted, w3 dropped');
-    assert.deepEqual([...(await stemCache.cachedTrackIdSet())].sort(), ['w1', 'w2']);
+    assert.deepEqual([...cachedDirs()].sort(), ['w1', 'w2']);
 
     await seed();
     stemCache._duringWalkForTests(() => stemCache.markUsageStale());
@@ -230,7 +175,7 @@ async function main() {
       assert.equal(res.failedDirs, 3);
       assert.equal(res.overBudgetBytes, 8 * MB, 'the report still states the real overage');
       assert.deepEqual(
-        [...(await stemCache.cachedTrackIdSet())].sort(),
+        [...cachedDirs()].sort(),
         ['fresh-a', 'fresh-b', 'fresh-c', 'stuck-a', 'stuck-b', 'stuck-c'],
       );
       assert.equal(warn.mock.callCount(), 1, 'one warning per sweep, naming the count');
@@ -258,7 +203,7 @@ async function main() {
       assert.equal(res.removed, 0);
       assert.equal(res.failedDirs, 2);
       assert.deepEqual(
-        [...(await stemCache.cachedTrackIdSet())].sort(),
+        [...cachedDirs()].sort(),
         ['fresh-a', 'fresh-b', 'stuck-a', 'stuck-b'],
       );
     } finally {
@@ -277,15 +222,6 @@ async function main() {
     try {
       await stemCache.sweep(15 * MB);
       assert.equal(readSnap().unevictableBytes, 20 * MB);
-      // An analysis pass: pending, then settled with a new dir.
-      assert.equal(await stemCache.markPassPending(), true);
-      assert.equal(readSnap().unevictableBytes, 20 * MB, 'markPassPending');
-      // Written as the pass writes it: makeDir would drop the snapshot.
-      mkdirSync(stemCache.dirFor('pass-new'), { recursive: true });
-      writeFileSync(join(stemCache.dirFor('pass-new'), 'head-drums.flac'), Buffer.alloc(1 * MB));
-      const settled = await stemCache.settlePassWrites(['pass-new'], 15 * MB);
-      assert.ok(settled, 'the pass settles additively');
-      assert.equal(readSnap().unevictableBytes, 20 * MB, 'settlePassWrites');
       assert.equal((await stemCache.usage()).unevictableBytes, 20 * MB, 'served from the snapshot');
       // forgetStems, the orphan purge: stale, figure kept beside the totals.
       await stemCache.markUsageStale();
@@ -317,7 +253,7 @@ async function main() {
       assert.equal(res.removed, 1);
       assert.equal(res.failedDirs, 1);
       assert.equal(res.overBudgetBytes, 5 * MB);
-      assert.deepEqual([...(await stemCache.cachedTrackIdSet())].sort(), ['mid', 'new', 'stuck']);
+      assert.deepEqual([...cachedDirs()].sort(), ['mid', 'new', 'stuck']);
     } finally {
       unstick();
     }
@@ -350,7 +286,7 @@ async function main() {
       assert.equal(res.failedDirs, 1);
       assert.equal(res.removed, 2, 'the folders ranked before it went in its place');
       assert.deepEqual(
-        [...(await stemCache.cachedTrackIdSet())].sort(),
+        [...cachedDirs()].sort(),
         ['new', 'refused'],
         'once it failed, its bytes left the check: the newest folder survives',
       );
@@ -379,34 +315,23 @@ async function main() {
     const before = await stemCache.usage();
     assert.equal(before.dirs, 2, 'the quarantine is not a cache dir');
     assert.equal(before.bytes, 20 * MB, 'nor are its bytes the budget\'s');
-    assert.deepEqual([...(await stemCache.cachedTrackIdSet())].sort(), ['live-a', 'live-b']);
+    assert.deepEqual([...cachedDirs()].sort(), ['live-a', 'live-b']);
     forgetSnapshot();
     const res = await stemCache.sweep(15 * MB);
     assert.equal(res.removed, 1, 'one live dir brings it under budget');
-    assert.deepEqual([...(await stemCache.cachedTrackIdSet())], ['live-b']);
+    assert.deepEqual([...cachedDirs()], ['live-b']);
     for (const id of ['gone-1', 'gone-2']) {
       assert.ok(existsSync(join(qu, id, 'tail-drums.flac')), `${id} survived the sweep`);
     }
   });
 
-  await test('usage reports bytes, dirs and the implied per-track estimate together', async () => {
+  await test('usage reports bytes and dirs together', async () => {
     resetCache();
     makeDir('u1', 4 * MB, 100);
     makeDir('u2', 6 * MB, 200);
     const u = await stemCache.usage();
     assert.equal(u.bytes, 10 * MB);
     assert.equal(u.dirs, 2);
-    // Two dirs is far below MEASURED_MIN_DIRS → the guess, not 5 MB.
-    assert.equal(u.estTrackBytes, stemCache.APPROX_TRACK_BYTES);
-  });
-
-  await test('headroom is sized off the measured average once the cache has one', async () => {
-    resetCache();
-    // 50 dirs x 1 MB → measured average floors at 8 MB (see above), so a
-    // 450 MB budget holds (450-50)/8 = 50 more tracks. Under the old fixed
-    // 25 MB guess this would have read 16 — the ~2x pessimism from #1257.
-    for (let i = 0; i < stemCache.MEASURED_MIN_DIRS; i++) makeDir(`m${i}`, MB, 100 + i);
-    assert.equal(await stemCache.headroomTracks(450 * MB), 50);
   });
 
   await test('a walk wider than the fan-out counts every dir and every byte once', async () => {

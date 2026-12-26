@@ -19,17 +19,17 @@ AXO-1 and Cipher-3 arrived on October 8. This release rebuilds them in the same 
 
 AXO-1 is a hi-fi stack drawn at 30 degrees, a turntable, tape deck and receiver between two speakers. The switch, the volume knob and the keys in the drawing are the real controls. The record turns, the tape counter runs, and the lamps glow when they are lit.
 
-![The AXO-1 skin in Riso: an isometric hi-fi stack of turntable, tape deck and receiver between two blue speakers on halftone cream stock, with a pink ghost printing just off every dark line, and the now-playing card on a black display down the left](/screenshots/gallery/axo-riso.webp)
+![The AXO-1 skin in Riso: an isometric hi-fi stack of turntable, tape deck and receiver between two blue speakers on halftone cream stock, with a pink ghost printing just off every dark line, and the now-playing card on a black display down the left](/screenshots/news/axo-riso.webp)
 
 Cipher-3 is a rotor cipher machine. The power switch is a weighted knob, rotor I sets the volume, and the lampboard spells the song one letter per beat, or the DJ's words while they talk. To send a request, type it on the machine's keys or your own keyboard. Each letter steps the rotors and lights its enciphered bulb, and SEND hands the plain text to the booth.
 
-![The Cipher-3 skin in Phosphor: a cipher machine on black glass, green rotor wheels and keys, the track title in a pixel face with an amber first letter, and one lit amber lamp on the lampboard](/screenshots/gallery/cipher-phosphor.webp)
+![The Cipher-3 skin in Phosphor: a cipher machine on black glass, green rotor wheels and keys, the track title in a pixel face with an amber first letter, and one lit amber lamp on the lampboard](/screenshots/news/cipher-phosphor.webp)
 
 ## TTY draws in characters
 
 Every picture on TTY is now drawn as characters on one grid, in the theme's own colours. On a dark theme it looks like a phosphor screen, and on a light one like a teleprinter print. The panes gain a scope with four instruments (press V to cycle them), and the cover art is printed as ASCII.
 
-![The TTY skin in Cyberpunk: the track title in giant cyan block capitals, an ASCII cover in the corner, a spectrum scope in pink and cyan, the booth tail, the up-next queue and the recent-plays log, with a key bar along the bottom](/screenshots/gallery/tty-cyberpunk.webp)
+![The TTY skin in Cyberpunk: the track title in giant cyan block capitals, an ASCII cover in the corner, a spectrum scope in pink and cyan, the booth tail, the up-next queue and the recent-plays log, with a key bar along the bottom](/screenshots/news/tty-cyberpunk.webp)
 
 Focus mode hands the window to one of four scenes: a campfire under the Milky Way, a cabin under the aurora, balloons over a valley at sunrise, and a basalt causeway running into the sea. Each one plays along. The flames ride the bass, the aurora traces the spectrum, the burners fire on the beat, and the causeway's columns are the analyser's bands. The scene follows the station's time of day and draws the real weather over it, so a snowy night lands in the cabin. Press [ and ] to pin one yourself.
 
@@ -37,7 +37,7 @@ Focus mode hands the window to one of four scenes: a campfire under the Milky Wa
 
 AXO-1 and Platter get a focus mode too. On AXO-1 the facts column folds away, and the open dust cover becomes a lit glass screen carrying the now-playing card. On Platter the deck lifts into 30-degree isometric. The cover sits on a sleeve propped behind the turntable, the next record waits in a crate with a NEXT sticker, and the tonearm tracks inward round a ring of ticks that marks the track's progress.
 
-![The Platter skin in Vinyl: a black record on a cream deck with the tonearm in the groove, the track title in serif italics, BPM, key and mood tags, a Next on the Platter list, an On Air line from the DJ and the recently spun list down the right](/screenshots/gallery/platter-vinyl.webp)
+![The Platter skin in Vinyl: a black record on a cream deck with the tonearm in the groove, the track title in serif italics, BPM, key and mood tags, a Next on the Platter list, an On Air line from the DJ and the recently spun list down the right](/screenshots/news/platter-vinyl.webp)
 
 Press F to go in and Esc to come out. TTY also has a toggle on its status line, and AXO-1 has one in its header. Platter's focus mode is desktop only. Each skin remembers your choice in that browser.
 
@@ -52,7 +52,7 @@ They join Classic Light, Classic Dark, Vinyl, Cyberpunk, Blueprint and Recon. An
 
 ![The Classic skin in Classic Light: cover art beside the track title in a heavy serif, a line from the booth in a typewriter face, a vermilion waveform across the page, and a tuning strip with power and volume dials along the bottom](/screenshots/gallery/classic-classic-light.webp)
 
-![The Unit SW-9 skin in Recon: a tabletop receiver on khaki stock, square keys for timeline, booth, play, mute and request, a speaker grille, two knobs, and a dark dot-matrix window with the track title in white, the track counter in orange and a bar meter below](/screenshots/gallery/unit-recon.webp)
+![The Unit SW-9 skin in Recon: a tabletop receiver on khaki stock, square keys for timeline, booth, play, mute and request, a speaker grille, two knobs, and a dark dot-matrix window with the track title in white, the track counter in orange and a bar meter below](/screenshots/news/unit-recon.webp)
 
 ![The Drift skin in Classic Dark: the cover art small and centred in a dark red haze, the track title in serif below it, a thin progress line, and the DJ's last line in italics](/screenshots/gallery/drift-classic-dark.webp)
 

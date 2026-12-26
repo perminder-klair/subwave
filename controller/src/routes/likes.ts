@@ -5,9 +5,11 @@ import express from 'express';
 import { queue } from '../broadcast/queue.js';
 import * as webhooks from '../broadcast/webhooks.js';
 import * as likes from '../broadcast/likes.js';
+import { heardPlay } from '../broadcast/heard-play-policy.js';
 import * as subsonic from '../music/subsonic.js';
 import * as db from '../music/library-db.js';
 import * as settings from '../settings.js';
+import { likeStatusQuerySchema } from '../schemas/likes.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { clientIp, LIMITER_MAX_KEYS } from '../middleware/ratelimit.js';
 import { BoundedKeyMap } from '../util/bounded-key-map.js';
@@ -70,18 +72,29 @@ function notifyLike(track: Record<string, unknown> | null | undefined, via: 'lis
   }
 }
 
-// Prefers the queue's own current item (full Subsonic song) over the
-// Liquidsoap-reported now-playing (id/title/artist only). Jingles and spoken
-// segments carry no subsonic_id → null → nothing to like.
-async function currentLikeable() {
+// The play a like is about: the song the player names, or the one on air. A
+// listener hears a change a buffer late, so a song that has just left the live
+// edge is still playing for them and still takes a like (heard-play-policy.ts,
+// the rule lyrics and peaks answer by). Null when it is none of those, or
+// nothing on air has a library id.
+//
+// The airing is the queue row's own start, the same before and after the row
+// becomes history, so one listener's like counts once across the change.
+// now-playing.json has no start time, only `timestamp`, which stands in for a
+// play the queue has no row for yet. The row's own start lands a little later,
+// and the store reads the two as one airing (likes.ts SAME_AIRING_MS).
+async function likeablePlay(asked: unknown) {
   const np = await queue.getNowPlaying();
-  const songId = np?.subsonic_id ? String(np.subsonic_id) : '';
+  const onAirId = np?.subsonic_id ? String(np.subsonic_id) : null;
+  const songId = typeof asked === 'string' && asked ? asked : onAirId;
   if (!songId) return null;
-  const queueTrack = (queue as any).current?.track;
-  const track = queueTrack?.id === songId
-    ? queueTrack
-    : { id: songId, title: np.title, artist: np.artist };
-  return { songId, track, startedAt: np.startedAt || null, title: np.title, artist: np.artist };
+  const play = heardPlay(songId, onAirId, queue.current, queue.history);
+  if (play === undefined) return null;
+  // The row has the full Subsonic song; Liquidsoap reports id/title/artist only.
+  const track = play?.track ?? { id: songId, title: np.title, artist: np.artist };
+  const stamp = Number(np?.timestamp) * 1000;
+  const startedAt = play ? play.startedAt : stamp > 0 ? new Date(stamp).toISOString() : null;
+  return { songId, track, startedAt: startedAt ?? null, title: track.title, artist: track.artist };
 }
 
 router.post('/like', async (req, res) => {
@@ -96,13 +109,12 @@ router.post('/like', async (req, res) => {
   }
 
   try {
-    const on = await currentLikeable();
-    if (!on) return res.status(409).json({ error: 'Nothing likeable on air right now' });
-    // A stale tap must not like the wrong song.
-    const asked = typeof req.body?.songId === 'string' ? req.body.songId : '';
-    if (asked && asked !== on.songId) {
-      return res.status(409).json({ error: 'That track just ended', songId: on.songId });
-    }
+    const asked = req.body?.songId;
+    const on = await likeablePlay(asked);
+    // A stale tap must not like the wrong song: it is refused, with the song on now.
+    const live = on || !asked ? on : await likeablePlay(null);
+    if (!live) return res.status(409).json({ error: 'Nothing likeable on air right now' });
+    if (!on) return res.status(409).json({ error: 'That track has ended', songId: live.songId });
 
     const result = await likes.recordLike({ track: on.track, startedAt: on.startedAt, ip });
     if (!result.ok) return res.status(409).json({ error: 'Nothing likeable on air right now' });
@@ -133,8 +145,10 @@ router.post('/like', async (req, res) => {
 router.get('/like', async (req, res) => {
   const cfg = settings.get()?.likes;
   if (!cfg?.enabled) return res.json({ enabled: false });
+  const query = likeStatusQuerySchema.safeParse(req.query ?? {});
+  if (!query.success) return res.status(400).json({ error: 'songId must be a track id' });
   try {
-    const on = await currentLikeable();
+    const on = await likeablePlay(query.data.songId);
     if (!on) return res.json({ enabled: true, songId: null, liked: false, count: 0 });
     const st = await likes.status({ songId: on.songId, startedAt: on.startedAt, ip: clientIp(req) });
     res.json({ enabled: true, songId: on.songId, liked: st.liked, count: st.count });

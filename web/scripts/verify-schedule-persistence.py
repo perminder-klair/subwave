@@ -95,6 +95,8 @@ with sync_playwright() as playwright:
         source = page.locator('button[title^="Alpha · 06 – 09"]')
         target = page.locator('button[title^="Alpha · 00 – 01"]')
         source.wait_for()
+        # The board opens on the hour on air; this drag is aimed at midnight.
+        source.evaluate("el => { el.closest('[data-radix-scroll-area-viewport]').scrollTop = 0; }")
         handle = source.locator("xpath=..").locator("[data-schedule-drag-handle]")
         source_box = handle.bounding_box()
         target_box = target.bounding_box()

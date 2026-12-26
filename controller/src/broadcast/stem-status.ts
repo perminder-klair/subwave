@@ -60,7 +60,7 @@ export interface HandoffItem {
   stemBlend?: {
     kind?: string;
     incomingTrackId?: string;
-    regular?: { style?: string };
+    regular?: { style?: string; handover?: unknown };
     beatsPlayback?: { style?: string };
   } | null;
 }
@@ -74,7 +74,7 @@ function handoff(outgoing: HandoffItem | null | undefined, incoming: HandoffItem
   if (blend.incomingTrackId && blend.incomingTrackId !== incoming.track.id) return null;
   return {
     kind: blend.kind === 'stem-beats' ? 'stem-beats' as const : 'stem-blend' as const,
-    style: blend.beatsPlayback?.style ?? blend.regular?.style ?? null,
+    style: blend.beatsPlayback?.style ?? (blend.regular?.handover ? 'handover' : blend.regular?.style) ?? null,
     outgoing: trackOf(outgoing.track),
     incoming: trackOf(incoming.track),
     airedAt: incoming.startedAt ?? null,

@@ -8,7 +8,7 @@ import { resolvePersonaVoiceSlot } from '../../../audio/persona-engine.js';
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createElevenLabs } from '@ai-sdk/elevenlabs';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { readFile, unlink, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../../config.js';
@@ -176,6 +176,26 @@ export function speedDirective(
   if (speed === 1.0) return { body: null, atempo: null };
   if (provider === 'openai-compatible' && !sendSpeed) return { body: null, atempo: speed };
   return { body: speed, atempo: null };
+}
+
+// Set the pace of a 1x render here, for a server that can't be asked for it:
+// transcode to WAV with an atempo chain (pitch-preserving, and WAV output means
+// applyEdgeFades works on the result too). Best-effort: if ffmpeg is missing or
+// chokes, air the 1x render rather than throwing into the Piper fallback (a rate
+// miss is inaudible next to a voice change). That writes the server's original
+// bytes under the .wav name; Liquidsoap decodes by content, not extension.
+async function writeAtSpeed(audio: Buffer, speed: number, outPath?: string): Promise<string> {
+  const wavPath = outPath
+    || path.join(config.piper.outDir, `${crypto.randomBytes(6).toString('hex')}.wav`);
+  try {
+    if (!(await hasFfmpeg())) throw new Error('ffmpeg unavailable');
+    await transcodeAudio(audio, { outPath: wavPath, format: 'wav', atempo: speed });
+  } catch (err: any) {
+    console.warn(`[cloud-tts] local speed ${speed}x skipped (${err?.message || err}); airing 1x render`);
+    await mkdir(path.dirname(wavPath), { recursive: true });
+    await writeFile(wavPath, audio);
+  }
+  return wavPath;
 }
 
 // Language-name → ISO 639-1 for the ElevenLabs `language` param, and for an
@@ -451,7 +471,7 @@ export async function speak(
     // directly in the response. Keep it inside the existing cloud engine so all
     // dispatcher fallback, preview, stats, gain, and queue behavior is reused.
     if (c.provider === 'fish-audio') {
-      return synthesizeFish({
+      const fish = await synthesizeFish({
         apiKey: process.env.FISH_API_KEY || '',
         model: c.model || FISH_DEFAULT_MODEL,
         text,
@@ -462,6 +482,12 @@ export async function speak(
         speed,
         outPath,
       }, { signal });
+      if (!fish.speedRefused) return fish.outPath;
+      // A model that takes no custom speed (#2814) still gets the pace, set here.
+      const audio = await readFile(fish.outPath);
+      const paced = await writeAtSpeed(audio, speed, outPath);
+      if (paced !== fish.outPath) await unlink(fish.outPath).catch(() => {});
+      return paced;
     }
 
     // Persona character (soul) + language → provider-native delivery hint
@@ -492,26 +518,7 @@ export async function speak(
 
     const audio = Buffer.from(result.audio.uint8Array);
 
-    // Local speed for openai-compatible: transcode to WAV with an atempo chain
-    // (pitch-preserving, and WAV output means applyEdgeFades works on the result
-    // too). Best-effort — if ffmpeg is missing or chokes, air the 1x render
-    // rather than throwing into the Piper fallback (a rate miss is inaudible
-    // next to a voice change). The fallback writes the server's original bytes
-    // under the .wav name; Liquidsoap decodes by content, not extension.
-    if (stretchLocally) {
-      const wavPath = outPath
-        || path.join(config.piper.outDir, `${crypto.randomBytes(6).toString('hex')}.wav`);
-      try {
-        if (!(await hasFfmpeg())) throw new Error('ffmpeg unavailable');
-        await transcodeAudio(audio, { outPath: wavPath, format: 'wav', atempo: speed });
-        return wavPath;
-      } catch (err: any) {
-        console.warn(`[cloud-tts] local speed ${speed}x skipped (${err?.message || err}); airing 1x render`);
-        await mkdir(path.dirname(wavPath), { recursive: true });
-        await writeFile(wavPath, audio);
-        return wavPath;
-      }
-    }
+    if (stretchLocally) return writeAtSpeed(audio, speed, outPath);
 
     const fmt = result.audio.format || 'mp3';
     const finalPath = outPath

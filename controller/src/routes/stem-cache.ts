@@ -3,8 +3,8 @@
 // when a new budget would make the next sweep delete stems.
 //
 // Admin-only. Reads the usage snapshot and never walks the cache
-// (`stemCache.storedUsage()`); `usage` is null until a sweep or an analysis
-// pass has measured it once.
+// (`stemCache.storedUsage()`); `usage` is null until a sweep has
+// measured it once.
 
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';

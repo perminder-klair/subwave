@@ -2180,7 +2180,8 @@ def schedule(page):
     brush = page.locator('button[title*="Click to arm"]').first
     brush.wait_for(state="visible")
     brush.click()
-    page.locator("button", has_text="+").filter(has_not_text="Add show").first.click()
+    # "+ Name" is a silent slot under the brush; "+3 more" is the shelf's fold.
+    page.locator("button", has_text=re.compile(r"^\+\s")).first.click()
 
     save = page.get_by_role("button", name="Save the week").first
     assert not save.is_disabled(), "Save the week stayed disabled after a booking"

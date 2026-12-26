@@ -3,8 +3,8 @@
 // coming up. Pure. Every time here is epoch ms on the listener's clock, with the
 // operator's sync offset already added.
 import type { MixingDeskStatus } from '../stems/MixingDeskStatusIcon';
-import { partLine, span, type StemSwaps } from './desk-dial';
-import { stemMoments, stemStyle, type StemName, type StemTransition } from './stem-preview';
+import { span } from './desk-dial';
+import { stemMoments, stemStyle, type StemTransition } from './stem-preview';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -13,6 +13,25 @@ const OPEN_BEFORE_MS = 4_000;
 const CLOSE_AFTER_MS = 1_500;
 export const lanesOpenAt = (startAt: number): number => startAt - OPEN_BEFORE_MS;
 export const lanesCloseAt = (endAt: number): number => endAt + CLOSE_AFTER_MS;
+
+/** The view the operator picked for one pair. `early` is a pick made before the
+ *  parts were due: it is a look ahead, so it gives way when they open. */
+export interface ViewPick { pair: string; lanes: boolean; early: boolean }
+
+/** Whether the four parts have the waveform's place. `busy` is an operator syncing
+ *  by ear, who never has the waveform taken away, except by their own pick. */
+export function lanesShown(pick: ViewPick | null, pair: string | null, now: number, openAt: number, busy: boolean): boolean {
+  const due = now >= openAt;
+  if (pick && pick.pair === pair && !(pick.early && due)) return pick.lanes;
+  return due && !busy;
+}
+
+/** The next moment after `now` that a countdown to `target` shows a new number:
+ *  its whole seconds, less the 50 ms `span` (desk-dial.ts) rounds away. */
+export function nextCount(now: number, target: number): number {
+  const into = (((now - target + 50) % 1000) + 1000) % 1000;
+  return now + 1000 - into;
+}
 
 /** A song that has just come in keeps the incoming colour this long after the
  *  change, then takes the outgoing one, ready for the next change. */
@@ -47,21 +66,20 @@ export interface DeskChange { lead: string; song: string; detail: string }
 
 /** The stem change in words. `at` is seconds into its clip, null while the
  *  station has no time for it, and `sure` is false while it only has a forecast. */
-export function stemChangeWords(transition: StemTransition, swaps: StemSwaps, at: number | null, sure: boolean,
-  outgoing: string, incoming: { title: string; song: string }, hot: StemName | null): DeskChange {
+export function stemChangeWords(transition: StemTransition, at: number | null, sure: boolean,
+  outgoing: string, incoming: string): DeskChange {
   const kind = transition.kind === 'stem-beats' ? 'Stem Beats' : 'Stem Blend';
   const about = sure ? '' : 'about ';
   const live = at != null && at >= 0 && sure;
   const lead = live ? 'Blending into' : `${kind} into`;
-  if (at == null) return { lead, song: incoming.song, detail: 'Ready, with no start time yet' };
-  if (hot) return { lead, song: incoming.song, detail: partLine(swaps, at, sure, incoming.title, hot) };
+  if (at == null) return { lead, song: incoming, detail: 'Ready, with no start time yet' };
   if (!live) {
     const style = stemStyle(transition).replace(kind, '').replace(/^ · /, '').toLowerCase();
-    return { lead, song: incoming.song,
+    return { lead, song: incoming,
       detail: [at < 0 ? `In ${about}${span(-at)}` : 'Any moment now', `${Math.round(transition.durationSec)} s long`, style].filter(Boolean).join(' · ') };
   }
   const next = stemMoments(transition).find(moment => moment.at > at && moment.at < transition.durationSec);
-  return { lead, song: incoming.song,
+  return { lead, song: incoming,
     detail: next ? `${next.label} in ${span(next.at - at)}` : `${outgoing} is gone in ${span(transition.durationSec - at)}` };
 }
 

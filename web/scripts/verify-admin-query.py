@@ -3186,7 +3186,7 @@ def shows_cache_reuse(page):
     page.get_by_text("Build your shows here.", exact=False).wait_for(state="visible")
     page.get_by_role("link", name="Open the schedule →").click()
     page.wait_for_url("**/admin/shows/schedule")
-    page.get_by_text("Empty hours run autonomously", exact=False).wait_for(state="visible")
+    page.get_by_text("Write an order", exact=True).wait_for(state="visible")
     assert 2 <= request_count(page, "/settings", authenticated=True) <= 3, page.request_log
 
 
@@ -3479,7 +3479,7 @@ def schedule_dashboard_override_reconciliation(page):
     page.route("http://localhost:7791/schedule", schedule_route)
     page.route("http://localhost:7791/schedule/override", schedule_route)
     page.goto(f"{WEB}/admin/shows/schedule", wait_until="domcontentloaded")
-    page.get_by_text("Empty hours run autonomously", exact=False).wait_for(state="visible")
+    page.get_by_text("Write an order", exact=True).wait_for(state="visible")
     initial_reads = settle_reads(page, "/schedule", authenticated=True)
 
     click_admin_link(page, "Dash", "/admin/dash")

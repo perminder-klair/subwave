@@ -22,6 +22,10 @@ export type StemBeatsPlayback = Pick<ReadyPair, 'timing' | 'tempo' | 'style' | '
   gainsDb: [number, number];
   /** Clip second the outgoing singer hands over at. Absent: the singers barely meet, or an older analyzer. */
   vocalSwapSec?: number;
+  /** Clip second the incoming rhythm and bass really take over, when the render moved
+   *  it earlier than `timing.handoverFrame`. The plan keeps its own: a prepared render
+   *  is checked against it. */
+  handoverSec?: number;
 };
 
 export type StemBeatsTrack = loudness.LoudnessTrack & { title?: string | null; gainDb?: number };
@@ -110,7 +114,7 @@ export async function maybeRenderStemBeats(
         output,
       }, deadlineMs);
       const prepTiming = stemPreparationTiming({ outgoing: outWindow, incoming: inWindow }, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; vocal_swap_sec?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; vocal_swap_sec?: unknown; handover_sec?: unknown } | undefined;
       if (answer?.status !== 'ok' || clip?.path !== output || typeof clip.clip_sec !== 'number'
           || clip.clip_sec !== plan.timing.clipFrames / plan.timing.sampleRate || clip.clip_sec <= 2) {
         throw new Error(answer?.reason ?? 'Stem Beats audition render failed.');
@@ -125,10 +129,13 @@ export async function maybeRenderStemBeats(
       const qa = clipQaFromWire(clip.qa);
       const swap = clip.vocal_swap_sec;
       const vocalSwapSec = typeof swap === 'number' && swap > 0 && swap < clip.clip_sec ? swap : undefined;
+      const handover = clip.handover_sec;
+      const handoverSec = typeof handover === 'number' && handover > plan.timing.incomingEntryFrame / plan.timing.sampleRate
+        && handover < plan.timing.handoverFrame / plan.timing.sampleRate ? handover : undefined;
       return {
         clipPath: finalPath, leadPath, entryPath, clipSec: clip.clip_sec, ...cues, prepTiming, ...(qa ? { qa } : {}),
         beatsPlayback: { timing: plan.timing, tempo: plan.tempo, style: plan.style, brightness: plan.brightness, gainsDb: [outGainDb, inGainDb] as [number, number],
-          ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }) },
+          ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }), ...(handoverSec === undefined ? {} : { handoverSec }) },
         preview: {
           directory: path.dirname(outWindow.directory),
           outgoingTrackId: outgoing.id!, incomingTrackId: incoming.id!,
@@ -139,7 +146,10 @@ export async function maybeRenderStemBeats(
       retainOnSuccess: true,
       stillCurrent: () => stemBeatsEnabled() && opts.pairStillAdjacent?.() !== false,
     });
-    log?.('mix', `Stem Beats render ready: ${pairLabel} (${result.clipSec.toFixed(1)}s${result.beatsPlayback.vocalSwapSec === undefined ? '' : `, singers swap at ${result.beatsPlayback.vocalSwapSec.toFixed(1)}s`}; ${((performance.now() - started) / 1000).toFixed(1)}s prep)`);
+    const { vocalSwapSec: swapSec, handoverSec: earlySec, timing } = result.beatsPlayback;
+    const moments = (swapSec === undefined ? '' : `, singers swap at ${swapSec.toFixed(1)}s`)
+      + (earlySec === undefined ? '' : `, hands over early at ${earlySec.toFixed(1)}s, planned ${(timing.handoverFrame / timing.sampleRate).toFixed(1)}s`);
+    log?.('mix', `Stem Beats render ready: ${pairLabel} (${result.clipSec.toFixed(1)}s${moments}; ${((performance.now() - started) / 1000).toFixed(1)}s prep)`);
     return result;
   } catch (error) {
     await rm(stagedPath, { force: true }).catch(() => {});

@@ -23,7 +23,7 @@
 // exercised for real, rather than only in the sandbox's unreachable mode.
 //
 // Runs against a temp STATE_DIR set before any src import (dynamic imports
-// below), matching scripts/stem-backfill.test.ts.
+// below), matching scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- id-rotation-state` (folded into `npm run test`).
 
 import test, { after } from 'node:test';

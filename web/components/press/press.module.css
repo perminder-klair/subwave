@@ -1,0 +1,401 @@
+/* /press: the press kit. Theme tokens throughout, with one exception: a logo's
+   swatch is the ground that logo was made for, so it keeps its own colour in
+   every theme. */
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px 24px;
+    padding-bottom: clamp(36px, 5vw, 64px);
+}
+.actions p {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+}
+.primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 0 24px;
+    background: var(--ink);
+    color: var(--bg);
+    font-size: 16px;
+    font-weight: 800;
+    text-decoration: none;
+    transition: background 120ms ease;
+}
+.primary:hover {
+    background: var(--accent);
+    color: var(--ink);
+}
+.secondary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 800;
+    text-underline-offset: 4px;
+}
+.primary:focus-visible,
+.secondary:focus-visible,
+.files a:focus-visible,
+.copy:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+/* ---- Sections ----------------------------------------------------------- */
+
+.section {
+    padding: clamp(28px, 4vw, 48px) 0 clamp(48px, 7vw, 96px);
+    border-top: 2px solid var(--ink);
+}
+.sectionHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 40px;
+    margin-bottom: clamp(24px, 3vw, 40px);
+}
+.sectionHead h2,
+.hear h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(36px, 4.6vw, 64px);
+    font-weight: 400;
+    line-height: 0.98;
+    text-transform: uppercase;
+}
+.sectionHead p {
+    margin: 0;
+    max-width: 52ch;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+.sub {
+    margin: clamp(32px, 4vw, 56px) 0 16px;
+    font-size: 18px;
+    font-weight: 800;
+}
+
+.caption {
+    padding-top: 12px;
+}
+.caption h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.3;
+}
+.caption h3 small {
+    margin-left: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+}
+.caption p {
+    margin: 2px 0 0;
+    max-width: 56ch;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+.section .files,
+.hear .files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 20px;
+    margin: 0;
+}
+.files a {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 40px;
+    font-size: 14px;
+    font-weight: 800;
+    color: inherit;
+    text-underline-offset: 4px;
+}
+.section .files a {
+    color: var(--ink);
+}
+.section .files a:hover {
+    color: var(--accent);
+}
+
+/* ---- The words ---------------------------------------------------------- */
+
+.blurbs {
+    margin: 0;
+}
+.blurbs > div {
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: 12px clamp(24px, 4vw, 64px);
+    padding: 22px 0;
+    border-top: 1px solid var(--separator-strong);
+}
+.blurbs > div:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+.blurbs dt {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 800;
+}
+.blurbs dd {
+    margin: 0;
+    max-width: 68ch;
+}
+.blurbs dd p {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+}
+.blurbs dd p + p {
+    margin-top: 1em;
+}
+/* The one line is the one most people take. */
+.blurbs > div:first-child dd p {
+    font-size: clamp(22px, 2.3vw, 32px);
+    font-weight: 700;
+    line-height: 1.25;
+    text-wrap: balance;
+}
+.copy {
+    min-height: 40px;
+    min-width: 84px;
+    padding: 0 16px;
+    border: 1.5px solid var(--ink);
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+}
+.copy:hover {
+    background: var(--ink);
+    color: var(--bg);
+}
+
+/* ---- The clip: the one loud thing on the page --------------------------- */
+
+.hear {
+    margin: 0 calc(-1 * clamp(16px, 3.4vw, 48px));
+    padding: clamp(40px, 6vw, 88px) clamp(16px, 3.4vw, 48px);
+    background: var(--ink);
+    color: var(--bg);
+}
+.section:has(+ .hear) {
+    padding-bottom: clamp(36px, 5vw, 64px);
+}
+.hear + .section {
+    border-top: 0;
+    padding-top: clamp(40px, 5vw, 72px);
+}
+.hear h2 {
+    font-family: inherit;
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1.3;
+    text-transform: none;
+}
+.hear blockquote {
+    margin: 18px 0 clamp(24px, 3vw, 40px);
+    padding: 0;
+    border: 0;
+    max-width: 24ch;
+    font-family: var(--font-display);
+    font-size: clamp(38px, 6.6vw, 104px);
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1;
+    text-transform: uppercase;
+    text-wrap: balance;
+    color: inherit;
+}
+.hear audio {
+    display: block;
+    width: 100%;
+    max-width: 640px;
+}
+.hearFoot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 40px;
+    margin-top: 20px;
+}
+.hearFoot > p:first-child {
+    margin: 0;
+    max-width: 68ch;
+    font-size: 14px;
+    line-height: 1.55;
+    color: color-mix(in oklab, var(--bg) 76%, var(--ink));
+}
+
+/* ---- Pictures ----------------------------------------------------------- */
+
+.logos,
+.cards,
+.shots,
+.films {
+    display: grid;
+    gap: clamp(28px, 3.4vw, 48px) clamp(16px, 2.4vw, 32px);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.logos {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.logos > li {
+    grid-column: span 2;
+}
+.logos > li:nth-child(n + 4) {
+    grid-column: span 3;
+}
+.swatch {
+    display: grid;
+    place-items: center;
+    height: clamp(170px, 17vw, 240px);
+    padding: 24px clamp(20px, 3vw, 44px);
+    border: 1px solid var(--separator-strong);
+}
+.swatch[data-ground='paper'] {
+    background: #f3efe6;
+}
+.swatch[data-ground='ink'] {
+    background: #161412;
+}
+.swatch img {
+    width: 100%;
+    max-width: 420px;
+    height: auto;
+}
+.swatch[data-square] img {
+    width: auto;
+    height: clamp(116px, 11vw, 160px);
+}
+.cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cards img,
+.shots img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--separator-strong);
+}
+.shots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* A phone stands inside the same box as the wide shots, so its row stays level. */
+.shots > li[data-tall] img {
+    aspect-ratio: 8 / 5;
+    padding: 14px;
+    object-fit: contain;
+}
+
+/* The lead across the page, then two, then threes. */
+.films {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.film {
+    grid-column: span 2;
+}
+.film:nth-child(2),
+.film:nth-child(3) {
+    grid-column: span 3;
+}
+.filmLead {
+    grid-column: 1 / -1;
+}
+.films video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    object-fit: cover;
+}
+.filmLead h3 {
+    font-size: 22px;
+}
+
+/* ---- Facts -------------------------------------------------------------- */
+
+.facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 24px clamp(24px, 4vw, 56px);
+    margin: 0;
+}
+.facts dt {
+    font-size: 14px;
+    color: var(--muted);
+}
+.facts dd {
+    margin: 2px 0 0;
+    max-width: 44ch;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.45;
+}
+.facts a {
+    color: inherit;
+    text-underline-offset: 3px;
+}
+.facts a:hover {
+    color: var(--accent);
+}
+
+@media (max-width: 860px) {
+    .logos > li,
+    .logos > li:nth-child(n + 4) {
+        grid-column: span 3;
+    }
+    .logos > li:first-child {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 720px) {
+    .blurbs > div {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .blurbs dt {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .cards,
+    .shots,
+    .films {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .film:nth-child(n) {
+        grid-column: auto;
+    }
+    .shots > li[data-tall] img {
+        aspect-ratio: 4 / 5;
+    }
+}
+@media (max-width: 480px) {
+    .logos > li,
+    .logos > li:nth-child(n + 4) {
+        grid-column: 1 / -1;
+    }
+}

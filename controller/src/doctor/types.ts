@@ -90,7 +90,7 @@ export interface StationSettings {
   personas?: Array<{ id?: string; name?: string; tts?: unknown; fallbackVoice?: unknown }>;
   shows?: Array<{ name?: string; personaId?: string; guestPersonaIds?: string[] }>;
   search?: { provider?: string };
-  audio?: { embeddings?: boolean; vocalActivity?: boolean; stemCache?: boolean; stemCacheGb?: number };
+  audio?: { embeddings?: boolean; vocalActivity?: boolean; stemCacheGb?: number };
   transitions?: {
     pairDrain?: boolean; stemMixes?: boolean; cacheNewStyleStems?: boolean;
   };

@@ -301,6 +301,7 @@ body {
 .bs-section h2,
 .bs-setup-hero h1,
 .bs-step-body h3,
+.bs-routes h3,
 .bs-news-hero h1,
 .bs-article-head h1,
 .bs-prose h2,
@@ -541,8 +542,8 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
 /* Tune-in gate — expanding ink ring on the play disc. A disc behind the 92px
    button scales out to 144px and fades, the same ring the 26px box-shadow
    spread drew, but on transform + opacity: an animated box-shadow repainted
-   the full-viewport, backdrop-blurred overlay every frame until the tap, which
-   WebKit does on the CPU. */
+   the full-viewport overlay every frame until the tap, which WebKit does on
+   the CPU. */
 @keyframes v3-tunein-pulse {
     0% {
         transform: scale(1);
@@ -1030,10 +1031,16 @@ html.lite .sw-ripple-circle {
    tracking tightens the big serif; opsz handles contrast. */
 .v3-title {
     font-size: clamp(22px, 4.6vw, 56px);
-    line-height: 1;
+    line-height: 1.1;
     letter-spacing: -0.01em;
     font-weight: 800;
     text-wrap: balance;
+}
+/* A clamp clips at the last line's box, which is shorter than the tails of g, j
+   and p in most display faces. This is room for the tails in all of them and,
+   at this line height, not enough to show the top of the line clamped away. */
+.v3-title:is(.line-clamp-1, .line-clamp-2) {
+    padding-bottom: 0.07em;
 }
 .v3-eyebrow {
     font-size: 11px;
@@ -1061,11 +1068,6 @@ html.lite .sw-ripple-circle {
 }
 .player-topbar .v3-caption {
     font-size: 12px;
-}
-/* Mobile second line reads as supporting text — smaller and fainter. */
-.player-topbar .v3-caption.player-topbar-subline {
-    font-size: 10px;
-    color: color-mix(in srgb, var(--muted) 85%, transparent);
 }
 
 /* CONSOLE DECK — the player footer's hardware controls (TransportBar). Layout +
@@ -1424,7 +1426,7 @@ html.lite .sw-ripple-circle {
 }
 /* The ring is its own layer on transform + opacity, like .v3-tunein-pulse: as a
    box-shadow it repainted whatever the dot sits on every frame, which on the
-   tune-in gate is the whole blurred overlay. */
+   tune-in gate is the whole overlay. */
 .bs-live-dot::after {
     content: "";
     position: absolute;
@@ -2005,6 +2007,22 @@ html.lite .sw-ripple-circle {
 }
 .bs-faststart p.text-muted {
     color: var(--muted);
+}
+
+/* The overview's two install routes, side by side while both fit. */
+.bs-routes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px;
+}
+.bs-routes > .bs-faststart {
+    min-width: 0;
+}
+.bs-routes h3 {
+    margin: 0;
+    font-size: clamp(22px, 2.2vw, 28px);
+    line-height: 1.1;
+    font-weight: 800;
 }
 
 /* Command reference — one copy box per command. */
@@ -4058,8 +4076,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     vertical-align: top;
 }
 
-/* STATIONS — the community directory: stat strip, equirectangular world chart,
-   submit CTA, and a grid of cards that probe each station's now-playing API. */
+/* CATALOG PAGES — what the community pages share. The stations page draws its
+   own (components/stations/stations.module.css). */
 
 /* Stat strip — "12 stations · 7 countries". */
 .bs-stat-strip {
@@ -4086,48 +4104,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     opacity: 0.5;
 }
 
-/* World chart — dotted continent silhouette with plotted station markers. */
-.bs-station-map {
-    margin: 0 0 clamp(28px, 4vw, 44px);
-    padding: clamp(12px, 2vw, 20px);
-    border-top: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-}
-.bs-station-map-svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    overflow: visible;
-}
-.bs-map-land circle {
-    fill: color-mix(in oklab, var(--ink) 26%, transparent);
-}
-.bs-map-pulse {
-    fill: none;
-    stroke: var(--accent);
-    stroke-width: 0.4;
-}
-.bs-map-halo {
-    fill: color-mix(in oklab, var(--accent) 22%, transparent);
-}
-.bs-map-dot {
-    fill: var(--accent);
-}
-.bs-map-label {
-    font-family: var(--font-mono);
-    font-size: 5.4px;
-    letter-spacing: 0.04em;
-    fill: var(--muted);
-    text-transform: uppercase;
-}
-.bs-map-caption {
-    margin: 10px 0 0;
-    font-size: 12px;
-    color: var(--muted);
-    text-align: center;
-}
-
-/* Submit CTA — sits between the map and the grid. */
+/* Call to action on the 404 and error pages. */
 .bs-station-cta {
     display: flex;
     flex-wrap: wrap;
@@ -4172,17 +4149,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     font-size: 13px;
     color: var(--muted);
 }
-.bs-station-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-
-/* Suspense fallbacks for the catalog-backed regions of /stations and /shows.
-   Both pages are force-dynamic and await a remote catalog, so without a boundary
+/* Suspense fallbacks for the catalog-backed regions of the community pages.
+   They are force-dynamic and await a remote catalog, so without a boundary
    the hero and CTA wait on the network too. These reserve the same footprint as
    the real thing so nothing jumps when the data streams in. */
 .bs-skeleton {
@@ -4207,14 +4175,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     width: min(260px, 60%);
     height: clamp(28px, 4vw, 44px);
 }
-/* The chart is a width-100%/height-auto SVG on a 360x180 viewBox, so the
-   placeholder must track the same 2:1 ratio — a fixed height lands ~200px short
-   at desktop widths and the page below the map jumps when the chart streams in. */
-.bs-skeleton-map {
-    width: 100%;
-    aspect-ratio: 360 / 180;
-}
-/* One card's worth of column, mirroring .bs-station-card's top rule. */
+/* One card's worth of column, with a catalog card's top rule. */
 .bs-skeleton-card {
     display: flex;
     flex-direction: column;
@@ -4304,63 +4265,6 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 }
 .bs-skill-brief-block[open] .bs-skill-brief-close {
     display: inline;
-}
-
-/* Live strip — ON AIR + current track, or Offline / Checking. */
-.bs-station-live {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    min-height: 16px;
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-}
-.bs-station-live-label {
-    font-weight: 700;
-    color: var(--accent);
-}
-.bs-station-off {
-    color: var(--muted);
-    font-weight: 600;
-}
-.bs-station-track {
-    flex-basis: 100%;
-    margin-top: 2px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.02em;
-    text-transform: none;
-    color: var(--ink);
-}
-
-.bs-station-name {
-    margin: 0;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.12;
-    letter-spacing: -0.01em;
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-station-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    margin: 0;
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-station-genre {
-    color: var(--accent);
-}
-.bs-station-desc {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
 }
 
 /* LIBRARY OBSERVATORY — full-bleed data-art view (web/app/observatory). Scoped
@@ -4534,8 +4438,12 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .observatory-root .cmap-svg { width: 100%; height: 100%; display: block; }
 .observatory-root .wire-line { stroke-dashoffset: 0; animation: obs-wirein 0.5s ease both; }
 @keyframes obs-wirein { from { opacity: 0; } to { opacity: 0.85; } }
-.observatory-root .cmap-ripple { animation: obs-rippleanim 1.8s ease-out infinite; }
-@keyframes obs-rippleanim { 0% { r: 10px; opacity: 0.7; } 100% { r: 46px; opacity: 0; } }
+/* A ring spreading from a star, in the label layer's map units. Its size is a
+   transform, never a radius, which is repainted on every frame. At rest (reduced
+   motion, lite) it is a still ring close round the star. */
+.observatory-root .cmap-ripple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.observatory-root .cmap-ripple i { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; box-sizing: border-box; border: calc(2.4px * var(--inv, 1)) solid var(--accent); border-radius: 50%; transform: scale(0.3); animation: obs-rippleanim 1.8s ease-out infinite; }
+@keyframes obs-rippleanim { 0% { transform: scale(0.22); opacity: 0.7; } 100% { transform: none; opacity: 0; } }
 .observatory-root .cmap-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
 .observatory-root .cmap-zoom button { width: 34px; height: 34px; border: 1px solid var(--gx-edge); background: var(--gx-glass); box-shadow: inset 0 1px 0 var(--gx-sheen); -webkit-backdrop-filter: var(--booth-blur); backdrop-filter: var(--booth-blur); color: var(--ink); font-size: 17px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }
 .observatory-root .cmap-zoom button:hover { background: var(--ink); color: var(--bg); }
@@ -4962,7 +4870,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 @media (prefers-reduced-motion: reduce) {
     .observatory-root .obs-disc,
     .observatory-root .obs-live-dot::after,
-    .observatory-root .cmap-ripple,
+    .observatory-root .cmap-ripple i,
     .observatory-root .wire-line,
     .observatory-root .cmap-glabel,
     .observatory-root .cmap-tlabel { animation: none !important; }
@@ -5005,6 +4913,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 .bs-paper .bs-section h2,
 .bs-paper .bs-setup-hero h1,
 .bs-paper .bs-step-body h3,
+.bs-paper .bs-routes h3,
 .bs-paper .bs-news-hero h1 {
     font-weight: 400;
     font-style: normal;
@@ -5047,7 +4956,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
     letter-spacing: 0;
     text-transform: none;
 }
-/* The closing strip on the stations, 404 and error pages. */
+/* The closing strip on the 404 and error pages. */
 .bs-paper .bs-station-cta {
     align-items: center;
 }

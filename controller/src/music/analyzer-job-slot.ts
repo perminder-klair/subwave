@@ -30,6 +30,11 @@ export function analyzerJobActive(job: AnalyzerJob): boolean {
   return active === job;
 }
 
+/** Whether any analyzer job holds the slot (a background beat grid or pick-time stems). */
+export function anyAnalyzerJobActive(): boolean {
+  return active !== null;
+}
+
 export function cancelAnalyzerJobWait(job: AnalyzerJob): void {
   if (job === 'pick-time-grid') pickTimeGridWaiting = false;
 }

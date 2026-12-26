@@ -38,9 +38,10 @@ export default definePickerTool({
     // already dropped blocked rows, so a blocked ask reads as not found and
     // never as held, and what a clean show holds back goes the same way here:
     // told "held", the model tells the listener it just played. `held` counts
-    // exact hits that are not free to air: collect
-    // relaxes soft recency rather than starve, so a lone hit on cooldown or in
-    // the queue comes back, and only the recency set can say so. It stays
+    // exact hits that are not free to air: `keepRecent` brings a hit on cooldown
+    // or in the queue back when there is no fresh copy, and only the recency set
+    // can say so. Without it a tool that ran beside this one, and showed a fresh
+    // track first, dropped the hit and the ask was lost. It stays
     // offered, because the agent's cooldown and queue.push then refuse it by
     // name, as Direct refuses a named recording rather than swapping it. A
     // failed look-up costs nothing but itself: the model's own search still runs.
@@ -59,7 +60,7 @@ export default definePickerTool({
       // A parallel call in this round may have shown one already. That is the
       // model holding it, not the track being filtered.
       const unseen = exact.filter((song) => !seen.has(song.id));
-      const pinned = collect(unseen, ASK_CAP, { order: 'source' });
+      const pinned = collect(unseen, ASK_CAP, { order: 'source', keepRecent: true });
       return { pinned, held: pinned.length ? pinned.filter((song) => scope.recentIds.has(song.id)).length : unseen.length };
     };
 

@@ -6,7 +6,7 @@ import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { Pill, MetaChip } from '../ui';
 import FoldChips from '../FoldChips';
 import { cn } from '../../../lib/cn';
-import { SHOW_COLORS } from '../schedule/lib';
+import { showColorAt } from '../schedule/lib';
 import type { Persona, Show } from './types';
 import { joinNames, showFacets } from './lib';
 import { ShowAvatar } from './ShowAvatar';
@@ -26,7 +26,7 @@ interface ShowDefRowProps {
 // inside the editor.
 export function ShowDefRow({ show: s, index: i, ok, hrs, host, guests, apiBase, onEdit }: ShowDefRowProps) {
   const spineRef = useRef<HTMLSpanElement>(null);
-  useDynamicStyle(spineRef, { background: SHOW_COLORS[i % SHOW_COLORS.length] ?? '#000' });
+  useDynamicStyle(spineRef, { background: showColorAt(i) });
 
   const hostName = host?.name?.trim() || (s.personaId ? 'Unnamed' : '');
   const guestNames = guests.map(g => g.name?.trim() || 'Unnamed');

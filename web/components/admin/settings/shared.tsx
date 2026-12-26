@@ -335,6 +335,7 @@ export interface LoudnessForm {
 
 export interface TransitionsForm {
   stemMixes: boolean;   // the one stem switch (controller settings/stem-mixes.ts)
+  stemMixFirst: 'blend' | 'beats';  // which mix a pair that suits both gets
   pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem mix needs it
   cacheNewStyleStems: boolean;
   equalPowerCrossfade: boolean;  // plain crossfade curve: false = linear, true = equal-power (mixer restart)
@@ -495,6 +496,7 @@ export interface SettingsData {
     tagger?: { auto?: TaggerAutoSettings };
     transitions?: {
       stemMixes?: boolean;
+      stemMixFirst?: 'blend' | 'beats';
       stemMixesNotice?: boolean;
       pairDrain?: boolean;
       cacheNewStyleStems?: boolean;

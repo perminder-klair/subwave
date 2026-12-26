@@ -8,6 +8,8 @@
 //   device, and a pair that stops being next is thrown away;
 // - a tempo-matched pair sends its map and lasts as long as its incoming bars,
 //   and an analyzer too old for the map falls back;
+// - a pair with countable bars is heard wider, and the handover the renderer
+//   chose airs in two parts, its cues checked against what was separated;
 // - a fallback names the pair, the cause and both tempos in the booth log;
 // - Stem Beats takes a pair too far apart for a Stem Blend, and its clip carries
 //   where the singers change over;
@@ -39,6 +41,8 @@ interface AnalyzeBody {
     outgoing: { startSample: number; endSample: number }; output: string; timing?: { clipFrames: number };
     incoming_grid?: { bars_sec: number[]; beats_per_bar: number }; answer_within_ms?: number;
     incoming: { startSample: number; endSample: number }; stretch?: [number, number][];
+    blend?: { outgoing: { startSample: number; endSample: number }; incoming: { startSample: number; endSample: number } };
+    handover?: { outgoingLines: { at: number; beat: number | null }[]; incomingLines: { at: number; beat: number | null }[]; outgoingGoesOn: boolean };
   };
 }
 
@@ -63,6 +67,14 @@ function writeStems(dir: string, window: 'head' | 'tail'): void {
   if (window === 'head') writeFileSync(path.join(dir, 'head-meta.json'), JSON.stringify({ file_size: null, duration_sec: null }));
 }
 
+// The handover a test has the renderer choose, off what it was sent; unset, it
+// answers with the plain blend, as it does for a pair whose singing is unclear.
+type Audition = NonNullable<AnalyzeBody['stem_beats_audition']>;
+let chooseHandover: ((sent: Audition) => { clipSec: number; handover: Record<string, unknown> }) | null = null;
+// What the renderer answers as `handover_sec`.
+let handoverSec: unknown;
+// Why the renderer made the plain blend, when it was asked for a handover.
+let noHandover: unknown;
 const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   req.on('error', () => {});
   res.on('error', () => {});
@@ -97,13 +109,18 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
     }
     if (body.stem_beats_audition) {
       const { outgoing, incoming, output, stretch, timing } = body.stem_beats_audition;
-      const span = stretch && !ignoresStretch ? incoming : outgoing;
+      const { blend, handover } = body.stem_beats_audition;
+      const chosen = handover && chooseHandover?.(body.stem_beats_audition);
+      const plain = blend ?? { outgoing, incoming };
+      const span = stretch && !ignoresStretch ? plain.incoming : outgoing;
       writeFileSync(output, Buffer.alloc(100));
       for (const part of ['lead.wav', 'entry.wav']) writeFileSync(path.join(path.dirname(output), part), Buffer.alloc(100));
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_audition: { status: 'ok', data: {
           stem_beats_audition: {
-            path: output, clip_sec: (timing?.clipFrames ?? span.endSample - span.startSample) / 44100, ...(stretch || timing ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
+            path: output, clip_sec: chosen?.clipSec ?? (timing?.clipFrames ?? span.endSample - span.startSample) / 44100, ...(chosen ? { handover: chosen.handover } : stretch || timing ? { kick_shift_ms: -18.04, vocal_swap_sec: 7.48, bass_swap_sec: 8 } : {}),
+            ...(timing ? { handover_sec: handoverSec } : {}),
+            ...(handover && !chosen ? { no_handover: noHandover } : {}),
             // The clip verifier's reading, with one malformed key (#2636).
             qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
           },
@@ -130,15 +147,15 @@ process.env.NAVIDROME_PASS = 'test';
 delete process.env.ANALYZE_QUIET_ONLY;
 
 const settings = await import('../src/settings.js');
-const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const db = await import('../src/music/library-db.js');
 const stemCache = await import('../src/music/stem-cache.js');
 const analyzer = await import('../src/music/analyzer.js');
 const stemBlend = await import('../src/broadcast/stem-blend.js');
 const stemBeats = await import('../src/broadcast/stem-beats.js');
+const { stemOutgoingLeadSec } = await import('../src/broadcast/queue/pure.js');
 
 await settings.load();
-await updateReplacedStems({
+await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   transitions: { pairDrain: true },
 });
@@ -164,9 +181,9 @@ function addTrack(id: string, grids: { head?: boolean; tail?: boolean } = { head
 }
 
 test('a cold-cache Regular Stem Blend renders its exact source windows and discards a swapped pair', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true },
+    transitions: { stemMixes: true },
   });
   const putGrid = db.requireDb().prepare(
     'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
@@ -185,8 +202,6 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
     };
     putGrid.run(id, 'current', JSON.stringify(grid));
   }
-  assert.equal(await stemCache.hasWindow(out.id, 'tail'), false);
-  assert.equal(await stemCache.hasWindow(inn.id, 'head'), false);
   const start = seen.analyze.length;
   const clip = await stemBlend.maybeRenderBlend(out, inn, 300);
   assert.ok(clip);
@@ -194,15 +209,21 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
   const [tail, head, render] = seen.analyze.slice(start);
   assert.equal(tail.stems_device, 'cpu');
   assert.equal(head.stems_device, 'cpu');
+  // Wider than the blend, so the renderer can hear where the singers are:
+  // thirteen bars before the planned end and four after it, and thirteen of the
+  // incoming song. The planned windows ride inside them.
   assert.deepEqual(tail.stem_beats_window, {
     destination: tail.stem_beats_window?.destination, side: 'tail',
-    source, startSample: 164 * 44100, endSample: 180 * 44100,
+    source, startSample: Math.round(153.95 * 44100), endSample: 188 * 44100,
   });
   assert.deepEqual(head.stem_beats_window, {
     destination: head.stem_beats_window?.destination, side: 'head',
-    source, startSample: 0, endSample: 16 * 44100,
+    source, startSample: 0, endSample: 26 * 44100,
   });
   assert.ok(render.stem_beats_audition);
+  assert.deepEqual(render.stem_beats_audition.blend, {
+    outgoing: { startSample: 164 * 44100, endSample: 180 * 44100 }, incoming: { startSample: 0, endSample: 16 * 44100 },
+  });
   // The clip verifier's inputs (#2636): the incoming window's downbeats,
   // absolute, with the whole grid's own metre, and the request's own limit.
   assert.deepEqual(render.stem_beats_audition.incoming_grid,
@@ -215,13 +236,13 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
   assert.ok(clip.preview);
   assert.equal(existsSync(path.join(clip.preview.directory, '.stem-beats-preview.json')), true);
 
-  await updateReplacedStems({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
+  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu', analyzeQuietOnly: true } });
   try {
     const before = seen.analyze.length;
     assert.equal(await stemBlend.maybeRenderBlend(out, inn, 300), null);
     assert.equal(seen.analyze.length, before, 'quiet-only skips automatic GPU extraction');
   } finally {
-    await updateReplacedStems({ audio: { analyzeQuietOnly: false } });
+    await settings.update({ audio: { analyzeQuietOnly: false } });
   }
 
   let adjacent = true;
@@ -239,9 +260,9 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
 });
 
 test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming bars; an older analyzer falls back', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsStyle: 'new-style', newStyleStemBlends: true, newStyleTempoMatch: true },
+    transitions: { stemMixes: true },
   });
   const putGrid = db.requireDb().prepare(
     'INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)',
@@ -264,7 +285,7 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     const said: string[] = [];
     const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log: line => said.push(line) });
     assert.ok(clip);
-    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s, bass swaps at 8\.0s\)/);
+    assert.match(said.join('\n'), /ready \(\S+, tempo matched, kicks moved −18\.0 ms, singers swap at 7\.5s, bass swaps at 8\.0s, plain blend: the renderer gave no reason\)/);
     assert.equal(clip.regular?.vocalSwapSec, 7.48);
     assert.equal(clip.regular?.bassSwapSec, 8);
     assert.equal(clip.clipSec, 15.68);
@@ -280,7 +301,71 @@ test('a tempo-matched Stem Blend sends its map and lasts as long as its incoming
     assert.match(lines.join('\n'), /fallback: the analyzer returned an invalid regular blend/);
   } finally {
     ignoresStretch = false;
-    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
+  }
+});
+
+test('a Stem Blend hears more of both songs and airs the handover the renderer chose, in two parts', async () => {
+  const out = { id: 'matched-out', gainDb: 0, replayGain: null };
+  const inn = { id: 'matched-in', gainDb: 0, replayGain: null };
+  const render = async (remainingSec = 300) => {
+    const said: string[] = [];
+    const clip = await stemBlend.maybeRenderBlend(out, inn, remainingSec, { log: line => said.push(line) });
+    return { clip, said: said.join('\n'), sent: seen.analyze.at(-1)!.stem_beats_audition! };
+  };
+  // Four bars of the last line, four without a voice, one of the next song.
+  const lastLine = 4 * 1.96, arrives = 8 * 1.96, clipSec = 9 * 1.96;
+  const answer = (sent: Audition): Record<string, unknown> => ({
+    outgoing_start_sample: sent.handover!.outgoingLines[2].at, incoming_end_sample: sent.handover!.incomingLines[3].at,
+    beats: 16, line_ends_sec: lastLine, voice_in_sec: arrives - .49, arrives_sec: arrives, outgoing_rate: 480 / 490,
+    outgoing_from: [[0, 100], [lastLine, 107.68]], incoming_from: [[lastLine, 4], [arrives, 4]],
+  });
+  try {
+    chooseHandover = sent => ({ clipSec, handover: answer(sent) });
+    const { clip, said, sent } = await render();
+    assert.ok(clip);
+    // The plain blend sits inside what was separated, and its map still fits it.
+    assert.ok(sent.outgoing.startSample < sent.blend!.outgoing.startSample && sent.outgoing.endSample >= sent.blend!.outgoing.endSample);
+    assert.ok(sent.incoming.startSample === sent.blend!.incoming.startSample && sent.incoming.endSample > sent.blend!.incoming.endSample);
+    assert.equal(sent.stretch!.at(-1)![1], sent.blend!.incoming.endSample - sent.blend!.incoming.startSample);
+    assert.match(said, /next singer 16 beats after the last line at 15\.7s/);
+    assert.equal(clip.clipSec, clipSec);
+    assert.ok(Math.abs(clip.outCueSec - (sent.handover!.outgoingLines[2].at / 44100 + 0.3)) < 1e-3);
+    assert.ok(Math.abs(clip.inCueSec - (sent.handover!.incomingLines[3].at / 44100 - 0.3)) < 1e-3);
+    assert.ok(clip.leadPath && clip.entryPath && existsSync(clip.leadPath) && existsSync(clip.entryPath));
+    assert.equal(stemOutgoingLeadSec({ stemBlend: { ...clip, kind: 'stem-blend' } }), lastLine);
+    assert.equal(clip.regular?.stretch, undefined);
+
+    // Singing that is not clear: the plain blend, whole, off the same windows.
+    chooseHandover = null;
+    noHandover = 'no clear singer near the end of the outgoing song';
+    const unclear = await render();
+    const plain = unclear.clip;
+    assert.match(unclear.said, /ready \(.*plain blend: no clear singer near the end of the outgoing song/);
+    assert.equal(plain?.clipSec, 15.68);
+    assert.equal(plain?.leadPath, undefined);
+    assert.equal(stemOutgoingLeadSec({ stemBlend: { ...plain!, kind: 'stem-blend' } }), 0);
+
+    // An answer reaching past what was separated is not aired.
+    for (const wrong of [{ outgoing_start_sample: 0 }, { incoming_end_sample: 1e9 }, { arrives_sec: clipSec + 1 }, { beats: 'x' }]) {
+      chooseHandover = sent => ({ clipSec, handover: { ...answer(sent), ...wrong } });
+      const refused = await render();
+      assert.equal(refused.clip, null, JSON.stringify(wrong));
+      assert.match(refused.said, /fallback: the analyzer returned an invalid regular blend/);
+    }
+
+    // Too little time to hear more: the plain blend, from its own windows.
+    const hurried = await render(72);
+    assert.equal(hurried.clip?.clipSec, 15.68);
+    assert.equal(hurried.sent.handover, undefined);
+    assert.match(hurried.said, /plain blend: too little time to listen for the singers/);
+
+    // An older analyzer says nothing, and the log says that.
+    chooseHandover = null;
+    noHandover = undefined;
+    assert.match((await render()).said, /plain blend: the renderer gave no reason/);
+  } finally {
+    chooseHandover = null;
+    noHandover = undefined;
   }
 });
 
@@ -303,13 +388,8 @@ test('a Stem Blend that falls back names the pair, the cause and both tempos in 
   const song = (id: string, title: string) => ({ id, title, gainDb: 0, replayGain: null });
   const said: string[] = [];
   const log = (line: string) => said.push(line);
-  await updateReplacedStems({ transitions: { newStyleTempoMatch: true } });
-  try {
-    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
-    assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
-  } finally {
-    await updateReplacedStems({ transitions: { newStyleTempoMatch: false } });
-  }
+  assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('fast-song', 'Fast'), 300, { log }), null);
+  assert.equal(await stemBlend.maybeRenderBlend(song('slow-song', 'Slow'), song('no-grid-song', 'New'), 300, { log }), null);
   assert.equal(said.length, 2);
   assert.match(said[0], /fallback: "Slow" → "Fast": the tempos are too far apart \(100\.0 into 125\.0 BPM, 25\.0% apart, at most 6% allowed\) · overall 100\.0 into 125\.0 BPM/);
   assert.match(said[1], /fallback: "Slow" → "New": the incoming track has no usable beat grid$/);
@@ -336,9 +416,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
     outgoing: { trackId: ids[0], revision: 'current', source, startSample: 100, endSample: 44100 },
     incoming: { trackId: ids[1], revision: 'current', source, startSample: 0, endSample: 44100 },
   };
-  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true }, transitions: {
-    stemsEnabled: true, stemsStyle: 'new-style', cacheNewStyleStems: false,
-  } });
+  await settings.update({ audio: { wholeTrackBeatGrids: true }, transitions: { stemMixes: true, cacheNewStyleStems: false } });
   const run = async (feature: 'stem-beats' | 'stem-blend') => {
     const start = seen.analyze.length;
     await withVerifiedStemWindows(plan, Date.now() + 10_000, () => true, async () => {}, {
@@ -348,7 +426,7 @@ test('both New Style paths use temporary windows when off and publish reusable k
   };
   assert.deepEqual(await run('stem-beats'), [undefined, undefined]);
   assert.deepEqual(await run('stem-blend'), [undefined, undefined]);
-  await updateReplacedStems({ transitions: { cacheNewStyleStems: true } });
+  await settings.update({ transitions: { cacheNewStyleStems: true } });
   const entries = () => readdirSync(stemCache.stemsRoot()).filter(name => stemCache.PICK_WINDOW_DIR.test(name));
   const waitForEntries = async (count: number) => {
     for (let i = 0; i < 250 && entries().length < count; i++) await new Promise(resolve => setTimeout(resolve, 20));
@@ -379,9 +457,9 @@ test('both New Style paths use temporary windows when off and publish reusable k
 });
 
 test('a pair too far apart for a Stem Blend renders as Stem Beats, with its singer swap', async () => {
-  await updateReplacedStems({
+  await settings.update({
     audio: { wholeTrackBeatGrids: true, beatGridPickTimeDevice: 'cpu' },
-    transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true, newStyleStemBeats: true, newStyleTempoMatch: true },
+    transitions: { stemMixes: true },
   });
   const sql = db.requireDb();
   const source = { complete: true as const, sha256: 'c'.repeat(64), bytes: 2048 };
@@ -406,8 +484,24 @@ test('a pair too far apart for a Stem Blend renders as Stem Beats, with its sing
   const inn = add('beats-in', 129, { incoming: [{ ...cue, sourceSeconds: 24, bpm: 129, reason: 'opening' }] });
   assert.equal(stemBlend.stemBlendSuits(out, inn), false);
   const booth: string[] = [];
-  const clip = await stemBeats.maybeRenderStemBeats(out, inn, 300, (_kind, message) => booth.push(message));
+  const render = () => stemBeats.maybeRenderStemBeats(out, inn, 300, (_kind, message) => booth.push(message));
+  const clip = await render();
   assert.ok(clip, booth.join('\n'));
   assert.equal(clip.beatsPlayback.vocalSwapSec, 7.48);
   assert.match(booth.at(-1)!, /Stem Beats render ready: .*singers swap at 7\.5s/);
+  assert.equal(clip.beatsPlayback.handoverSec, undefined, 'an older analyzer names no handover');
+  assert.doesNotMatch(booth.at(-1)!, /hands over early/);
+  // A handover the renderer moved is published beside the plan, which stays as it was made.
+  const { timing } = clip.beatsPlayback;
+  const planned = timing.handoverFrame / timing.sampleRate;
+  handoverSec = planned - 4;
+  const early = await render();
+  assert.equal(early?.beatsPlayback.handoverSec, planned - 4);
+  assert.deepEqual(early?.beatsPlayback.timing, timing);
+  assert.match(booth.at(-1)!, /hands over early at [\d.]+s, planned [\d.]+s/);
+  // One outside the overlap is not believed.
+  for (const wrong of [planned + 1, timing.incomingEntryFrame / timing.sampleRate, 'x']) {
+    handoverSec = wrong;
+    assert.equal((await render())?.beatsPlayback.handoverSec, undefined, String(wrong));
+  }
 });

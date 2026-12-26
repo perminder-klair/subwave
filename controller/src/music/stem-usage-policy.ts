@@ -4,7 +4,7 @@
 // music/stem-cache.ts's (#2317).
 //
 // The stored cache size (stem-cache-usage.json) is kept true without a walk by
-// the writers that change stem dirs outside the analysis pass and the sweep:
+// the writers that change stem dirs outside the sweep:
 // a stem window published for reuse, a replaced file's stems dropped (forgetStems, in the
 // tagger's process), the orphan purge's moves, an id rotation's renames. A
 // walk takes many minutes on a share, and one of those writers can change a
@@ -23,11 +23,9 @@
 //                             its final, and settles);
 //   `* <session>`             a change of unknown size (a delete refused
 //                             part-way, a separation that timed out);
-//   `+ <session> * <ms> <pid> <start>`
-//                             an analysis pass writing dirs nobody names
-//                             (closed by `= <session> *` when it settles):
-//                             no walk stores a trusted figure while one is
-//                             open or across one that opened or closed.
+// A line this version does not know reads as `*`, a change of unknown size. That
+// covers the unnamed opening (`+ <session> * …`) an analysis pass wrote while it
+// saved stems (before #2661): the next read walks once.
 // Every opening carries its writer's pid and the writer's start identity (the
 // process start time from /proc/<pid>/stat, in clock ticks since host boot):
 // an opening whose process is gone, or whose pid now names another process, is
@@ -39,7 +37,7 @@
 // `*`, a change of unknown size, so it trusts nothing past it and its walks
 // store stale: the new line fails safe on an old reader.
 // An opening is live (openingLive) while its writer is and it is younger than
-// OPEN_MAX_AGE_MS (a pass's, PASS_OPEN_MAX_AGE_MS). Only a live opening is a
+// OPEN_MAX_AGE_MS. Only a live opening is a
 // write still running; a dead or old one is a change nobody will settle.
 // A snapshot records the journal position it accounts for (`journal`: the
 // file's id and a byte offset) and, for each bracket still open there, what it
@@ -74,11 +72,6 @@ const JOURNAL_VERSION = 1;
 // than this is refused, which leaves the snapshot untrusted, never wrong. A
 // separation's request deadline is minutes.
 export const OPEN_MAX_AGE_MS = 6 * 3600_000;
-// An analysis pass runs for hours; its pending mark is trusted for as long
-// (stem-cache.ts PENDING_MAX_AGE_MS), and its journal opening the same.
-export const PASS_OPEN_MAX_AGE_MS = 48 * 3600_000;
-/** The dir name a pass's opening carries: it writes dirs it does not name. */
-export const UNNAMED_DIRS = '*';
 
 export type JournalEntry =
   | {
@@ -145,11 +138,6 @@ export function openLine(session: string, dir: string, atMs: number, pid: number
   return `+ ${session} ${encodeURIComponent(dir)} ${Math.round(atMs)} ${pid}${startField(start)}\n`;
 }
 
-/** An analysis pass starting to write dirs it does not name. */
-export function passOpenLine(session: string, atMs: number, pid: number, start: string | null): string {
-  return `+ ${session} ${UNNAMED_DIRS} ${Math.round(atMs)} ${pid}${startField(start)}\n`;
-}
-
 export function closeLine(session: string, dir: string): string {
   return `= ${session} ${encodeURIComponent(dir)}\n`;
 }
@@ -165,9 +153,8 @@ const START = /^[0-9]{1,20}$/;
 function decodeDir(s: string | undefined): string | null {
   if (!s) return null;
   try {
-    if (s === UNNAMED_DIRS) return UNNAMED_DIRS;
     const d = decodeURIComponent(s);
-    return d && d !== UNNAMED_DIRS && !d.includes('/') && !d.includes('\0') ? d : null;
+    return d && d !== '*' && !d.includes('/') && !d.includes('\0') ? d : null;
   } catch {
     return null;
   }
@@ -227,11 +214,9 @@ type Opening = Extract<JournalEntry, { kind: '+' }>;
 
 // The one liveness rule for an opening, shared by every reader of the journal
 // (openWrites for a walk and a trim, journalAccounts for a read): its writer
-// is still running and it is young enough to settle (OPEN_MAX_AGE_MS; a
-// pass's, PASS_OPEN_MAX_AGE_MS).
+// is still running and it is young enough to settle (OPEN_MAX_AGE_MS).
 export function openingLive(e: Opening, nowMs: number, alive: WriterAlive): boolean {
-  const maxAge = e.dir === UNNAMED_DIRS ? PASS_OPEN_MAX_AGE_MS : OPEN_MAX_AGE_MS;
-  return nowMs - e.atMs <= maxAge && alive(e.pid, e.start);
+  return nowMs - e.atMs <= OPEN_MAX_AGE_MS && alive(e.pid, e.start);
 }
 
 // One answer per writer for one reading of the journal: the I/O side's check
@@ -328,11 +313,7 @@ export function walkReconcile(
   if (now.id !== startId) return { ok: false, reason: 'the usage journal was replaced during the walk' };
   const since = now.entries.filter(e => e.offset >= from);
   if (since.some(e => e.kind === '*')) return { ok: false, reason: 'a change of unknown size landed during the walk' };
-  if (since.some(e => e.kind !== '*' && e.dir === UNNAMED_DIRS)) {
-    return { ok: false, reason: 'an analysis pass started or settled during the walk' };
-  }
   const open = openWrites(now, nowMs, alive);
-  if (open.some(o => o.dir === UNNAMED_DIRS)) return { ok: false, reason: 'an analysis pass is writing stems' };
   const openDirs = new Set<string>();
   for (const o of open) {
     if (openDirs.has(o.dir)) return { ok: false, reason: 'two writers are changing one stem folder' };
@@ -392,7 +373,7 @@ export function settleDecision(opts: {
   const passed: OpenWrite[] = [];
   for (const e of j.entries) {
     if (e.offset < mark.upTo || e.offset >= lastOwnEnd || e.session === session) continue;
-    if (e.kind !== '+' || mine.has(e.dir) || e.dir === UNNAMED_DIRS) {
+    if (e.kind !== '+' || mine.has(e.dir)) {
       return { kind: 'refuse', reason: 'another writer changed the cache in between' };
     }
     // A copy of an opening the snapshot already holds open (a trim carries

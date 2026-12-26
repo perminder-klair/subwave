@@ -35,6 +35,9 @@
 }
 .dial[data-loose] {
   cursor: grab;
+  /* Or a drag selects the names on the rings. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 .dial[data-held] {
   cursor: grabbing;
@@ -74,8 +77,23 @@
   background: var(--edge);
 }
 .dial[data-tilted] .edge,
-.dial[data-held] .edge {
+.dial[data-held] .edge,
+.dial[data-over] .edge {
   display: block;
+}
+/* The ring under the mouse comes up out of the others. */
+.dial[data-over='vocals'] .ring[data-stem='vocals'],
+.dial[data-over='bass'] .ring[data-stem='bass'],
+.dial[data-over='other'] .ring[data-stem='other'],
+.dial[data-over='drums'] .ring[data-stem='drums'] {
+  translate: 0 0 calc(var(--dial) * 0.03);
+}
+/* On the face alone: a filter on the ring would flatten its edge into it. */
+.dial[data-over='vocals'] .ring[data-stem='vocals'] .face,
+.dial[data-over='bass'] .ring[data-stem='bass'] .face,
+.dial[data-over='other'] .ring[data-stem='other'] .face,
+.dial[data-over='drums'] .ring[data-stem='drums'] .face {
+  filter: brightness(1.1);
 }
 .edge[data-layer='1'] {
   transform: translateZ(calc(var(--dial) * -0.0085));
@@ -176,6 +194,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .deck {
     transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ring {
+    transition: translate 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .face,
   .ghost {
