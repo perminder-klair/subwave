@@ -24,6 +24,7 @@ import { getDb, getDbNonce, getTrackLite, requireDb, stemBeatsCuesReady } from '
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
+import { bindBlendRetag } from './library-db/blend-retag.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
@@ -462,6 +463,7 @@ export async function prepareWholeBeatGrid(
           status = excluded.status, source_bytes = excluded.source_bytes, model = excluded.model,
           model_sha256 = excluded.model_sha256, measured_at = excluded.measured_at`)
         .run(trackId, revision, gridBlob, encoding, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
+      if (before.transitionRefreshDue) bindBlendRetag(trackId, grid.source);
       if (stemBeatsCuesReady(db)) db.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(trackId);
       return true;
     }).immediate();

@@ -23,7 +23,7 @@ import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
-import { planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
+import { blendOutro, planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
 
 const RATE = 8_000;
 const BIN_SAMPLES = 800;
@@ -102,7 +102,7 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
 function trackEdgeReadiness(id: string) {
   const grid = cachedWholeBeatGrid(id);
   const track = libraryDb.getTrack(id);
-  const outro = track ? library.get(id)?.outro ?? track.outro : null;
+  const outro = track ? blendOutro(track.outro, library.get(id)?.outro) : null;
   const stemMixes = stemMixesOn();
   const headGrid = stemMixes ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
   const tailGrid = stemMixes

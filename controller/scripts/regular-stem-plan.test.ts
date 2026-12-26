@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
+import { blendOutro, planRegularStemBlend, tempoGapText } from '../src/broadcast/regular-stem-plan.js';
 import { handoverAffordable } from '../src/broadcast/stem-handover-plan.js';
 import { gridBpm } from '../src/music/bar-metre.js';
 import { beatThisModelSha256, type WholeTrackBeatGrid } from '../src/schemas/beat-grid.js';
@@ -46,6 +46,14 @@ test('regular blends reject mismatched acoustic provenance, tempo and trims', ()
     } },
   };
   assert.equal(planRegularStemBlend(mismatched, incoming, grid(), grid()), null);
+  const from = { ...mismatched.outro.gridProvenance.source, complete: true as const };
+  const stored = { ...mismatched.outro, blendRetag: { from, to: grid().source } };
+  const accepted = { ...mismatched, outro: blendOutro(stored, mismatched.outro) };
+  assert.ok(planRegularStemBlend(accepted, incoming, grid(), grid()));
+  const replaced = { ...grid(), source: { ...grid().source, sha256: 'c'.repeat(64) } };
+  assert.equal(planRegularStemBlend(accepted, incoming, replaced, grid()), null);
+  const stale = { ...stored, blendRetag: { from: replaced.source, to: grid().source } };
+  assert.equal(planRegularStemBlend({ ...accepted, outro: stale }, incoming, grid(), grid()), null);
   assert.equal(planRegularStemBlend(evidence, incoming, grid(), grid(600)), null);
   assert.equal(planRegularStemBlend(evidence, incoming, grid(), grid(), 160), null);
 });

@@ -632,11 +632,11 @@ test('retagged transition refresh re-measures the grid and clears its due marker
   const previousMount = process.env.MUSIC_LIBRARY_PATH;
   const mount = join(state, 'retagged-refresh-mount');
   await mkdir(mount, { recursive: true });
-  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(122));
   process.env.MUSIC_LIBRARY_PATH = mount;
-  current = fingerprint('f');
+  current = { ...fingerprint('f'), bytes: 122 };
   measureFixture = async () => ({ ...playbackGrid, source: current });
-  db.upsertTrackMeta(id, { ...file, filePath: 'Fixture.flac' });
+  db.upsertTrackMeta(id, { ...file, fileSize: 122, filePath: 'Fixture.flac' });
   await updateSettings({
     audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false },
     transitions: { stemMixes: true },
@@ -646,7 +646,17 @@ test('retagged transition refresh re-measures the grid and clears its due marker
   t.after(() => _setBackfillPacingForTests(null));
   try {
     assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
-    db.requireDb().prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(id);
+    const original = current;
+    const outro = { startMs: 100000, ending: 'cold', gridProvenance: {
+      version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256: playbackGrid.modelSha256,
+      preprocessingVersion: 1, windowStartMs: 90000, windowEndMs: 120000,
+      evidence: { medianBpm: 120, intervalSupport: 1, librosaBeatSupport: 1 }, source: original,
+    } };
+    db.requireDb().prepare('UPDATE tracks SET outro_json = ? WHERE id = ?').run(JSON.stringify(outro), id);
+    current = fingerprint('e');
+    await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+    db.acceptReplacedFiles(new Map([[id, current.bytes]]));
+    assert.equal(db.getTrack(id)?.outro?.blendRetag, undefined);
     assert.equal(beatGridStatus().retaggedCount, 1);
     const before = measured;
     assert.equal(startBeatGridBackfill(0, true, () => false, [id], true, undefined, false, true), true);
@@ -655,6 +665,17 @@ test('retagged transition refresh re-measures the grid and clears its due marker
     assert.equal(beatGridStatus().job?.kind, 'retagged-refresh');
     assert.equal(measured, before + 1);
     assert.equal(beatGridStatus().retaggedCount, 0);
+    const accepted = { from: original, to: current };
+    assert.deepEqual(db.getTrack(id)?.outro?.gridProvenance?.source, original);
+    assert.deepEqual(db.getTrack(id)?.outro?.blendRetag, accepted);
+
+    // A migration can set this bit too. Another file of identical size
+    // must never inherit the earlier acceptance.
+    current = fingerprint('b');
+    db.requireDb().prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(id);
+    assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    assert.deepEqual(db.getTrack(id)?.outro?.blendRetag, accepted);
+    db.clearTransitionRefreshDue(id);
   } finally {
     measureFixture = undefined;
     current = previousSource;

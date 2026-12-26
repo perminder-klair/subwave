@@ -13,7 +13,7 @@ import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
 import * as loudness from '../music/loudness.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
-import { planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { blendOutro, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
 import { handoverAffordable, spanning } from './stem-handover-plan.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
@@ -109,7 +109,7 @@ export function blendSides(outId: string, inId: string) {
   const out = db.getTrack(outId);
   const inn = db.getTrack(inId);
   if (!out || !inn) return null;
-  return { out: { ...out, outro: library.get(outId)?.outro ?? out.outro }, inn };
+  return { out: { ...out, outro: blendOutro(out.outro, library.get(outId)?.outro) }, inn };
 }
 
 type BlendOptions = {

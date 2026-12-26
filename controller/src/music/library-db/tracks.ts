@@ -1,6 +1,7 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { acceptBlendRetag } from './blend-retag.js';
 import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
@@ -543,6 +544,7 @@ export function acceptReplacedFiles(
     for (const [id, fileSize] of files) {
       const size = positiveInt(fileSize);
       if (size != null) {
+        acceptBlendRetag(id, size);
         setSize.run(size, id);
         markTransitionRefresh.run(id);
       }

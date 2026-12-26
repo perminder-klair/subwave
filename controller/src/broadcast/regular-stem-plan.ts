@@ -69,6 +69,13 @@ export function tempoGapText(out: number | null, inn: number | null): string {
 type AcousticEvidence = Pick<TrackRecord,
   'id' | 'outro' | 'edgeLeadMs' | 'leadSilenceMs' | 'decodedDurationMs' | 'edgeTailMs' | 'tailStartMs'>;
 
+// The projected ending can predate a grid refresh. Read the accepted
+// recording pair from the database alongside that projected timing.
+export function blendOutro(stored: TrackRecord['outro'], projected: TrackRecord['outro'] | undefined) {
+  if (!projected) return stored;
+  return stored?.blendRetag ? { ...projected, blendRetag: stored.blendRetag } : projected;
+}
+
 export function planRegularStemBlend(
   out: AcousticEvidence, inn: AcousticEvidence,
   outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
@@ -77,7 +84,10 @@ export function planRegularStemBlend(
 ): RegularStemPlan | null {
   const no = (why: string): null => { refused(why); return null; };
   const outroSource = out.outro?.gridProvenance?.source;
-  if (outroSource?.complete
+  const retag = out.outro?.blendRetag;
+  const accepted = retag && retag.from.sha256 === outroSource?.sha256 && retag.from.bytes === outroSource.bytes
+    && retag.to.sha256 === outGrid.source.sha256 && retag.to.bytes === outGrid.source.bytes;
+  if (outroSource?.complete && !accepted
     && (outroSource.sha256 !== outGrid.source.sha256 || outroSource.bytes !== outGrid.source.bytes)) return no('the outgoing beat grid and its analysis are of different recordings');
   const tailCurve = out.outro?.loudnessCurve;
   const measuredEnd = out.decodedDurationMs != null && out.edgeTailMs != null
