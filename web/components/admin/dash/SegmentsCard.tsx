@@ -41,7 +41,7 @@ export function skillPad(s: Skill, onFire: () => void): FirePad {
   return { key: `skill:${s.name}`, label: s.label || s.name, icon: iconFor(s), onFire };
 }
 
-export function SegmentsCard({ segments, skills, busy }: { segments: FirePad[]; skills: FirePad[]; busy: string | null }) {
+export function SegmentsCard({ segments, skills, busy, className }: { segments: FirePad[]; skills: FirePad[]; busy: string | null; className?: string }) {
   const [open, setOpen] = useState(false);
   // The built-ins first: they are the pinned ones that never fold.
   const pads = [...segments, ...skills];
@@ -55,7 +55,7 @@ export function SegmentsCard({ segments, skills, busy }: { segments: FirePad[]; 
     '--strip-columns': stripColumns((open ? pads.length : shownWide) + (hiddenWide > 0 ? 1 : 0)),
   });
   return (
-    <Card title="DJ segments" foldKey="dash-segments" sub="fire on demand" bodyClass="@container">
+    <Card title="DJ segments" className={className} foldKey="dash-segments" sub="fire on demand" bodyClass="@container">
       <div
         ref={stripRef}
         className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] sm:@min-[720px]:grid-cols-[repeat(var(--strip-columns),minmax(0,1fr))]"

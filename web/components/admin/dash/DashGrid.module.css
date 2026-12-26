@@ -1,0 +1,295 @@
+.grid, .fullRow, .box, .row > [data-dash-slot] {
+  min-width: 0;
+}
+.grid, .fullRow, .row > [data-dash-slot] {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+.row[data-voice-row="true"] { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.fullRow { position: relative; }
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+  padding: .35rem;
+  border: 1px solid var(--separator-strong);
+  background: var(--bar-bg);
+  color: var(--ink);
+}
+.toolbar button[aria-pressed="true"], .highlight, .endActive {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.grip {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  cursor: grab;
+  touch-action: none;
+  font-weight: bold;
+}
+.dragging { opacity: .45; }
+.insert {
+  position: absolute;
+  top: -9px;
+  left: 0;
+  right: 0;
+  border-top: 3px solid var(--accent);
+  pointer-events: none;
+}
+.end, .endActive {
+  padding: .75rem;
+  border: 1px dashed var(--separator-strong);
+  text-align: center;
+  color: var(--muted);
+  font-size: .75rem;
+}
+@media (max-width: 640px) {
+  .row, .row[data-voice-row="true"] { grid-template-columns: minmax(0, 1fr); }
+}
+
+.fullRow[data-drop-side="left"]::after,
+.fullRow[data-drop-side="right"]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 45%;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+.fullRow[data-drop-side="left"]::after { left: 0; width: 59%; }
+.fullRow[data-drop-side="right"]::after { right: 0; }
+
+.box { position: relative; }
+.content { display: flow-root; min-width: 0; }
+.fixed {
+  height: var(--dash-height);
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* Give the visible card and its body the available height. */
+.fixed > :global(.card),
+.fixed > [data-dash-card-wrap] > :global(.card) {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fixed > [data-dash-card-wrap] {
+  height: 100%;
+  min-height: 0;
+}
+.fixed > :not(:global(.card)):not([data-dash-card-wrap]) {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+.fixed > :global(.card) > :global(.card-head),
+.fixed > [data-dash-card-wrap] > :global(.card) > :global(.card-head) { flex-shrink: 0; }
+.fixed > :global(.card) > :global(.card-body),
+.fixed > [data-dash-card-wrap] > :global(.card) > :global(.card-body) {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+}
+.fixed :global([data-dash-fill]) {
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 0%;
+}
+.fixed > :global(.card) > :global(.hs-strip) { flex: 1 1 0%; min-height: 0; }
+.toolbar {
+  position: relative;
+  z-index: 3;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+.heightTools {
+  position: relative;
+  justify-content: flex-end;
+  z-index: 3;
+  display: flex;
+  gap: .25rem;
+  padding: .2rem;
+  background: var(--bar-bg);
+  color: var(--ink);
+}
+.resize { cursor: ns-resize; touch-action: none; }
+.rowTools {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: .4rem;
+}
+.rowTools button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.dropGuide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: inherit;
+  gap: 1rem;
+  pointer-events: none;
+  z-index: 2;
+}
+.dropGuide span {
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+  text-align: center;
+  font-size: .75rem;
+  align-content: start;
+}
+
+.visibilityTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  padding: .6rem;
+  border: 1px solid var(--separator-strong);
+  background: var(--bar-bg);
+  color: var(--ink);
+  font-size: .75rem;
+}
+.visibilityTools button {
+  padding: .2rem .4rem;
+  border: 1px solid var(--separator-strong);
+}
+.visibilityTools button[aria-pressed="false"] { outline: 1px dashed var(--accent); }
+
+.customTools {
+  display: grid;
+  gap: .5rem;
+  padding: .6rem;
+  border: 1px solid var(--separator-strong);
+  background: var(--bar-bg);
+  color: var(--ink);
+  font-size: .75rem;
+}
+.customTools form, .customEntry, .customTools label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.field, .placeSelect {
+  border: 1px solid var(--separator-strong);
+  background: var(--card-bg);
+  color: var(--ink);
+  padding: .45rem .6rem;
+  font-size: 13px;
+}
+.placeSelect { max-width: 11rem; }
+.field:focus-visible, .placeSelect:focus-visible,
+.resize:focus-visible, .grip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.resize {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+}
+.toolbar button, .toolbar select, .visibilityTools button, .heightTools button,
+.rowTools button { min-height: 32px; }
+@media (pointer: coarse), (max-width: 640px) {
+  .toolbar button, .toolbar select, .visibilityTools button, .heightTools button,
+  .rowTools button, .customTools button, .customTools summary, .customTools label {
+    min-height: 44px;
+  }
+  .toolbar button, .heightTools button, .rowTools button { min-width: 44px; }
+}
+
+.fixed :global([data-dash-fill]) img[data-dash-foreground] {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.customEntry details { flex-basis: 100%; }
+.customEntry details > div {
+  display: grid;
+  gap: .35rem;
+  max-height: 22rem;
+  overflow: auto;
+  padding: .5rem;
+}
+
+.editorBar { display: flex; justify-content: flex-end; }
+.editorBar button, .editChrome button, .boxMenu button {
+  border: 1px solid var(--separator-strong);
+  background: var(--bar-bg);
+  color: var(--ink);
+  padding: .35rem .6rem;
+  font-size: .75rem;
+}
+.editChrome {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  background: var(--bar-bg);
+}
+.editChrome button { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; }
+.editChrome .grip { touch-action: none; cursor: grab; }
+.boxMenu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  display: grid;
+  gap: .35rem;
+  min-width: 12rem;
+  padding: .6rem;
+  background: var(--bar-bg);
+  border: 1px solid var(--separator-strong);
+  color: var(--ink);
+  box-shadow: 0 6px 20px #0004;
+}
+.heightTools { position: absolute; bottom: -8px; left: 0; right: 0; justify-content: center; padding: 0; background: transparent; pointer-events: none; }
+.edgeHandle {
+  pointer-events: auto;
+  width: 48px;
+  height: 16px;
+  border: 0;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.edgeHandle::after {
+  content: '';
+  display: block;
+  height: 4px;
+  background: var(--accent);
+  border: 1px solid var(--bar-bg);
+}
+.edgeHandle:focus-visible, .editChrome button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.visibilityTools { display: grid; gap: .4rem; }
+.visibilityTools label { display: flex; gap: .6rem; align-items: center; min-height: 32px; }
+.guideLabel { position: sticky; bottom: 1rem; justify-self: end; z-index: 5; color: var(--accent); background: var(--bar-bg); padding: .25rem .5rem; }
+.rowTools { position: absolute; right: 0; bottom: 0; z-index: 3; background: var(--bar-bg); }
+@media (pointer: coarse) {
+  .editChrome button { min-width: 44px; min-height: 44px; }
+  .edgeHandle { height: 32px; }
+  .heightTools { bottom: -16px; }
+}
+.alignGuide {
+  position: fixed;
+  top: var(--guide-y);
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--accent);
+  pointer-events: none;
+  z-index: 8;
+}

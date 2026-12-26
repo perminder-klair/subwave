@@ -80,7 +80,9 @@ router.post('/sfx/:name/play', requireAdmin, operatorOnAir, async (req, res) => 
       const names = (await sfx.list()).map(e => e.name).join(', ');
       return res.status(404).json({ error: `unknown sound effect: ${req.params.name}${names ? `. Available: ${names}` : ''}` });
     }
-    await queue.playSfx(req.params.name);
+    if (!(await queue.playSfx(req.params.name))) {
+      return res.status(500).json({ error: 'Could not hand sound effect to the mixer.' });
+    }
     recordOperatorPress({ action: 'sfx', name: req.params.name });
     res.json({ ok: true, name: req.params.name });
   } catch (err) {

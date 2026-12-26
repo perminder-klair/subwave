@@ -35,10 +35,10 @@ function useImagingResource<T>(
   });
 }
 
-export const useJinglesQuery = (adminFetch: AdminFetch, enabled: boolean) =>
-  useImagingResource<JinglesData>(imagingKeys.jingles(), '/jingles', adminFetch, enabled);
-export const useSfxQuery = (adminFetch: AdminFetch, enabled: boolean) =>
-  useImagingResource<SfxData>(imagingKeys.sfx(), '/sfx', adminFetch, enabled);
+export const useJinglesQuery = (adminFetch: AdminFetch, enabled: boolean, poll = true) =>
+  useImagingResource<JinglesData>(imagingKeys.jingles(), '/jingles', adminFetch, enabled, poll);
+export const useSfxQuery = (adminFetch: AdminFetch, enabled: boolean, poll = true) =>
+  useImagingResource<SfxData>(imagingKeys.sfx(), '/sfx', adminFetch, enabled, poll);
 export const useBedsQuery = (adminFetch: AdminFetch, enabled: boolean, poll = true) =>
   useImagingResource<BedsData>(imagingKeys.beds(), '/beds', adminFetch, enabled, poll);
 export const useVoicesQuery = (adminFetch: AdminFetch, enabled: boolean) =>

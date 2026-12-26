@@ -52,6 +52,7 @@ import AlexaIcon from './connect/AlexaIcon';
 import { useAdminAuth } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
+import { DashLayoutControls, DashLayoutProvider } from './dash/DashLayoutControls';
 import PageTransition from './PageTransition';
 import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
@@ -325,6 +326,7 @@ export default function AdminShell({ children, defaultOpen = true, hosted = fals
 
   return (
     <AdminQueryProvider key={auth}>
+      <DashLayoutProvider pathname={pathname}>
       <div className="admin-root paper admin-booth">
         <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
           <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
@@ -359,6 +361,7 @@ export default function AdminShell({ children, defaultOpen = true, hosted = fals
         </SidebarProvider>
         <AdminCommandMenu />
       </div>
+      </DashLayoutProvider>
     </AdminQueryProvider>
   );
 }
@@ -758,6 +761,7 @@ function TopBar({
         )}
         <span className="h-4 w-px bg-separator-strong" />
         {!onDoctorPage && <DoctorBadge buddy={buddy} summary={summaryQuery.data ?? null} nowPlaying={nowPlaying} />}
+        <DashLayoutControls available={pathname === '/admin/dash'} />
         <ThemeSwitcher variant="admin" />
         <ListenMenu />
       </span>

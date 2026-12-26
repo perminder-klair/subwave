@@ -1,0 +1,66 @@
+.picture {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 24rem;
+  min-height: 0;
+  background: var(--card-bg);
+  border: 1px solid var(--separator-strong);
+}
+.backdrop, .shade, .foreground {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.backdrop {
+  object-fit: cover;
+  filter: blur(20px);
+  transform: scale(1.2);
+}
+.shade {
+  background: color-mix(in srgb, var(--card-bg) 52%, transparent);
+}
+.foreground { object-fit: contain; }
+.empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--ink);
+  font-size: .75rem;
+}
+.caption {
+  flex: none;
+  padding: .6rem .75rem;
+  border: 1px solid var(--separator-strong);
+  background: var(--card-bg);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.label {
+  display: block;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.name {
+  display: block;
+  margin-top: .15rem;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.detail {
+  display: block;
+  margin-top: .2rem;
+  font-size: .75rem;
+  line-height: 1.4;
+}
+
+:global(html.lite) .backdrop,
+:global(html.lite) .shade { display: none; }

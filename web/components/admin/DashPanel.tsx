@@ -11,6 +11,8 @@ import type { QueueEntry } from '../../lib/types';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Card } from './ui';
+import { DashGrid } from './dash/DashGrid';
+import { CustomDashCard } from './dash/CustomDashCard';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { RequestsCard } from './dash/RequestsCard';
 import { AppsCard } from './dash/AppsCard';
@@ -83,10 +85,6 @@ import {
 import type { QueueMoveStep } from '../../lib/schemas.generated';
 import NowPlayingWaveform from './mixing-desk/NowPlayingWaveform';
 import { MixingDeskStatus } from './mixing-desk/MixingDeskStatus';
-
-// Steer and Takeover sit right above Broadcast and Listeners, so the two rows
-// take one split and their gutters meet.
-const PAIRED_ROW = 'stack-mobile grid grid-cols-[1.45fr_1fr] gap-4';
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
@@ -593,22 +591,24 @@ export default function DashPanel() {
 
   return (
     <div className="grid gap-4">
-      <StationHeader
-        metrics={healthMetrics}
-        np={np}
-        djName={djName}
-        showName={showName}
-        weatherText={weatherText}
-        pickerBusy={!!q.pickerBusy}
-        busy={busy}
-        onSkip={openSkip}
-        onStopSpeech={() => void stopSpeech()}
-        fileFormat={fileFormat}
-      />
-
       {err && <ErrorState error={err} />}
-
-      <Card title="Mixing Desk" right={<MixingDeskStatus />}>
+      <DashGrid
+        renderCustom={card => <CustomDashCard card={card} track={np} show={status?.activeShow} dj={status?.dj}
+          adminFetch={adminFetch} ready={ready} />}
+        boxes={[
+        { id: 'station', label: 'Station header', content: <StationHeader
+          metrics={healthMetrics}
+          np={np}
+          djName={djName}
+          showName={showName}
+          weatherText={weatherText}
+          pickerBusy={!!q.pickerBusy}
+          busy={busy}
+          onSkip={openSkip}
+          onStopSpeech={() => void stopSpeech()}
+          fileFormat={fileFormat}
+        /> },
+        { id: 'mixing', label: 'Mixing Desk', content: <Card title="Mixing Desk" right={<MixingDeskStatus />}>
         <NowPlayingWaveform>
           {onAir => <SeamCard
             onAir={onAir}
@@ -627,35 +627,19 @@ export default function DashPanel() {
             steerQueued={steerQueued}
           />}
         </NowPlayingWaveform>
-      </Card>
-
-      {/* The microphone, and the booth's own account beside it, so a line sent
-          to air is read back in the log. The row stretches both: the log takes
-          the desk's height and scrolls inside it. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <TalkDesk
+      </Card> },
+        { id: 'voice', label: 'Manual voice DJ', content: <TalkDesk
           suggestions={saySuggestions}
           refreshing={refreshSuggestionsMutation.isPending}
           onRefresh={() => { void refreshSuggestions(); }}
           busy={!!busy}
           onSend={async line => !!(await act('say', '/dj/say', { ...line }, 'manual voice'))?.ok}
-        />
-        <BoothLogCard turns={booth} tz={tz} locale={locale} />
-      </div>
-
-      {/* The operator's hand on the music and the talk: steer it, fire a
-          segment, or pin a show. */}
-      <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
-      {/* Side by side at one height (the row stretches both). */}
-      <div className={PAIRED_ROW}>
-        <SteerCard tz={tz} locale={locale} />
-        <TakeoverCard tz={tz} locale={locale} />
-      </div>
-
-      {/* Who runs the station, and who is in the room: neither fills the page
-          alone. */}
-      <div className={PAIRED_ROW}>
-        <BroadcastCard
+        /> },
+        { id: 'segments', label: 'DJ segments', content: <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} className="flex-1" /> },
+        { id: 'booth', label: 'Booth log', content: <BoothLogCard turns={booth} tz={tz} locale={locale} /> },
+        { id: 'steer', label: 'Steer', content: <SteerCard tz={tz} locale={locale} /> },
+        { id: 'takeover', label: 'Takeover', content: <TakeoverCard tz={tz} locale={locale} /> },
+        { id: 'broadcast', label: 'Broadcast', content: <BroadcastCard
           mode={q.mode}
           modeRecord={modeRecord ?? null}
           autoPick={!!q.autoPick}
@@ -668,13 +652,11 @@ export default function DashPanel() {
           onRefresh={() => { void act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh'); }}
           tz={tz}
           locale={locale}
-        />
-        <ListenersCard conns={conns} err={connErr} />
-      </div>
-
-      <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
-
-      <AppsCard />
+        /> },
+        { id: 'listeners', label: 'Listeners', content: <ListenersCard conns={conns} err={connErr} /> },
+        { id: 'requests', label: 'Requests', content: <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} /> },
+        { id: 'apps', label: 'Apps', content: <AppsCard /> },
+      ]} />
 
       {!status && !err && <div className="text-muted italic">connecting…</div>}
 

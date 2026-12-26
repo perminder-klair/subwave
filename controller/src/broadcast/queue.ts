@@ -5598,19 +5598,23 @@ class Queue {
   // instead of during the channel's silent pre-roll. Transition stingers leave
   // it false — they have no voice to align to and must fire at the crossfade.
   async playSfx(name: string, { underVoice = false }: { underVoice?: boolean } = {}) {
-    if (!name) return;
+    if (!name) return false;
+    let handedOff = false;
     try {
       const path = await sfx.getPath(name);
       if (!path) {
         this.log('error', `Unknown sound effect: ${name}`);
-        return;
+        return false;
       }
       if (underVoice) await sleep(VOICE_LEADIN_MS);
       await writeHandoff(config.liquidsoap.sfxFile, path);
+      handedOff = true;
       this.log('sfx', name);
       session.appendTurn({ role: 'segment', kind: 'sfx', text: name });
+      return true;
     } catch (err) {
       this.log('error', `playSfx failed: ${(err as Error).message}`);
+      return handedOff;
     }
   }
 
@@ -5675,6 +5679,22 @@ class Queue {
     this.log('jingle', `"${label}" queued — airs at the next safe boundary`);
     session.appendTurn({ role: 'segment', kind: 'jingle', text: label, meta: { ...VERBATIM_META } });
     return { ok: true as const };
+  }
+
+  // The marker is written at mixer feed time. Between-track jingles reach
+  // output after the cross buffer and any earlier queued jingle.
+  jinglePlaybackStatus() {
+    this.retirePendingJingles();
+    const marker = readJingleMarker();
+    const filename = marker?.filename;
+    const delay = (Math.max(0, marker?.queuedSec ?? 0)
+      + Math.max(0, Number(settings.get().crossfadeDuration) || 0)) * 1000;
+    return {
+      now: Date.now(),
+      pending: [...this._pendingJingles].map(([file, item]) => ({ file, queuedAt: item.at })),
+      latest: marker && filename && marker.placement !== 'over' ? { file: filename, fedAt: marker.startedAtMs,
+        estimatedAirAt: marker.startedAtMs + delay } : null,
+    };
   }
 
   // How many track boundaries have passed since the controller last drew a
