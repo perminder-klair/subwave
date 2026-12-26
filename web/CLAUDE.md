@@ -28,6 +28,10 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - The stall watchdog keeps watching after a first fire that found the clock moved, because Firefox can play its buffer out past that fire and then stop with no further event. Only a clock that stood still for a whole window reconnects, never audio still advancing (#1232), and a later look stands down on an element the OS paused (`lib/streamWatchdog.ts`).
 - After a station wakes from idle, `usePlayer` plays through most of the stale silence in the MP3 connect burst at 8x, slowing to 2x for the last 1.5 s so a timer up to ~185 ms late still stops short of the music (`lib/idleSkip.ts` decides from `/state`'s `streamIdleWindow`, `lib/idleSkipPlayback.ts` runs it). It reports what it shed as `leadTrimMs`, and hiding the tab ends the skip. Listener surfaces read `useStationFeed.leadMs`, never `bufferMs`, so they follow it. Never seek instead: Firefox clamps the seek and the watchdog reads its events as a stall. An engine that ignores the rate (WebKit's GStreamer build) gets today's behaviour, and so does Opus: its mount is CBR since #2138, but an older broadcast image's is VBR, whose burst can't be sized, and the player can't tell which it is tuned to.
 
+## Fonts
+
+- A font only a theme or a skin uses carries `preload: false` in `app/layout.tsx`. next/font preloads by default, and from the root layout that puts the file on every page. Preloaded are the three the site is set in (Fraunces, Plus Jakarta Sans, JetBrains Mono) and Anton, which sets the project pages' headlines.
+
 ## Admin forms
 
 - Forms validate against `lib/schemas.generated.ts`, the mirror of `controller/src/schemas/**` (`cd controller && npm run gen:schemas`; never edit it by hand).
