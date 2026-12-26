@@ -1527,7 +1527,7 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
     });
     if (queuePosition === -2) {
       // The blocklist is absolute: even manual queueing is refused.
-      return res.status(409).json({ error: 'track is on the never-play blocklist — unblock it first (Library → Blocked)' });
+      return res.status(409).json({ error: 'track is on the never-play blocklist — unblock it first (Library → Tidy up → Blocked)' });
     }
     // Once push() took it: the booth says what the operator queued.
     if (queuePosition >= 0) recordOperatorPress({ action: 'queue', track: { title: track.title, artist: track.artist || null } });
@@ -1666,7 +1666,7 @@ router.post(
       if (!plan.tracks.length) {
         return res.status(409).json({
           error: plan.skipped.length
-            ? `every track on "${label}" is on the never-play blocklist — unblock it first (Library → Blocked)`
+            ? `every track on "${label}" is on the never-play blocklist — unblock it first (Library → Tidy up → Blocked)`
             : `nothing playable in "${label}"`,
           skipped: plan.skipped,
         });

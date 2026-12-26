@@ -3644,6 +3644,9 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
    and the groups wrap as whole units on a narrow screen */
 .admin-root .lib-tabs { display: flex; flex-wrap: wrap; gap: 10px 14px; }
 .admin-root .lib-tabgroup { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
+/* Tidy up is one cell, so it keeps its own width: alone on a wrapped row it would
+   otherwise stretch into the biggest tab on the page. A phone's rows are full width. */
+@media (min-width: 640px) { .admin-root .lib-tabgroup:last-child { flex-grow: 0; } }
 .admin-root .lib-tabgroup-cap {
     font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 700; color: var(--muted);
 }
@@ -3654,8 +3657,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     flex: 1 0 auto; font-family: inherit; background: transparent;
     /* A ring instead of a left border, so a wrapped row still has its dividers. */
     border: 0; box-shadow: 0 0 0 0.5px var(--ink); cursor: pointer; color: var(--ink);
-    padding: 10px 14px; white-space: nowrap;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 10px 11px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
     transition: background 0.12s, color 0.12s;
 }
 .admin-root .lib-tab:hover { background: var(--ink-soft); }
@@ -3667,7 +3670,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
 .admin-root .lib-tab-count--alert {
     color: var(--bg); background: var(--accent); padding: 1px 5px; font-weight: 700;
 }
-.admin-root .lib-tab.on .lib-tab-count:not(.lib-tab-count--alert) { color: color-mix(in oklab, var(--bg) 65%, transparent); }
+.admin-root :is(.lib-tab.on, [data-state="on"]) .lib-tab-count:not(.lib-tab-count--alert) { color: color-mix(in oklab, var(--bg) 65%, transparent); }
 /* The open tab's content. The floor keeps the page from getting shorter when a
    long tab gives way to a short or still-loading one, which is what made the
    page jump: the browser had to pull the scroll position up to fit. */

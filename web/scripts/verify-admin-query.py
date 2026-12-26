@@ -3801,7 +3801,8 @@ def playlist_show_catalogue_refresh(page):
         page.get_by_label("select Task 5 Three").click()
         page.get_by_label("Target playlist").wait_for(state="visible")
         assert cached_catalogue(["library", "playlists"]) == expected
-        page.locator(".lib-tab", has_text="Blocked").click()
+        page.locator(".lib-tab", has_text="Tidy up").click()
+        page.get_by_role("radio", name="Blocked").click()
         page.get_by_text("Blocking rules", exact=True).wait_for(state="visible")
         assert cached_catalogue(["library", "rule-playlists"]) == expected
 
@@ -3810,7 +3811,8 @@ def playlist_show_catalogue_refresh(page):
     page.get_by_text("Task 5 Three", exact=True).wait_for(state="visible")
     page.get_by_label("select Task 5 Three").click()
     page.get_by_label("Target playlist").wait_for(state="visible")
-    page.locator(".lib-tab", has_text="Blocked").click()
+    page.locator(".lib-tab", has_text="Tidy up").click()
+    page.get_by_role("radio", name="Blocked").click()
     page.get_by_text("Blocking rules", exact=True).wait_for(state="visible")
     return_to_shows()
     open_show_catalogue([("Task 5 Source", 1)])
