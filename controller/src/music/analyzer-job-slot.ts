@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { claimStemCacheGate } from './stem-cache-gate.js';
 
 export type AnalyzerJob = 'pick-time-grid' | 'beat-grid' | 'pick-time-stems';
@@ -16,6 +17,18 @@ export function claimAnalyzerJob(job: AnalyzerJob): boolean {
   if (!releaseGate) return false;
   active = job;
   if (job === 'pick-time-grid') pickTimeGridWaiting = false;
+  return true;
+}
+
+/** Claim the slot, waiting for a job already on it until `untilMs`. A job of
+ *  the same kind is not waited for: that is another render, minutes long. False
+ *  when the time runs out or `canContinue` says the work is no longer wanted. */
+export async function claimAnalyzerJobBy(job: AnalyzerJob, untilMs: number, canContinue: () => boolean): Promise<boolean> {
+  while (!claimAnalyzerJob(job)) {
+    if (active === job || Date.now() >= untilMs) return false;
+    await delay(100);
+    if (!canContinue()) return false;
+  }
   return true;
 }
 
