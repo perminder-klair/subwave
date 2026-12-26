@@ -20,8 +20,7 @@ import {
 } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrack, getTrackLite, requireDb, stemBeatsCuesReady } from './library-db.js';
-import { writeFacetResults, placedTailVersion } from './library-db.js';
+import { getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
@@ -324,9 +323,6 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
-/** Fill only missing evidence for the selected pair before attempting a stem
- *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
- *  (asked once the grids are in) skips for a pair left to Stem Blend. */
 // Failed opportunistic requests cool down while the same recording is queued.
 const tailRepairRetry = new Map<string, { revision: string | null; after: number }>();
 
@@ -366,6 +362,9 @@ async function repairSelectedTail(id: string, deadlineMs: number, canContinue: (
   }
 }
 
+/** Fill only missing evidence for the selected pair before attempting a stem
+ *  render: both grids first, then the Stem Beats cues, which `cuesNeeded`
+ *  (asked once the grids are in) skips for a pair left to Stem Blend. */
 export async function prepareStemPairEvidence(
   tracks: readonly QueuedBeatGridTrack[],
   deadlineMs: number,
