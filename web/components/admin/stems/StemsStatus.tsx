@@ -40,6 +40,7 @@ const VERDICT: Record<StemStatus['verdict'], { title: string; text: string }> = 
 const STYLE_WORDS: Record<string, string> = {
   ...Object.fromEntries(Object.entries(MIX_STYLE).map(([id, { label }]) => [id, label.toLowerCase()])),
   'drums-late': 'drums last', 'rhythm-late': 'drums and bass last', 'vocals-late': 'vocals last',
+  handover: 'one singer, then the next',
 };
 export const kindName = (kind: StemHandoff['kind']) => (kind === 'stem-beats' ? 'Stem Beats' : 'Stem Blend');
 const styleWords = (h: StemHandoff) => (h.style && STYLE_WORDS[h.style] ? `, ${STYLE_WORDS[h.style]}` : '');

@@ -1,46 +1,8 @@
 // Glass's motion, the pure half: what the frame loop (useGlassPulse.ts) works
 // out from the music and the room before it writes anything.
-//
-// The kick is an onset, not a level. A loud track holds its low end high all
-// the way through, so a lens driven by the bass itself would only sit swollen;
-// the kick is how far the bass has just jumped above its own recent average,
-// measured against the biggest such jump of the last few seconds, so a soft
-// track's kick fills the lens as a hard one's does.
+// The kick itself is the shared one (../levels.ts).
 
-import { ease, type Levels } from '../levels';
 import type { GlassOptics } from '@/components/liquid-glass/glass-layer';
-
-export interface Pulse {
-  /** The low end, followed closely. */
-  fast: number;
-  /** The low end's recent average. */
-  slow: number;
-  /** The biggest recent jump of `fast` over `slow`: what a kick is on this
-   *  track. It fades over a few seconds, so a breakdown finds its own scale. */
-  peak: number;
-  /** 0..1: a kick just landed. Up at once, gone in a fraction of a beat. */
-  kick: number;
-  /** 0..1: how loud the passage is, slow enough to breathe with. */
-  level: number;
-}
-
-export const restPulse = (): Pulse => ({ fast: 0, slow: 0, peak: 0, kick: 0, level: 0 });
-
-/* A jump smaller than this is the analyser's own ripple, never a kick. */
-const ONSET_FLOOR = 0.05;
-
-/** One frame of the pulse, in place. */
-export function stepPulse(p: Pulse, want: Levels, dt: number): Pulse {
-  p.fast = ease(p.fast, want.bass, want.bass > p.fast ? 40 : 9, dt);
-  p.slow = ease(p.slow, want.bass, 1.4, dt);
-  const onset = Math.max(0, p.fast - p.slow);
-  p.peak = Math.max(onset, ease(p.peak, 0, 0.5, dt));
-  // Squared, so the ripple between two kicks stays down.
-  const hit = Math.min(1, onset / Math.max(p.peak, ONSET_FLOOR)) ** 2;
-  p.kick = ease(p.kick, hit, hit > p.kick ? 45 : 7, dt);
-  p.level = ease(p.level, want.level, want.level > p.level ? 5 : 1.2, dt);
-  return p;
-}
 
 /** The lens on a kick: it magnifies a little more, bends harder and splits
  *  the colours wider at its rim. Written into `into`, the one object the lens

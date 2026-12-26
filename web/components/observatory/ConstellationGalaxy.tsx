@@ -1067,6 +1067,18 @@ export default function ConstellationGalaxy({
               {i + 1}
             </span>
           ))}
+          {/* The rings that spread from a star are HTML, not circles in the SVG
+              below: there each frame of one repaints the whole overlay. */}
+          {live?.onAir && !reducedMotion && (
+            <span className="cmap-ripple" style={{ transform: `translate(${live.onAir.x}px, ${live.onAir.y}px)` }}>
+              <i />
+            </span>
+          )}
+          {selected && (
+            <span className="cmap-ripple" style={{ transform: `translate(${selected.x}px, ${selected.y}px)` }}>
+              <i />
+            </span>
+          )}
         </div>
       </div>
 
@@ -1153,18 +1165,6 @@ export default function ConstellationGalaxy({
                 strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
               />
-              {!reducedMotion && (
-                <circle
-                  cx={live.onAir.x}
-                  cy={live.onAir.y}
-                  r={14}
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth={1.4}
-                  vectorEffect="non-scaling-stroke"
-                  className="cmap-ripple"
-                />
-              )}
             </g>
           )}
           {loop && loop.length > 1 && (
@@ -1207,18 +1207,6 @@ export default function ConstellationGalaxy({
               strokeWidth={1.3}
               vectorEffect="non-scaling-stroke"
               style={{ transition: 'r .15s cubic-bezier(.2,.7,.2,1)' }}
-            />
-          )}
-          {selected && (
-            <circle
-              cx={selected.x}
-              cy={selected.y}
-              r={14}
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth={1.4}
-              vectorEffect="non-scaling-stroke"
-              className="cmap-ripple"
             />
           )}
         </g>

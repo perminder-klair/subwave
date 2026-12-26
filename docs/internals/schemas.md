@@ -33,6 +33,18 @@ is added here.
 
 **Settings and defaults**
 
+- **Automatic BPM updates at pick time.** After upgrading, stations with Beat Grids off
+  (the default) can have their saved BPMs corrected as tracks are queued or played.
+  The controller checks one eligible recording at a time using Full Librosa with
+  Basic Librosa fallback. Beat Grids on selects background grid preparation instead,
+  even with Stems off. The Stems master switch does not select the scanner.
+  Background pause, quiet-only analysis and analyzer availability still apply.
+  See Library → BPM Analysis → Scan History for saved upgrades and undo.
+- A fading exit and a Legacy stem blend are now sized and judged on a song's Track
+  BPM, where they used the raw tempo measured at its ending (`outro.bpm`). A Head or
+  Tail reading counts only once the operator has reviewed it
+  (`library-db/playback-tempos.ts`, `music.md`).
+
 - Legacy `llm.pickerAgent: false` → Track Shortlist.
 - The Lyrics panel with its LRCLIB fallback (`settings.lyrics`), which an upgrade turns on.
 - Four recommended settings (silence trim, equal-power crossfades, tail readings from the loudness curve, energy filled from the audio), which an upgrade turns on once for a running station, saved at boot, after which an operator's off sticks; voice levelling is on only for a station that has never saved (`settings/defaults-upgrade.ts`).
@@ -54,7 +66,10 @@ is added here.
 - A station with New Style tempo match already on, whose blends may now start up to 30 s inside a song's intro or ending to find a steady beat, where they gave up at 15 s and took the normal transition (`regular-stem-plan.ts` `STEADY_SEARCH_MS`, `broadcast.md`, New Style tempo match).
 - A station with Stem mixes on, whose tempo-matched blends now hand the bass over on one bar line where both basslines would clash for more than a second, instead of crossfading them (`stem_beats_audition.py` `_bass_swap`, `broadcast.md`, New Style tempo match).
 - A station with Stem mixes on, which now also gets Stem Beats for a pair Stem Blend can't mix, where it took the normal transition. It picks a held track's successor up to 480 s ahead instead of 240, and the analyzer fits Stem Beats cues for queued songs and in the library pass (`broadcast.md`, Stem mixes).
-- One switch for stem transitions, `transitions.stemMixes`, in place of the stems, style, mix, tempo-match and pick-time switches (`settings/stem-mixes.ts`, `broadcast.md`, Stem mixes, #2661). A station on Legacy blends moves to the new system: stem mixes on, whole-track beat grids on (background analyzer work Legacy never asked for), and a note in the admin until it is dismissed. A station with either New Style mix on gets stem mixes, always tempo-matched; one that had Stem Beats on now gets it only where Stem Blend can't mix the pair. A station with stems on and no mix chosen reads as off, and analysis stops saving Legacy stems for it. The replaced keys are ignored in a patch.
+- A station with Stem mixes on, whose DJ now picks a held track's successor before a short track ahead of it starts, once the held track airs in under 210 s, so its Stem Beats render has time. A listener request made in that window waits one song longer (`broadcast.md`, Stem Beats background preparation).
+- A station with Stem mixes on, whose Stem Blends now wait for the outgoing singer to finish and bring the next singer in sixteen (or eight) beats later on a bar line, where the singing, the beat and the time to listen allow it, instead of crossfading eight bars of each (`stem_handover.py`, `broadcast.md`, Stem Blend handover). The outgoing song can leave up to nine bars earlier, and the analyzer separates about 70 s of music for it instead of 40.
+- One switch for stem transitions, `transitions.stemMixes`, in place of the stems, style, mix, tempo-match and pick-time switches (`settings/stem-mixes.ts`, `broadcast.md`, Stem mixes, #2661). A station on Legacy blends moves to the new system: stem mixes on, whole-track beat grids on (background analyzer work Legacy never asked for), and a note in the admin until it is dismissed. A station with either New Style mix on gets stem mixes, always tempo-matched; one that had Stem Beats on now gets it only where Stem Blend can't mix the pair. A station with stems on and no mix chosen reads as off, and analysis stops saving Legacy stems for it. The replaced keys are ignored in a patch, and the next save drops them from `settings.json`, so going back to a version from before the switch airs normal transitions until stems are set up again there.
+- Analysis no longer saves stems per track, and `audio.stemCache`, the `stems` facet of `--facets` and the library's stem backfill are gone (#2661). A stored or posted `audio.stemCache` is dropped, never refused. Folders saved before stay until the budget sweep, the orphan purge or Delete old stems removes them. The facet table is re-derived once at the first open, which drops its stems rows (`broadcast.md`, Stem mixes).
 - Original years no source knew, which are asked again after 90 days, and once each for those stored before #2288, up to 200 a station day by a small daily job (`embedding.enrichment.originalYearRetryDays`, 0 = no expiry; `music.md`, #2681).
 
 **LLM calls** (all in `music.md`)

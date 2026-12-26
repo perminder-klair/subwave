@@ -1409,12 +1409,11 @@ async function nightlyDoctor() {
   }
 }
 
-// Stem cache sweep — keep the per-track Demucs stem windows inside the
-// operator's byte budget (feature: stem-blend transitions), evicting by the
-// music/stem-priority.ts ranking rather than by age. The analysis pass
-// settles after itself too. Most hours this reads the usage snapshot and
-// walks nothing (stem-cache.ts); a full walk runs at least once a day, which
-// is what catches dirs added or removed by hand. Run by the hourly cleanup.
+// Stem cache sweep — keep the per-track stems an older version saved inside the
+// operator's byte budget, evicting by the music/stem-priority.ts ranking rather
+// than by age. Most hours this reads the usage snapshot and walks nothing
+// (stem-cache.ts); a full walk runs at least once a day, which is what catches
+// dirs added or removed by hand. Run by the hourly cleanup.
 export async function stemCacheSweepTick() {
   try {
     const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep();

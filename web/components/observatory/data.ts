@@ -384,7 +384,7 @@ export interface TrackFile {
 }
 
 // The analysis passes, in the order the dossier lists them.
-export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'year'] as const;
+export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'edges', 'year'] as const;
 
 export interface Neighbour {
   id: string;

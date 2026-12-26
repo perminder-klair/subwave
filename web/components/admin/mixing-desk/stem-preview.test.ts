@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { stemHandoverMarkers, stemMoments, stemSourceSeconds, stemStages, stemVolumes, type StemTransition } from './stem-preview';
+import { stemHandoverMarkers, stemMoments, stemSourceSeconds, stemStages, stemStyle, stemVolumes, type StemTransition } from './stem-preview';
 
 const blend = (stretch?: [number, number][]): StemTransition => ({
   kind: 'stem-blend', durationSec: 16, incomingAtSec: 0, outgoingUntilSec: 16,
@@ -76,4 +76,27 @@ test('the moments of a change read in the order they happen, each once', () => {
     { at: 10, label: 'Rhythm enters', handover: true },
     { at: 20, label: 'Mix complete', handover: false },
   ]);
+});
+
+test('a handover draws one singer, then none, then the next with the bass', () => {
+  const plain = blend();
+  const made: StemTransition = { ...plain, durationSec: 18, incomingAtSec: 8, outgoingUntilSec: 16,
+    regular: { ...plain.regular!, handover: { beats: 16, lineEndsSec: 8, voiceInSec: 15.5, arrivesSec: 16, outgoingRate: 0.98,
+      outgoingFrom: [[0, 100], [8, 107.84], [10, 103.92], [12, 105.88], [14, 103.92]], incomingFrom: [[8, 20], [16, 6]] } } };
+  assert.equal(stemStyle(made), '16-beat handover');
+  assert.deepEqual(stemMoments(made).map(({ at, label }) => [at, label]),
+    [[8, 'Last line ends'], [16, 'Next singer and bass'], [18, 'Mix complete']]);
+  assert.deepEqual(stemVolumes(made, 'vocals', 4), { outgoing: 1, incoming: 0 });
+  assert.deepEqual(stemVolumes(made, 'vocals', 12), { outgoing: 0, incoming: 0 });
+  assert.deepEqual(stemVolumes(made, 'vocals', 17), { outgoing: 0, incoming: 1 });
+  assert.equal(stemVolumes(made, 'bass', 12).incoming, 0);
+  assert.ok(stemVolumes(made, 'bass', 16).outgoing < 1e-9);
+  assert.deepEqual(stemVolumes(made, 'drums', 7), { outgoing: 1, incoming: 0 });
+  // Two bars played again are drawn again, and the next singer only where they sing.
+  assert.ok(Math.abs(stemSourceSeconds(made, 'outgoing', 11)! - 104.9) < 1e-9);
+  assert.equal(stemSourceSeconds(made, 'outgoing', 16.5), null);
+  assert.equal(stemSourceSeconds(made, 'incoming', 10), 22);
+  assert.equal(stemSourceSeconds(made, 'incoming', 15.5, 'vocals'), 5.5);
+  assert.equal(stemSourceSeconds(made, 'incoming', 17), 7);
+  assert.equal(stemSourceSeconds(made, 'incoming', 2), null);
 });

@@ -56,17 +56,15 @@ test('ANALYZE_DOWNBEATS=beat-this neither turns grids on nor stops turning them 
 });
 
 test('stem mixes stand down while grids are off, and run again when they are on', async () => {
-  const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
-  const beats = { stemsStyle: 'new-style' as const, newStyleStemBlends: true, newStyleStemBeats: true };
-  await updateReplacedStems({
+    await settings.update({
     audio: { wholeTrackBeatGrids: true },
-    transitions: { pairDrain: true, stemMixes: true, ...beats },
+    transitions: { pairDrain: true, stemMixes: true },
   });
   assert.equal(newStyleStandDown(), null);
   assert.equal(stemBeatsEnabled(), true);
   assert.equal(regularStemBlendsEnabled(), true);
 
-  await updateReplacedStems({ audio: { wholeTrackBeatGrids: false } });
+  await settings.update({ audio: { wholeTrackBeatGrids: false } });
   assert.equal(newStyleStandDown(), 'grids-off');
   assert.equal(stemBeatsEnabled(), false, 'Stem Beats stands down (and an in-flight render, which re-reads this, is abandoned)');
   assert.equal(regularStemBlendsEnabled(), false, 'New Style Stem Blend stands down');
@@ -78,7 +76,7 @@ test('stem mixes stand down while grids are off, and run again when they are on'
   assert.equal(await maybeRenderStemBeats(out, inn, 200, (_kind, message) => lines.push(message)), null);
   assert.deepEqual(lines, [], 'no render is tried and no misleading "no prepared cues" fallback is logged');
 
-  await updateReplacedStems({ audio: { wholeTrackBeatGrids: true } });
+  await settings.update({ audio: { wholeTrackBeatGrids: true } });
   assert.equal(newStyleStandDown(), null);
   assert.equal(stemBeatsEnabled(), true);
 

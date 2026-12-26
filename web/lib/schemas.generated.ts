@@ -452,6 +452,82 @@ export const blockEntrySchema = z.object({
   album: z.string().nullable().optional(),
 });
 
+// ─── from controller/src/schemas/bpm-review.ts ───────────────────────────
+
+// Request bodies of the Library's Suspect BPM routes (routes/library/maintenance.ts).
+// Each error names the request as a whole, the strings the tab has always shown.
+
+const BPM_SCOPE_ERROR = 'Invalid BPM scan scope.';
+const BPM_SCAN_ERROR = 'Invalid BPM scan scope or mode.';
+const BPM_DECISION_ERROR = 'Invalid BPM decision.';
+
+// int() also bounds it to a safe integer.
+const bpmScanLimit = (error: string) => z.number({ error }).int({ error }).min(0, { error });
+// Track ids to scan; absent or null means the whole library up to `limit`.
+const bpmScanIds = (error: string) => z.array(z.string({ error }).min(1, { error }), { error })
+  .min(1, { error }).max(10000, { error }).nullish();
+
+/** POST /library/suspect-bpm/availability. */
+export const bpmAvailabilityBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({ limit: bpmScanLimit(BPM_SCOPE_ERROR), ids: bpmScanIds(BPM_SCOPE_ERROR) }, { error: BPM_SCOPE_ERROR }),
+);
+export type BpmAvailabilityBody = z.infer<typeof bpmAvailabilityBodySchema>;
+
+/** POST /library/suspect-bpm/scan: a preview measures, an apply saves eligible previews. */
+export const bpmScanBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    mode: z.enum(['upgrade', 'remeasure', 'preview', 'apply'], { error: BPM_SCAN_ERROR }),
+    approvalToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    limit: bpmScanLimit(BPM_SCAN_ERROR),
+    ids: bpmScanIds(BPM_SCAN_ERROR),
+  }, { error: BPM_SCAN_ERROR }),
+);
+export type BpmScanBody = z.infer<typeof bpmScanBodySchema>;
+
+const bpmPositive = z.number({ error: BPM_DECISION_ERROR }).positive({ error: BPM_DECISION_ERROR });
+const bpmTrackId = z.string({ error: BPM_DECISION_ERROR }).min(1, { error: BPM_DECISION_ERROR });
+// The preview token the tab was shown; null for a row without a preview.
+const bpmPreviewToken = z.string({ error: BPM_DECISION_ERROR }).nullish();
+
+/** Which reading each section keeps: the stored one, the proposal, or the proposal halved or doubled. */
+export const bpmTempoChoiceSchema = z.enum(['stored', 'proposed', 'half', 'double'], { error: BPM_DECISION_ERROR });
+export const bpmTempoChoicesSchema = z.object({
+  track: bpmTempoChoiceSchema, head: bpmTempoChoiceSchema, tail: bpmTempoChoiceSchema,
+}, { error: BPM_DECISION_ERROR });
+export type BpmTempoChoices = z.infer<typeof bpmTempoChoicesSchema>;
+
+/** POST /library/suspect-bpm/decision. `bpm` is the stored BPM the tab saw. */
+export const bpmDecisionBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    id: bpmTrackId,
+    accept: z.boolean({ error: BPM_DECISION_ERROR }),
+    bpm: bpmPositive,
+    proposed: bpmPositive,
+    token: bpmPreviewToken,
+    choices: bpmTempoChoicesSchema.optional(),
+  }, { error: BPM_DECISION_ERROR }),
+);
+export type BpmDecisionBody = z.infer<typeof bpmDecisionBodySchema>;
+
+/** POST /library/suspect-bpm/undo. `releaseOnly` clears a stale decision without rewriting tempos. */
+export const bpmUndoBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    id: bpmTrackId,
+    bpm: bpmPositive,
+    token: bpmPreviewToken,
+    releaseOnly: z.boolean({ error: BPM_DECISION_ERROR }).optional(),
+  }, { error: BPM_DECISION_ERROR }),
+);
+export type BpmUndoBody = z.infer<typeof bpmUndoBodySchema>;
+
+
+export const bpmUndoScanSchema = z.object({ batch: z.string().uuid() });
+export type BpmUndoScan = z.infer<typeof bpmUndoScanSchema>;
+
 // ─── from controller/src/schemas/db-maintenance.ts ───────────────────────
 
 // Settings → Backup → "Database maintenance": the library database's
@@ -1260,6 +1336,19 @@ export function eraOverrideSchema() {
     return { ...b, year: b.year };
   });
 }
+
+// ─── from controller/src/schemas/likes.ts ────────────────────────────────
+
+// The public `GET /like` query (routes/likes.ts). Mirrored into the web bundle.
+
+// A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
+export const LIKE_SONG_ID_MAX = 200;
+
+// `songId` names the song the player is showing: the one on air, or one of the
+// plays just before it. Absent means the song on air.
+export const likeStatusQuerySchema = z.object({
+  songId: z.string().trim().min(1).max(LIKE_SONG_ID_MAX).optional(),
+});
 
 // ─── from controller/src/schemas/llm-call-models.ts ──────────────────────
 
@@ -5116,7 +5205,7 @@ export const micPatchSchema = settingsBlockOf({
 });
 
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
-// rather than six flat keys beside pairDrain/stemBlends: those two are drain
+// rather than six flat keys beside pairDrain: that one is drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
 // the dissolve should not read as a sibling of the pair-drain kill switch.
 //
@@ -5137,20 +5226,12 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 
 export const transitionsPatchSchema = settingsBlockOf({
   stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Which mix a pair that suits both gets; the other is its backup.
+  stemMixFirst: settingsStrictOneOf(['blend', 'beats'], 'transitions.stemMixFirst must be "blend" or "beats"'),
   // Dismissing the note is the only thing a client may do to it.
   stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
-  // Replaced by stemMixes. Still checked, so an older client gets the answer it
-  // expects, and then ignored (settings/stem-mixes.ts).
-  stemsEnabled: settingsBoolLike(),
-  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
-  newStyleStemBlends: settingsBoolLike(),
-  newStyleTempoMatch: settingsStrictOneOf([true, false], 'transitions.newStyleTempoMatch must be true or false'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
-  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
-  stemBlends: settingsBoolLike(),
-  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
-  pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
   // boolean / a real number in range (load() repairs a hand edit instead).
@@ -5583,7 +5664,6 @@ export const audioPatchSchema = settingsBlockOf({
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
-  stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
   // and load() doesn't floor it either.
@@ -8145,6 +8225,8 @@ export const seamItemSchema = z.object({
   title: z.string().nullable(),
   artist: z.string().nullable(),
   bpm: z.number().optional(),
+  headBpm: z.number().optional(),
+  tailBpm: z.number().optional(),
   musicalKey: z.string().optional(),
   gainDb: z.number().optional(),
   /** The playable span, after both cues: the queue's own duration ladder. */
@@ -8330,6 +8412,10 @@ export const seamReadSchema = z.object({
      *  the anchor the forecasts count from; can be past asOf while the jingle
      *  plays. Absent when nothing delayed it. */
     heardAt: z.number().optional(),
+    /** How long the track is on air from startedAt, where the stem clips that
+     *  bring it in or take it out add to `durationSec`, which counts neither.
+     *  Absent when none does. */
+    onAirSec: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

@@ -20,7 +20,7 @@
 // Facet mode — scope read from track_facet_status instead of the legacy
 // queries (music/acoustics-plan.ts). Never walks; --re-analyze/--audio/--vocal/
 // --whole-file are ignored.
-//   --facets F[,F]       head, loudness, tail, clap, vocal, stems, edges, year
+//   --facets F[,F]       head, loudness, tail, clap, vocal, edges, year
 //                        (year = the MusicBrainz original-year lookup for
 //                        era-suspect tracks; it never calls the analyzer)
 //   --where W            needs (default) | missing | unmeasurable[:reason] |

@@ -486,7 +486,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     audioWaypoint,
     // The predecessor's own tempo, never a mix run's target: the target sits
     // about 6 BPM away, which is already too far to blend.
-    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? leanBpmOf(pickAnchor) : null,
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? leanBpmOf(pickAnchor, 'tail') : null,
     genreLock,
     eraLock,
     moodLock,
@@ -574,7 +574,7 @@ export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink 
   // The show's genres, soft or strict — the same list buildShortlist plans from.
   showGenres?: readonly string[] | null;
 }): ShortlistSelectionContext {
-  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor) : null));
+  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null));
   const anchorRecord = timePhase('pick.anchorRecord', () => (pickAnchor?.id ? library.get(pickAnchor.id) : null));
   const recentTransitions = settings.effectsActive()
     ? (typeof queue.recentTransitionChoices === 'function' ? queue.recentTransitionChoices() : [])
@@ -651,7 +651,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // persona's, read once so the prompt and the Booth line cannot disagree
   // (pick-reason-language.ts; null is English, as before).
   const noteLanguage = onAirPickNoteLanguage();
-  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor) : null;
+  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null;
   const selectionContext = selectionContextForPick(queue, ctx, {
     scope, wantLink, audioWaypoint, pickAnchor, predecessor, rankTarget, explore, useShortlist,
     showGenres: activeShow?.genres ?? scope.genreLock,
@@ -701,7 +701,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       rotationSeed: Math.floor(Math.random() * 0x100000000),
       // Same target the pool's soft re-rank uses: the run's, else the
       // predecessor's own measured tempo and ending key.
-      transitionTarget: rankTarget ?? anchorAnalysis,
+      transitionTarget: rankTarget ?? anchorAnalysis, programmeTarget: !!rankTarget,
     });
     steps = shortlist.sourceRuns.length;
     toolCalls = shortlist.sourceRuns;
@@ -1933,10 +1933,13 @@ export async function runRequest(queue: any, input: RequestAgentInput) {
 // exact-request path asks before it writes any speech, and the cooldown refusal
 // in runRequestViaAgent asks the same function, so the window can never be
 // read two ways.
-function requestRefusalFor(queue: any, id: string): 'cooldown' | 'already-queued' | null {
+//
+// By id, then by song: another source's copy has an id of its own, and is the
+// same song to the listener who just heard it (queue.requestRepeats).
+function requestRefusalFor(queue: any, song: { id: string; title?: string; artist?: string }): 'cooldown' | 'already-queued' | null {
   const cdMin = Number((settings.get() as any)?.requests?.repeatCooldownMin ?? 120);
-  if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(id)) return 'cooldown';
-  return queue.queuedIds().has(id) ? 'already-queued' : null;
+  if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(song.id)) return 'cooldown';
+  return queue.queuedIds().has(song.id) ? 'already-queued' : queue.requestRepeats(cdMin / 60)(song);
 }
 
 // The ack and intro for an exact recording the run already chose (#2528): one
@@ -2042,7 +2045,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // one exception: the model never sees what the route would refuse.
     // requestText lets searchLibrary find what the listener named however the
     // model words its query (#2195).
-    const scope = pickerScope({ recentIds, requestText: text, excludeExplicit: excludesExplicit(settings.resolvePickShow()) });
+    const scope = pickerScope({ recentIds, repeatOf: queue.requestRepeats(2), requestText: text, excludeExplicit: excludesExplicit(settings.resolvePickShow()) });
     const run = await requestAgent.run({
       messages,
       scope,
@@ -2093,7 +2096,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     if (exact && exactRow) {
       const title = typeof exactRow.title === 'string' ? exactRow.title : exact.id;
       const artist = typeof exactRow.artist === 'string' ? exactRow.artist : '';
-      const refusal = requestRefusalFor(queue, exact.id);
+      const refusal = requestRefusalFor(queue, { ...exactRow, id: exact.id });
       const ownLines = object?.id === exact.id && typeof object?.ack === 'string' && object.ack.trim();
       if (!ownLines) {
         throwIfAborted();
@@ -2373,8 +2376,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // the caller nothing was queued: it returns a track (the one it declined,
     // so the ack and the operator log can name it), and without the flag the
     // route reported a queue position for a play that will never happen.
-    if (requestRefusalFor(queue, song.id) === 'cooldown') {
-      const cdAck = queue.cooldownAck(song.id, song.title);
+    if (requestRefusalFor(queue, song) === 'cooldown') {
+      const cdAck = queue.cooldownAck(song, song.title);
       session.appendTurn({ role: 'dj', kind: 'request', text: cdAck, meta: { trackId: song.id, requester, toolCalls } });
       return { ack: cdAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: [claimGuard, spacingGuard].filter(Boolean).join('+') || null, refused: 'cooldown', candidateCount: extras.seen.size, confidence: 1 };
     }
@@ -2472,7 +2475,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // "coming up", no intro to air) and still append the line as the session
     // reply so the request event isn't left without one.
     if (pos === -1) {
-      const dupAck = queue.dedupAck(song.id);
+      const dupAck = queue.dedupAck(song);
       session.appendTurn({
         role: 'dj', kind: 'request',
         text: dupAck,

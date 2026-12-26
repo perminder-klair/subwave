@@ -26,7 +26,7 @@ Open admin and pick Skills, Personas, or Shows. Each panel has a Community butto
 - A persona joins your roster with a default voice, ready to edit.
 - A show installs unscheduled with your active DJ as host. Give it a persona and paint it into the weekly grid.
 
-![The admin Shows page: the on-air, up-next and after-that shows across the top, a brush row of show names, and the weekly grid below it, every hour of the week painted in each show's colour](/screenshots/admin-shows.webp)
+![The admin Shows page: the on-air, up-next and after-that shows across the top, a brush row of show names, and the weekly grid below it, every hour of the week painted in each show's colour](/screenshots/news/admin-shows.webp)
 
 To share your own, the public pages at [/skills](/skills), [/personas](/personas), and [/shows](/shows) each have a Share button. It opens a short form, a bot turns that into a pull request on the catalog, and once a maintainer merges it, every station can install it.
 

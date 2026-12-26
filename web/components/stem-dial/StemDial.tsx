@@ -18,7 +18,7 @@ import { useReducedMotion } from 'motion/react';
 import { cn } from '@/lib/cn';
 import { useLiteMode } from '@/hooks/useLiteMode';
 import type { StemName } from '../admin/mixing-desk/stem-preview';
-import { REACH, RINGS, ringAt, swapPose, type DialRing } from './geometry';
+import { REACH, RINGS, giveUnder, ringAt, ringName, swapPose, type DialRing } from './geometry';
 import styles from './StemDial.module.css';
 
 export interface DialState {
@@ -38,10 +38,16 @@ export interface DialState {
     share: number;
     muted: boolean;
   }>;
-  /** How loud the singing is, 0 to 1. It lights the glass. */
+  /** How loud the singing is, or the DJ on the listener's record, 0 to 1. It
+   *  lights the glass. */
   voice: number;
 }
-export interface StemDialHandle { draw(state: DialState): void }
+export interface StemDialHandle {
+  draw(state: DialState): void;
+  /** The record's own matrix while it is in the hand or springing back, and
+   *  null at rest, for a page that lies in the same plane. */
+  lean(): DOMMatrixReadOnly | null;
+}
 
 const TILT = 50; // degrees, as StemDial.module.css `[data-tilted]`
 const TAU = Math.PI * 2;
@@ -72,6 +78,7 @@ function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | '
   const id = useId();
   // Read from below: along the bottom arc, tops toward the middle.
   const r = ring.name + ring.size * 0.36;
+  const name = song ? ringName(ring, song) : null;
   return <div className={cn(styles.ring, styles[material])} data-stem={ring.stem} data-side={side}>
     {[1, 2, 3, 4].map(n => <div key={n} className={styles.edge} data-layer={n} />)}
     <div className={styles.face}>
@@ -79,16 +86,16 @@ function Ring({ ring, side, material, song }: { ring: DialRing; side: 'from' | '
       <svg viewBox={VIEW} data-turns="">
         <defs><path id={id} d={`M${-r} 0A${r} ${r} 0 0 0 ${r} 0`} /></defs>
         <Cut stem={ring.stem} />
-        {song && Array.from({ length: ring.copies }, (_, i) =>
-          <text key={i} className={styles.name} fontSize={ring.size} letterSpacing=".6" textAnchor="middle" transform={`rotate(${(360 / ring.copies) * i})`}>
-            <textPath href={`#${id}`} startOffset="50%">{`${song} · ${ring.label}`}</textPath>
+        {name && Array.from({ length: name.copies }, (_, i) =>
+          <text key={i} className={styles.name} fontSize={ring.size} letterSpacing=".6" textAnchor="middle" transform={`rotate(${(360 / name.copies) * i})`}>
+            <textPath href={`#${id}`} startOffset="50%">{name.text}</textPath>
           </text>)}
       </svg>
     </div>
   </div>;
 }
 
-export function StemDial({ ref, className, songs, warm = 'to', tilted = false, loose = false, hot = null, onHover, onPress }: {
+export function StemDial({ ref, className, songs, warm = 'to', tilted = false, loose = false, gives = false, hot = null, onHover, onPress, onTip }: {
   ref?: Ref<StemDialHandle>;
   /** Give it a size with `--dial`. */
   className?: string;
@@ -101,10 +108,14 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
   tilted?: boolean;
   /** Can be tipped about with a mouse; it springs back when let go. */
   loose?: boolean;
+  /** Gives a little under a mouse, and lifts the ring it is on. */
+  gives?: boolean;
   /** The ring to pick out from the others. */
   hot?: StemName | null;
   onHover?: (stem: StemName | null) => void;
   onPress?: (stem: StemName) => void;
+  /** It has just been tipped: `lean` has something to say until it is back. */
+  onTip?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const { lite } = useLiteMode();
@@ -154,39 +165,71 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
     };
     if (last.current) paint.current(last.current);
   }, [still]);
-  useImperativeHandle(ref, () => ({ draw: state => paint.current(state) }), []);
 
-  const under = (e: PointerEvent<HTMLDivElement>) => {
+  const place = (e: PointerEvent<HTMLDivElement>): [number, number] => {
     const box = e.currentTarget.getBoundingClientRect();
     const unit = (2 * REACH) / box.width;
-    return ringAt((e.clientX - box.left) * unit - REACH, (e.clientY - box.top) * unit - REACH, tilted ? TILT : 0);
+    return [(e.clientX - box.left) * unit - REACH, (e.clientY - box.top) * unit - REACH];
   };
+  const under = (e: PointerEvent<HTMLDivElement>) => ringAt(...place(e), tilted ? TILT : 0);
   const rim = RINGS.at(-1)!;
-  const held = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const held = useRef<{ x: number; y: number; moved: boolean; rx: number; ry: number } | null>(null);
+  // Where the mouse has it leaning, while it is over the record.
+  const given = useRef<{ rx: number; ry: number } | null>(null);
+  const turnTo = (rx: number, ry: number) => {
+    root.current?.style.setProperty('--rx', `${rx.toFixed(1)}deg`);
+    root.current?.style.setProperty('--ry', `${ry.toFixed(1)}deg`);
+  };
+  const tipped = useRef(false);
+  useImperativeHandle(ref, () => ({
+    draw: state => paint.current(state),
+    lean: () => {
+      const deck = tipped.current && root.current?.querySelector(`.${styles.deck}`);
+      if (!deck) return null;
+      const { transform } = getComputedStyle(deck);
+      const matrix = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
+      if (!held.current && !given.current && Math.abs(matrix.m13) + Math.abs(matrix.m23) < 1e-4) tipped.current = false;
+      return tipped.current ? matrix : null;
+    },
+  }), []);
+  const tip = () => {
+    if (tipped.current) return;
+    tipped.current = true;
+    onTip?.();
+  };
   const letGo = () => {
     held.current = null;
+    given.current = null;
     root.current?.removeAttribute('data-held');
     for (const name of ['--rx', '--ry']) root.current?.style.removeProperty(name);
   };
   const hold = (e: PointerEvent<HTMLDivElement>) => {
     if (!loose || e.pointerType === 'touch' || e.button !== 0) return;
-    held.current = { x: e.clientX, y: e.clientY, moved: false };
+    held.current = { x: e.clientX, y: e.clientY, moved: false, rx: given.current?.rx ?? (tilted ? TILT : 0), ry: given.current?.ry ?? 0 };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const from = held.current;
     if (!from) {
-      if (e.pointerType === 'mouse') onHover?.(under(e));
+      if (e.pointerType !== 'mouse') return;
+      const stem = under(e);
+      onHover?.(stem);
+      if (!gives) return;
+      if (stem) e.currentTarget.setAttribute('data-over', stem);
+      else e.currentTarget.removeAttribute('data-over');
+      if (still) return;
+      given.current = giveUnder(...place(e));
+      turnTo(given.current.rx, given.current.ry);
+      tip();
       return;
     }
     const dx = e.clientX - from.x;
     const dy = e.clientY - from.y;
     if (!from.moved && Math.hypot(dx, dy) < 5) return;
     from.moved = true;
-    const { style } = e.currentTarget;
+    tip();
     e.currentTarget.setAttribute('data-held', '');
-    style.setProperty('--rx', `${Math.max(-60, Math.min(70, (tilted ? TILT : 0) - dy * 0.5)).toFixed(1)}deg`);
-    style.setProperty('--ry', `${Math.max(-60, Math.min(60, dx * 0.5)).toFixed(1)}deg`);
+    turnTo(Math.max(-60, Math.min(70, from.rx - dy * 0.5)), Math.max(-60, Math.min(60, from.ry + dx * 0.5)));
   };
   const release = (e: PointerEvent<HTMLDivElement>) => {
     const moved = held.current?.moved;
@@ -197,7 +240,12 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
   return <div ref={root} aria-hidden="true" className={cn(styles.dial, className)}
     data-tilted={tilted || undefined} data-hot={hot ?? undefined} data-still={still || undefined} data-pressable={onPress ? '' : undefined} data-loose={loose || undefined}
     onPointerDown={hold} onPointerMove={move} onPointerUp={release} onPointerCancel={letGo}
-    onPointerLeave={() => { if (!held.current) onHover?.(null); }}>
+    onPointerLeave={() => {
+      if (held.current) return;
+      onHover?.(null);
+      root.current?.removeAttribute('data-over');
+      if (given.current) letGo();
+    }}>
     <div className={styles.deck}>
       <div data-under="" className={cn(styles.under, styles[warm === 'to' ? rim.warm : rim.cool])} />
       <svg viewBox={VIEW} className={styles.meters}>

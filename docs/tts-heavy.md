@@ -332,8 +332,9 @@ is safe, and effective parallelism is limited by the smaller usable side. This i
 guaranteed speedup.
 
 A same-path state mount is therefore **recommended for throughput, but required
-only for stem caching**. Stem rendering writes into `state/stems/`; a remote
-machine cannot send those files back through the URL fallback.
+only for Stem mixes**. The analyzer writes the separated windows and the mixed
+clip into `state/`; a remote machine cannot send those files back through the
+URL fallback.
 
 So, on the GPU host:
 
@@ -354,7 +355,7 @@ services:
       - ANALYZE_CONCURRENCY=2  # match the station host; default 1
     volumes:
       # Optional for ordinary analysis; recommended for the prefetch fast path
-      # and REQUIRED for stem caching. It must resolve to the station's state
+      # and REQUIRED for Stem mixes. It must resolve to the station's state
       # files at this exact path. NFS/SMB is the usual choice; the AIO's
       # equivalent is the appdata share.
       - /mnt/subwave-state:/var/sub-wave
@@ -380,7 +381,7 @@ checks, in order:
 2. If you configured the shared-state fast path, run
    `docker compose exec analyzer ls /var/sub-wave/analyze-tmp` on the **GPU**
    host while a scan runs. Empty or unreadable means the controller will use
-   slower URL downloads; fix the mount before enabling stem caching.
+   slower URL downloads; fix the mount before turning Stem mixes on.
 3. Watch the station's analyze log. A one-time `using URL downloads` warning
    confirms the share-less fallback is active. Timeouts are ambiguous — the
    per-track deadline is

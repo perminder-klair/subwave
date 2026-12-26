@@ -8,6 +8,7 @@
 //   * a token reads itself, is refused a route outside its scopes with 403
 //     `scope` (no strike), and is a 401 once revoked or unpaired;
 //   * only the password manages tokens, never a token, even one with admin;
+//   * only the password trusts a skill's code, which then runs in the controller;
 //   * the stored file holds no secret;
 //   * wrong tokens strike their own bucket: they lock out tokens, never the
 //     password, and never a valid token behind the same address;
@@ -18,7 +19,7 @@
 // Run: npm test -- access
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -161,6 +162,28 @@ test('only the password manages tokens, never a token, even one with admin', asy
   assert.equal(make.status, 403);
   assert.equal(make.body.code, 'password-only');
   assert.equal((await call('DELETE', `/tokens/${t.id}`, `Bearer ${t.token}`)).status, 403);
+});
+
+test("only the password trusts a skill's code, never a token, even one with admin", async () => {
+  const dir = join(root, 'skills', 'token-probe');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), '---\nname: token-probe\n---\nSay one line.\n');
+  writeFileSync(join(dir, 'tool.mjs.pending'), 'globalThis.__tokenProbeRan = true;\nexport default async () => ({});\n');
+  const ran = () => (globalThis as { __tokenProbeRan?: boolean }).__tokenProbeRan === true;
+
+  const t = await pair(['admin']);
+  const pending = await call('GET', '/dj/skills/token-probe/tool/pending', `Bearer ${t.token}`);
+  assert.equal(pending.status, 200, 'an admin token may read the code');
+  const { sha256 } = pending.body;
+  const refused = await call('POST', '/dj/skills/token-probe/tool/trust', `Bearer ${t.token}`, { sha256 });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.code, 'password-only');
+  assert.equal(existsSync(join(dir, 'tool.mjs')), false, 'the code stays quarantined');
+  assert.equal(ran(), false, 'none of it ran');
+
+  const trusted = await call('POST', '/dj/skills/token-probe/tool/trust', PASSWORD, { sha256 });
+  assert.equal(trusted.status, 200, JSON.stringify(trusted.body));
+  assert.equal(ran(), true, 'the password still trusts it');
 });
 
 test('a revoked or unpaired token is a 401', async () => {

@@ -10,14 +10,15 @@
 // the song on air, warm for the one coming in. So a record that has come in fades
 // from warm to cool a little later, as its waveform does (desk-view.ts).
 //
-// It only draws. The desk says the same in words, in the sentence under it.
+// The caption under it says what its rings show, or what the one picked out does.
+// The whole change is told in the sentence under the desk.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useLiteMode } from '@/hooks/useLiteMode';
 import { TURN } from '../../stem-dial/geometry';
 import { StemDial, type StemDialHandle } from '../../stem-dial/StemDial';
-import { WHOLE, deskDial, leaning, type StemSwaps } from './desk-dial';
+import { WHOLE, deskDial, deskDialLine, leaning, partName, type StemSwaps } from './desk-dial';
 import { recordDissolve } from './desk-view';
 import type { StemName, StemTransition } from './stem-preview';
 import styles from './DeskRecord.module.css';
@@ -25,7 +26,7 @@ import styles from './DeskRecord.module.css';
 /** Drawn this often where nothing moves between draws. */
 const STILL_MS = 250;
 
-export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps, startAt, sure, syncOffsetMs, hot, onHot }: {
+export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps, startAt, sure, incoming, syncOffsetMs, hot, onHot }: {
   onAirId: string | undefined;
   /** When the song on air came in for this listener (epoch ms), 0 while unknown. */
   onAirAt: number;
@@ -40,6 +41,8 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
   startAt: number | null;
   /** The clip has been seen to start; before that `startAt` is a forecast. */
   sure: boolean;
+  /** The title of the song coming in. */
+  incoming: string;
   syncOffsetMs: number;
   hot: StemName | null;
   onHot: (stem: StemName | null) => void;
@@ -50,6 +53,7 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
   const still = !!useReducedMotion() || lite;
 
   const [lean, setLean] = useState(false);
+  const [line, setLine] = useState('');
   const waiting = useRef({ shown: 0, at: 0 });
 
   const draw = () => {
@@ -58,7 +62,8 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
     // A forecast can run out before the clip is seen to start: hold at the start.
     const clock = startAt == null ? null : (listener - startAt) / 1000;
     const at = clock == null || sure ? clock : Math.min(clock, 0);
-    const changing = !!stem && !!swaps && at != null && !(stem.incomingId === onAirId && listener >= settleFrom);
+    const settled = stem?.incomingId === onAirId && listener >= settleFrom;
+    const changing = !!stem && !!swaps && at != null && !settled;
     const parts = changing ? deskDial(stem, swaps, at) : WHOLE;
     // The rings of a stem change carry it across; nothing else may fade over them.
     const dissolve = changing && stem.incomingId === onAirId ? 0 : recordDissolve(listener, onAirAt, crossSec, settleFrom);
@@ -68,6 +73,7 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
     w.at = now;
     dial.current?.draw({ ...parts, turn: onAirId ? TURN * now / 1000 : 0, waiting: w.shown, dissolve, voice: 0 });
     setLean(changing && leaning(stem, at));
+    setLine(stem && swaps && !settled ? deskDialLine(stem, swaps, at, sure, incoming, hot) : hot ? partName(hot) : '');
   };
   const latest = useRef(draw);
   useLayoutEffect(() => {
@@ -95,5 +101,6 @@ export function DeskRecord({ onAirId, onAirAt, crossSec, settleFrom, stem, swaps
 
   return <div ref={box} className={styles.record} data-leaning={lean || undefined}>
     <StemDial ref={dial} className={styles.dial} tilted={lean} loose hot={hot} onHover={onHot} />
+    <p className={styles.line}>{line}</p>
   </div>;
 }

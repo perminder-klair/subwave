@@ -9,10 +9,12 @@ import { WEBKIT_INIT_SCRIPT } from '@/lib/platform';
 import { SKIN_INIT_SCRIPT } from '@/lib/skin';
 import { SITE_URL } from '@/lib/site';
 import { GA_ID } from '@/lib/ga';
+import { gaNoCookiesScript } from '@/lib/gaNoCookies';
 import ServiceWorkerRegister from '@/components/ServiceWorkerRegister';
 import MotionProvider from '@/components/MotionProvider';
 import ThemeProvider from '@/components/ThemeProvider';
 import ThemeFinishFilters from '@/components/ThemeFinishFilters';
+import GaClicks from '@/components/GaClicks';
 import JsonLd from '@/components/JsonLd';
 import { Toaster } from '@/components/ui/toaster';
 
@@ -142,8 +144,10 @@ const dmMono = DM_Mono({
   variable: '--font-dm-mono',
 });
 
+// Every install inherits this, so it describes a station and never pitches
+// running one. The project site's own line is LANDING_DESCRIPTION (lib/seo.ts).
 const DESCRIPTION =
-  'A real internet radio station. Single Icecast stream — every listener hears the same broadcast at the same time, picked and announced by an LLM-driven DJ.';
+  'A real internet radio station. An AI DJ picks the songs and talks between them, and everyone tuned in hears the same stream.';
 
 const SOCIAL_TITLE = 'SUB/WAVE — A real internet radio station';
 const OG_IMAGE_ALT = 'SUB/WAVE — a real internet radio station';
@@ -223,6 +227,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
         <script dangerouslySetInnerHTML={{ __html: SKIN_INIT_SCRIPT }} />
 
+        {/* Before gtag.js, so Google Analytics never stores a cookie. */}
+        {GA_ID ? <script dangerouslySetInnerHTML={{ __html: gaNoCookiesScript(GA_ID) }} /> : null}
+
         <JsonLd data={SITE_JSONLD} />
 
         {/* Explicit image tags work around the Metadata API issue described above. */}
@@ -242,6 +249,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
             {/* Keep one root toaster to avoid duplicate notifications. */}
             <Toaster />
+            {GA_ID ? <GaClicks /> : null}
           </ThemeProvider>
         </MotionProvider>
       </body>
