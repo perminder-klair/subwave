@@ -20,12 +20,13 @@
 //   11:11 by Rufus Wainwright"). h:mm:ss is a length and stays;
 // - English spoken times:
 //   * minutes past or to an hour: "ten past eleven", "ten minutes past ten",
-//     "half past ten", "a quarter to eleven", "twenty to eleven on SUB/WAVE";
+//     "half past ten", "a quarter to eleven", "twenty to eleven on SUB/WAVE",
+//     and the British "half ten" for half past ("it's half six on a Saturday");
 //   * an hour with o'clock, a.m./p.m. or a part of the day: "ten o'clock",
 //     "10 pm", "six-forty pee-emm", "ten in the morning", "eleven at night";
 //   * an hour after a lead only a clock takes: "just gone ten with Nina
 //     Simone", "coming up on eleven in North Van", "approaching eleven on
-//     SUB/WAVE", "nearly midnight";
+//     SUB/WAVE", "just after 10, and", "nearly midnight";
 //   * an hour and its minutes after "it's", "it is now" or "at" ("it's ten
 //     forty-five"), or opening a sentence and ending its clause ("Ten thirty,
 //     and here is Air").
@@ -50,7 +51,9 @@
 // already, on, with, in or at follows and no count's idiom starts there ("in a
 // row", "at a time", "in all", "in a week"). So "approaching ten thousand",
 // "five to ten minutes", "from five to ten", "just after ten years", "ten to
-// one" (odds) and "lost ten to eleven" (a score) stay. A rank is not an hour
+// one" (odds) and "lost ten to eleven" (a score) stay, and so do a half of
+// something ("the first half, ten tracks", "the other half six") and a long
+// number ("nearly 10,000"). A rank is not an hour
 // ("Top ten in the evening chart", "No. 3 in the morning"), nor a tempo ("at
 // three fifty BPM"). A phrase written as a title stays: inside double quotes,
 // or with a word after its first capitalised ("Quarter Past Midnight", "Five
@@ -157,6 +160,13 @@ const AM_CLOCK_BEFORE = /\b(?:at|it['’]?s|is|was|now|from|till|til|until|by|be
 const amIsTheClock: Guard = (text, m) => !/[\s-]am$/i.test(m[0])
   || AM_FOLLOW.test(after(text, m)) || AM_CLOCK_BEFORE.test(before(text, m));
 
+// "the other half six", "a half ten": a half of something, not half past.
+const notAHalfOf: Guard = (text, m) =>
+  !/\b(?:a|an|the|this|that|each|every|either|one|first|second|other|last|latter|better|top|bottom|my|your|our|their|his|her)[\s-]+$/i.test(before(text, m));
+
+// "nearly 10,000 fans", "approaching 1.5 million": a longer number.
+const notALongNumber: Guard = (text, m) => !/^[.,]\d/.test(after(text, m));
+
 // An hour and its minutes opening a sentence or a clause: "Ten thirty, and
 // here is Air."
 const opensItsClause: Guard = (text, m) => /(?:^|[,.;:!?…—–(]\s*|^\s*["“„«‘']\s*)$/.test(before(text, m));
@@ -164,6 +174,8 @@ const opensItsClause: Guard = (text, m) => /(?:^|[,.;:!?…—–(]\s*|^\s*["“
 const PATTERNS: { re: RegExp; guards?: Guard[] }[] = [
   // "ten past eleven", "ten minutes past ten", "half past ten", "a quarter past midnight".
   { re: new RegExp(`\\b(?:${QUARTER}|half|${MINUTES_COUNT}|${MINUTE}|\\d{1,2})\\s+past\\s+${HOUR_TARGET}${END}`, 'giu') },
+  // "half six on a Saturday", "it's half 10, and": British for half past.
+  { re: new RegExp(`\\bhalf\\s+(?:${HOUR}|${HOUR_DIGIT})${END}`, 'giu'), guards: [timeFollows, notAHalfOf, notALongNumber] },
   // "a quarter to eleven", "quarter of ten", "five minutes after ten".
   { re: new RegExp(`\\b(?:${QUARTER}\\s+(?:to|till|til|before|after|of)|${MINUTES_COUNT}\\s+(?:to|till|til|before|after))\\s+${HOUR_TARGET}${END}`, 'giu') },
   // "ten to eleven,", "twenty to eleven on SUB/WAVE", "twenty after midnight."
@@ -178,7 +190,7 @@ const PATTERNS: { re: RegExp; guards?: Guard[] }[] = [
   { re: new RegExp(`\\b(?:${TIME_WORDS}|${HOUR_DIGIT}(?::[0-5]\\d)?)\\s+${DAYPART}${END}`, 'giu'), guards: [oneIsAnHour, notARank] },
   // "just gone midnight", "approaching ten,", "coming up on eleven in North Van."
   { re: new RegExp(`\\b(?:${LEAD})\\s+${LANDMARK}${END}`, 'giu') },
-  { re: new RegExp(`\\b(?:${LEAD})\\s+${HOUR}${END}`, 'giu'), guards: [timeFollows] },
+  { re: new RegExp(`\\b(?:${LEAD})\\s+(?:${HOUR}|${HOUR_DIGIT})${END}`, 'giu'), guards: [timeFollows, notALongNumber] },
   // "it's ten forty-five", "it is now ten fifty", "at ten fifteen" (never "ten
   // fifteen-minute sets", nor "at one twenty BPM").
   { re: new RegExp(`\\b(?:it['’]s|it\\s+is|at)(?:\\s+now)?\\s+${HOUR}[\\s-]+${MINUTE_AFTER_HOUR}(?![\\p{L}\\p{N}-])`, 'giu'), guards: [notATempo] },
