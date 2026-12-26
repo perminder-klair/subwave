@@ -84,7 +84,7 @@ function sameSnapshot(a: TrackSnapshot, b: TrackSnapshot | undefined): boolean {
 
 // The stored grid through the one decoder (beat-grid-codec.ts: formats 0, 1
 // and 2), then the schema.
-function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodingVersion: number | null): WholeTrackBeatGrid | null {
+export function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodingVersion: number | null): WholeTrackBeatGrid | null {
   try {
     const raw = decodeWholeBeatGrid(gridJson, gridBlob, encodingVersion);
     if (raw == null) return null;
@@ -131,12 +131,12 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
   return cachedWholeBeatGridEvidence(trackId)?.grid ?? null;
 }
 
-export function cachedWholeBeatGridEvidence(trackId: string | null | undefined) {
+export function cachedWholeBeatGridEvidence(trackId: string | null | undefined): { grid: WholeTrackBeatGrid; revision: string | null; filePath?: string | null } | null {
   if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
     const row = snapshot(trackId);
     const grid = savedGridFor(row);
-    return grid?.status === 'ready' ? { grid, revision: row?.revision ?? null } : null;
+    return grid?.status === 'ready' ? { grid, revision: row?.revision ?? null, filePath: row?.path } : null;
   } catch {
     return null;
   }
@@ -196,7 +196,7 @@ export function prioritizeQueuedWholeBeatGrid(
 export async function prepareQueuedWholeBeatGrid(
   tracks: readonly QueuedBeatGridTrack[],
   log?: (kind: 'mix' | 'warn', message: string) => void,
-): Promise<void> {
+): Promise<'idle' | void> {
   if (preparingPairEvidence) return;
   cancelAnalyzerJobWait('pick-time-grid');
   if (!wholeBeatGridEnabled() || !getDb()) return;
@@ -322,6 +322,8 @@ export async function prepareQueuedWholeBeatGrid(
     }
     return;
   }
+  // No grid or cue work this tick. Lower priority work may now try the slot.
+  return 'idle';
 }
 
 // Failed opportunistic requests cool down while the same recording is queued.

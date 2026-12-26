@@ -1,10 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import { BpmTapper } from './BpmTapper';
 import { Btn } from '../ui';
 
 type Choice = 'stored' | 'proposed' | 'half' | 'double';
 export type BpmChoices = Record<'track' | 'head' | 'tail', Choice>;
+
+export type BpmSelection = BpmChoices | { track: number; head: 'stored'; tail: 'stored' };
 
 export function defaultBpmChoices(row: { head: number | null; tail: number | null }): BpmChoices {
   return { track: 'proposed', head: row.head == null ? 'stored' : 'proposed', tail: row.tail == null ? 'stored' : 'proposed' };
@@ -16,9 +19,14 @@ export function BpmDecisionControls({ row, disabled, choices, onChoices, onDecid
   disabled: boolean;
   choices: BpmChoices;
   onChoices: (choices: BpmChoices) => void;
-  onDecide: (accept: boolean, choices?: BpmChoices) => void;
+  onDecide: (accept: boolean, choices?: BpmSelection) => void;
 }) {
   const [adjust, setAdjust] = useState(false);
+  const [manual, setManual] = useState(false);
+  if (manual && row.token) return <>
+    <Btn sm disabled={disabled} onClick={() => setManual(false)}>Cancel manual entry</Btn>
+    <BpmTapper disabled={disabled} onSave={track => onDecide(true, { track, head: 'stored', tail: 'stored' })} />
+  </>;
   const readings = [
     { key: 'head', label: 'Head', stored: row.oldHead, proposed: row.head },
     { key: 'track', label: 'Track', stored: row.original, proposed: row.proposed },
@@ -36,6 +44,11 @@ export function BpmDecisionControls({ row, disabled, choices, onChoices, onDecid
         {adjust ? 'Accept selected' : row.token ? 'Accept changes' : 'Accept BPM'}
       </Btn>
       <Btn sm disabled={disabled} onClick={() => onDecide(false)}>Keep current</Btn>
+      {row.token && <Btn sm disabled={disabled} onClick={() => {
+        setAdjust(false);
+        onChoices(defaultBpmChoices(row));
+        setManual(true);
+      }}>Enter or tap BPM</Btn>}
       {row.token && <Btn sm disabled={disabled} onClick={() => {
         if (adjust) onChoices(defaultBpmChoices(row));
         setAdjust(v => !v);

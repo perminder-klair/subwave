@@ -8048,7 +8048,19 @@ class Queue {
           && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, current) && !bulkPassRunning();
       });
     }
-    await prepareQueuedWholeBeatGrid(tracks, (kind, message) => this.log(kind, message));
+    const current = this.current;
+    const next = this.upcoming[0];
+    const idle = await prepareQueuedWholeBeatGrid(tracks, (kind, message) => this.log(kind, message));
+    if (idle !== 'idle' || !audio.pickTimeHybrid || !current?.track || !next?.track) return;
+    const { prepareQueuedHybrid } = await import('../music/bpm-review.js');
+    const { beatGridBackfillBusy } = await import('../music/beat-grid-backfill.js');
+    await prepareQueuedHybrid(tracks.flatMap(t => t?.id ? [t.id] : []), () => {
+      if (this.current !== current || this.upcoming[0] !== next || current.track !== tracks[1] || next.track !== tracks[0]
+        || current.pausedAt || programmePaused()
+        || tagger.running || bulkPassRunning() || beatGridBackfillBusy()) return null;
+      const remaining = this.remainingSecOnAir();
+      return remaining == null ? null : remaining - Math.max(0, Number(settings.get().crossfadeDuration) || 0);
+    });
   }
 
   // An exchange's break (#2435): onPauseTalkStarted's single-voice release,

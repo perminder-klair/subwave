@@ -1344,6 +1344,7 @@ export async function load() {
     },
     audio: {
       embeddings: typeof stored.audio?.embeddings === 'boolean' ? stored.audio.embeddings : DEFAULTS.audio.embeddings,
+      pickTimeHybrid: stored.audio?.pickTimeHybrid === true,
       beatGridBackgroundPaused: stored.audio?.beatGridBackgroundPaused === true,
       beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true || stemMixes.movedFromLegacy,
@@ -2684,6 +2685,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'embeddings',
       'vocalActivity',
       'wholeFile',
+      'pickTimeHybrid',
       'beatGridBackgroundPaused',
       'beatGridPickTimeDevice',
       'wholeTrackBeatGrids',
