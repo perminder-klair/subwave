@@ -11,7 +11,7 @@
 // Zod only: this file is mirrored into the admin bundle.
 import { z } from 'zod';
 
-export const STATION_MODES = ['auto', 'assist', 'manual'] as const;
+export const STATION_MODES = ['auto', 'assist', 'manual', 'show-only'] as const;
 export type StationMode = (typeof STATION_MODES)[number];
 
 /** What the station does on air while in a mode: Assist answers as Manual. */
@@ -30,7 +30,7 @@ export type StationModeVia = (typeof STATION_MODE_VIA)[number];
 
 /** POST /dj/mode. */
 export const stationModeBodySchema = z.object({
-  mode: z.enum(STATION_MODES, { error: 'must be auto, assist or manual' }),
+  mode: z.enum(STATION_MODES, { error: 'must be auto, assist, manual or show-only' }),
 });
 export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 

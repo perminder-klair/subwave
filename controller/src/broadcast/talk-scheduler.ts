@@ -307,6 +307,9 @@ export type TalkTickInput = {
   // pending-clip hold changes shape (see pendingHolds). A parameter, not a live
   // read, so the rule stays replayable.
   betweenTracksOnly?: boolean;
+  // Show only has no track boundary. Its scheduled rows must not wait for,
+  // or be held behind, a nonexistent next track.
+  noTrackBoundaries?: boolean;
   fired: Partial<Record<TalkKind, string | null>>;
   logged: Partial<Record<TalkKind, string | null>>;
   slots?: readonly TalkSlot[];
@@ -387,14 +390,14 @@ export function talkSlotPlan(row: TalkSlot, p: TalkTickInput): TalkPlan | null {
   // Checked before the gap because it is the more specific reason. The hold is
   // bounded twice so postpone never becomes cancel (#1539): see pendingHolds.
   const pending = p.pendingTalk;
-  if (pending && pendingHolds(row, slot, minute, pending, p)) {
+  if (!p.noTrackBoundaries && pending && pendingHolds(row, slot, minute, pending, p)) {
     return waitPlan(row, slot, slotKey, {
       held: 'pending', pendingKind: pending.kind, ...(pending.generating ? { generating: true } : {}),
     }, p);
   }
   const gap = talkGap({ nowMs: p.now.getTime(), lastTalkBreakAt: p.lastTalkBreakAt, needMs: row.minGapMs });
   // The switch forces EVERY row onto the boundary, the hourly check included.
-  const air: TalkAir = p.betweenTracksOnly ? 'next-track' : row.air;
+  const air: TalkAir = p.noTrackBoundaries ? 'immediate' : (p.betweenTracksOnly ? 'next-track' : row.air);
   if (gap.clear) return { kind: row.kind, act: 'fire', slot, slotKey, gap, air };
   return waitPlan(row, slot, slotKey, { held: 'gap', gap }, p);
 }

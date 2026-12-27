@@ -3,7 +3,7 @@
 // Manual, and in Assist until it exists, no autonomous talk starts whatever the switch says.
 
 import * as settings from '../settings.js';
-import { aiOnAir } from './station-mode.js';
+import { aiOnAir, showOnlyOnAir } from './station-mode.js';
 import { micBusy } from './mic-state.js';
 
 // Absent/non-boolean reads as ON, so an upgrade changes nothing.
@@ -16,7 +16,7 @@ export function voiceEnabled(): boolean {
 // mic may be armed or open (S20): the host never talks over, or right into,
 // a person on the mic.
 export function autoVoiceAllowed(): boolean {
-  return aiOnAir() && voiceEnabled() && !micBusy();
+  return (aiOnAir() || showOnlyOnAir()) && voiceEnabled() && !micBusy();
 }
 
 // May a track's own line (its link or request intro) air? The station switch

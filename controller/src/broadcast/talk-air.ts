@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as settings from '../settings.js';
 import type { TalkAir } from './talk-scheduler.js';
+import { showOnlyOnAir } from './station-mode.js';
 
 const als = new AsyncLocalStorage<TalkAir>();
 
@@ -16,13 +17,14 @@ export function talkOnlyBetweenTracks(): boolean {
 // Always enters a scope, including for 'immediate': otherwise an enclosing scope
 // would be inherited.
 export function withTalkAir<T>(air: TalkAir, fn: () => Promise<T>): Promise<T> {
-  return als.run(air, fn);
+  return als.run(showOnlyOnAir() ? 'immediate' : air, fn);
 }
 
 // Placement for automatic speech with no row in the slot table — the per-skill
 // `cron:` timers. On, a fire waits for the next track boundary; off, it airs at
 // once. The row-driven scheduler passes its own `plan.air` instead.
 export function scheduledTalkAir(): TalkAir {
+  if (showOnlyOnAir()) return 'immediate';
   return talkOnlyBetweenTracks() ? 'next-track' : 'immediate';
 }
 

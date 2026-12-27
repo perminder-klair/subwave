@@ -111,6 +111,16 @@ export function aiOnAir(): boolean {
   return runsAs(record().mode) === 'auto';
 }
 
+/** Show only keeps scheduled and generated speech, but has no music or music fallback. */
+export function showOnlyOnAir(): boolean {
+  return record().mode === 'show-only';
+}
+
+/** Music playback is forbidden in Show only. Manual intentionally keeps its existing music behaviour. */
+export function musicPlaybackAllowed(): boolean {
+  return !showOnlyOnAir();
+}
+
 export function stationModeView(): StationModeView {
   const r = record();
   return {
@@ -133,6 +143,9 @@ export function stationModePublic(): StationModePublic {
 
 /** Why a write to a switch within Auto (auto-pick, auto-link) was refused. */
 export function switchHeldMessage(name: string, view: StationModeView): string {
+  if (view.mode === 'show-only') {
+    return `the station is in Show only: ${name} requires music and is unavailable`;
+  }
   const where = view.mode === 'assist' ? 'Assist, which runs as Manual' : 'Manual';
   return `the station is in ${where}: ${name} is a switch within Auto, and is kept as it was until the station is back in Auto`;
 }

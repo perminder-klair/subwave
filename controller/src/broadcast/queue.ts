@@ -232,7 +232,7 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
-import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
+import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, showOnlyOnAir, stationModePublic } from './station-mode.js';
 import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
 import * as autoReturn from './auto-return-policy.js';
 import * as seamAsk from './seam-ask-policy.js';
@@ -1220,6 +1220,10 @@ class Queue {
     selectionShowAt?: Date | number | null;
     onIntroDropped?: (reason: SpeechDrop) => void;
   }) {
+    if (showOnlyOnAir()) {
+      this.log('blocked', `${track.title} — ${track.artist} (Show only mode, music refused)`);
+      return -3;
+    }
     // The blocklist is absolute — even explicit manual queueing is refused
     // until the entry is unblocked — so it sits above `allowDuplicate`. Every
     // playback path funnels through push() (dj-agent, requests, MCP, studio
@@ -1537,6 +1541,7 @@ class Queue {
   // beds off, request bedding off, no script, a link that fits the intro, or no
   // bed long enough.
   async maybePushBed(item: QueueItem) {
+    if (showOnlyOnAir()) return;
     const cfg = settings.get()?.beds;
     if (!cfg?.enabled) return;
     // Already bedded: a crash between the bed push and the track write leaves
@@ -3866,6 +3871,7 @@ class Queue {
   // spoken audio never rides the music path and therefore keeps mic_chain,
   // edge fades, voice-playing timestamps and ordinary post-air bookkeeping.
   async maybePushPauseTalk(item: QueueItem) {
+    if (showOnlyOnAir()) return false;
     const p = this._pendingVoice;
     if (!p?.pauseTalk) return false;
     if (p.pauseId) {
@@ -5500,6 +5506,7 @@ class Queue {
   pickGateClosed(): HandoverReason | null {
     // The station mode is the outer gate (broadcast/station-mode.ts): in
     // Manual, and Assist until it exists, nothing picks by itself.
+    if (showOnlyOnAir()) return 'show-only-mode';
     if (!aiOnAir()) return 'manual-mode';
     if (!this.autoPick) return 'auto-pick-off';
     return djCallsAllowed() ? null : 'listeners';
@@ -5512,7 +5519,8 @@ class Queue {
   // Only the station mode withdraws a pick: one in flight when auto-pick goes
   // off, or when the last listener leaves, still lands as it always did.
   stationHoldsPicks(): boolean {
-    return this.pickGateClosed() === 'manual-mode';
+    const closed = this.pickGateClosed();
+    return closed === 'manual-mode' || closed === 'show-only-mode';
   }
 
   // Picking has stopped with nothing queued, so the coast takes over when the
@@ -5535,11 +5543,11 @@ class Queue {
   // so in Manual (and Assist until it exists) both read off whatever the
   // in-memory switch holds. In Auto they are the switches, byte for byte.
   effectiveAutoPick(): boolean {
-    return aiOnAir() && this.autoPick;
+    return aiOnAir() && !showOnlyOnAir() && this.autoPick;
   }
 
   effectiveAutoLink(): boolean {
-    return aiOnAir() && this.autoLink;
+    return aiOnAir() && !showOnlyOnAir() && this.autoLink;
   }
 
   // The station left Auto (or came back). Leaving it with nothing queued and
@@ -5552,7 +5560,15 @@ class Queue {
       + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued or on air for ${prev.autoReturn.minutes} min)` : '')
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
       + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
-    if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
+    if (next.mode === 'show-only') {
+      if (this.upcoming.length > 0) {
+        this.upcoming = [];
+        void this.persist();
+      }
+      if (this.current) this.current = null;
+      this._autoReturn = autoReturn.STOPPED_CLOCK;
+      // Show only never hands an empty queue to the coast.
+    } else if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
       this.handOverToCoast('manual-mode');
     }
     // Any change of mode starts the auto-return clock again (S19): a switch by
@@ -5565,6 +5581,10 @@ class Queue {
   // from every read of the mode, so a read shows the same deadline the tick
   // acts on; looking never resets a running clock.
   autoReturnNow(now = Date.now()): { runs: boolean; minutes: number; at: number | null } {
+    if (showOnlyOnAir()) {
+      this._autoReturn = { emptySince: null, lastPress: null };
+      return { runs: false, minutes: autoReturn.autoReturnMinutes(), at: null };
+    }
     // aiOnAir(), never stationModeView(): every mode view calls back in here.
     const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming, this.current);
     this._autoReturn = autoReturn.observe(this._autoReturn, runs, now);

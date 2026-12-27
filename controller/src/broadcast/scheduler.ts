@@ -75,6 +75,7 @@ import * as backup from '../backup/scheduled.js';
 import { scheduledTagTick } from './tag-schedule.js';
 import { autoEnableRealPath, realPathOptedIn } from '../music/navidrome-players.js';
 import { onLibraryMountLost, proveLibraryMount } from '../music/library-mount.js';
+import { showOnlyOnAir } from './station-mode.js';
 
 // take() hard-stops at the target, so TARGET_POOL must exceed the sum of the
 // non-show weights or the random top-up below becomes unreachable.
@@ -121,6 +122,10 @@ const autoPlaylistRefresh = createAutoPlaylistRefreshRunner(async () => {
 }, playlistRefresh.isBusy);
 
 export async function refreshAutoPlaylist({ automatic = false } = {}) {
+  if (showOnlyOnAir()) {
+    writeFileAtomicSync(config.liquidsoap.autoPlaylist, '');
+    return 'refreshed' as const;
+  }
   return playlistRefresh.request({ automatic });
 }
 
@@ -226,6 +231,10 @@ onCacheChange(() => {
 });
 
 async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<RefreshResult> {
+  if (showOnlyOnAir()) {
+    writeFileAtomicSync(config.liquidsoap.autoPlaylist, '');
+    return 'refreshed';
+  }
   // Before any air history is read, so a play that ends mid-build counts as
   // after it for the handover check.
   const builtAt = Date.now();
@@ -1272,6 +1281,7 @@ async function talkTick() {
       // Read once per tick, not per row: the pending-clip hold is only coherent
       // if every row in the plan agrees about it.
       betweenTracksOnly: talkOnlyBetweenTracks(),
+      noTrackBoundaries: showOnlyOnAir(),
       fired: talkFired,
       logged: talkLogged,
     });

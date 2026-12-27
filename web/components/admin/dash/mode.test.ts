@@ -7,8 +7,8 @@ import { modeChangedBy, modeNote, modeOptions } from './mode';
 
 const AR = { minutes: 10 };
 
-test('the three modes, in order', () => {
-  assert.deepEqual(modeOptions(null).map(o => o.id), ['auto', 'assist', 'manual']);
+test('the four modes, in order', () => {
+  assert.deepEqual(modeOptions(null).map(o => o.id), ['auto', 'assist', 'manual', 'show-only']);
 });
 
 test('Assist is called missing only while the station says it is', () => {

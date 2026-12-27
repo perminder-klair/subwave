@@ -9,7 +9,7 @@
 // poll after the write moves it.
 
 import type { ReactNode } from 'react';
-import { Bot, Hand, Handshake, ListMusic, MessageSquareText, RefreshCw, type LucideIcon } from 'lucide-react';
+import { AudioLines, Bot, Hand, Handshake, ListMusic, MessageSquareText, RefreshCw, type LucideIcon } from 'lucide-react';
 import { fmtClockMinute } from '../../../lib/format';
 import type { StationModePublic, StationModeView } from '../../../lib/schemas.generated';
 import type { StationLocale } from '../../../lib/types';
@@ -21,6 +21,7 @@ const MODE_FACE: Record<string, { icon: LucideIcon; gloss: string }> = {
   auto: { icon: Bot, gloss: 'the DJ runs it' },
   assist: { icon: Handshake, gloss: 'you and the DJ' },
   manual: { icon: Hand, gloss: 'you run it' },
+  'show-only': { icon: AudioLines, gloss: 'show, no songs' },
 };
 
 export function BroadcastCard({
@@ -61,7 +62,7 @@ export function BroadcastCard({
         {mode ? (
           <div className="grid content-start gap-2">
             <span className="text-[9px] font-bold tracking-[0.2em] text-muted uppercase">Mode</span>
-            <div role="radiogroup" aria-label="Station mode" className="grid grid-cols-3 border border-ink">
+            <div role="radiogroup" aria-label="Station mode" className="grid grid-cols-4 border border-ink">
               {modeOptions(mode).map((option, i) => {
                 const face = MODE_FACE[option.id];
                 const Icon = face?.icon ?? Bot;

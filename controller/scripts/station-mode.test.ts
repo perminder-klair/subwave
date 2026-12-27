@@ -42,6 +42,9 @@ const { stationModeViewSchema } = await import('../src/schemas/station-mode.js')
 const { enqueuePick } = await import('../src/broadcast/dj-agent/enqueue.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { router: stationRouter } = await import('../src/routes/settings/station.js');
+const { requestsClosureNow } = await import('../src/util/requests-open.js');
+const { scheduledTalkAir, withTalkAir } = await import('../src/broadcast/talk-air.js');
+const { talkTickPlan, TALK_SLOTS } = await import('../src/broadcast/talk-scheduler.js');
 
 await settings.load();
 
@@ -109,6 +112,43 @@ test('an unreadable or unknown file is Auto, not a guess', () => {
   assert.deepEqual(bare(mode.stationModeView()), {
     mode: 'manual', runsAs: 'manual', assistAvailable: false, changedAt: '2026-12-02T21:06:00.000Z',
   });
+});
+
+test('Show only forbids music and requests while keeping scheduled speech', async () => {
+  const at = new Date('2026-12-27T20:04:27.431Z');
+  const { changed, view } = await mode.setStationMode('show-only', { reason: 'operator', via: 'api' }, at);
+  assert.equal(changed, true);
+  assert.equal(view.mode, 'show-only');
+  assert.equal(view.runsAs, 'manual');
+  assert.equal(mode.aiOnAir(), false);
+  assert.equal(mode.showOnlyOnAir(), true);
+  assert.equal(mode.musicPlaybackAllowed(), false);
+  assert.equal(autoVoiceAllowed(), true);
+  assert.equal(queue.pickGateClosed(), 'show-only-mode');
+  assert.equal(queue.stationHoldsPicks(), true);
+  assert.equal((queue.snapshot() as any).autoPick, false);
+  assert.equal((queue.snapshot() as any).autoLink, false);
+  assert.equal(scheduledTalkAir(), 'immediate');
+  assert.equal(await withTalkAir('next-track', async () => (await import('../src/broadcast/talk-air.js')).currentTalkAir()), 'immediate');
+  const plan = talkTickPlan({
+    now: new Date('2026-12-27T20:15:00.000Z'),
+    lastTalkBreakAt: 0,
+    pendingTalk: null,
+    eligible: kind => kind === 'station-id',
+    externalSlot: () => null,
+    noTrackBoundaries: mode.showOnlyOnAir(),
+    fired: {},
+    logged: {},
+    slots: TALK_SLOTS.filter(slot => slot.kind === 'station-id'),
+  });
+  assert.equal(plan[0]?.act, 'fire');
+  if (plan[0]?.act === 'fire') assert.equal(plan[0].air, 'immediate');
+  assert.equal(requestsClosureNow().open, false);
+  assert.equal(await queue.push({ track: { id: 'show-only-track', title: 'Forbidden', artist: 'Nobody', duration: 180 } as any }), -3);
+  assert.equal(queue.autoReturnView(at.getTime()).at, undefined);
+
+  mode._reloadStationModeForTests();
+  assert.equal(mode.stationModeView().mode, 'show-only');
 });
 
 test('Manual survives a restart and closes both gates, whatever the switches say', async () => {

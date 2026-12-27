@@ -15,6 +15,19 @@ settings.server.telnet.port := 1234
 # Active station's state dir, exported as SUBWAVE_STATE_DIR by the container
 # entrypoint (docker/broadcast-entrypoint.sh / the AIO supervisor).
 state_dir = environment.get(default="/var/sub-wave", "SUBWAVE_STATE_DIR")
+station_mode_file = "#{state_dir}/station-mode.json"
+def read_show_only_mode() =
+  if file.exists(station_mode_file) then
+    try
+      string.contains(substring="show-only", file.contents(station_mode_file))
+    catch err do
+      false
+    end
+  else
+    false
+  end
+end
+show_only_mode = ref(read_show_only_mode())
 
 # Scratch dirs for the atomic marker writes below (#1240). Without a temp_dir on
 # the state fs, file.write(atomic=true) stages under $TMPDIR (container overlay)
@@ -460,8 +473,12 @@ def poll_queue() =
     contents = string.trim(file.contents("#{state_dir}/next.txt"))
     file.remove("#{state_dir}/next.txt")
     if contents != "" then
-      log("Queueing: #{redact_subhttp_uri(contents)}")
-      ignore(dj_queue.push(request.create(contents)))
+      if show_only_mode() then
+        log("Show only: discarded music handoff #{redact_subhttp_uri(contents)}")
+      else
+        log("Queueing: #{redact_subhttp_uri(contents)}")
+        ignore(dj_queue.push(request.create(contents)))
+      end
     end
   end
 end
@@ -580,6 +597,32 @@ auto_slot = source.dynamic(
 auto_on_air = ref(false)
 dj_queue.on_track(synchronous=true, fun (_) -> auto_on_air := false)
 auto_slot.on_track(synchronous=true, fun (_) -> auto_on_air := true)
+
+# Show only is a mixer-side guard, not just a controller gate. Poll the same
+# state file the controller owns, purge pending music, and keep the voice and
+# jingle sources outside the music gate.
+def poll_station_mode() =
+  next_show_only = read_show_only_mode()
+  if next_show_only and not show_only_mode() then
+    show_only_mode := true
+    log("Show only: disabling music queue and fallback")
+  elsif not next_show_only and show_only_mode() then
+    show_only_mode := false
+    log("Show only: music mode exited")
+  end
+  if show_only_mode() then
+    list.iter(fun(r) -> begin
+      dj_queue.remove(r)
+      request.destroy(r)
+    end, dj_queue.queue())
+    try
+      auto_playlist().set_queue([])
+    catch err do
+      log("Show only: could not purge fallback queue (#{err})")
+    end
+  end
+end
+thread.run(every=1.0, poll_station_mode)
 
 # What the last reload read from auto.m3u. The watch below skips a write this
 # already holds; `auto.reload` always reloads.
@@ -1890,9 +1933,18 @@ music =
       fun (_) -> [("subwave_jingle", "true"), ("subwave_jingle_rotate", "true")],
       jingles
     )
-    rotate(weights=[1, jingle_ratio()], [jingles, music])
+    music_for_rotate = switch(
+      id="show_only_music_gate",
+      track_sensitive=false,
+      [({show_only_mode()}, blank()), ({true}, music)]
+    )
+    rotate(weights=[1, jingle_ratio()], [jingles, music_for_rotate])
   else
-    music
+    switch(
+      id="show_only_music_gate",
+      track_sensitive=false,
+      [({show_only_mode()}, blank()), ({true}, music)]
+    )
   end
 
 # Manual presses wrap the automatic rotate so they win the next SAFE boundary,
@@ -2465,6 +2517,11 @@ emergency = single("/sounds/emergency.mp3")
 # The `: source` casts drop fade.in's extra methods, which otherwise refuse to
 # unify with the plain source the identity transition and `music` child are.
 emergency = (fade.in(duration=EMERGENCY_FADE_SEC, emergency) : source)
+emergency_show_only_gate = switch(
+  id="show_only_emergency_gate",
+  track_sensitive=false,
+  [({show_only_mode()}, blank()), ({true}, emergency)]
+)
 music =
   fallback(
     id="music_safety",
@@ -2474,7 +2531,7 @@ music =
       fun (_, to_emergency) ->
         (fade.in(duration=EMERGENCY_FADE_SEC, to_emergency) : source)
     ],
-    [music, emergency]
+    [music, emergency_show_only_gate]
   )
 
 # STUDIO BED — low-level room tone, mixed in BEFORE voice ducking so smooth_add

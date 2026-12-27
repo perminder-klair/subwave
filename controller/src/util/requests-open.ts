@@ -26,6 +26,7 @@
 import * as settings from '../settings.js';
 import { REQUESTS_DISABLED } from '../middleware/ratelimit.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs } from '../broadcast/show-boundary.js';
+import { showOnlyOnAir } from '../broadcast/station-mode.js';
 
 // The station-off line, unchanged from the one POST /request always sent.
 export const REQUESTS_CLOSED_MESSAGE = 'Requests are temporarily closed.';
@@ -85,6 +86,9 @@ export function requestsClosure(input: {
 // station pays nothing for it; the look-ahead is the show boundary's own
 // (at most seven hour marks, plus a takeover's edges).
 export function requestsClosureNow(show: ShowLike = settings.resolveActiveShow()): RequestsClosure {
+  if (showOnlyOnAir()) {
+    return { open: false, reason: 'station', message: 'Song requests are unavailable in Show only mode.' };
+  }
   const s = settings.get() as { requests?: { enabled?: unknown } } | null;
   let nextShow: ShowLike;
   if (showClosesRequests(show)) {

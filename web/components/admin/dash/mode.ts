@@ -4,12 +4,13 @@
 // Who changed it and when comes from the admin read, GET /dj/mode.
 import type { StationModePublic, StationModeView } from '../../../lib/schemas.generated';
 
-/** The three choices. Assist says it is missing only while the station says so. */
+/** The four choices. Assist says it is missing only while the station says so. */
 export function modeOptions(view: StationModePublic | null | undefined): { id: string; label: string; title?: string }[] {
   return [
     { id: 'auto', label: 'Auto', title: 'The DJ picks the music, writes the links and talks on its schedule' },
     { id: 'assist', label: 'Assist', title: view?.assistAvailable ? undefined : 'Not on this station yet: runs as Manual' },
     { id: 'manual', label: 'Manual', title: 'You pick every track and trigger every word' },
+    { id: 'show-only', label: 'Show only', title: 'No songs or fallback: scheduled shows and speech continue' },
   ];
 }
 
@@ -26,6 +27,7 @@ export function modeNote(
 ): string {
   if (!view) return 'mode unknown';
   if (view.runsAs === 'auto') return 'the DJ picks, links and talks on its schedule';
+  if (view.mode === 'show-only') return 'songs and the fallback are off. Shows, scheduled speech, TTS and jingles continue; listener song requests are closed.';
   const lead = view.mode === 'assist' ? 'Assist is not on this station yet, so it runs as Manual: ' : '';
   return `${lead}nothing picks or talks by itself. Your presses, jingles, requests and the fallback playlist still play.${autoReturnNote(autoReturn, now)}`;
 }
