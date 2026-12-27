@@ -708,6 +708,9 @@ class Queue {
   // Background renders abandoned while still running, until each settles
   // (settleAbandonedBeats).
   private _settlingBeats = new Set<Promise<unknown>>();
+  // When the skip being prepared goes ahead whatever is ready (epoch ms), or
+  // null with none (commitBeforeSkip). It is the end of the track on air.
+  private _skipBy: number | null = null;
   _preparedBlends = new WeakMap<QueueItem, { successor: QueueItem; track: NonNullable<QueueItem['stemBlend']>['originalExit'] }>();
   _introRenders = new IntroRenderTracker<QueueItem>(); // timed-out pre-renders stay reusable by airIntro
   private _introPublications = new WeakMap<QueueItem, Promise<void>>();
@@ -2386,7 +2389,13 @@ class Queue {
     if (idx < 0) return null;
     // Unsent items ahead drain first anyway.
     const ahead = this.upcoming.slice(0, idx).filter(i => i.sent);
-    return this.runningOrder(ahead, { endSec: this.remainingSecOnAir(), prev: this.current }).endSec;
+    const endSec = this._skipBy == null ? this.remainingSecOnAir() : Math.max(0, (this._skipBy - Date.now()) / 1000);
+    return this.runningOrder(ahead, { endSec, prev: this.current }).endSec;
+  }
+
+  // Whether a skip is waiting for ITEM, the next track, to be ready.
+  private skipWaitsFor(item: QueueItem): boolean {
+    return this._skipBy != null && this.upcoming[0] === item;
   }
 
   // The seconds ITEM will air, or null when its length is unknown: the track's
@@ -2804,6 +2813,20 @@ class Queue {
     void settling.finally(() => this._settlingBeats.delete(settling));
   }
 
+  // RENDER for ITEM's pair, given up on once a skip waits for ITEM: null then,
+  // and its files go when it lands. Nothing can stop the render itself.
+  private async unlessSkipWaits<T extends NonNullable<QueueItem['stemBlend']>>(
+    item: QueueItem, render: Promise<T | null>,
+  ): Promise<T | null> {
+    const settled = await this.whileRunway(item, render, () => !this.skipWaitsFor(item));
+    if (settled) return settled.value;
+    this.log('mix', `gave up the stem mix out of "${item.track.title}": a skip is waiting for it`);
+    const settling = render.then(late => late && this.removeStemRenderFiles(late), () => {});
+    this._settlingBeats.add(settling);
+    void settling.finally(() => this._settlingBeats.delete(settling));
+    return null;
+  }
+
   // Before a new render for ITEM's pair: let any abandoned render settle first,
   // since one still running holds the analyzer slot and the stem extraction
   // and would get the new one refused. Bounded by the time left now
@@ -2982,12 +3005,14 @@ class Queue {
             // never surface unhandled. startIntroRender snapshots the full
             // speech identity and owns mutation even after the drain stops waiting.
             const render = this.startIntroRender(item);
-            const result = render && await awaitIntroRender(
-              render,
-              budgetSec == null ? null : budgetSec * 1000,
-            );
+            // A skip that comes to wait for this row shortens the budget too.
+            const result = render && ((await this.whileRunway(
+              item,
+              awaitIntroRender(render, budgetSec == null ? null : budgetSec * 1000),
+              remaining => !this.skipWaitsFor(item) || introRenderBudgetSec(remaining) !== 0,
+            ))?.value ?? { status: 'timed-out' as const });
             if (result?.status === 'timed-out') {
-              this.log('mix', `Intro render overran its ${Math.round(budgetSec!)}s window — committing "${item.track.title}" now, voice follows at air time`);
+              this.log('mix', `Intro render ${budgetSec == null || this.skipWaitsFor(item) ? 'cut short by a skip' : `overran its ${Math.round(budgetSec)}s window`} — committing "${item.track.title}" now, voice follows at air time`);
             }
           }
         }
@@ -3102,6 +3127,9 @@ class Queue {
                   // A live mic's hold goes between them, so no clip may join them.
                   && this._micHold?.before !== successor && this._micHold?.after !== item;
               };
+              // A skip waiting for ITEM leaves no time to make a mix out of it;
+              // one already made is still used.
+              const worthRendering = () => pairStillAdjacent() && !this.skipWaitsFor(item);
               // This is the ahead-of-air pair drain. Bound evidence prep
               // separately so the render keeps its own runway.
               const prepBudgetMs = stemBeatsEvidenceBudgetMs(remainingSec);
@@ -3115,7 +3143,7 @@ class Queue {
               if (!reusable && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
                 const { track: incoming } = successor;
                 await prepareStemPairEvidence([item.track, incoming], Date.now() + prepBudgetMs,
-                  pairStillAdjacent, (kind, message) => this.log(kind, message),
+                  worthRendering, (kind, message) => this.log(kind, message),
                   () => canRenderStemBeats && this.beatsGoFirst(item, item.track, incoming, trim.cueOutSec));
               }
               // A prepared Stem Beats render exists only for a pair that gets
@@ -3159,18 +3187,18 @@ class Queue {
               const incoming = successor;
               const renderBeats = () => {
                 beatsTried = true;
-                return this._renderStemBeats(item.track, incoming.track, this.remainingUntilItemAirs(item),
+                return this.unlessSkipWaits(item, this._renderStemBeats(item.track, incoming.track, this.remainingUntilItemAirs(item),
                   (kind, message) => this.log(kind, message), {
                     occurrence: stemBeatsOccurrence(item, incoming),
-                    pairStillAdjacent,
+                    pairStillAdjacent: worthRendering,
                     outTrimEndSec: trim.cueOutSec,
                     outCueInSec: stemBeatsOutCueInSec(item, trim),
-                  });
+                  }));
               };
               // No background render to take: a queue recovered at a restart.
-              if (!beats && !beatsTried && canRenderStemBeats && pairStillAdjacent() && stemBeatsPreferred()
+              if (!beats && !beatsTried && canRenderStemBeats && worthRendering() && stemBeatsPreferred()
                 && this.beatsGoFirst(item, item.track, successor.track, trim.cueOutSec)) beats = await renderBeats();
-              const regular = !beats && pairStillAdjacent() ? await this._renderBlend(
+              const regular = !beats && worthRendering() ? await this.unlessSkipWaits(item, this._renderBlend(
                 item.track, successor.track, this.remainingUntilItemAirs(item), {
                   // A boundary cut is a capped exit as far as the blend is
                   // concerned — same veto, same reason: the clip describes a
@@ -3178,11 +3206,11 @@ class Queue {
                   outCapped: cappedExit || boundaryCueSec != null,
                   outTrimEndSec: trim.cueOutSec,
                   inHeadTrimmed: inTrim.cueInSec != null,
-                  pairStillAdjacent,
+                  pairStillAdjacent: worthRendering,
                   log: message => this.log('mix', message),
                 },
-              ) : null;
-              if (!beats && !regular && !beatsTried && canRenderStemBeats && pairStillAdjacent()) beats = await renderBeats();
+              )) : null;
+              if (!beats && !regular && !beatsTried && canRenderStemBeats && worthRendering()) beats = await renderBeats();
               const blend = beats ?? regular;
               if (blend && item.track.id && successor.track.id
                 && pairStillAdjacent() && !this.drainIneligible(successor)) {
@@ -3237,6 +3265,10 @@ class Queue {
             }
           }
         }
+
+        // A skip pressed while this row was being prepared: before its cue-in is
+        // read, or it would start past an opening nobody heard.
+        if (this.skipWaitsFor(item)) await this.takeBackClipForSkip();
 
         if (await this.dropAboveCeiling(item)) continue;
 
@@ -3484,16 +3516,39 @@ class Queue {
   // bounded by SKIP_COMMIT_WAIT_MS. Past it the skip proceeds anyway — ending
   // THIS track is the operator's intent — and the caller reports the miss
   // honestly. Never throws: a skip must not fail on its safety net.
+  //
+  // A rendered blend waiting behind the track on air opens with that track's
+  // own last bars, so a skip would land there: the song jumps ahead and plays
+  // on. It is taken back first (takeBackClipForSkip). And for as long as this
+  // waits, the track on air ends at the deadline (`_skipBy`), so a drain busy
+  // rendering the mix AFTER the next track gives that up and sends it.
   async commitBeforeSkip(): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
     if (skipPrepAction(this.upcoming.length) === 'skip-now') {
       return { pending: false, committed: false, waitedMs: 0 };
     }
+    const deadline = Date.now() + SKIP_COMMIT_WAIT_MS;
+    this._skipBy = deadline;
+    try {
+      return await this.commitNextBy(deadline);
+    } finally {
+      // Two presses can overlap: only the newest clears its own mark.
+      if (this._skipBy === deadline) this._skipBy = null;
+    }
+  }
+
+  private async commitNextBy(deadline: number): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
     const t0 = Date.now();
+    if (this.upcoming[0]?.stemSeam) {
+      const outcome = await this.withSenderLock(async () => {
+        await this.takeBackClipForSkip();
+        this.pendingForceDrain = true;
+      }, deadline - t0).catch((err: Error) => err);
+      if (outcome) this.log('error', `skip: the rendered blend could not be taken back (${outcome instanceof Error ? outcome.message : outcome}), so it may air`);
+    }
     // One forced kick covers every held item; a busy sender re-runs it forced
     // on release (pendingForceDrain), so the loop below only observes.
     void this.drainToLiquidsoap(true);
     let headSentAt: number | null = null;
-    const deadline = t0 + SKIP_COMMIT_WAIT_MS;
     while (true) {
       const head = this.upcoming[0];
       if (!head) {
@@ -3512,6 +3567,31 @@ class Queue {
       await sleep(SKIP_POLL_INTERVAL_MS);
     }
     return { pending: true, committed: false, waitedMs: Date.now() - t0 };
+  }
+
+  // Under the sender lock: take the rendered blend into the next track back from
+  // the mixer, so a skip starts that track from its top. Rows already sent come
+  // back first, last one first, since the next track was sent with a cue-in past
+  // the opening the clip plays; the drain sends them again. Nothing changes once
+  // the mixer has taken the clip for air: it is the change under way then.
+  private async takeBackClipForSkip(): Promise<void> {
+    const next = this.upcoming[0];
+    if (!next?.stemSeam || await this.clipLeftForAir(next)) return;
+    if (next.sent) {
+      for (const row of this.upcoming.filter(i => i.sent).reverse()) {
+        const result = await this.takeBackForResend(row);
+        if (result === 'ok') continue;
+        this.log('error', `skip: "${row.track?.title}" stays in the mixer (${result}), so the rendered blend into "${next.track?.title}" does too`);
+        return;
+      }
+      this.log('mix', `the rendered blend into "${next.track?.title}" was taken back: the track it leaves is being skipped`);
+    } else if (!await this.takeBackClipInto(next, 'the track it leaves is being skipped')) {
+      return;
+    }
+    // The track on air no longer leaves through it. The file goes with the
+    // transitions sweep: its first part may be what is playing now.
+    if (this.current?.stemBlend && this.current.stemBlend.incomingTrackId === next.track?.id) delete this.current.stemBlend;
+    this.persist();
   }
 
   // The last text gate on every model-written spoken path: scheduled speech
@@ -5225,11 +5305,11 @@ class Queue {
   // Take the rendered clip that opens this unsent row out of dj_queue, so the
   // row plays from its own start. False, and nothing changed, when the mixer
   // no longer has it to give back.
-  private async takeBackClipInto(item: QueueItem): Promise<boolean> {
+  private async takeBackClipInto(item: QueueItem, why = 'a live mic takes that change'): Promise<boolean> {
     await this.sentRowsLanded();
     if (!(await liquidsoapControl.removePendingStemClip(item.track?.id || '').catch(() => false))) return false;
     this.clearClipEntry(item);
-    this.log('mix', `the rendered blend into "${item.track?.title}" was taken back: a live mic takes that change`);
+    this.log('mix', `the rendered blend into "${item.track?.title}" was taken back: ${why}`);
     return true;
   }
 

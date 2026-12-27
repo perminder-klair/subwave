@@ -237,6 +237,17 @@ test('a skip that leaves too little time stops the wait: the pair is sent and th
   assert.equal(renders.length, 1);
 });
 
+test('a skip pressed early in a long track stops the wait too, though that track\'s own clock has minutes left', async () => {
+  const x = await queuePair();
+  const skip = queue.commitBeforeSkip();
+  await until(() => x.sent, 'X to be sent without the render');
+  assert.equal(x.stemBlend, undefined);
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
+  await skip; // no mixer here, so it waits out its grace
+});
+
 test('the next pair\'s render waits for an abandoned one to free the analyzer, instead of being refused', async () => {
   // Like maybeRenderStemBeats: each render holds the analyzer slot until it settles.
   const claims: boolean[] = [];
