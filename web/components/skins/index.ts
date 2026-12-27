@@ -54,7 +54,7 @@ export const SKINS: SkinManifest[] = [
     id: 'platter',
     name: 'Platter',
     description:
-      'The flagship vinyl face — a reference turntable is the interface, needle and all.',
+      'One big record cut from the song on air, its loud parts there to see. Focus dives to the needle.',
     skinApiVersion: SKIN_API_VERSION,
     load: () => import('./platter/PlatterSkin'),
   },

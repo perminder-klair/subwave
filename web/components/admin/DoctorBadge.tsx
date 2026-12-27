@@ -12,8 +12,9 @@ import { pokeLine } from './doctor-lines';
 import type { StationBuddy } from './doctor-mood';
 import type { DoctorSummary } from './doctor-queries';
 
-// DJ Doc in the top bar. It watches the pointer from up there, perks up at a new
-// track, bobs at the tempo on air and wears the station's trouble on its face.
+// DJ Doc in the top bar. It watches the pointer from up there, perks up and bobs
+// at a new track, wears the station's trouble on its face, and then holds still:
+// it is on every page of the console, all day.
 // Hovering brings it down in full, where it can be poked and spun; the badge is
 // still a plain link to its page, and nothing in the card is only in the card.
 
@@ -32,7 +33,7 @@ export default function DoctorBadge({ buddy, summary, nowPlaying }: DoctorBadgeP
       <HoverCardTrigger asChild>
         <Link href="/admin/doctor" className="group inline-flex min-h-9 min-w-9 items-center justify-center no-underline sm:min-h-0" aria-label={`DJ Doc: ${buddy.note}`}>
           <span className="-my-2.5 origin-bottom transition-transform duration-200 group-hover:scale-110 motion-reduce:transition-none">
-            <LiveBuddy mood={buddy.mood} size={25} restYaw={-20} bpm={nowPlaying?.bpm ?? null} cue={cue} />
+            <LiveBuddy mood={buddy.mood} size={25} restYaw={-20} rests stir={trackId} bpm={nowPlaying?.bpm ?? null} cue={cue} />
           </span>
         </Link>
       </HoverCardTrigger>

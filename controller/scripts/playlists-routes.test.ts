@@ -1,5 +1,5 @@
 // The playlist builder's routes (routes/playlists.ts), driven against a faked
-// Navidrome. Pins the four things the builder's editor rests on:
+// Navidrome. Pins the things the builder's editor rests on:
 //
 //  * an opened playlist is the whole playlist: a never-play track stays, and is
 //    flagged, because the editor saves back the list it was shown;
@@ -8,6 +8,9 @@
 //    "the whole library");
 //  * a save says what it was told about the comment and the visibility, and
 //    nothing new when it was told nothing;
+//  * a write answers what landed, not what was sent, and a source that refuses it
+//    is a 409, never a 5xx a client reads as "it may have saved";
+//  * a sync never deletes a recipe, whatever the music server answers;
 //  * the flow read speaks in positions, so a deck holding a track twice works.
 //
 // Run: npm test -- playlists-routes
@@ -29,12 +32,18 @@ process.env.NAVIDROME_URL = 'http://playlists-library.invalid';
 // Every Subsonic call the routes make, recorded, and answered from here.
 const calls: Array<{ method: string; params: URLSearchParams }> = [];
 let playlistEntries: Array<Record<string, unknown>> = [];
+// Set by a test: what a method answers instead of the default.
+const answers = new Map<string, () => Response>();
+const subsonicError = (code: number, message: string) => () =>
+  Response.json({ 'subsonic-response': { status: 'failed', version: '1.16.1', error: { code, message } } });
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input));
   if (url.hostname !== 'playlists-library.invalid') return realFetch(input, init);
   const method = url.pathname.split('/').at(-1)!.replace(/\.view$/, '');
   calls.push({ method, params: url.searchParams });
+  const answer = answers.get(method);
+  if (answer) return answer();
   const ok = (body: Record<string, unknown> = {}) =>
     Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...body } });
   if (method === 'getPlaylist') {
@@ -80,6 +89,7 @@ after(async () => {
 });
 beforeEach(() => {
   calls.length = 0;
+  answers.clear();
   for (const r of recipes.list()) recipes.remove(r.playlistId);
 });
 
@@ -214,4 +224,117 @@ test('the match count is the library\'s own filter, and an empty filter is the w
   // Two energies are not one filter library.db can apply: counted as none.
   const two = await call<{ total: number }>('POST', '/playlists/match', { knobs: { energies: ['low', 'high'], moods: 'garbage' } });
   assert.equal(two.body.total, 5);
+});
+
+test('a write answers what landed: songs the playlist cannot hold are counted out', async () => {
+  // A combined library keeps only the ids the playlist's own server holds.
+  playlistEntries = [{ id: 't-120' }, { id: 't-blocked' }];
+  const made = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Mixed', songIds: ['t-120', 'plex-1', 't-blocked', 'plex-2'] });
+  assert.equal(made.status, 200);
+  assert.deepEqual([made.body.added, made.body.skipped], [2, 2], 'a never-play track that landed is not counted out');
+  const more = await call<{ added: number; skipped: number }>('POST', '/playlists/pl-1/tracks', { songIds: ['t-120', 'plex-3'] });
+  assert.deepEqual([more.body.added, more.body.skipped], [1, 1]);
+});
+
+test('a save that cannot be read back still succeeds, and claims nothing was left out', async () => {
+  answers.set('getPlaylist', () => new Response('busy', { status: 503 }));
+  const made = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Fine', songIds: ['t-120', 't-123'] });
+  assert.equal(made.status, 200);
+  assert.deepEqual([made.body.added, made.body.skipped], [2, 0]);
+});
+
+test('a source that refuses the write is a 409 in plain words; any other failure stays a 500', async () => {
+  // Asked for by name: with no `store`, the station keeps what the server refuses.
+  const save = () => call<{ error: string }>('POST', '/playlists', { name: 'No', songIds: ['t-120'], store: 'server' });
+  answers.set('createPlaylist', subsonicError(0, 'createPlaylist is not supported by the folder music source'));
+  const none = await save();
+  assert.equal(none.status, 409);
+  assert.match(none.body.error, /can't save playlists/);
+  answers.set('createPlaylist', subsonicError(0, 'none of these tracks are in Jellyfin, so its playlist cannot hold them'));
+  const foreign = await save();
+  assert.equal(foreign.status, 409);
+  assert.match(foreign.body.error, /None of these tracks are in Jellyfin/);
+  answers.set('createPlaylist', subsonicError(0, 'internal error'));
+  assert.equal((await save()).status, 500);
+
+  // Unsupported after the create landed: the playlist exists, so never "nothing was saved".
+  answers.clear();
+  answers.set('updatePlaylist', subsonicError(0, 'updatePlaylist is not supported by the thing music source'));
+  assert.equal((await save()).status, 500);
+  // An append is that one call, so there nothing was written.
+  assert.equal((await call('POST', '/playlists/pl-1/tracks', { songIds: ['t-120'] })).status, 409);
+});
+
+// Ids go up 100 at a time and the router judges each request alone.
+test('a first hundred the playlist cannot hold does not refuse the rest', async () => {
+  const foreign = Array.from({ length: 100 }, (_, i) => `plex-${i}`);
+  const own = Array.from({ length: 150 }, (_, i) => `nd-${i}`);
+  const sent = () => calls.filter((c) => c.method === 'createPlaylist' || c.method === 'updatePlaylist')
+    .map((c) => [...c.params.getAll('songId'), ...c.params.getAll('songIdToAdd')]).filter((ids) => ids.length);
+  answers.set('createPlaylist', () => (sent().at(-1)!.some((id) => id.startsWith('nd-'))
+    ? Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', playlist: { id: 'pl-1' } } })
+    : subsonicError(0, 'none of these tracks are in Navidrome, so its playlist cannot hold them')()));
+  playlistEntries = own.map((id) => ({ id }));
+
+  const saved = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Mixed', playlistId: 'pl-1', songIds: [...foreign, ...own] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual([saved.body.added, saved.body.skipped], [150, 100]);
+  assert.deepEqual(sent().slice(1).flat(), own, 'the rest lands, in order');
+
+  calls.length = 0;
+  const none = await call('POST', '/playlists', { name: 'Mixed', playlistId: 'pl-1', songIds: [...foreign, ...foreign.map((id) => `${id}b`)] });
+  assert.equal(none.status, 409, 'nothing in the whole list fits');
+  assert.ok(calls.every((c) => c.method === 'createPlaylist'), 'and nothing was written');
+});
+
+// A source switch leaves every recipe pointing at the old server's playlists,
+// and an outage answers nothing at all. Both used to delete the recipe.
+test('a sync never deletes a recipe', async () => {
+  const { syncAllAfterTag } = await import('../src/music/playlist-sync.js');
+  const recipe = { prompt: 'night roads', seedTrackIds: [], knobs: {}, sources: {} };
+  recipes.upsert({ playlistId: 'pl-old', name: 'Old server', recipe });
+
+  answers.set('getPlaylist', subsonicError(70, 'Playlist not found'));
+  await syncAllAfterTag();
+  assert.ok(recipes.get('pl-old'), 'not on this source: skipped and kept');
+  assert.equal((await call('POST', '/playlists/pl-old/sync')).status, 404);
+  assert.ok(recipes.get('pl-old'));
+
+  answers.set('getPlaylist', () => new Response('down', { status: 502 }));
+  await syncAllAfterTag();
+  assert.equal((await call('POST', '/playlists/pl-old/sync')).status, 500, 'an outage is not "gone"');
+  assert.ok(recipes.get('pl-old'));
+  assert.equal(recipes.get('pl-old')!.lastSyncedAt, null, 'nothing was synced, so the cutoff stands');
+});
+
+test('a playlist saved on the station never reaches the server, and lists beside its own', async () => {
+  const made = await call<{ playlist: { id: string }; added: number; skipped: number; synced: boolean }>('POST', '/playlists', {
+    name: 'Ours', songIds: ['t-120', 't-123'], store: 'station', comment: 'kept here', keepInSync: true,
+    recipe: { prompt: 'night roads', seedTrackIds: [], knobs: {}, sources: {} },
+  });
+  assert.equal(made.status, 200);
+  const { id } = made.body.playlist;
+  assert.deepEqual([made.body.added, made.body.skipped, made.body.synced], [2, 0, true]);
+  assert.deepEqual(calls, []);
+  assert.ok(recipes.get(id), 'a station playlist can follow a recipe too');
+
+  answers.set('getPlaylists', () => Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', playlists: { playlist: [{ id: 'pl-1', name: 'Late Drive', songCount: 3 }] } } }));
+  const { body } = await call<{ playlists: Array<{ id: string; source: string; songCount: number; comment: string; synced: boolean }> }>('GET', '/playlists');
+  assert.deepEqual(body.playlists.map((p) => [p.id, p.source, p.songCount, p.comment, p.synced]), [[id, 'station', 2, 'kept here', true], ['pl-1', 'server', 3, '', false]]);
+  const opened = await call<Detail>('GET', `/playlists/${id}`);
+  assert.deepEqual(opened.body.entries.map((e) => [e.id, e.bpm]), [['t-120', 120], ['t-123', 123]]);
+  assert.ok(!('missing' in opened.body.entries[0]!), 'said only of a track the library lost');
+
+  assert.equal((await call('PATCH', `/playlists/${id}`, { name: 'Ours II' })).status, 200);
+  assert.equal((await call('DELETE', `/playlists/${id}/tracks`, { indexes: [0] })).status, 200);
+  const after = await call<Detail>('GET', `/playlists/${id}`);
+  assert.deepEqual([after.body.name, after.body.entries.map((e) => e.id)], ['Ours II', ['t-123']]);
+  assert.equal((await call('DELETE', `/playlists/${id}`)).status, 200);
+  assert.equal(recipes.get(id), undefined);
+});
+
+test('the stores read is not mistaken for a playlist called "stores"', async () => {
+  const { status, body } = await call<{ server: boolean; default: string }>('GET', '/playlists/stores');
+  assert.equal(status, 200);
+  assert.deepEqual(body, { server: true, default: 'server' });
 });

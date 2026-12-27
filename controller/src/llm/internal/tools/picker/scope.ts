@@ -9,6 +9,7 @@ import { withoutExplicit } from '../../../../music/explicit-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
+import { leanBpmOf, leanTowardsTempo } from '../../../../music/tempo-lean.js';
 import { SEED_NOT_A_PICK_CLAUSE } from '../../../../util/pick-seed.js';
 import { slim } from './slim.js';
 import { intersectEpisodeSource, type ArtistEpisodeSource } from '../../../../music/episode-source.js';
@@ -21,6 +22,10 @@ export interface PickerScope {
   recentIds: Set<string>;
   // lowercased "title|artist" — backfilled entries lack ids
   recentKeys: Set<string>;
+  // The request path only: another copy of a recent or queued song, under an id
+  // `recentIds` can't hold (queue.requestRepeats). collect() adds the ids it
+  // names to `recentIds`, so every reader of that set treats the copy as recent.
+  repeatOf: ((song: any) => unknown) | null;
   // Count-based HARD no-repeat set (last N distinct plays), non-relaxable: a
   // track here survives the starvation cascade, so the agent cannot re-pick a
   // just-played song. From show-recency.hardRecentFor: the last N distinct
@@ -82,6 +87,10 @@ export interface PickerScope {
   // tracksTowardJourney tool is registered closing over it, so the agent sees
   // only the tracks near it.
   audioWaypoint: number[] | null;
+  // The tempo of the track this pick follows, set only while New Style Stem
+  // Blend runs: every shuffled source then leans towards it (music/tempo-lean.ts).
+  // A preference, never a lock. null = no lean; not set on the request path.
+  tempoAnchorBpm: number | null;
   // Request path only: registers identifyRequestedTrack. No-op unless a
   // web-search provider is ready. Never set on the per-track picker.
   resolveReferences: boolean;
@@ -103,6 +112,7 @@ const NO_SCOPE: PickerScope = {
   episodeSource: null,
   recentIds: new Set(),
   recentKeys: new Set(),
+  repeatOf: null,
   hardRecentIds: new Set(),
   hardRecentKeys: new Set(),
   genreLock: null,
@@ -121,6 +131,7 @@ const NO_SCOPE: PickerScope = {
   excludedIds: null,
   listenerFavourites: null,
   audioWaypoint: null,
+  tempoAnchorBpm: null,
   resolveReferences: false,
   evidenceSearch: undefined,
   requestText: null,
@@ -136,6 +147,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 type CollectOptions = {
   maxPerArtist?: number;
   order?: 'source';
+  // What the listener named: offered though it just played, whatever else the
+  // run has shown, so the request path can refuse it by name.
+  keepRecent?: boolean;
   preferredEnergy?: string;
   similarity?: { kind: 'audio' | 'text'; reference: string };
 };
@@ -242,12 +256,22 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // the anchor. No never-starve: a show that excludes its whole pool leaves
     // `seen` empty and the LLM pick is skipped, with the auto.m3u coast behind it.
     if (excludedIds) pool = pool.filter((s: any) => s?.id && !excludedIds.has(s.id));
+    // After every filter above, so the lean only reorders what the show allows,
+    // and before the energy preference, which still leads. A source-ordered list
+    // is an answer, not a draw.
+    if (opts.order !== 'source') {
+      pool = leanTowardsTempo(pool, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
+        library.lastAiredInfo(), Date.now());
+    }
     // A mood's energy request is a preference: matches first, then the same
     // mood fills remaining slots. Explicit locks above still exclude bands.
     // One collector preserves the per-artist cap across both groups.
     if (opts.preferredEnergy) {
       const matches = (s: any) => (s.energy ?? library.get(s.id)?.energy) === opts.preferredEnergy;
       pool = [...pool.filter(matches), ...pool.filter(s => !matches(s))];
+    }
+    if (scope.repeatOf) {
+      for (const s of pool) if (s?.id && !recentIds.has(s.id) && scope.repeatOf(s)) recentIds.add(s.id);
     }
     const accepted = filterPickerCandidates(pool, {
       recentIds,
@@ -258,7 +282,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // Relax track recency for the list, not per source (#2320): once `seen`
       // holds a fresh candidate, a source left with only just-played tracks
       // contributes nothing rather than letting them in beside it.
-      allowTrackRelaxation: !holdsFresh(),
+      allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
       maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
       cap,
     });

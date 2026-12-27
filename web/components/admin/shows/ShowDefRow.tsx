@@ -4,8 +4,9 @@
 import { useRef } from 'react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { Pill, MetaChip } from '../ui';
+import FoldChips from '../FoldChips';
 import { cn } from '../../../lib/cn';
-import { SHOW_COLORS } from '../schedule/lib';
+import { showColorAt } from '../schedule/lib';
 import type { Persona, Show } from './types';
 import { joinNames, showFacets } from './lib';
 import { ShowAvatar } from './ShowAvatar';
@@ -25,7 +26,7 @@ interface ShowDefRowProps {
 // inside the editor.
 export function ShowDefRow({ show: s, index: i, ok, hrs, host, guests, apiBase, onEdit }: ShowDefRowProps) {
   const spineRef = useRef<HTMLSpanElement>(null);
-  useDynamicStyle(spineRef, { background: SHOW_COLORS[i % SHOW_COLORS.length] ?? '#000' });
+  useDynamicStyle(spineRef, { background: showColorAt(i) });
 
   const hostName = host?.name?.trim() || (s.personaId ? 'Unnamed' : '');
   const guestNames = guests.map(g => g.name?.trim() || 'Unnamed');
@@ -71,7 +72,7 @@ export function ShowDefRow({ show: s, index: i, ok, hrs, host, guests, apiBase, 
           )}
         </div>
 
-        <div className="grid min-w-0 flex-1 gap-2.5">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-2.5">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               {(s.programme || (s.banter && guests.length > 0)) && (
@@ -111,11 +112,11 @@ export function ShowDefRow({ show: s, index: i, ok, hrs, host, guests, apiBase, 
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1">
+          <FoldChips small limit={5} noun="details">
             {facets.map(f => (
               <MetaChip key={f.key} accent={f.accent}>{f.label}</MetaChip>
             ))}
-          </div>
+          </FoldChips>
 
           {s.topic.trim() && (
             <p className="line-clamp-2 text-[12px] leading-[1.55] text-muted italic">

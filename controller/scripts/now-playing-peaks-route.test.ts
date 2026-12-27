@@ -172,7 +172,34 @@ test('a private station keeps the read behind the station password', async () =>
   assert.equal((await get('/now-playing/peaks', { 'x-station-auth': 'letmein' })).status, 200);
 });
 
-test('the policy: a stem-blended play starts at byte zero; an unsent row is not stamped yet', () => {
+test('a play brought in by a stem clip starts where the clip does, while it is on air and after', async () => {
+  // Limitless, 25 Dec 2026: 13.5 s of clip, then its file from 20.9 s.
+  const out = { source: 'dj', cueOutSec: 200, stemBlend: { clipPath: '/c.wav', clipSec: 13.5 } };
+  const before = play('prev', out) as any;
+  before.track.crossSec = 0.3;
+  const stem = { source: 'dj', stemSeam: true, cueInSec: 20.9, cueOutSec: 173.4 };
+  queue.current = play('live', stem) as never;
+  queue.history = [before] as never;
+  assert.deepEqual([(await get('/now-playing/peaks')).body].map((b) => [b.cueInMs, b.cueOutMs]), [[7700, 173_400]]);
+
+  // Heard a buffer late: the same play, one back.
+  onAir = 'next';
+  queue.current = play('next', { source: 'dj' }) as never;
+  queue.history = [play('live', stem), before] as never;
+  assert.equal((await get('/now-playing/peaks?songId=live')).body.cueInMs, 7700);
+});
+
+test('the policy: a clip that plays the whole head starts at the file\'s start, and one that takes a play out carries it on', () => {
+  const stem = { source: 'dj', stemSeam: true, cueInSec: 20, cueOutSec: 200 };
+  assert.equal(cueInFor(stem, () => 3, 20), null);
+  assert.equal(cueInFor(stem, () => 3, 21.5), null, 'a head played slowed');
+  assert.equal(cueInFor({ ...stem, cueInSec: undefined, stemCueInSec: 20 }, () => 3, 12), 8);
+  assert.equal(cueInFor({ ...stem, stemSeam: false }, () => 3, 12), 20, 'only into a stem seam');
+  assert.equal(cueOutFor(stem, () => 3, 4), 204);
+  assert.equal(cueOutFor({ source: 'dj' }, () => 3, 4), null);
+});
+
+test('the policy: a stem-blended play starts at byte zero when its clip was not measured; an unsent row is not stamped yet', () => {
   const blended = { track: { id: 'a' }, source: 'dj', sent: true, stemSeam: true, cueInSec: 7.7, cueOutSec: 200 };
   assert.equal(cueInFor(blended, () => 3), null);
   assert.equal(cueOutFor(blended, () => 3), 200);

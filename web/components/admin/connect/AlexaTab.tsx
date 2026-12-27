@@ -9,6 +9,7 @@ import { errorMessage, notify } from '../../../lib/notify';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
 import { Card, Btn, Pill, Seg, Toggle } from '../ui';
+import FoldChips from '../FoldChips';
 
 interface AlexaConnection {
   station: string;
@@ -163,12 +164,12 @@ function AlexaStreamUrlField({
 function Guide({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="presentation" onMouseDown={onClose}>
+    <div className="screen-edges fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="presentation" onMouseDown={onClose}>
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="alexa-guide-title"
-        className="max-h-[90vh] w-full max-w-xl overflow-auto border border-ink bg-bg p-5 text-ink shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-xl overflow-auto border border-ink bg-bg p-5 text-ink shadow-2xl"
         onMouseDown={event => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -288,7 +289,7 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
   });
 
   if (connection.isPending && !data) return <Card title="Alexa"><div className="text-[12px] text-muted">Loading Alexa connection…</div></Card>;
-  if (connection.error && !data) return <Card title="Alexa"><div className="text-[12px] text-red-300">{errorMessage(connection.error)}</div></Card>;
+  if (connection.error && !data) return <Card title="Alexa"><div className="text-[12px] text-[var(--danger)]">{errorMessage(connection.error)}</div></Card>;
   if (!data) return null;
 
   const parsedTokenTtlHours = Number.parseInt(tokenTtlHours, 10);
@@ -325,8 +326,8 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
           sub="Connect this deployment to a skill you own in the Alexa Developer Console."
           right={data.directSkill.enabled ? <Pill tone="accent" dot>enabled</Pill> : <Pill>disabled</Pill>}
         >
-          <div className="grid gap-3">
-            <div className="grid gap-3 border-b border-separator-strong pb-4">
+          <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-1 gap-3 border-b border-separator-strong pb-4">
               <div className="caption">Deployment URLs</div>
               {data.siteUrl ? (
                 <>
@@ -352,7 +353,7 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
                   </div>
                 </>
               ) : (
-                <div className="text-[12px] text-amber-200">
+                <div className="text-[12px] text-vermilion">
                   <code>SITE_URL</code> is not configured. Set it to the public HTTPS origin of this station, restart the controller, then return here.
                 </div>
               )}
@@ -458,9 +459,9 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
                                 {capability.required && <Pill tone="ink">required</Pill>}
                               </div>
                               <div className="mt-1 text-[11px] leading-[1.5] text-muted">{capability.description}</div>
-                              <div className="mt-2 flex flex-wrap gap-1">
+                              <FoldChips small limit={2} noun="intents" className="mt-2">
                                 {capability.intentNames.map(intentName => <code key={intentName} className="border border-separator-strong px-1 py-0.5 text-[10px] text-muted">{intentName}</code>)}
-                              </div>
+                              </FoldChips>
                             </div>
                             <Toggle
                               on={enabled}

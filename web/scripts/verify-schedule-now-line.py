@@ -2,8 +2,8 @@
 """web/scripts/verify-schedule-now-line.py
 
 Evidence that the schedule board's "now" line marks the station's clock: one
-solid line with a time tag in today's column, a dashed one at the same height in
-every other column, placed at the station's minute (not the browser's), and kept
+solid line in today's column, a dashed one at the same height in every other,
+and the time on the hour rail level with them, placed at the station's minute (not the browser's), and kept
 below the sticky hour rail.
 
 Usage: python3 web/scripts/verify-schedule-now-line.py [screenshot.png]
@@ -69,7 +69,7 @@ MEASURE = """() => [...document.querySelectorAll('button[aria-label$=" out of th
     const hours = column.children[1]?.firstElementChild;
     const line = hours?.firstElementChild;
     if (!line || line.getAttribute('aria-hidden') !== 'true') return null;
-    const tag = line.querySelector('span');
+    const tag = document.querySelector('[data-schedule-now="tag"]');
     const lb = line.getBoundingClientRect(), tb = tag?.getBoundingClientRect();
     return {
       day: btn.getAttribute('aria-label').replace('Fold ', '').replace(' out of the way', ''),
@@ -78,15 +78,14 @@ MEASURE = """() => [...document.querySelectorAll('button[aria-label$=" out of th
       dashed: getComputedStyle(line).borderTopStyle === 'dashed',
       z: Number(getComputedStyle(line).zIndex),
       tag: tag ? tag.textContent : null,
-      tagRightGap: tb ? lb.right - tb.right : null,
+      tagInColumn: !!line.textContent,
+      tagOff: tb ? (tb.top + tb.bottom) / 2 - (lb.top + lb.bottom) / 2 : null,
     };
   })
   .filter(Boolean)"""
 
 TITLE_CLEARANCE = """() => {
-  const btn = document.querySelector('button[aria-label="Fold Wednesday out of the way"]');
-  const hours = btn.parentElement.parentElement.children[1].firstElementChild;
-  const tag = hours.firstElementChild.querySelector('span');
+  const tag = document.querySelector('[data-schedule-now="tag"]');
   const badge = tag.getBoundingClientRect();
   const titles = [...document.querySelectorAll('button[data-schedule-run] > span:first-child')];
   const overlaps = titles.flatMap(title => {
@@ -128,9 +127,10 @@ with sync_playwright() as p:
     check("today's line is solid with the station's time",
           len(today) == 1 and not today[0]["dashed"] and today[0]["tag"] == EXPECT_TAG,
           json.dumps(today))
-    check("the other days are dashed and carry no tag",
-          len(others) == 6 and all(c["dashed"] and c["tag"] is None for c in others),
-          json.dumps([(c["day"], c["dashed"], c["tag"]) for c in others]))
+    check("the other days are dashed, and no column carries the tag",
+          len(others) == 6 and all(c["dashed"] for c in others)
+          and not any(c["tagInColumn"] for c in cols),
+          json.dumps([(c["day"], c["dashed"], c["tagInColumn"]) for c in cols]))
 
     if cols:
         want = cols[0]["hourPx"] * EXPECT_MINUTE / 60
@@ -140,9 +140,9 @@ with sync_playwright() as p:
         check("the line stays under the sticky hour rail (z-10)",
               all(c["z"] < 10 for c in cols), f"z={cols[0]['z']}")
     if today:
-        check("the tag sits at the right edge of the line",
-              today[0]["tagRightGap"] is not None and abs(today[0]["tagRightGap"]) <= 1,
-              f"gap={today[0]['tagRightGap']}")
+        check("the tag is level with the line",
+              today[0]["tagOff"] is not None and abs(today[0]["tagOff"]) <= 1.5,
+              f"off={today[0]['tagOff']}")
 
     if SHOT:
         pg.screenshot(path=SHOT, full_page=True)

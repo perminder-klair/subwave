@@ -51,7 +51,7 @@ test('every field has a no-constraint default, so a caller states only what it c
   // The locks must default to null/empty rather than undefined: `undefined`
   // reads the same at a call site but means "field absent" to anything that
   // enumerates the scope, which is how a dropped lock hid before.
-  for (const k of ['genreLock', 'eraLock', 'moodLock', 'energyLock', 'vocalLock', 'minTrackSec', 'playlistLock', 'playlistTracks', 'excludedIds', 'audioWaypoint'] as const) {
+  for (const k of ['genreLock', 'eraLock', 'moodLock', 'energyLock', 'vocalLock', 'minTrackSec', 'playlistLock', 'playlistTracks', 'excludedIds', 'audioWaypoint', 'tempoAnchorBpm'] as const) {
     assert.equal(s[k], null, `${k} must default to null`);
   }
   assert.equal(s.resolveReferences, false);

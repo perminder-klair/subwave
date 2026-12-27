@@ -1531,6 +1531,8 @@ duck_voice = ref($p)
 $(cat "$WORK/duck-def.liq")
 # Fade out now (S7) rides the voice duck's normal side: 1 outside a fade.
 def fade_out_gain() = 1. end
+# Stop speech (#2759) rides its special side: 1 outside a stop.
+def speech_stop_gain() = 1. end
 music_bus = once(single("/work/duck-music.wav"))
 # The voice becomes available at 5 s of the clock, as a pushed voice_queue
 # clip does, and unavailable when it ends.

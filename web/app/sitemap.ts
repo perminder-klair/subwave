@@ -51,6 +51,7 @@ const ROUTES = [
   '/news',
   '/changelog',
   '/cloud',
+  '/press',
   '/privacy',
   '/terms',
 ];
@@ -61,6 +62,9 @@ const ROUTES = [
 // and a sitemap must not advertise URLs that declare themselves non-canonical.
 const STATION_ROUTES = new Set(['/', '/listen', '/privacy', '/terms']);
 
+// These 404 off the project's own host, which SUBWAVE_INDEX_ALL does not make.
+const OFFICIAL_HOST_ROUTES = new Set(['/cloud', '/press']);
+
 // Rendered per-request so SITE_URL (and the news list) come from the runtime
 // container env rather than image-build time: the published GHCR image can't
 // know the operator's domain. Same reasoning in robots.ts.
@@ -68,9 +72,8 @@ export const dynamic = 'force-dynamic';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const now = new Date();
-  // /cloud 404s off the project's own host, which SUBWAVE_INDEX_ALL does not make.
   const routes = (IS_OFFICIAL_SITE ? ROUTES : ROUTES.filter((r) => STATION_ROUTES.has(r)))
-    .filter((r) => r !== '/cloud' || IS_OFFICIAL_HOST);
+    .filter((r) => IS_OFFICIAL_HOST || !OFFICIAL_HOST_ROUTES.has(r));
   // Dispatches are shared content — official sitemap only, same reasoning as
   // STATION_ROUTES above.
   const news = IS_OFFICIAL_SITE ? getAllNews() : [];

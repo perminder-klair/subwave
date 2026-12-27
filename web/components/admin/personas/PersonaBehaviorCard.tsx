@@ -1,9 +1,10 @@
 'use client';
 import { useId } from 'react';
-import { useController, type Control } from 'react-hook-form';
+import { useController, useWatch, type Control } from 'react-hook-form';
 import type { PersonasFormValues } from './types';
 import { FREQUENCIES, LINK_STYLES, SCRIPT_LENGTHS, TONE_DIALS, toneBandIndex } from './constants';
-import { Card, Toggle } from '../ui';
+import { Card } from '../ui';
+import { deskFrequency } from './desk-demo';
 import { SteppedFader } from './SteppedFader';
 import { ToneKnob } from './ToneKnob';
 import { SelectField } from '../../../lib/form-fields';
@@ -25,12 +26,16 @@ export function PersonaBehaviorCard({ index, control }: PersonaBehaviorCardProps
   const identLines = useController({ control, name: `personas.${index}.identLines` });
   const identLinesId = useId();
   const identAria = fieldAria(identLinesId, identLines.fieldState.error, { hasDescription: true });
-  const djMode = useController({ control, name: `personas.${index}.djMode` });
+  const djMode = useWatch({ control, name: `personas.${index}.djMode` });
   const linkStyle = useController({ control, name: `personas.${index}.linkStyle` });
   const humour = useController({ control, name: `personas.${index}.humour` });
   const localColour = useController({ control, name: `personas.${index}.localColour` });
   const warmth = useController({ control, name: `personas.${index}.warmth` });
   const dials = { humour, localColour, warmth } as const;
+
+  const setFrequency = frequency.field.value || 'moderate';
+  const airs = deskFrequency(setFrequency, !!djMode);
+  const bumped = airs === setFrequency ? undefined : FREQUENCIES.find(f => f.id === airs);
 
   return (
     <Card flat title="Behaviour" sub="how this persona talks">
@@ -44,6 +49,11 @@ export function PersonaBehaviorCard({ index, control }: PersonaBehaviorCardProps
             value={frequency.field.value || 'moderate'}
             onChange={frequency.field.onChange}
           />
+          {bumped && (
+            <div className="field-hint mt-1.5">
+              DJ mode is on, so it talks one step more: <span className="font-bold text-[var(--ink)]">{bumped.label}</span>.
+            </div>
+          )}
 
           <div className="rule-label">script length</div>
           <SteppedFader
@@ -62,7 +72,7 @@ export function PersonaBehaviorCard({ index, control }: PersonaBehaviorCardProps
           />
         </div>
 
-        {/* Right: the character. Tone, the DJ-mode switch, and station IDs. */}
+        {/* Right: the character. Tone and station IDs. */}
         <div className="mt-4 lg:mt-0">
           <div className="rule-label">tone</div>
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
@@ -84,22 +94,6 @@ export function PersonaBehaviorCard({ index, control }: PersonaBehaviorCardProps
           </div>
           <div className="field-hint mt-3 leading-snug">
             Added on top of the soul. 4–6 adds nothing to the prompt; lower or higher shifts the voice.
-          </div>
-
-          <div className="rule-label">DJ mode</div>
-          <div className="grid grid-cols-[1fr_auto] items-center gap-4">
-            <div>
-              <div className="text-[13px] font-bold">Work the desk like a real DJ</div>
-              <div className="mt-0.5 text-[11px] leading-snug text-muted">
-                Back-announces, teases what&apos;s next, runs callbacks across the hour and
-                talks more often. Off, this persona only narrates between tracks.
-              </div>
-            </div>
-            <Toggle
-              on={djMode.field.value}
-              onClick={() => djMode.field.onChange(!djMode.field.value)}
-              ariaLabel="Work the desk like a real DJ"
-            />
           </div>
 
           <div className="rule-label">station IDs</div>

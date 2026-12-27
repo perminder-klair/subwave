@@ -255,7 +255,7 @@ class RecordingDetector:
     def separate(self, y):
         return {"vocals": y}
 
-    def detect(self, y, sr, librosa, *, mix_floor, min_loud=0.0, stems=None):
+    def detect(self, y, sr, librosa, *, mix_floor, min_loud=0.0):
         self.calls.append({"mix_floor": mix_floor, "min_loud": min_loud})
         return []
 
@@ -268,7 +268,7 @@ rec = RecordingDetector()
 saved_log = aw.log
 aw.log = lambda *_a: None
 try:
-    ranges, _cached = aw.demucs_head(rec, fake_load, None)
+    ranges = aw.demucs_head(rec, fake_load, None)
     assert ranges == [], ranges
     outro = {}
     assert aw.demucs_tail(rec, fake_load, None, 200.0, outro) is True

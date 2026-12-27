@@ -43,6 +43,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rmSync, statSync } from 'node:fs';
 import { createTempDir } from './test-utils/temp-dir.js';
+import { claimLibraryCreation } from '../src/music/library-db/creator.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -55,7 +56,7 @@ import {
   unpackObservatory,
   type RawTrack,
 } from '../../web/components/observatory/data.js';
-import { observatoryNodes, packNodes } from '../src/music/observatory-payload.js';
+import { observatoryNodes, packMapRows } from '../src/music/observatory-payload.js';
 
 const N = Math.max(1000, Number(process.env.OBS_SCALE_N) || 200_000);
 const AUDIO_N = Math.min(N, 50_000); // audio vectors are 2 KB each — cap the seed, extrapolate
@@ -193,6 +194,8 @@ function projectRows(rows: any[]) {
 async function main() {
   const stateDir = createTempDir(join(process.env.OBS_SCALE_TMP || tmpdir(), 'subwave-obs-scale-'));
   process.env.STATE_DIR = stateDir;
+  // Seeds a scratch library in its own temp dir (music/library-db/creator.ts).
+  claimLibraryCreation('bench: scratch library');
   console.log(`observatory scale test — N=${N.toLocaleString()} tracks (state: ${stateDir})`);
 
   // Imported AFTER STATE_DIR is set so DB_PATH resolves into the temp dir.
@@ -308,9 +311,9 @@ async function main() {
       const { out: json, ms: strMs } = timed('JSON.stringify (rows)', () => JSON.stringify({ tracks: projected }));
       const { out: gz, ms: gzMs } = timed('gzip (Caddy does this per request)', () => gzipSync(json));
       console.log(`      rows payload: ${mb(json.length)} raw → ${mb(gz.length)} gzipped`);
-      const { out: packedJson, ms: packMs } = timed('pack + JSON.stringify (columns, what the map asks for)', () =>
-        JSON.stringify({ packed: packNodes(projected) }));
-      console.log(`      columns payload: ${mb(packedJson.length)} raw → ${mb(gzipSync(packedJson).length)} gzipped`);
+      const { out: packedJson, ms: packMs } = timed('pack + JSON.stringify (the map, without its history)', () =>
+        JSON.stringify({ packed: packMapRows(rows) }));
+      console.log(`      map payload: ${mb(packedJson.length)} raw → ${mb(gzipSync(packedJson).length)} gzipped`);
       const { out: back } = timed('client unpack', () => unpackObservatory(JSON.parse(packedJson).packed));
       assert.equal(back.length, projected.length, 'every node survives the round trip');
       assert.ok(projMs + strMs < 30_000, `projection+stringify under 30 s (took ${(projMs + strMs).toFixed(0)} ms)`);

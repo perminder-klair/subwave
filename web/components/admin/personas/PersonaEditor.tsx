@@ -9,6 +9,7 @@ import { personaSubmitUrl } from '../../../lib/repo';
 import { DIAL_NEUTRAL, type WinkfoldPack } from './constants';
 import { EditorDialog, EditorFooter } from '../../ui/editor-dialog';
 import { PersonaIdentityCard } from './PersonaIdentityCard';
+import { PersonaDeskCard } from './PersonaDeskCard';
 import { PersonaBehaviorCard } from './PersonaBehaviorCard';
 import { PersonaVoiceCard } from './PersonaVoiceCard';
 import { PersonaSkillsCard } from './PersonaSkillsCard';
@@ -196,6 +197,8 @@ export function PersonaEditor({
           onGenerateAvatar={(pack, seed) => onGenerateAvatar(persona.id, pack, seed)}
           onClearAvatar={() => onClearAvatar(persona.id)}
         />
+
+        <PersonaDeskCard index={index} control={control} effects={data?.values?.transitions?.effects} />
 
         <PersonaBehaviorCard index={index} control={control} />
 

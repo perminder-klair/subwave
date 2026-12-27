@@ -3,6 +3,7 @@
 // settings files the controller just wrote.
 
 import net from 'node:net';
+import { envInt } from '../util/env.js';
 import { cachedAsync } from '../util/ttl-cache.js';
 import { parseDjQueueStatus, type DjQueueStatus } from './skip-policy.js';
 import {
@@ -15,7 +16,7 @@ import {
 const HOST = process.env.LIQUIDSOAP_HOST || 'broadcast';
 /** The mixer's host, for its other ports (the live mic's harbor, S20). */
 export const MIXER_HOST = HOST;
-const PORT = parseInt(process.env.LIQUIDSOAP_PORT || '1234', 10);
+const PORT = envInt('LIQUIDSOAP_PORT', 1234, { max: 65_535 });
 
 export function sendCommand(cmd: string, timeoutMs = 3000, { requireComplete = false }: { requireComplete?: boolean } = {}): Promise<string> {
   return new Promise<string>((resolve, reject) => {
@@ -151,6 +152,19 @@ export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'pa
   const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
   if (reply === 'OK') return 'ok';
   if (reply === 'BUSY') return 'busy';
+  if (reply === 'PAUSED') return 'paused';
+  if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
+  return 'error';
+}
+
+// Stop speech (#2759, radio.liq `speech_stop`): fade out the clip on air and
+// drop the rest of its segment. 'idle' when the mixer is saying nothing, 'busy'
+// when an earlier press is already stopping it; the rest as fadeOutTrack.
+export async function stopSpeechOnAir(): Promise<'ok' | 'busy' | 'idle' | 'paused' | 'unsupported' | 'error'> {
+  const reply = (await sendCommand('speech_stop', 2000)).trim();
+  if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
+  if (reply === 'IDLE') return 'idle';
   if (reply === 'PAUSED') return 'paused';
   if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
   return 'error';
@@ -486,6 +500,12 @@ export async function hasPendingStemPart(file: string): Promise<boolean> {
     if (metadata.includes(file)) return true;
   }
   return false;
+}
+
+// Whether the rendered clip into this track is still in dj_queue. False once the
+// mixer has taken it for air, when only the track itself may follow it.
+export async function hasPendingStemClip(incomingId: string): Promise<boolean> {
+  return (await fetchDjQueue()).clipRidBySubsonicId.has(incomingId);
 }
 
 export async function removePendingStemClip(incomingId: string): Promise<boolean> {

@@ -31,9 +31,9 @@ const tableNames = () => (db.requireDb().prepare(
 
 test('a first open with the write lock held elsewhere opens, and the next open creates the tables', async () => {
   await settings.load();
-  await settings.update({
+    await settings.update({
     audio: { wholeTrackBeatGrids: true },
-    transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true },
+    transitions: { stemMixes: true },
   });
   await db.open({ embeddingDim: 8 });
   // A library from before #2598: a track whose saved grid was measured on

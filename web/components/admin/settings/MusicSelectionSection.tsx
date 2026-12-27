@@ -123,7 +123,7 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                   Each pass gathers candidates from one part of your library, balancing the show&apos;s mood
                   and genre, continuity with the current track, and discovery. <strong>3 is a good
                   start.</strong>{' '}
-                  More passes widen the shortlist with no extra LLM calls.
+                  More passes widen the shortlist with no extra LLM calls.{' '}
                   {SHORTLIST_PASSES_BOUNDS.min}&ndash;{SHORTLIST_PASSES_BOUNDS.max}.
                 </div>
               </div>

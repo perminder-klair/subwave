@@ -1,6 +1,6 @@
 'use client';
 
-// The crate: every playlist on the music server as a sleeve, so the page opens
+// The crate: every playlist, the music server's and the station's own, as a sleeve, so the page opens
 // on what exists instead of an empty builder. A sleeve says what the set is
 // (covers, length, the shape of its energy), whether it follows a recipe, and
 // which shows air it, and it carries the things done to a whole playlist:
@@ -13,12 +13,12 @@
 import { useMemo, useState } from 'react';
 import { useIntersectionObserver } from 'usehooks-ts';
 import {
-  CalendarClock, Copy, FilePlus2, MoreHorizontal, Pencil, Radio, RefreshCw, Search, Shuffle, Trash2,
+  CalendarClock, Copy, CopyPlus, FilePlus2, MoreHorizontal, Pencil, Radio, RefreshCw, Search, Shuffle, Trash2,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { adminJson, useAdminMutation, type AdminFetch } from '@/lib/admin-query';
 import { errorMessage, notify } from '@/lib/notify';
-import { PLAYLIST_NAME_MAX } from '@/lib/schemas.generated';
+import { PLAYLIST_NAME_MAX, type PlaylistStore } from '@/lib/schemas.generated';
 import { Button } from '../../ui/button';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { EmptyState } from '../../ui/empty-state';
@@ -29,11 +29,12 @@ import {
 import { useCoverThumb } from '../../../hooks/useCoverThumb';
 import { cn } from '../../../lib/cn';
 import { refreshPlaylistCatalogues, removePlaylistFromCatalogues } from '../playlist-cache';
+import { leftOut, type PlaylistReceipt } from '../playlist-receipt';
 import type { QueueBlockResult } from '../library/types';
 import { energyColor, energyKnown } from './bits';
 import { energyPct } from './generate';
 import {
-  fetchPlaylistDetail, playlistKeys, usePlaylistDetailQuery, usePlaylistIndexQuery,
+  fetchPlaylistDetail, playlistKeys, usePlaylistDetailQuery, usePlaylistIndexQuery, usePlaylistStoresQuery,
 } from './queries';
 import type { RecipePreset } from './recipe';
 import { PRESETS } from './recipe';
@@ -115,7 +116,7 @@ function MiniEnergy({ entries }: { entries: RawTrackRow[] }) {
   );
 }
 
-function Sleeve({ adminFetch, enabled, playlist: p, busy, onOpen, onQueue, onDuplicate, onRename, onSync, onDelete }: {
+function Sleeve({ adminFetch, enabled, playlist: p, busy, copyTo, onOpen, onQueue, onDuplicate, onCopy, onRename, onSync, onDelete }: {
   adminFetch: AdminFetch;
   enabled: boolean;
   playlist: PlaylistSummary;
@@ -123,6 +124,9 @@ function Sleeve({ adminFetch, enabled, playlist: p, busy, onOpen, onQueue, onDup
   onOpen: () => void;
   onQueue: (order: 'natural' | 'shuffle') => void;
   onDuplicate: () => void;
+  // The other place this playlist could also live, or null when there is none.
+  copyTo: PlaylistStore | null;
+  onCopy: () => void;
   onRename: () => void;
   onSync: () => void;
   onDelete: () => void;
@@ -175,6 +179,11 @@ function Sleeve({ adminFetch, enabled, playlist: p, busy, onOpen, onQueue, onDup
               <DropdownMenuItem onSelect={onDuplicate} disabled={!p.songCount}>
                 <Copy className="size-3.5" /> Duplicate
               </DropdownMenuItem>
+              {copyTo && (
+                <DropdownMenuItem onSelect={onCopy} disabled={!p.songCount}>
+                  <CopyPlus className="size-3.5" /> Copy to {copyTo === 'station' ? 'the station' : 'the music server'}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={onRename}>
                 <Pencil className="size-3.5" /> Rename
               </DropdownMenuItem>
@@ -197,8 +206,16 @@ function Sleeve({ adminFetch, enabled, playlist: p, busy, onOpen, onQueue, onDup
         </div>
         {p.comment && <p className="line-clamp-2 text-[12px] leading-[1.45] text-muted italic">{p.comment}</p>}
         <MiniEnergy entries={entries} />
-        {(p.synced || shows.length > 0 || p.public === false) && (
+        {(p.synced || shows.length > 0 || p.public === false || p.source === 'station') && (
           <div className="mt-auto flex flex-wrap gap-1 pt-0.5">
+            {p.source === 'station' && (
+              <span
+                className="border border-separator-strong px-[5px] py-px font-mono text-[9px] font-bold tracking-[0.06em] text-muted uppercase"
+                title="kept by the station, not on the music server: it can mix libraries and survives a change of music source"
+              >
+                station
+              </span>
+            )}
             {p.synced && (
               <span
                 className="flex items-center gap-1 border border-[var(--accent)] px-[5px] py-px font-mono text-[9px] font-bold tracking-[0.06em] text-vermilion uppercase"
@@ -245,6 +262,7 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
   const queryClient = useQueryClient();
   const index = usePlaylistIndexQuery(adminFetch, enabled);
   const playlists = index.data ?? null;
+  const stores = usePlaylistStoresQuery(adminFetch, enabled).data;
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -293,9 +311,10 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
     request: (p, fetcher) => adminJson(fetcher, `/playlists/${encodeURIComponent(p.id)}/sync`, { method: 'POST' }),
     onDone: (_result, p, client) => refreshPlaylistCatalogues(client, [p.id]),
   });
-  const duplicateMutation = useAdminMutation<unknown, PlaylistSummary>({
+  // A duplicate stays where its original lives; a copy goes to the other place.
+  const duplicateMutation = useAdminMutation<PlaylistReceipt, { p: PlaylistSummary; to?: PlaylistStore }>({
     adminFetch,
-    request: async (p, fetcher) => {
+    request: async ({ p, to }, fetcher) => {
       const detail = await queryClient.fetchQuery({
         queryKey: playlistKeys.detail(p.id),
         queryFn: ({ signal }) => fetchPlaylistDetail(fetcher, p.id, signal),
@@ -304,7 +323,8 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: `${p.name} copy`.slice(0, PLAYLIST_NAME_MAX),
+          name: to ? p.name : `${p.name} copy`.slice(0, PLAYLIST_NAME_MAX),
+          store: to ?? p.source,
           songIds: detail.entries.map(e => e.id),
           comment: detail.comment || undefined,
           public: detail.public,
@@ -312,7 +332,7 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
         }),
       });
     },
-    onDone: (_result, _p, client) => refreshPlaylistCatalogues(client),
+    onDone: (_result, _vars, client) => refreshPlaylistCatalogues(client),
   });
 
   const run = async (p: PlaylistSummary, work: () => Promise<void>) => {
@@ -350,10 +370,10 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
           <div className="min-w-0">
             <Eyebrow className="text-vermilion">playlists · the crate</Eyebrow>
             <h1 className="mt-1.5 text-[22px] font-extrabold tracking-[-0.02em]">
-              Build a set, hear how it flows, save it to the music server.
+              Build a set, hear how it flows, save it.
             </h1>
             <p className="mt-1 max-w-[62ch] text-[11px] leading-[1.6] text-muted">
-              Every playlist on Navidrome is here. Describe a vibe and the station assembles an ordered set from
+              Every playlist is here, the music server&apos;s and the station&apos;s own. Describe a vibe and the station assembles an ordered set from
               its library; reshape it by hand, then pin it to a show or put it straight on air.
             </p>
           </div>
@@ -428,7 +448,7 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
           <section className="card">
             <EmptyState
               title="The music server did not answer"
-              description="Playlists live on Navidrome, so the crate is empty until it does. You can still build a set and save it once it is back."
+              description="Playlists live on the music server, so the crate is empty until it does. You can still build a set and save it once it is back."
               action={<Btn onClick={() => { void index.refetch(); }}>Try again</Btn>}
             />
           </section>
@@ -458,7 +478,17 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
               busy={busyId === p.id}
               onOpen={() => onOpen(p)}
               onQueue={order => { void queueOnAir(p, order); }}
-              onDuplicate={() => { void run(p, async () => { await duplicateMutation.mutateAsync(p); notify.ok(`Duplicated “${p.name}”`); }); }}
+              onDuplicate={() => { void run(p, async () => { await duplicateMutation.mutateAsync({ p }); notify.ok(`Duplicated “${p.name}”`); }); }}
+              copyTo={p.source === 'station' ? (stores?.server ? 'server' : null) : stores ? 'station' : null}
+              onCopy={() => {
+                const to = p.source === 'station' ? 'server' : 'station';
+                void run(p, async () => {
+                  const missed = leftOut(await duplicateMutation.mutateAsync({ p, to }));
+                  const text = `Copied “${p.name}” to ${to === 'station' ? 'the station' : 'the music server'}`;
+                  if (missed) notify.info(`${text}. ${missed}`);
+                  else notify.ok(text);
+                });
+              }}
               onRename={() => { setRenameValue(p.name); setRenaming(p); }}
               onSync={() => {
                 void run(p, async () => {

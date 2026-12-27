@@ -52,3 +52,16 @@ test('the 25 ms levels fill the desk bar spacing like the loudness curve; decode
   assert.equal(storedWaveformScale('sample-peak'), false);
   assert.equal(storedWaveformScale(undefined), false);
 });
+
+test('a held playhead keeps its view past the page turn, and lets go once it runs off', async () => {
+  const { waveformSnapPosition } = await import('./waveform-timeline');
+  // Grabbed at 29 s and dragged 3 s later: free it turns the page, held it follows the hand.
+  assert.deepEqual(waveformSnapPosition(32), { snappedSeconds: 30, playheadPercent: 25 + 2 / 30 * 50 });
+  assert.deepEqual(waveformSnapPosition(32, 0), { snappedSeconds: 0, playheadPercent: 25 + 32 / 30 * 50 });
+  // Dragged back over the start of its view.
+  assert.deepEqual(waveformSnapPosition(54, 60), { snappedSeconds: 60, playheadPercent: 15 });
+  // Off either end, or on another track, the view turns as usual.
+  assert.equal(waveformSnapPosition(43, 0).snappedSeconds, 30);
+  assert.equal(waveformSnapPosition(47, 60).snappedSeconds, 30);
+  assert.equal(waveformSnapPosition(2, 180).snappedSeconds, 0);
+});

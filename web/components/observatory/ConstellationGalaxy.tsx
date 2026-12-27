@@ -47,6 +47,9 @@ interface Props {
   // The camera to open on (a shared link's), and every settled camera after.
   initialView?: View | null;
   onViewChange?: (v: View) => void;
+  // The map sits in a page that scrolls (the showcase): a plain wheel scrolls the
+  // page past it, and only a pinch or a held Ctrl/⌘ zooms.
+  inPage?: boolean;
 }
 
 export interface LiveMarks {
@@ -235,6 +238,7 @@ export default function ConstellationGalaxy({
   onLasso,
   initialView,
   onViewChange,
+  inPage = false,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -450,7 +454,8 @@ export default function ConstellationGalaxy({
     invalidate();
   }, [palette, invalidate]);
 
-  // geometry, rebuilt only when the dataset changes
+  // geometry, rebuilt only when the layout changes: `centers` is made with the
+  // positions, and a refresh that only moves the history keeps it
   const entranceStart = useRef(0);
   const entranceRaf = useRef<number | null>(null);
   // The sky draws itself in once. A refreshed library (the periodic
@@ -549,7 +554,7 @@ export default function ConstellationGalaxy({
       invalidate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lib, reducedMotion, renderNow, invalidate]);
+  }, [lib.centers, reducedMotion, renderNow, invalidate]);
   useEffect(
     () => () => {
       // Reset the ids too: StrictMode remounts rerun the effects, and a stale
@@ -754,6 +759,8 @@ export default function ConstellationGalaxy({
     }
   };
   const onWheel = useCallback((e: WheelEvent) => {
+    // A trackpad pinch arrives as a wheel with ctrlKey set.
+    if (inPage && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const r = wrapRef.current!.getBoundingClientRect();
     const { ox, oy, f } = fit(r.width, r.height);
@@ -765,7 +772,7 @@ export default function ConstellationGalaxy({
       const uy = (vby - v.ty) / v.k;
       return { k: k2, tx: vbx - ux * k2, ty: vby - uy * k2 };
     });
-  }, []);
+  }, [inPage]);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -1061,6 +1068,18 @@ export default function ConstellationGalaxy({
               {i + 1}
             </span>
           ))}
+          {/* The rings that spread from a star are HTML, not circles in the SVG
+              below: there each frame of one repaints the whole overlay. */}
+          {live?.onAir && !reducedMotion && (
+            <span key={live.onAir.id} className="cmap-ripple" style={{ transform: `translate(${live.onAir.x}px, ${live.onAir.y}px)` }}>
+              <i />
+            </span>
+          )}
+          {selected && (
+            <span key={`sel-${selected.id}`} className="cmap-ripple" style={{ transform: `translate(${selected.x}px, ${selected.y}px)` }}>
+              <i />
+            </span>
+          )}
         </div>
       </div>
 
@@ -1147,18 +1166,6 @@ export default function ConstellationGalaxy({
                 strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
               />
-              {!reducedMotion && (
-                <circle
-                  cx={live.onAir.x}
-                  cy={live.onAir.y}
-                  r={14}
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth={1.4}
-                  vectorEffect="non-scaling-stroke"
-                  className="cmap-ripple"
-                />
-              )}
             </g>
           )}
           {loop && loop.length > 1 && (
@@ -1201,18 +1208,6 @@ export default function ConstellationGalaxy({
               strokeWidth={1.3}
               vectorEffect="non-scaling-stroke"
               style={{ transition: 'r .15s cubic-bezier(.2,.7,.2,1)' }}
-            />
-          )}
-          {selected && (
-            <circle
-              cx={selected.x}
-              cy={selected.y}
-              r={14}
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth={1.4}
-              vectorEffect="non-scaling-stroke"
-              className="cmap-ripple"
             />
           )}
         </g>

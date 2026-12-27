@@ -4,8 +4,8 @@ import { stemChecks, stemHandoffs, stemVerdict, type HandoffItem, type StemStatu
 import { findStemPair, type PairCandidate } from '../src/music/stem-pair-finder.js';
 
 const facts = (over: Partial<StemStatusFacts> = {}): StemStatusFacts => ({
-  stemsEnabled: true, style: 'new-style', blends: true, beats: false, legacyBlends: false, pairDrain: true,
-  wholeTrackGrids: true, stemCache: false, separator: true, quietOnly: false, djMode: true, ...over,
+  stemMixes: true, pairDrain: true,
+  wholeTrackGrids: true, separator: true, quietOnly: false, djMode: true, ...over,
 });
 const blocked = (over: Partial<StemStatusFacts>) =>
   stemChecks(facts(over)).filter(c => c.state === 'blocked').map(c => c.id);
@@ -13,7 +13,6 @@ const verdict = (over: Partial<StemStatusFacts>) => stemVerdict(stemChecks(facts
 
 test('each condition that stops every stem transition is named on its own', () => {
   assert.equal(verdict({}), 'ready');
-  assert.deepEqual(blocked({ blends: false }), ['mix-chosen']);
   assert.deepEqual(blocked({ pairDrain: false }), ['pair-aware']);
   assert.deepEqual(blocked({ wholeTrackGrids: false }), ['beat-grids']);
   assert.deepEqual(blocked({ quietOnly: true }), ['quiet-only']);
@@ -21,14 +20,8 @@ test('each condition that stops every stem transition is named on its own', () =
   assert.deepEqual(blocked({ djMode: false }), ['dj-mode']);
 });
 
-test('legacy is judged on its own switch and its cache, never on grids or quiet-only', () => {
-  const legacy = { style: 'legacy', blends: false, wholeTrackGrids: false, quietOnly: true } as const;
-  assert.deepEqual(blocked({ ...legacy }), ['mix-chosen', 'stem-cache']);
-  assert.equal(verdict({ ...legacy, legacyBlends: true, stemCache: true }), 'ready');
-});
-
 test('off is off whatever else is wrong, and an unprobed analyzer is not a fault', () => {
-  assert.equal(verdict({ stemsEnabled: false, pairDrain: false }), 'off');
+  assert.equal(verdict({ stemMixes: false, pairDrain: false }), 'off');
   assert.equal(verdict({ separator: null }), 'checking');
   assert.equal(verdict({ separator: null, djMode: false }), 'blocked');
 });

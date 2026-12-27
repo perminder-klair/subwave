@@ -1,14 +1,17 @@
-/* The display uses fixed hardware colours. Meter bars use the Web Audio analyser when available and
-   CSS keyframes otherwise. */
+/* The display uses fixed hardware colours; its levels and wave are a canvas (UnitScreen.tsx). */
 
-@keyframes unit-bar {
-  0%, 100% { transform: scaleY(0.28); }
-  35% { transform: scaleY(1); }
-  60% { transform: scaleY(0.62); }
-}
 @keyframes unit-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
+}
+@keyframes unit-words {
+  from { opacity: 0.2; }
+}
+@keyframes unit-voice {
+  0%, 100% { opacity: 0.45; }
+  30% { opacity: 0.9; }
+  55% { opacity: 0.6; }
+  75% { opacity: 1; }
 }
 
 /* chassis */
@@ -117,6 +120,26 @@
   background-position: center;
   background-repeat: no-repeat;
 }
+/* The cone lit from behind while the DJ talks, through the same holes. Only
+   its opacity moves. */
+.grilleVoice {
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in oklab, var(--accent, #d94b2a) 82%, #fff),
+    color-mix(in srgb, var(--accent, #d94b2a) 70%, transparent) 38%,
+    transparent 72%
+  );
+  -webkit-mask-image: radial-gradient(circle at center, #000 2.6px, transparent 3px);
+  -webkit-mask-size: 9px 9px;
+  mask-image: radial-gradient(circle at center, #000 2.6px, transparent 3px);
+  mask-size: 9px 9px;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.grilleVoiceOn {
+  opacity: 0.75;
+  animation: unit-voice 1.3s ease-in-out infinite;
+}
 .grilleShade {
   box-shadow:
     inset 0 2px 6px rgba(0, 0, 0, 0.28),
@@ -197,6 +220,7 @@
     inset 0 0 0 7px rgba(255, 255, 255, 0.04);
 }
 .knobInner {
+  transform: rotate(var(--rot, 0deg));
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 20%,
@@ -205,9 +229,7 @@
   );
   box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.1), 0 0 0 1px color-mix(in oklab, var(--u-knob) 70%, #000);
 }
-/* The pointer's angle is set on the face itself (Knob in UnitSkin.tsx). */
-.volInner { transform: rotate(var(--rot, -38deg)); }
-.logInner { transform: rotate(var(--rot, 24deg)); }
+/* The pointer's angle is set on the face itself (Knob in UnitParts.tsx). */
 .knobMarkAccent {
   background: var(--accent, #d94b2a);
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent, #d94b2a) 60%, transparent);
@@ -218,8 +240,11 @@
   background: color-mix(in oklab, var(--ink) 95%, #000);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8);
 }
+.faderTick { background: var(--u-line); }
+/* --at is the stop, 0 to 1, set on the cap itself (DisplayFader). */
 .faderCap {
-  left: 52%;
+  left: calc(var(--at, 0) * (100% - 30px));
+  transition: left 0.16s ease-out;
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 24%,
@@ -255,8 +280,9 @@
   background: var(--accent, #d94b2a);
   box-shadow: 0 0 9px color-mix(in srgb, var(--accent, #d94b2a) 95%, transparent);
 }
-/* Deliberately off-token: a saved lamp glows the same in any theme. */
-.ledSaved {
+.ledBlink { animation: unit-pulse 0.9s ease-in-out infinite; }
+/* Deliberately off-token: on the accent key an accent lamp would vanish. */
+.ledVoice {
   background: #efeadd;
   box-shadow: 0 0 7px rgba(239, 234, 221, 0.7);
 }
@@ -289,42 +315,19 @@
   background: var(--accent, #d94b2a);
 }
 
-/* meter bars */
-
-/* Segment heights ride --u-s1/--u-s2 so the mobile meter's finer stripe
-   (8px/11px vs 14px/19px) is a container override, not a second bar class. */
-.bars { --u-s1: 14px; --u-s2: 19px; }
-.barsM { --u-s1: 8px; --u-s2: 11px; }
-.bar {
-  transform: scaleY(0.28);
-  transform-origin: bottom;
-  background: repeating-linear-gradient(
-    0deg,
-    #f4f0e6 0 var(--u-s1),
-    transparent var(--u-s1) var(--u-s2)
-  );
-  animation: unit-bar 1.5s ease-in-out infinite;
-  animation-play-state: paused;
+/* words on the display. A new line comes up in four hard steps, as a matrix
+   refreshes, and rests fully lit, so lite mode and reduced motion just swap. */
+.wordsIn { animation: unit-words 0.24s steps(4, end); }
+.wordLit { color: #f4f0e6; }
+.wordDim { color: #7c7669; }
+.wordsScroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(244, 240, 230, 0.3) transparent;
 }
-.playing .bar { animation-play-state: running; }
-/* UnitSkin's Bars writes each bar's scaleY inline from the Web Audio analyser;
-   a running keyframe would win over that, so .live stands the animation down.
-   It drops the moment the analyser dies (iOS/Safari silence, tune-out) and the
-   keyframes take the meter straight back. */
-.live .bar { animation: none; }
-.bar:nth-child(1) { animation-duration: 1.4s; animation-delay: 0s; }
-.bar:nth-child(2) { animation-duration: 1.9s; animation-delay: 0.2s; }
-.bar:nth-child(3) { animation-duration: 1.1s; animation-delay: 0.5s; }
-.bar:nth-child(4) { animation-duration: 2.3s; animation-delay: 0.1s; }
-.bar:nth-child(5) { animation-duration: 1.6s; animation-delay: 0.35s; }
-.bar:nth-child(6) { animation-duration: 2s; animation-delay: 0.6s; }
-.bar:nth-child(7) { animation-duration: 1.3s; animation-delay: 0.45s; }
 
-/* The keyframe half of the reduced-motion gate; the JS meter gates itself on
-   the same query (Bars in UnitSkin.tsx). html.lite gets this for free from the
-   global animation kill. */
 @media (prefers-reduced-motion: reduce) {
-  .bar { animation: none; }
+  .wordsIn, .ledBlink, .grilleVoiceOn { animation: none; }
+  .faderCap { transition: none; }
 }
 
 /* window chrome */

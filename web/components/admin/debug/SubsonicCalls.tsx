@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { useAdminMutation } from '../../../lib/admin-query';
 import { Card, Btn } from '../ui';
+import FoldChips from '../FoldChips';
 import { ScrollArea } from '../../ui/scroll-area';
 import { cn } from '../../../lib/cn';
 import type { DebugSubsonic } from './types';
@@ -11,7 +12,7 @@ import { oneLine } from './format';
 import { CallSection, FilterChip, JsonBlock } from './bits';
 import { debugKeys } from './queries';
 
-export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefined }) {
+export const SubsonicCalls = memo(function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefined }) {
   const { adminFetch } = useAdminAuth();
   const [filter, setFilter] = useState('all');
   const resetMutation = useAdminMutation<void, void>({
@@ -57,7 +58,11 @@ export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefine
     >
       <div className="grid gap-4">
         <div>
-          <div className="mb-1.5 flex flex-wrap gap-1">
+          <FoldChips
+            className="mb-1.5"
+            noun="endpoints"
+            keep={i => i > 0 && endpoints[i - 1]?.endpoint === filter}
+          >
             <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>
               all {calls.length}
             </FilterChip>
@@ -70,7 +75,7 @@ export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefine
                 {e.endpoint} {calls.filter(c => c.endpoint === e.endpoint).length}
               </FilterChip>
             ))}
-          </div>
+          </FoldChips>
           <ScrollArea className="max-h-[480px]">
             <div className="grid gap-1.5">
               {shown.length === 0 && (
@@ -118,5 +123,5 @@ export function SubsonicCalls({ subsonic }: { subsonic: DebugSubsonic | undefine
       </div>
     </Card>
   );
-}
+});
 

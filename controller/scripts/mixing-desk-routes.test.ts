@@ -64,6 +64,44 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
   }
 });
 
+test('the desk draws a Stem Beats mix with the handover it was rendered with', async () => {
+  const { current, upcoming } = queue;
+  const timing = { sampleRate: 1000, incomingEntryFrame: 33_000, handoverFrame: 43_000, outgoingEndFrame: 43_000 };
+  const drawn = async (handoverSec?: number) => {
+    queue.current = { track: { id: 'a', crossSec: 6 }, stemBlend: { kind: 'stem-beats', incomingTrackId: 'b', clipSec: 72,
+      clipPath: '/x.wav', beatsPlayback: { timing, style: 'short-exchange', handoverSec } } } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, stemSeam: true }] as unknown as typeof queue.upcoming;
+    const body = await (await get('visual-events?id=a')).json() as { stemTransition: { timing: typeof timing } };
+    return body.stemTransition.timing;
+  };
+  try {
+    assert.deepEqual(await drawn(), timing);
+    assert.deepEqual(await drawn(38.42), { ...timing, handoverFrame: 38_420 });
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
+test('the desk draws a Stem Blend handover from where the last line ends to where the next singer arrives', async () => {
+  const { current, upcoming } = queue;
+  const handover = { beats: 16, lineEndsSec: 8, voiceInSec: 15.5, arrivesSec: 16, outgoingRate: 1, outgoingFrom: [[0, 100]], incomingFrom: [[8, 4]] };
+  const drawn = async (regular: object) => {
+    queue.current = { track: { id: 'a', crossSec: 0.3 }, stemBlend: { kind: 'stem-blend', incomingTrackId: 'b', clipSec: 18,
+      clipPath: '/x.wav', leadPath: '/x-lead.wav', entryPath: '/x-entry.wav', regular } } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, stemSeam: true }] as unknown as typeof queue.upcoming;
+    const { stemTransition: made } = await (await get('visual-events?id=a')).json() as { stemTransition: Record<string, unknown> };
+    return [made.incomingAtSec, made.outgoingUntilSec, made.forecastOffsetSec];
+  };
+  try {
+    assert.deepEqual(await drawn({ style: 'drums-late', handover }), [8, 16, 8]);
+    assert.deepEqual(await drawn({ style: 'drums-late' }), [0, 18, 0]);
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
 test('queue readiness answers only for pairs still adjacent, and only an armed clip stays verified', async () => {
   for (const id of ['qa', 'qb', 'qc']) db.upsertTrackMeta(id, { title: id });
   const current = queue.current;

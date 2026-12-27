@@ -11,7 +11,8 @@
 
 import { useRef, useState } from 'react';
 import type { ChatStatus } from 'ai';
-import { RefreshCw } from 'lucide-react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
+import { useFold } from '../../../lib/adminView';
 import { cn } from '../../../lib/cn';
 import {
   PromptInput,
@@ -86,6 +87,8 @@ export function TalkDesk({
     }
   };
 
+  const [cuesShut, toggleCues] = useFold('dash-cues', true);
+
   // A cue is an instruction, so it goes to the DJ to write.
   const pull = (cue: string) => {
     setText(cue);
@@ -96,6 +99,7 @@ export function TalkDesk({
   return (
     <Card
       title="Manual voice DJ"
+      foldKey="dash-voice"
       sub={<span className="max-sm:hidden">speak now</span>}
       right={(
         <span
@@ -154,19 +158,31 @@ export function TalkDesk({
 
       <div className="grid gap-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="caption">cue cards</span>
+          <span className="caption max-sm:hidden">cue cards</span>
+          <button
+            type="button"
+            aria-expanded={!cuesShut}
+            onClick={toggleCues}
+            className="caption inline-flex min-h-9 cursor-pointer items-center gap-1.5 sm:hidden"
+          >
+            cue cards · {suggestions.length}
+            <ChevronDown size={14} aria-hidden className={cn('transition-transform', !cuesShut && 'rotate-180')} />
+          </button>
           <button
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
             title="New prompts, written by the station LLM for right now"
-            className="flex min-h-9 items-center gap-1.5 border border-separator-strong px-2 py-1 text-[9px] font-bold tracking-[0.16em] text-muted uppercase transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:min-h-0"
+            className={cn(
+              'flex min-h-9 items-center gap-1.5 border border-separator-strong px-2 py-1 text-[9px] font-bold tracking-[0.16em] text-muted uppercase transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:min-h-0',
+              cuesShut && 'max-sm:hidden',
+            )}
           >
             <RefreshCw className={cn('h-3 w-3', refreshing && 'animate-spin')} aria-hidden />
             {refreshing ? 'dealing…' : 'deal new cards'}
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-2.5 @min-[560px]:grid-cols-3">
+        <div className={cn('grid grid-cols-2 gap-2.5 @min-[560px]:grid-cols-3', cuesShut && 'max-sm:hidden')}>
           {suggestions.map((cue, i) => (
             <button
               key={cue}

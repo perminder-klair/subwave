@@ -44,6 +44,7 @@ export interface TokenDescriptor {
   type: TokenType;
   fontSet?: FontSet;
   keywordSet?: KeywordSet;
+  optional?: boolean;
 }
 
 export const THEME_TOKENS: readonly TokenDescriptor[] = ${JSON.stringify(THEME_TOKENS, null, 2)};

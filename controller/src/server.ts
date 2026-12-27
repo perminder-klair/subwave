@@ -80,6 +80,12 @@ import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
 import { runPendingDbMaintenance } from './music/db-maintenance-state.js';
+import { claimLibraryCreation } from './music/library-db/creator.js';
+
+// The controller is the one process that creates library.db: on a new station, a
+// station it boots into and after a reset. Every child, CLI and worker only opens
+// the file it made (music/library-create-policy.ts).
+claimLibraryCreation('controller');
 
 // Fail fast in production if the admin gate isn't configured.
 assertAdminConfigured();

@@ -14,7 +14,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { useStationFeed } from '@/hooks/useStationFeed';
+import { onAirTrack, useStationFeed } from '@/hooks/useStationFeed';
 import { usePlayer, type PlayerStatus } from '@/hooks/usePlayer';
 import { useSignal, type Signal } from '@/hooks/useSignal';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -59,11 +59,11 @@ export interface PlayerActions {
   /** Poll a submitted request's outcome (null on network error, so drawers
    *  keep trying). */
   pollRequest: (requestId: string) => Promise<RequestResult | null>;
-  /** Like the currently playing track (#991). null on network error; error
+  /** Like the track the listener hears (#991). null on network error; error
    *  statuses come back as a LikeResult with `error`. */
   likeCurrent: (songId: string) => Promise<LikeResult | null>;
-  /** Liked-state + count for the current airing. null on network error. */
-  likeStatus: () => Promise<LikeStatus | null>;
+  /** Liked-state + count for that airing. null on network error. */
+  likeStatus: (songId: string) => Promise<LikeStatus | null>;
 }
 
 export type { PlayerFeed };
@@ -164,7 +164,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
       },
       pollRequest: requestId => client.requestStatus(requestId),
       likeCurrent: songId => client.likeCurrent(songId),
-      likeStatus: () => client.likeStatus(),
+      likeStatus: songId => client.likeStatus(songId),
     }),
     [setVolume, client],
   );
@@ -183,11 +183,13 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
     (typeof feed.dj?.name === 'string' ? feed.dj.name : '') ||
     null;
 
+  const nowPlaying = useMemo(() => onAirTrack(feed.nowPlaying), [feed.nowPlaying]);
+
   // Wire OS-level media controls. No onSkip on the public listener: a stray
   // AirPods double-tap shouldn't skip the song for everyone.
   useMediaSession({
     playbackState,
-    nowPlaying: feed.nowPlaying,
+    nowPlaying,
     onPlay: actions.play,
     onPause: actions.pause,
     onStop: actions.stop,
@@ -201,7 +203,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
   // reference-stable. Memoize on the fields so a volume drag doesn't cascade
   // into every feed consumer.
   const {
-    nowPlaying, context, dj, activeShow, listeners, streamOnline,
+    context, dj, activeShow, listeners, streamOnline,
     llmTokens, state, session, trackStartedAt, opusEnabled, timezone, locale, leadMs, bufferMs,
   } = feed;
   const { zone: clockZone } = useClockZone();

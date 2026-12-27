@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
+import { gaClick } from '@/lib/gaEvents';
 import type { ShowcaseStation } from '@/lib/stations';
 import { PRESS_RUN_PLATES } from '@/lib/press-run-plates';
 import Record from '../art/Record';
@@ -8,6 +9,7 @@ import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
 import DoctorDemo from './DoctorDemo';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
+import PartSwap from './PartSwap';
 import PlayerShowcase from './PlayerShowcase';
 import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
@@ -95,8 +97,8 @@ export function TheDJ() {
         <div className={styles.split}>
           <h2 className={styles.h2x}>The DJ never sleeps.</h2>
           <p className={cn(styles.lede, styles.ledeNarrow, styles.soft)}>
-            A persona with a name, a soul and a voice, driven by a language model. Nothing is
-            pre-recorded.
+            You write the host&rsquo;s character and pick a voice. A language model does the
+            talking. Nothing is pre-recorded.
           </p>
         </div>
         <DjDials />
@@ -112,6 +114,22 @@ export function TheDJ() {
           </li>
         </ol>
       </div>
+    </section>
+  );
+}
+
+// The stem dial: the DJ's hands, after its voice. On the accent, so the metal
+// of the record is what stands out.
+export function SongChanges() {
+  return (
+    <section id="changes" className={cn(styles.sec, styles.hot)}>
+      <PartSwap>
+        <h2 className={styles.h2}>It changes songs one part at a time.</h2>
+        <p className={styles.lede}>
+          A song is drums, bass, vocals and the rest. With stems on, the DJ can pull two songs
+          apart and hand them over part by part, so the singers don&rsquo;t compete.
+        </p>
+      </PartSwap>
     </section>
   );
 }
@@ -201,8 +219,8 @@ export function Requests() {
 
 // The console's pages that have a capture in public/screenshots.
 const CONSOLE: DeckPlate[] = [
-  ['dash', 'Dash', 'The live desk: listeners, the queue, the booth log, and a button for every segment.'],
-  ['shows', 'Shows', 'Paint a week of shows one hour at a time. Empty hours run themselves.'],
+  ['dash', 'Dash', 'The live desk: the song on air, the next one, the booth log, and a button for every segment.'],
+  ['shows', 'Shows', 'Each show: its host, its brief and its sound. Empty hours run themselves.'],
   ['personas', 'Personas', 'Each host: a name, a soul, a voice, and how much they talk.'],
   ['skills', 'Skills', 'The segments the DJ can run on air, and the ones you add.'],
   ['library', 'Library', 'Every track the DJ knows, and what it knows about each one.'],
@@ -242,7 +260,7 @@ export function Studio() {
               For macOS, Windows and Linux. It can also install a station on this computer and
               run it.
             </p>
-            <Link href="/download" className={styles.btn}>
+            <Link href="/download" className={styles.btn} {...gaClick('get_apps_click', 'studio')}>
               Get the desktop app <span aria-hidden="true">→</span>
             </Link>
             <Link href="/studio" className={styles.textLink}>
@@ -298,8 +316,7 @@ export function TheBox() {
           </ol>
         </div>
         <p className={styles.claim}>
-          We don&rsquo;t bring the music. You do. Nobody else&rsquo;s algorithm, nobody
-          else&rsquo;s catalogue.
+          SUB/WAVE doesn&rsquo;t come with music. It plays what&rsquo;s already in your library.
         </p>
       </div>
     </Ink>
@@ -337,7 +354,7 @@ export function TuneIn() {
           <div className={styles.way} data-way="desk">
             <h3>On your desk</h3>
             <p>The desktop app, for macOS, Windows and Linux.</p>
-            <Link href="/download" className={styles.btn}>
+            <Link href="/download" className={styles.btn} {...gaClick('get_apps_click', 'closing')}>
               Get the desktop app <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -345,13 +362,13 @@ export function TuneIn() {
             <h3>In your pocket</h3>
             <p>iPhone, iPad and Android, and an Apple Watch app for your wrist.</p>
             <span className={styles.wayLinks}>
-              <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className={styles.btnPaper}>
+              <a href={APP_STORE_URL} target="_blank" rel="noreferrer" className={styles.btnPaper} {...gaClick('store_click', 'ios')}>
                 App Store <span aria-hidden="true">↗</span>
               </a>
-              <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={styles.btnPaper}>
+              <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={styles.btnPaper} {...gaClick('store_click', 'android')}>
                 Google Play <span aria-hidden="true">↗</span>
               </a>
-              <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={styles.textLink}>
+              <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={styles.textLink} {...gaClick('store_click', 'apk')}>
                 Android APK <span aria-hidden="true">↗</span>
               </a>
             </span>
@@ -363,7 +380,7 @@ export function TuneIn() {
               <Link href="/stations" className={styles.textLink}>
                 <span aria-hidden="true">▶&nbsp;</span> Browse the stations
               </Link>
-              <Link href="/setup" className={styles.textLink}>
+              <Link href="/setup" className={styles.textLink} {...gaClick('setup_click', 'closing')}>
                 Run your own from the source
               </Link>
             </span>

@@ -3,7 +3,7 @@ import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createServer as createPortReservation } from 'node:net';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -164,6 +164,15 @@ globalThis.fetch = (input, init) => {
       await pause(50);
     }
     assert.ok(ready, logs);
+    // The controller is the one process that creates library.db (music/library-db/
+    // creator.ts): its boot makes it in a state dir that has none. It opens off the
+    // boot path, so wait for it briefly rather than race readiness.
+    let libraryMade = false;
+    for (let i = 0; i < 200 && !libraryMade; i++) {
+      libraryMade = existsSync(join(state, 'library.db'));
+      if (!libraryMade) await pause(50);
+    }
+    assert.ok(libraryMade, `the controller's boot must create library.db\n${logs}`);
     const recoveredLedger = JSON.parse(readFileSync(join(state, 'request-ledger.json'), 'utf8'));
     assert.deepEqual(recoveredLedger.replacementRecoveries, {}, 'startup must settle replacement recovery before reporting ready');
     assert.equal(recoveredLedger.records.find((row: { id: string }) => row.id === previousRequestId)?.status, 'interrupted');

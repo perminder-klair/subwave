@@ -15,7 +15,15 @@
 //   3. only Auto: an explicit Local choice keeps the historical body, and an
 //      undetected Auto leg is driven exactly as before;
 //   4. resolveCompatibleMode carries the detected server, and it keys the
-//      client cache, so a detection landing after the first call is followed.
+//      client cache, so a detection landing after the first call is followed;
+//   5. a re-check that reaches nothing, or only a proxy's 5xx, keeps the server
+//      already detected and is tried again in two minutes; one the server
+//      answers replaces it;
+//   6. a `done` or `emit` the model wrote as text in Gemma 4's own syntax is the
+//      agent's answer, and a discovery call written that way is not;
+//   7. a usable `done` in the done-only recovery's reply answers there, with no
+//      single-turn call after it, so a deadline that call would have hit
+//      never throws it away.
 //
 // No credentials and no external host.
 
@@ -33,7 +41,10 @@ process.env.STATE_DIR = stateRoot;
 const { openAICompatibleFetch, languageModel, llmCfg } = await import('../src/llm/internal/provider/registry.js');
 const { ollamaBehindCompatible } = await import('../src/llm/internal/provider/capabilities.js');
 const { detectCompatibleMode, resolveCompatibleMode, clearCompatDetectionCache } = await import('../src/llm/internal/provider/compat-detect.js');
-const { generateText } = await import('ai');
+const { djAgent } = await import('../src/llm/internal/strategy/agent.js');
+const { recentCalls } = await import('../src/llm/log.js');
+const { generateText, tool } = await import('ai');
+const { z } = await import('zod');
 after(() => clearCompatDetectionCache());
 
 const BASE = 'http://127.0.0.1:9/v1';
@@ -147,4 +158,151 @@ test('end to end: the detected server rides llmCfg and keys the client cache', a
   const old = await captureBody(() => generateText({ model: languageModel(undetected), prompt: 'Pick a number', maxRetries: 0 }));
   assert.equal(old.reasoning_effort, undefined, 'undetected: byte-identical to before');
   assert.deepEqual(old.reasoning, { enabled: false });
+});
+
+const MINUTE = 60 * 1000;
+
+test('an outage at the re-check keeps the detected server, and it is tried again in two minutes', async (t) => {
+  const refused = () => { throw new TypeError('fetch failed'); };
+  const badGateway = () => new Response('Bad Gateway', { status: 502 });
+  for (const [baseUrl, down] of [
+    [BASE, refused], ['https://ollama.example.com/v1', refused],
+    [BASE, badGateway], ['https://ollama.example.com/v1', badGateway],
+  ] as const) {
+    clearCompatDetectionCache();
+    let clock = Date.parse('2026-12-23T12:00:00Z');
+    let server: 'up' | 'down' | 'other' = 'up';
+    let probes = 0;
+    t.mock.method(Date, 'now', () => clock);
+    t.mock.method(globalThis, 'fetch', (async (url: string) => {
+      if (url.endsWith('/api/version')) probes += 1;
+      if (server === 'down') return down();
+      if (server === 'up' && url.endsWith('/api/version')) return Response.json({ version: '0.40.22' });
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch);
+    const leg = { provider: 'openai-compatible', model: 'gemma4:latest', baseUrl, compatibleMode: 'auto', reasoning: false };
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+    // One model call's view of the leg, then any probe it started.
+    const call = async () => {
+      const cfg = resolveCompatibleMode({ ...leg }) as any;
+      await settle();
+      return [cfg.compatibleMode, cfg.compatServer];
+    };
+
+    const first = await detectCompatibleMode(leg);
+    assert.equal(first.server, 'ollama', baseUrl);
+
+    clock += 61 * MINUTE;
+    server = 'down';
+    await call();
+    assert.equal(probes, 2, 'the hourly re-check ran');
+    assert.deepEqual(await call(), ['local', 'ollama'], `${baseUrl}: the outage did not change what the server is`);
+    assert.equal((await bodyVia(resolveCompatibleMode({ ...leg }) as any, {})).reasoning_effort, 'none');
+
+    // A doctor run or a save probes at once, however fresh the answer.
+    const forced = await detectCompatibleMode(leg);
+    const again = await detectCompatibleMode(leg);
+    assert.deepEqual([forced.mode, forced.server, forced.unreachable], ['local', 'ollama', true]);
+    assert.match(forced.evidence, /^answers Ollama \/api\/version earlier; not reachable/);
+    assert.equal(again.evidence, forced.evidence, 'the note is not repeated');
+
+    const before = probes;
+    clock += MINUTE;
+    await call();
+    assert.equal(probes, before, 'not on every call');
+    clock += 2 * MINUTE;
+    server = 'up';
+    await call();
+    assert.equal(probes, before + 1, 'tried again after two minutes');
+    const back = await detectCompatibleMode(leg);
+    assert.deepEqual([back.server, back.unreachable, back.evidence], ['ollama', undefined, first.evidence]);
+
+    server = 'other';
+    assert.notEqual((await detectCompatibleMode(leg)).server, 'ollama', 'a server that answers as something else replaces it');
+    t.mock.restoreAll();
+  }
+  clearCompatDetectionCache();
+});
+
+test('a server down at the first look is looked at again in two minutes, whatever its address suggests', async (t) => {
+  clearCompatDetectionCache();
+  let clock = Date.parse('2026-12-23T12:00:00Z');
+  let up = false;
+  t.mock.method(Date, 'now', () => clock);
+  t.mock.method(globalThis, 'fetch', (async (url: string) => {
+    if (!up) throw new TypeError('fetch failed');
+    return url.endsWith('/api/version') ? Response.json({ version: '0.40.22' }) : new Response('not found', { status: 404 });
+  }) as typeof fetch);
+  const leg = { provider: 'openai-compatible', model: 'gemma4:latest', baseUrl: 'https://ollama.example.com/v1', compatibleMode: 'auto' };
+  assert.equal((await detectCompatibleMode(leg)).mode, 'hosted', 'the address is all there is to go on');
+  up = true;
+  clock += 3 * MINUTE;
+  resolveCompatibleMode({ ...leg });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((resolveCompatibleMode({ ...leg }) as any).compatServer, 'ollama');
+  t.mock.restoreAll();
+  clearCompatDetectionCache();
+});
+
+// gemma4 behind Ollama's /v1 that writes every tool call as text. `calls`
+// collects the tools each request offered, in order; `hangEmit` holds the
+// single-turn `emit` call open until the agent's deadline aborts it.
+interface LeakOpts { calls?: string[]; hangEmit?: boolean; timeoutMs?: number }
+async function runLeakingAgent(t: any, doneText: string, emitText = doneText, { calls = [], hangEmit = false, timeoutMs }: LeakOpts = {}) {
+  await coldLoadSettings({ llm: { provider: 'openai-compatible', model: 'gemma4:latest', baseUrl: BASE, compatibleMode: 'local', reasoning: false, fallback: { enabled: false } } });
+  t.mock.method(globalThis, 'fetch', (async (_url: unknown, init: { body?: unknown; signal?: AbortSignal }) => {
+    const names = (JSON.parse(String(init?.body)).tools || []).map((d: any) => d.function?.name);
+    calls.push(names.join('+'));
+    if (hangEmit && names.includes('emit')) {
+      await new Promise((_resolve, reject) => {
+        if (init.signal?.aborted) reject(init.signal.reason);
+        init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    }
+    const content = names.includes('randomSongs') ? 'call:randomSongs{}<tool_call|><|tool_response>'
+      : names.includes('emit') ? emitText : doneText;
+    return chatCompletionResponse({ model: 'gemma4:latest', message: { role: 'assistant', content }, finishReason: 'stop' });
+  }) as typeof fetch);
+  try {
+    return await djAgent({
+      system: 'You are a DJ.',
+      messages: [{ role: 'user', content: 'pick a track' }],
+      schema: z.object({ id: z.string(), reason: z.string() }),
+      tools: { randomSongs: tool({ description: 'random songs', inputSchema: z.object({}), execute: async () => ({ ids: ['tr-123'] }) }) },
+      ...(timeoutMs ? { timeoutMs } : {}),
+    } as never) as any;
+  } finally {
+    t.mock.restoreAll();
+  }
+}
+
+const LEAKED_DONE = 'call:done{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>';
+
+test('a done call written as text is the agent\'s answer, read from the recovery reply', async (t) => {
+  const calls: string[] = [];
+  recentCalls.length = 0;
+  const out = await runLeakingAgent(t, LEAKED_DONE, undefined, { calls });
+  assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  assert.deepEqual(calls, ['randomSongs', 'done'], 'the main run and the recovery, no single-turn call after them');
+  assert.equal(recentCalls[0]?.via, 'ai-sdk:agent:recovery:text');
+});
+
+test('it survives a single-turn call that would have run into the deadline', async (t) => {
+  const calls: string[] = [];
+  const out = await runLeakingAgent(t, LEAKED_DONE, undefined, { calls, hangEmit: true, timeoutMs: 2000 });
+  assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  assert.ok(!calls.includes('emit'), 'the single-turn call is never made');
+});
+
+test('so is the last attempt\'s emit, when the done before it said nothing usable', async (t) => {
+  const out = await runLeakingAgent(t, 'Let me think about it.', 'call:emit{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>');
+  assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  await assert.rejects(runLeakingAgent(t, 'Let me think about it.', 'call:emit{id:<|"|>tr-123<|"|>}<tool_call|>'), /did not call the done tool/);
+});
+
+test('a leaked discovery call, or a done missing a field, still fails the run', async (t) => {
+  await assert.rejects(runLeakingAgent(t, 'call:randomSongs{}<tool_call|>'), /did not call the done tool/);
+  const calls: string[] = [];
+  await assert.rejects(runLeakingAgent(t, 'call:done{id:<|"|>tr-123<|"|>}<tool_call|>', undefined, { calls }), /did not call the done tool/);
+  assert.deepEqual(calls, ['randomSongs', 'done', 'emit'], 'a done that fails the check still gets the single-turn call');
 });

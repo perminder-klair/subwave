@@ -48,6 +48,7 @@ export type ShortlistPlanningContext = {
   // the expected predecessor's measured analysis. Orders the finished
   // shortlist (orderByTransitionFit); absent, the plan's order stands.
   transitionTarget?: Analysis | null;
+  programmeTarget?: boolean;
   // queue.neighbourArtistRoots(artistVarietyWindow): the acts just played or
   // already queued. Absent (a prepared episode, the Discovery Bench), the
   // list is offered without spacing.
@@ -371,7 +372,7 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
   if (!context.transitionTarget) return result;
   return {
     ...result,
-    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.bpmKeyFor(candidate), offers),
+    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.bpmKeyFor(candidate, context.programmeTarget ? 'track' : 'head'), offers),
   };
 }
 

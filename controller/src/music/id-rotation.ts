@@ -13,6 +13,7 @@ import * as stemCache from './stem-cache.js';
 import * as subsonic from './subsonic.js';
 import * as blocklist from './blocklist.js';
 import * as playlistRecipes from './playlist-recipes.js';
+import * as playlistStore from './playlists.js';
 import * as likes from '../broadcast/likes.js';
 import * as settings from '../settings.js';
 import { canonicalId } from './id-canonical.js';
@@ -206,6 +207,7 @@ async function applyRotation(): Promise<RotationApplyResult> {
   // Boot before Navidrome is ready is a normal reason to defer this half.
   let livePlaylists: Set<string> | null = null;
   try {
+    // The server's alone: a station playlist's id never rotates.
     livePlaylists = new Set(
       ((await subsonic.getPlaylists()) as Array<{ id: string }>).map((p) => String(p.id)),
     );
@@ -227,6 +229,7 @@ async function applyRotation(): Promise<RotationApplyResult> {
   const liked = await likes.remapTrackIds(trackMap);
   const recipes = playlistRecipes.remapIds(trackMap, mapPlaylistId);
   const shows = await remapShowPlaylistIds(mapPlaylistId);
+  const playlistItems = await playlistStore.remapTrackIds(trackMap);
 
   let complete = livePlaylists !== null;
   if (complete) {
@@ -236,7 +239,7 @@ async function applyRotation(): Promise<RotationApplyResult> {
   }
   console.log(
     `[id-rotation] state files migrated (${trackMap.size} track id(s)): ` +
-      `${blocked} blocklist, ${liked} like(s), ${recipes} recipe field(s), ${shows} show pin(s)` +
+      `${blocked} blocklist, ${liked} like(s), ${recipes} recipe field(s), ${shows} show pin(s), ${playlistItems} station playlist track(s)` +
       (complete ? '' : ' — recovery still pending'),
   );
   return { applied: true, complete };

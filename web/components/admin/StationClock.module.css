@@ -29,7 +29,7 @@
 .pip { color: var(--accent); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .digit { animation: clock-roll 0.24s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .roll { animation: clock-roll 0.24s cubic-bezier(0.2, 0.7, 0.2, 1); }
   .pip { animation: clock-pip 1s ease-out infinite; }
   .lampOn:last-of-type { animation: clock-lamp 0.4s ease-out; }
 }

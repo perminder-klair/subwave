@@ -9,8 +9,8 @@
 // Pure: the sound is stem-demo-audio.ts, the drawing StemsExplainer.tsx.
 import { STEM_NAMES, stemVolumes, type StemName, type StemTransition } from '../mixing-desk/stem-preview';
 
-const BEAT = 0.5; // 120 BPM
-const BAR = 4 * BEAT;
+export const BEAT = 0.5; // 120 BPM
+export const BAR = 4 * BEAT;
 /** Song A plays alone, then eight bars to change over, then song B alone. */
 export const DEMO_LEAD_SEC = 2 * BAR;
 const CHANGE_SEC = 8 * BAR;
@@ -109,11 +109,14 @@ export const DEMO_SCORE: Record<DemoSong, Parts> = { a: writeSong('a'), b: write
 
 export const DEMO_BINS = 192;
 
-// How loud a part is on its own, per bin: the shape its waveform would have.
-function envelope(notes: readonly DemoNote[], drums: boolean): number[] {
-  const width = DEMO_SEC / DEMO_BINS;
-  return Array.from({ length: DEMO_BINS }, (_, bin) => {
-    const from = bin * width;
+/** How loud a part is on its own, per bin: the shape its waveform would have.
+ *  `sec` seconds of the score from `start`, the whole demo by default. */
+export function envelope(
+  notes: readonly DemoNote[], drums: boolean, bins = DEMO_BINS, sec = DEMO_SEC, start = 0,
+): number[] {
+  const width = sec / bins;
+  return Array.from({ length: bins }, (_, bin) => {
+    const from = start + bin * width;
     let peak = 0;
     for (const n of notes) {
       if (n.at >= from + width || n.at + n.len <= from) continue;
@@ -126,6 +129,12 @@ function envelope(notes: readonly DemoNote[], drums: boolean): number[] {
 const ENVELOPES = Object.fromEntries((['a', 'b'] as const).map(song => [song,
   Object.fromEntries(STEM_NAMES.map(stem => [stem, envelope(DEMO_SCORE[song][stem], stem === 'drums')]))])) as
   Record<DemoSong, Record<StemName, number[]>>;
+
+/** How loud one part of one song is at a moment, 0 to 1. */
+export function demoLoudness(mode: DemoMode, song: DemoSong, stem: StemName, at: number): number {
+  const bin = Math.min(DEMO_BINS - 1, Math.max(0, Math.floor(at / DEMO_SEC * DEMO_BINS)));
+  return ENVELOPES[song][stem][bin]! * demoLevel(mode, song, stem, at);
+}
 
 /** What a listener hears of one part, per bin: its shape under its fader. */
 export function demoWave(mode: DemoMode, song: DemoSong, stem: StemName): number[] {

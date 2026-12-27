@@ -211,6 +211,28 @@ test('a backup without a never-play list leaves the station\'s alone', async () 
   assert.equal(blocklist.isBlocked({ id: 'any', albumId: 'alb-restored' }), true);
 });
 
+test('the station\'s own playlists travel as a document and restore through their owner', async () => {
+  const playlists = await import('../src/music/station-playlists.js');
+  await playlists.load();
+  const id = playlists.create('Ours', [{ trackId: 't1', title: 'One', artist: 'A', album: 'B', durationSec: 9, addedAt: '2026-01-01T00:00:00Z', gone: false }]);
+  const zip = new AdmZip(await backupZipBuffer());
+  const member = zip.getEntry('playlists.json');
+  assert.ok(member, 'playlists.json is in the archive');
+  assert.equal(zip.getEntry('playlists.db'), null, 'never the database file itself');
+  playlists.remove(id);
+
+  const res = await restore(backupOf([['playlists.json', member.getData()]]));
+  assert.equal(res.status, 200);
+  assert.ok(res.body.restored.includes('playlists.json'));
+  assert.deepEqual(playlists.get(id)!.items.map((t) => [t.trackId, t.title]), [['t1', 'One']]);
+
+  const bad = await restore(backupOf([['playlists.json', JSON.stringify({ entries: [] })]]));
+  assert.equal(bad.status, 400);
+  assert.equal((await restore(backupOf([['sfx/other.mp3', 'x']]))).status, 200);
+  assert.ok(playlists.get(id), 'a backup without playlists leaves them alone');
+  playlists.close();
+});
+
 test('jingles.m3u is regenerated from validated sidecar keys, never copied', () => {
   const m3u = readFileSync(path.join(stateRoot, 'jingles.m3u'), 'utf8');
   assert.equal(m3u, `${stateRoot}/jingles/jingle_good.wav\n`);

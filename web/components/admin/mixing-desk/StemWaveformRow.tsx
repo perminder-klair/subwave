@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { adminResponse, useAdminQuery, type AdminFetch } from '../../../lib/admin-query';
 import { stemSourceSeconds, stemVolumes, waveformKeys, type StemName, type StemTransition } from './stem-preview';
+import styles from './NowPlayingWaveform.module.css';
 
-type Props = {
-  stem: StemName; transition: StemTransition; adminFetch: AdminFetch;
-  markers: { at: number; label: string }[]; handovers: { at: number; label: string }[]; styles: Record<string, string>;
-};
+type Props = { stem: StemName; transition: StemTransition; adminFetch: AdminFetch };
+/** A lane in its own units: the middle line, and the tallest bar either side of it. */
+const MIDDLE = 30;
+const TALLEST = 27;
 
 function useSourceWaveform(transition: StemTransition, stem: StemName,
   side: 'outgoing' | 'incoming', adminFetch: AdminFetch) {
@@ -28,8 +29,9 @@ function useSourceWaveform(transition: StemTransition, stem: StemName,
   });
 }
 
-/** Each source owns its timeout/cache: one slow stem cannot hide the other seven. */
-export function StemWaveformRow({ stem, transition, adminFetch, markers, handovers, styles }: Props) {
+/** Each source owns its timeout/cache: one slow stem cannot hide the other seven.
+ *  Memoised: the desk renders every second, and a lane is up to 480 bars. */
+export const StemWaveformRow = memo(function StemWaveformRow({ stem, transition, adminFetch }: Props) {
   const chart = useRef<HTMLDivElement>(null);
   const [barCount, setBarCount] = useState(160);
   useEffect(() => {
@@ -46,7 +48,7 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, handove
   const duration = transition.durationSec;
   const headroom = Math.max(1, 10 ** ((transition.gainsDb?.[0] ?? transition.outgoingGainDb ?? 0) / 20),
     10 ** ((transition.gainsDb?.[1] ?? transition.incomingGainDb ?? 0) / 20));
-  const waveform = (values: number[] | undefined, y: number, side: 'outgoing' | 'incoming') => {
+  const waveform = (values: number[] | undefined, side: 'outgoing' | 'incoming') => {
     if (!values?.length) return null;
     const count = Math.min(barCount, values.length);
     const pitch = 1000 / count;
@@ -69,39 +71,29 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, handove
           // Lift quiet source peaks consistently across stems, then apply
           // the predicted fader gain linearly to preserve fades.
           const peak = Math.max(0, values[index] ?? 0);
-          amplitude = Math.max(amplitude, Math.min(1, Math.sqrt(peak) * volume / headroom) * 15);
+          amplitude = Math.max(amplitude, Math.min(1, Math.sqrt(peak) * volume / headroom) * TALLEST);
         }
         if (amplitude <= 0) return null;
-        return <rect key={bar} x={(bar + .2) * pitch} y={y - amplitude}
-          width={pitch * .6} height={amplitude * 2} rx={Math.min(pitch * .3, amplitude)} />;
+        return <rect key={bar} x={(bar + .2) * pitch} y={side === 'outgoing' ? MIDDLE - 1 - amplitude : MIDDLE + 1}
+          width={pitch * .6} height={amplitude} />;
       })}
     </g>;
   };
   const failed = [outgoing.isError && 'outgoing', incoming.isError && 'incoming'].filter(Boolean).join(' and ');
-  return <div className={styles.stemDetailRow}>
-    <div className={styles.stemDetailName}>{stem}</div>
-    <div ref={chart} className={styles.stemDetailChart}>
-      <svg viewBox="0 0 1000 76" preserveAspectRatio="none" role="img"
-        aria-label={`${stem}: outgoing above, incoming below; height follows predicted volume, not a live meter`}>
-        <line x1="0" x2="1000" y1="19" y2="19" className={styles.chartRule} />
-        <line x1="0" x2="1000" y1="57" y2="57" className={styles.chartRule} />
-        {waveform(outgoing.data, 19, 'outgoing')}
-        {waveform(incoming.data, 57, 'incoming')}
-        {handovers.map(marker => <line key={marker.label} x1={marker.at / duration * 1000}
-          x2={marker.at / duration * 1000} y1="0" y2="76" className={styles.handoverMarker} />)}
-        {markers.filter(stage => stage.at > 0 && stage.at < duration && !handovers.some(marker => Math.abs(marker.at - stage.at) < .01)).map((stage, index) =>
-          <line key={`${stage.at}-${index}`} x1={stage.at / duration * 1000} x2={stage.at / duration * 1000}
-            y1="0" y2="76" className={styles.chartMarker} />)}
+  return <div ref={chart} className={styles.laneChart}>
+      <svg viewBox={`0 0 1000 ${MIDDLE * 2}`} preserveAspectRatio="none" role="img"
+        aria-label={`${stem}: outgoing above the line, incoming below; height follows predicted volume, not a live meter`}>
+        <line x1="0" x2="1000" y1={MIDDLE} y2={MIDDLE} className={styles.chartRule} />
+        {waveform(outgoing.data, 'outgoing')}
+        {waveform(incoming.data, 'incoming')}
       </svg>
-      <div className={styles.stemLivePlayhead} aria-hidden="true" />
       {((!outgoing.data && (outgoing.isPending || outgoing.isFetching))
         || (!incoming.data && (incoming.isPending || incoming.isFetching))) &&
-        <p className={styles.expandedStatus} role="status">Loading {stem} waveforms…</p>}
-      {failed && <p className={outgoing.data || incoming.data ? styles.waveformRetry : styles.expandedStatus} role="status">Could not load {failed} {stem} waveform.{' '}
+        <p className={styles.laneStatus} role="status">Loading {stem} waveforms…</p>}
+      {failed && <p className={outgoing.data || incoming.data ? styles.waveformRetry : styles.laneStatus} role="status">Could not load {failed} {stem} waveform.{' '}
         <button type="button" disabled={outgoing.isFetching || incoming.isFetching} onClick={() => {
           if (outgoing.isError) void outgoing.refetch();
           if (incoming.isError) void incoming.refetch();
         }}>Retry</button></p>}
-    </div>
   </div>;
-}
+});

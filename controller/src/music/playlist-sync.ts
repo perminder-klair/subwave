@@ -3,24 +3,29 @@
 // the recipe — reusing the builder's own candidate-pool engine, no LLM call.
 
 import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import * as library from './library.js';
 import { buildCandidatePool, type GenerateInput } from './playlist-gen.js';
 import { selectAppendable } from './playlist-gen-pure.js';
 import * as recipes from './playlist-recipes.js';
 import type { PlaylistRecipeEntry } from './playlist-recipes.js';
 
-export interface SyncOutcome { added: number; prunedMissing?: boolean }
+export interface SyncOutcome { added: number; missing?: boolean }
 
 // Sync one recipe: append new-since-last-sync, still-matching tracks. Never
-// removes anything. Returns prunedMissing when the Navidrome playlist is gone.
+// removes anything, the recipe included. `missing` says the music source has no
+// such playlist, which is not proof it was deleted: after a source switch every
+// recipe points at the old server's playlists, and dropping them there would
+// leave nothing to switch back to. A server that did not answer throws.
 export async function syncRecipe(entry: PlaylistRecipeEntry): Promise<SyncOutcome> {
   // Current members — the exclude set + the "already there" guard.
   let members: string[];
   try {
-    const entries = await subsonic.getPlaylist(entry.playlistId);
+    const entries = await playlistStore.getPlaylist(entry.playlistId);
     members = (entries || []).map((e: any) => e.id).filter(Boolean);
-  } catch {
-    return { added: 0, prunedMissing: true };
+  } catch (err) {
+    if (subsonic.isNotFound(err)) return { added: 0, missing: true };
+    throw err;
   }
 
   // Re-resolve the recipe's pool (knobs as hard filters + vibe/mood/genre
@@ -45,29 +50,34 @@ export async function syncRecipe(entry: PlaylistRecipeEntry): Promise<SyncOutcom
     excludeIds: new Set(members),
   });
 
+  let added = 0;
   if (additions.length) {
-    await subsonic.addToPlaylist(entry.playlistId, additions.map((t) => t.id));
+    const ids = additions.map((t) => t.id);
+    await playlistStore.addToPlaylist(entry.playlistId, ids);
+    added = ids.length - ((await playlistStore.missingFromPlaylist(entry.playlistId, ids))?.size ?? 0);
   }
-  recipes.recordSync(entry.playlistId, additions.length);
-  return { added: additions.length };
+  recipes.recordSync(entry.playlistId, added);
+  return { added };
 }
 
 // Sync every recipe-backed playlist. Per-recipe try/catch (one bad recipe never
-// sinks the batch); prunes entries whose playlist has vanished.
-async function syncAll(): Promise<{ synced: number; added: number }> {
+// sinks the batch); a recipe whose playlist is not on this source is skipped
+// and kept.
+async function syncAll(): Promise<{ synced: number; added: number; missing: number }> {
   let synced = 0;
   let added = 0;
+  let missing = 0;
   for (const entry of recipes.list()) {
     try {
       const r = await syncRecipe(entry);
-      if (r.prunedMissing) { recipes.remove(entry.playlistId); continue; }
+      if (r.missing) { missing += 1; continue; }
       synced += 1;
       added += r.added;
     } catch (err: any) {
       console.warn(`[playlist-sync] "${entry.name}" (${entry.playlistId}) failed: ${err?.message || err}`);
     }
   }
-  return { synced, added };
+  return { synced, added, missing };
 }
 
 // Fire-and-forget entry point for the tagger's completion hook. No-op when no
@@ -75,8 +85,11 @@ async function syncAll(): Promise<{ synced: number; added: number }> {
 export async function syncAllAfterTag(): Promise<void> {
   if (recipes.count() === 0) return;
   try {
-    const { synced, added } = await syncAll();
-    console.log(`[playlist-sync] post-tag sync: ${synced} playlist(s), ${added} track(s) added`);
+    const { synced, added, missing } = await syncAll();
+    console.log(
+      `[playlist-sync] post-tag sync: ${synced} playlist(s), ${added} track(s) added` +
+        (missing ? `; ${missing} skipped, not on this music source (recipe kept)` : ''),
+    );
   } catch (err: any) {
     console.warn(`[playlist-sync] post-tag sync failed: ${err?.message || err}`);
   }

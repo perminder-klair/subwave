@@ -8,12 +8,11 @@ import {
   lensTarget,
   pageFit,
   POINTER_HOLD_MS,
-  restPulse,
   sleeveIds,
-  stepPulse,
   sungWord,
   wanderPoint,
 } from './motion';
+import { restPulse, stepPulse } from '../levels';
 
 const DT = 1 / 60;
 

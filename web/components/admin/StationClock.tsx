@@ -5,17 +5,18 @@ import { Moon, Sun } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { StationLocale } from '@/lib/format';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card';
-import { clockFace, viewerTime, type ClockFace } from './station-clock';
+import { clockFace, viewerTime, withoutSeconds, type ClockFace } from './station-clock';
 import styles from './StationClock.module.css';
 
 // The station's clock in the top bar, a broadcast studio's: a small dial whose
-// rim fills with the seconds, and digits that roll. In the last five seconds of
-// an hour and on the hour it pulses with the six pips. Hovering (or focusing)
-// it brings down the full dial, with a lamp for every second.
+// rim fills with the seconds, and beside it the hours and minutes, which roll.
+// The rim is the bar's only seconds: a roll a second had every admin page
+// drawing for a quarter of its life. In the last five seconds of an hour and on
+// the hour it pulses with the six pips. Hovering (or focusing) it brings down
+// the full dial, with the date and a lamp for every second.
 //
 // It waits for the station's timezone before it says anything, and measures the
-// flex slot it is given to choose the date and time, the time, or the dial
-// alone: viewport breakpoints miss the sidebar's and the breadcrumb's widths.
+// flex slot it is given to choose the time or the dial alone: viewport breakpoints miss the sidebar's and the breadcrumb's widths.
 
 interface StationClockProps {
   tz: string | null;
@@ -24,10 +25,10 @@ interface StationClockProps {
   show?: string | null;
 }
 
-const PLACEHOLDER = '--:--:--';
+const PLACEHOLDER = '--:--';
 const TEXT = 'inline-flex items-center gap-2 text-[12px] font-bold whitespace-nowrap tabular-nums';
 
-type Fit = 'full' | 'short' | 'dial';
+type Fit = 'time' | 'dial';
 
 const turn = (parts: number, of: number, r: number, c = 0): [number, number] => {
   const a = (parts / of) * Math.PI * 2;
@@ -73,28 +74,31 @@ function StudioDial({ face, time }: { face: ClockFace; time: string }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
         {face.day ? <Sun size={14} aria-hidden="true" className="text-muted" /> : <Moon size={14} aria-hidden="true" className="text-muted" />}
-        <Digits text={time} className={cn('text-[24px] leading-none font-bold tabular-nums', face.pip && styles.pip)} />
+        <Digits text={time} rolls className={cn('text-[24px] leading-none font-bold tabular-nums', face.pip && styles.pip)} />
         <span className="text-[11px] text-muted">{face.date}</span>
       </div>
     </div>
   );
 }
 
-/** Each character keyed by itself, so only the digits that change roll. */
-function Digits({ text, className }: { text: string; className?: string }) {
+/** A rolling character is keyed by itself, so only the digits that change roll;
+ *  a still one keeps its node. */
+function Digits({ text, rolls, className }: { text: string; rolls: boolean; className?: string }) {
   return (
     <span className={cn('inline-flex overflow-hidden whitespace-pre', className)} aria-hidden="true">
-      {[...text].map((ch, i) => <span key={`${i}${ch}`} className={styles.digit}>{ch}</span>)}
+      {[...text].map((ch, i) => (
+        <span key={rolls ? `${i}${ch}` : i} className={cn(styles.digit, rolls && styles.roll)}>{ch}</span>
+      ))}
     </span>
   );
 }
 
-function Face({ face, fit }: { face: ClockFace | null; fit: Fit }) {
+/** `still` for the copy that is only measured: hidden, a roll still draws. */
+function Face({ face, fit, still }: { face: ClockFace | null; fit: Fit; still?: boolean }) {
   return (
     <>
       <MiniDial face={face} />
-      {fit === 'full' && face && <span className="font-normal text-muted">{face.date}</span>}
-      {fit !== 'dial' && <Digits text={face?.time ?? PLACEHOLDER} className={cn(!face && 'text-muted', face?.pip && styles.pip)} />}
+      {fit === 'time' && <Digits text={face ? withoutSeconds(face.time) : PLACEHOLDER} rolls={!still} className={cn(!face && 'text-muted', !still && face?.pip && styles.pip)} />}
     </>
   );
 }
@@ -115,8 +119,7 @@ export default function StationClock({ tz, locale, show }: StationClockProps) {
   const face = tz ? clockFace(now, tz, locale) : null;
 
   const slotRef = useRef<HTMLSpanElement>(null);
-  const fullRef = useRef<HTMLSpanElement>(null);
-  const shortRef = useRef<HTMLSpanElement>(null);
+  const timeRef = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState<Fit | null>(null);
 
   useLayoutEffect(() => {
@@ -124,18 +127,17 @@ export default function StationClock({ tz, locale, show }: StationClockProps) {
     if (!slot) return;
     const measure = () => {
       const avail = slot.clientWidth;
-      const width = (r: typeof fullRef) => r.current?.offsetWidth ?? Infinity;
-      setFit(width(fullRef) <= avail ? 'full' : width(shortRef) <= avail ? 'short' : avail >= 24 ? 'dial' : null);
+      const width = timeRef.current?.offsetWidth ?? Infinity;
+      setFit(width <= avail ? 'time' : avail >= 24 ? 'dial' : null);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     // Observe the slot (sidebar toggle, window resize, neighbours growing)
-    // AND the two measuring copies (the text itself changing width — a new
-    // weekday, a font finishing loading).
+    // AND the measuring copy (the text itself changing width — a two-digit
+    // hour, a font finishing loading).
     const ro = new ResizeObserver(measure);
     ro.observe(slot);
-    if (fullRef.current) ro.observe(fullRef.current);
-    if (shortRef.current) ro.observe(shortRef.current);
+    if (timeRef.current) ro.observe(timeRef.current);
     return () => ro.disconnect();
   }, []);
 
@@ -145,8 +147,7 @@ export default function StationClock({ tz, locale, show }: StationClockProps) {
   return (
     <span ref={slotRef} className="relative flex min-w-0 flex-1 items-center justify-end">
       <span className="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true">
-        <span ref={fullRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="full" /></span>
-        <span ref={shortRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="short" /></span>
+        <span ref={timeRef} className={cn(TEXT, 'absolute top-0 left-0')}><Face face={face} fit="time" still /></span>
       </span>
       {fit && (
         <HoverCard openDelay={180} closeDelay={120} open={open && !!face} onOpenChange={setOpen}>
@@ -157,7 +158,7 @@ export default function StationClock({ tz, locale, show }: StationClockProps) {
               onClick={() => setOpen(true)}
               className={cn(TEXT, 'cursor-default border-0 bg-transparent p-0 text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]')}
               // To the minute, so it isn't a new name every second.
-              aria-label={face ? `Station time ${face.time.replace(/(\d+:\d+):\d+/, '$1')}, ${face.date}` : 'Waiting for the station timezone'}
+              aria-label={face ? `Station time ${withoutSeconds(face.time)}, ${face.date}` : 'Waiting for the station timezone'}
             >
               <Face face={face} fit={fit} />
             </button>

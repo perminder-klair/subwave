@@ -93,9 +93,12 @@ export function SlotMenu<T extends string | null = string>({
 export function DayPills({
   selected,
   onToggle,
+  skip,
 }: {
   selected: number[];
   onToggle: (day: number) => void;
+  /** A day that can't be chosen: the one being copied. */
+  skip?: number;
 }) {
   return (
     <div className="flex gap-1.5">
@@ -106,13 +109,14 @@ export function DayPills({
             key={d.key}
             type="button"
             aria-pressed={on}
+            disabled={d.key === skip}
             aria-label={d.name}
             title={d.name}
             onClick={() => onToggle(d.key)}
             className={cn(
-              // 7 × 32px + gaps still fits a 390px screen; back to the dense 17px
+              // 7 × 32px + gaps still fits a 390px screen; a denser
               // chip from sm up.
-              'flex size-8 cursor-pointer items-center justify-center border font-mono text-[10px] font-bold sm:size-[17px] sm:text-[8px]',
+              'flex size-8 cursor-pointer items-center justify-center border font-mono text-[10px] font-bold disabled:pointer-events-none disabled:border-dashed disabled:opacity-40 sm:size-[21px] sm:text-[9px]',
               on
                 ? 'border-ink bg-ink text-bg'
                 : 'border-separator-strong bg-transparent text-muted hover:border-ink hover:text-ink',
@@ -132,15 +136,17 @@ export function DayPills({
 export function DayPresets({
   selected,
   onSelect,
+  skip,
 }: {
   selected: number[];
   onSelect: (days: number[]) => void;
+  skip?: number;
 }) {
   const sets: { label: string; title: string; days: number[] }[] = [
     { label: 'Weekdays', title: 'Monday through Friday', days: [1, 2, 3, 4, 5] },
     { label: 'Weekend', title: 'Saturday and Sunday', days: [6, 0] },
     { label: 'Every day', title: 'All seven days', days: [1, 2, 3, 4, 5, 6, 0] },
-  ];
+  ].map(s => ({ ...s, days: s.days.filter(d => d !== skip) }));
   const same = (a: number[], b: number[]) =>
     a.length === b.length && a.every(d => b.includes(d));
   return (
@@ -155,7 +161,7 @@ export function DayPresets({
             title={s.title}
             onClick={() => onSelect(s.days)}
             className={cn(
-              'flex min-h-8 cursor-pointer items-center border px-2 font-mono text-[8px] font-bold tracking-[0.14em] uppercase sm:min-h-[17px]',
+              'flex min-h-8 cursor-pointer items-center border px-2 font-mono text-[8px] font-bold tracking-[0.14em] uppercase sm:min-h-[21px]',
               on
                 ? 'border-ink bg-ink text-bg'
                 : 'border-separator-strong bg-transparent text-muted hover:border-ink hover:text-ink',

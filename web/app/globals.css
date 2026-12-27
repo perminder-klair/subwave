@@ -301,6 +301,7 @@ body {
 .bs-section h2,
 .bs-setup-hero h1,
 .bs-step-body h3,
+.bs-routes h3,
 .bs-news-hero h1,
 .bs-article-head h1,
 .bs-prose h2,
@@ -541,8 +542,9 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
 /* Tune-in gate — expanding ink ring on the play disc. A disc behind the 92px
    button scales out to 144px and fades, the same ring the 26px box-shadow
    spread drew, but on transform + opacity: an animated box-shadow repainted
-   the full-viewport, backdrop-blurred overlay every frame until the tap, which
-   WebKit does on the CPU. */
+   the full-viewport overlay every frame until the tap, which WebKit does on
+   the CPU. It rings three times, not until the tap: even on the compositor an
+   endless one drew the page 60 times a second for as long as it waited. */
 @keyframes v3-tunein-pulse {
     0% {
         transform: scale(1);
@@ -565,7 +567,7 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
     border-radius: inherit;
     pointer-events: none;
     background: color-mix(in oklab, var(--ink) 35%, transparent);
-    animation: v3-tunein-pulse 2s ease-out infinite;
+    animation: v3-tunein-pulse 2s ease-out 3;
 }
 
 /* Connecting state. A plain opacity pulse so it reads on the dark Tune In button,
@@ -1030,10 +1032,16 @@ html.lite .sw-ripple-circle {
    tracking tightens the big serif; opsz handles contrast. */
 .v3-title {
     font-size: clamp(22px, 4.6vw, 56px);
-    line-height: 1;
+    line-height: 1.1;
     letter-spacing: -0.01em;
     font-weight: 800;
     text-wrap: balance;
+}
+/* A clamp clips at the last line's box, which is shorter than the tails of g, j
+   and p in most display faces. This is room for the tails in all of them and,
+   at this line height, not enough to show the top of the line clamped away. */
+.v3-title:is(.line-clamp-1, .line-clamp-2) {
+    padding-bottom: 0.07em;
 }
 .v3-eyebrow {
     font-size: 11px;
@@ -1061,11 +1069,6 @@ html.lite .sw-ripple-circle {
 }
 .player-topbar .v3-caption {
     font-size: 12px;
-}
-/* Mobile second line reads as supporting text — smaller and fainter. */
-.player-topbar .v3-caption.player-topbar-subline {
-    font-size: 10px;
-    color: color-mix(in srgb, var(--muted) 85%, transparent);
 }
 
 /* CONSOLE DECK — the player footer's hardware controls (TransportBar). Layout +
@@ -1413,27 +1416,39 @@ html.lite .sw-ripple-circle {
     width: 100%;
 }
 
-/* LIVE dot — pulsing vermilion. */
+/* LIVE dot — vermilion, pulsing three times and then lit. */
 .bs-live-dot {
+    position: relative;
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--accent);
-    animation: bs-live-pulse 1.6s ease-in-out infinite;
-    box-shadow: 0 0 0 0 var(--accent);
+}
+/* The ring is its own layer on transform + opacity, like .v3-tunein-pulse: as a
+   box-shadow it repainted whatever the dot sits on every frame, which on the
+   tune-in gate is the whole overlay. */
+.bs-live-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+    animation: bs-live-pulse 1.6s ease-out 3;
 }
 @keyframes bs-live-pulse {
-    0%,
-    100% {
-        box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 70%, transparent);
+    from {
+        transform: none;
+        opacity: 0.7;
     }
-    50% {
-        box-shadow: 0 0 0 6px color-mix(in oklab, var(--accent) 0%, transparent);
+    70%,
+    to {
+        transform: scale(2.5);
+        opacity: 0;
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .bs-live-dot {
+    .bs-live-dot::after {
         animation: none;
     }
 }
@@ -1995,6 +2010,22 @@ html.lite .sw-ripple-circle {
     color: var(--muted);
 }
 
+/* The overview's two install routes, side by side while both fit. */
+.bs-routes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px;
+}
+.bs-routes > .bs-faststart {
+    min-width: 0;
+}
+.bs-routes h3 {
+    margin: 0;
+    font-size: clamp(22px, 2.2vw, 28px);
+    line-height: 1.1;
+    font-weight: 800;
+}
+
 /* Command reference — one copy box per command. */
 .bs-cmd-list {
     display: flex;
@@ -2167,7 +2198,7 @@ html.lite .sw-ripple-circle {
 .bs-manual-nav {
     align-self: start;
     position: sticky;
-    top: 16px;
+    top: 76px; /* clear of the site header, which is always on screen */
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -2328,6 +2359,14 @@ html.lite .sw-ripple-circle {
     --danger: #c5302a;
     --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
     --ink-softer: color-mix(in oklab, var(--ink) 3%, transparent);
+    /* The Mixing Desk's two songs: blue goes out, sand comes in, in every theme,
+       so the accent is left to mean "now". Set per mode, not mixed with --ink:
+       a blue ink turned the sand grey. The -name pair is for text, which needs
+       more contrast than a bar does. */
+    --desk-out: oklch(0.52 0.11 245);
+    --desk-in: oklch(0.54 0.1 70);
+    --desk-out-name: color-mix(in oklab, var(--ink) 45%, var(--desk-out));
+    --desk-in-name: color-mix(in oklab, var(--ink) 45%, var(--desk-in));
     /* Higher-contrast muted than the listener surfaces — the theme's editorial
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
@@ -2336,19 +2375,25 @@ html.lite .sw-ripple-circle {
        pointer. The theme's own --field is a grey step off --bg, which on a card
        reads as a disabled control; the listener skins keep it, and so do the
        meter troughs that read var(--field) directly. The outline stays at 3:1 or
-       better against the fill and the card. */
-    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
-    --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
+       better against the fill and the card. A theme picks its own with the
+       optional --field-admin and --input-admin, which have no :root value: the
+       default is the var() fallback here and in the dark rules below. */
+    --color-field: var(--field-admin, color-mix(in oklab, var(--surface) 35%, #fff));
+    --color-input: var(--input-admin, color-mix(in oklab, var(--ink) 64%, var(--bg)));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
        the note there) and are inherited. */
 }
 /* Dark: a well cut into the card rather than a pale box on it. */
 :root[data-theme="dark"] .admin-root {
-    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+    --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+    --desk-out: oklch(0.76 0.1 245);
+    --desk-in: oklch(0.86 0.09 80);
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .admin-root {
-        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+        --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
+        --desk-out: oklch(0.76 0.1 245);
+        --desk-in: oklch(0.86 0.09 80);
     }
 }
 
@@ -2422,6 +2467,145 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     box-shadow: var(--glass-rim);
     -webkit-backdrop-filter: var(--booth-blur);
     backdrop-filter: var(--booth-blur);
+}
+
+/* ADMIN PAGE TURNS (components/admin/PageTransition.tsx). Only the page's content
+   moves. The browser paints it above the rest of the window, so whatever must
+   stay on top of it is lifted out by name. The root's old picture is dropped:
+   nothing out there changes but live parts, which carry on by themselves.
+   The phone's nav drawer has no name, and takes the bar's while it is open:
+   a named element that unmounts mid-turn makes the browser drop the turn. */
+html:not(:has([data-sidebar="sidebar"][data-mobile="true"])) .admin-root .admin-booth-bar {
+    view-transition-name: admin-bar;
+}
+html:has(.admin-booth) [data-sonner-toaster] {
+    view-transition-name: admin-toasts;
+    min-height: 1px; /* its toasts are out of flow, and a 0px box draws nothing */
+}
+html:has(.admin-booth)::view-transition {
+    pointer-events: none;
+}
+html:has(.admin-booth)::view-transition-group(admin-bar),
+html:has(.admin-booth)::view-transition-group(admin-toasts) {
+    z-index: 100;
+    animation: none;
+}
+/* A photograph loses its backdrop blur, and the group can't draw one, so the
+   bar is backed with the page's colour for the length of a turn. */
+html:has(.admin-booth)::view-transition-group(admin-bar) {
+    background: var(--page-bg);
+}
+html:has(.admin-booth)::view-transition-old(root),
+html:has(.admin-booth)::view-transition-old(admin-bar),
+html:has(.admin-booth)::view-transition-old(admin-toasts) {
+    display: none;
+}
+html:has(.admin-booth)::view-transition-new(root),
+html:has(.admin-booth)::view-transition-new(admin-bar),
+html:has(.admin-booth)::view-transition-new(admin-toasts) {
+    animation: none;
+}
+::view-transition-old(.admin-out),
+::view-transition-old(.admin-out-up),
+::view-transition-old(.admin-out-down) {
+    animation: 90ms ease-in both admin-page-out;
+}
+::view-transition-new(.admin-in),
+::view-transition-new(.admin-in-up),
+::view-transition-new(.admin-in-down) {
+    animation: 200ms cubic-bezier(0.2, 0.7, 0.2, 1) 50ms both admin-page-in;
+}
+::view-transition-old(.admin-out-up) {
+    --turn-to: 0 -20px;
+}
+::view-transition-old(.admin-out-down) {
+    --turn-to: 0 20px;
+}
+::view-transition-new(.admin-in-up) {
+    --turn-from: 0 56px;
+}
+::view-transition-new(.admin-in-down) {
+    --turn-from: 0 -56px;
+}
+@keyframes admin-page-out {
+    to {
+        opacity: 0;
+        translate: var(--turn-to, 0 0);
+    }
+}
+@keyframes admin-page-in {
+    from {
+        opacity: 0;
+        translate: var(--turn-from, 0 0);
+    }
+}
+
+/* PHONE EDGES. iOS Safari draws the page past both ends of the viewport, behind
+   the clock and behind its floating address bar, and `top: 0` / `inset: 0` stop
+   short of that. So anything meant to cover the screen has to run on past it:
+   the plates below do, out of flow, and are never seen where the browser has no
+   such strip. The landing header does the same (landing.module.css, .plate).
+   Not visible in desktop Chromium's phone emulation. */
+@media (max-width: 700px), (hover: none) {
+    /* The bar is opaque here: a plate above it can't match glass, and a blur
+       re-done on every frame of a scroll is the dearest thing on a phone. */
+    .admin-root .admin-booth-bar {
+        --screen-edge: color-mix(in oklab, var(--page-bg) 94%, var(--ink));
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before,
+    .screen-edges::after {
+        content: "";
+        position: absolute;
+        right: 0;
+        left: 0;
+        height: 160px;
+        /* A scrim has no edge colour of its own and continues its own tint. */
+        background: var(--screen-edge, inherit);
+        pointer-events: none;
+    }
+    .admin-root .admin-booth-bar::before,
+    .screen-edges::before {
+        bottom: 100%;
+    }
+    .screen-edges::after {
+        top: 100%;
+    }
+    /* A full-screen editor: its header and footer colour run on, and the page
+       under it is not painted at all while it is open. `visibility` keeps the
+       layout, so the scroll position is there on close, and the delay lets the
+       editor finish fading in first. */
+    .screen-sheet {
+        --screen-edge: var(--bar-bg);
+    }
+    .admin-root:has(> .screen-sheet[data-state="open"]) > .admin-shell {
+        visibility: hidden;
+        transition: visibility 0s 0.22s;
+    }
+    html:has(.admin-root > .screen-sheet[data-state="open"]),
+    .admin-root.paper:has(> .screen-sheet[data-state="open"]) {
+        background: var(--bar-bg);
+    }
+    /* The nav drawer: opaque for the same reason, and clear of the clock. */
+    html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"] {
+        --screen-edge: var(--sidebar);
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        background: var(--screen-edge);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+/* iOS zooms the page in when a focused field's text is under 16px, and leaves it
+   zoomed. Touch screens only; the desktop console keeps its dense fields. */
+@media (hover: none) and (pointer: coarse) {
+    .admin-root :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+        font-size: 16px;
+    }
 }
 
 /* Type */
@@ -2546,6 +2730,41 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 }
 .admin-root .card-body.tight {
     padding: 10px 14px;
+}
+/* FOLDING CARDS. A card given a `foldKey` (admin/ui.tsx) folds to its header on
+   a phone; wider screens never fold. The body is hidden, not unmounted, so a
+   half-written line or steer is still there when it opens. */
+@media (max-width: 639.98px) {
+    .admin-root .card-head:has(> [aria-expanded]) {
+        padding-right: 42px;
+    }
+    .admin-root .card-head > [data-over-fold] {
+        position: relative;
+        z-index: 1;
+        /* Its touch-sized links don't make this bar taller than the others. */
+        margin-block: -9px;
+        pointer-events: none;
+    }
+    .admin-root .card-head > [data-over-fold] :is(a, button) {
+        pointer-events: auto;
+    }
+    .admin-root .card[data-folded] > .card-head {
+        flex-wrap: nowrap;
+        border-bottom: 0;
+    }
+    .admin-root .card[data-folded] > .card-head > .title {
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-head > .sub {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .admin-root .card[data-folded] > .card-body {
+        display: none;
+    }
 }
 .admin-root .card-body.loose {
     padding: 18px;
@@ -2771,7 +2990,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 /* Key/value table */
 .admin-root .kv {
     display: grid;
-    grid-template-columns: 110px 1fr;
+    grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
     gap: 6px 14px;
     font-size: 12px;
     align-items: baseline;
@@ -3119,7 +3338,9 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     opacity: 0;
 }
 .admin-root .hs-bulb.hs-on .hs-ring {
-    animation: hs-ring 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
+    /* Rings as the stream comes up, then rests: a ring that never stops keeps
+       the whole Dash drawing at the screen's full rate. */
+    animation: hs-ring 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) 3;
 }
 @keyframes hs-ring {
     0% {
@@ -3423,6 +3644,9 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
    and the groups wrap as whole units on a narrow screen */
 .admin-root .lib-tabs { display: flex; flex-wrap: wrap; gap: 10px 14px; }
 .admin-root .lib-tabgroup { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
+/* Tidy up is one cell, so it keeps its own width: alone on a wrapped row it would
+   otherwise stretch into the biggest tab on the page. A phone's rows are full width. */
+@media (min-width: 640px) { .admin-root .lib-tabgroup:last-child { flex-grow: 0; } }
 .admin-root .lib-tabgroup-cap {
     font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 700; color: var(--muted);
 }
@@ -3433,8 +3657,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     flex: 1 0 auto; font-family: inherit; background: transparent;
     /* A ring instead of a left border, so a wrapped row still has its dividers. */
     border: 0; box-shadow: 0 0 0 0.5px var(--ink); cursor: pointer; color: var(--ink);
-    padding: 10px 14px; white-space: nowrap;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 10px 11px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
     transition: background 0.12s, color 0.12s;
 }
 .admin-root .lib-tab:hover { background: var(--ink-soft); }
@@ -3446,7 +3670,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-tab-count--alert {
     color: var(--bg); background: var(--accent); padding: 1px 5px; font-weight: 700;
 }
-.admin-root .lib-tab.on .lib-tab-count:not(.lib-tab-count--alert) { color: color-mix(in oklab, var(--bg) 65%, transparent); }
+.admin-root :is(.lib-tab.on, [data-state="on"]) .lib-tab-count:not(.lib-tab-count--alert) { color: color-mix(in oklab, var(--bg) 65%, transparent); }
 /* The open tab's content. The floor keeps the page from getting shorter when a
    long tab gives way to a short or still-loading one, which is what made the
    page jump: the browser had to pull the scroll position up to fit. */
@@ -3858,8 +4082,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     vertical-align: top;
 }
 
-/* STATIONS — the community directory: stat strip, equirectangular world chart,
-   submit CTA, and a grid of cards that probe each station's now-playing API. */
+/* CATALOG PAGES — what the community pages share. The stations page draws its
+   own (components/stations/stations.module.css). */
 
 /* Stat strip — "12 stations · 7 countries". */
 .bs-stat-strip {
@@ -3886,48 +4110,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     opacity: 0.5;
 }
 
-/* World chart — dotted continent silhouette with plotted station markers. */
-.bs-station-map {
-    margin: 0 0 clamp(28px, 4vw, 44px);
-    padding: clamp(12px, 2vw, 20px);
-    border-top: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-}
-.bs-station-map-svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    overflow: visible;
-}
-.bs-map-land circle {
-    fill: color-mix(in oklab, var(--ink) 26%, transparent);
-}
-.bs-map-pulse {
-    fill: none;
-    stroke: var(--accent);
-    stroke-width: 0.4;
-}
-.bs-map-halo {
-    fill: color-mix(in oklab, var(--accent) 22%, transparent);
-}
-.bs-map-dot {
-    fill: var(--accent);
-}
-.bs-map-label {
-    font-family: var(--font-mono);
-    font-size: 5.4px;
-    letter-spacing: 0.04em;
-    fill: var(--muted);
-    text-transform: uppercase;
-}
-.bs-map-caption {
-    margin: 10px 0 0;
-    font-size: 12px;
-    color: var(--muted);
-    text-align: center;
-}
-
-/* Submit CTA — sits between the map and the grid. */
+/* Call to action on the 404 and error pages. */
 .bs-station-cta {
     display: flex;
     flex-wrap: wrap;
@@ -3972,17 +4155,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     font-size: 13px;
     color: var(--muted);
 }
-.bs-station-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-
-/* Suspense fallbacks for the catalog-backed regions of /stations and /shows.
-   Both pages are force-dynamic and await a remote catalog, so without a boundary
+/* Suspense fallbacks for the catalog-backed regions of the community pages.
+   They are force-dynamic and await a remote catalog, so without a boundary
    the hero and CTA wait on the network too. These reserve the same footprint as
    the real thing so nothing jumps when the data streams in. */
 .bs-skeleton {
@@ -4007,14 +4181,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     width: min(260px, 60%);
     height: clamp(28px, 4vw, 44px);
 }
-/* The chart is a width-100%/height-auto SVG on a 360x180 viewBox, so the
-   placeholder must track the same 2:1 ratio — a fixed height lands ~200px short
-   at desktop widths and the page below the map jumps when the chart streams in. */
-.bs-skeleton-map {
-    width: 100%;
-    aspect-ratio: 360 / 180;
-}
-/* One card's worth of column, mirroring .bs-station-card's top rule. */
+/* One card's worth of column, with a catalog card's top rule. */
 .bs-skeleton-card {
     display: flex;
     flex-direction: column;
@@ -4106,63 +4273,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     display: inline;
 }
 
-/* Live strip — ON AIR + current track, or Offline / Checking. */
-.bs-station-live {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    min-height: 16px;
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-}
-.bs-station-live-label {
-    font-weight: 700;
-    color: var(--accent);
-}
-.bs-station-off {
-    color: var(--muted);
-    font-weight: 600;
-}
-.bs-station-track {
-    flex-basis: 100%;
-    margin-top: 2px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.02em;
-    text-transform: none;
-    color: var(--ink);
-}
-
-.bs-station-name {
-    margin: 0;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.12;
-    letter-spacing: -0.01em;
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-station-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    margin: 0;
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-station-genre {
-    color: var(--accent);
-}
-.bs-station-desc {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
-}
-
 /* LIBRARY OBSERVATORY — full-bleed data-art view (web/app/observatory). Scoped
    under .observatory-root and built entirely on the existing tokens, so it
    auto-flips light/dark and inherits the global paper grain. The full page
@@ -4203,6 +4313,12 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     .obs-embed-box { aspect-ratio: auto; height: 760px; }
 }
 .observatory-root.obs-embed {
+    /* :root worked these out from its own ink and paper, and the landing page
+       swaps the two around this: worked out again here, or the card heads print
+       pale on pale. */
+    --bar-bg: color-mix(in oklab, var(--bg) 88%, var(--ink));
+    --ink-soft: color-mix(in oklab, var(--ink) 8%, transparent);
+    --separator-strong: color-mix(in oklab, var(--ink) 25%, transparent);
     height: 100%;
     width: 100%;
     display: grid;
@@ -4228,6 +4344,9 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     pointer-events: none;
 }
 .obs-embed-side { min-height: 0; }
+/* In a page, a swipe up or down belongs to the page; the map keeps the sideways
+   drag and the pinch. */
+.observatory-root.obs-embed .cmap { touch-action: pan-y; }
 @media (max-width: 720px) {
     .observatory-root.obs-embed {
         grid-template-columns: 1fr;
@@ -4249,7 +4368,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .obs-top-l { display: flex; align-items: center; gap: 13px; }
 .observatory-root .obs-back { border: 1px solid var(--ink); background: transparent; color: var(--ink); font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; padding: 7px 10px; cursor: pointer; text-decoration: none; transition: background 0.12s, color 0.12s; }
 .observatory-root .obs-back:hover { background: var(--ink); color: var(--bg); }
-.observatory-root .obs-disc { width: 22px; height: 22px; animation: obs-spin 6s linear infinite; }
+.observatory-root .obs-disc { width: 22px; height: 22px; animation: obs-spin 6s linear 2; }
 @keyframes obs-spin { to { transform: rotate(360deg); } }
 .observatory-root .obs-wordmark { font-size: 15px; letter-spacing: 0.26em; font-weight: 800; text-transform: uppercase; }
 .observatory-root .obs-crumb { font-size: 10px; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
@@ -4257,7 +4376,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .obs-top-r { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .observatory-root .obs-live { display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; font-weight: 700; }
 .observatory-root .obs-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); position: relative; }
-.observatory-root .obs-live-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: obs-ring 1.6s ease-out infinite; }
+.observatory-root .obs-live-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: 0; animation: obs-ring 1.6s ease-out 3; }
+.observatory-root .obs-live-dot.busy::after { animation-iteration-count: infinite; }
 @keyframes obs-ring { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(3.4); opacity: 0; } }
 .observatory-root .obs-stat { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 
@@ -4325,8 +4445,13 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .cmap-svg { width: 100%; height: 100%; display: block; }
 .observatory-root .wire-line { stroke-dashoffset: 0; animation: obs-wirein 0.5s ease both; }
 @keyframes obs-wirein { from { opacity: 0; } to { opacity: 0.85; } }
-.observatory-root .cmap-ripple { animation: obs-rippleanim 1.8s ease-out infinite; }
-@keyframes obs-rippleanim { 0% { r: 10px; opacity: 0.7; } 100% { r: 46px; opacity: 0; } }
+/* A ring spreading from a star, in the label layer's map units. Its size is a
+   transform, never a radius, which is repainted on every frame. It spreads three
+   times, then rests as a still ring close round the star, as it is from the start
+   under reduced motion and lite. */
+.observatory-root .cmap-ripple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.observatory-root .cmap-ripple i { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; box-sizing: border-box; border: calc(2.4px * var(--inv, 1)) solid var(--accent); border-radius: 50%; transform: scale(0.3); animation: obs-rippleanim 1.8s ease-out 3; }
+@keyframes obs-rippleanim { 0% { transform: scale(0.22); opacity: 0.7; } 100% { transform: none; opacity: 0; } }
 .observatory-root .cmap-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
 .observatory-root .cmap-zoom button { width: 34px; height: 34px; border: 1px solid var(--gx-edge); background: var(--gx-glass); box-shadow: inset 0 1px 0 var(--gx-sheen); -webkit-backdrop-filter: var(--booth-blur); backdrop-filter: var(--booth-blur); color: var(--ink); font-size: 17px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }
 .observatory-root .cmap-zoom button:hover { background: var(--ink); color: var(--bg); }
@@ -4414,6 +4539,11 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .mix-row:last-child { border-bottom: 0; }
 .observatory-root .mix-row:hover { background: var(--ink-soft); }
 .observatory-root .mix-dot { width: 9px; height: 9px; flex: none; }
+/* Drawn sleeves (observatory/Sleeve.tsx), for the landing page's invented records. */
+.observatory-root .mix-sleeve { width: 34px; height: 34px; flex: none; }
+.obs-tip .tip-sleeve { display: block; width: 100%; aspect-ratio: 1; margin-bottom: 8px; }
+.sleeve-name { font-family: var(--font-anton), var(--font-space-grotesk), sans-serif; text-transform: uppercase; }
+.sleeve-by { font-family: var(--font-sans), system-ui, sans-serif; font-weight: 700; }
 .observatory-root .mix-tt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .observatory-root .mix-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .observatory-root .mix-artist { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -4748,7 +4878,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 @media (prefers-reduced-motion: reduce) {
     .observatory-root .obs-disc,
     .observatory-root .obs-live-dot::after,
-    .observatory-root .cmap-ripple,
+    .observatory-root .cmap-ripple i,
     .observatory-root .wire-line,
     .observatory-root .cmap-glabel,
     .observatory-root .cmap-tlabel { animation: none !important; }
@@ -4791,6 +4921,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 .bs-paper .bs-section h2,
 .bs-paper .bs-setup-hero h1,
 .bs-paper .bs-step-body h3,
+.bs-paper .bs-routes h3,
 .bs-paper .bs-news-hero h1 {
     font-weight: 400;
     font-style: normal;
@@ -4833,7 +4964,7 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
     letter-spacing: 0;
     text-transform: none;
 }
-/* The closing strip on the stations, 404 and error pages. */
+/* The closing strip on the 404 and error pages. */
 .bs-paper .bs-station-cta {
     align-items: center;
 }

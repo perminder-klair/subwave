@@ -223,7 +223,9 @@ export interface SettingsResponse {
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'era' | 'genres' | 'history' | 'blocked';
+// The tools behind the one Tidy up tab (Tabs.tsx).
+export type TidyTab = 'suspect-bpm' | 'era' | 'genres' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'history' | TidyTab;
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';
@@ -239,15 +241,17 @@ export type SearchMode = 'library' | 'sound';
 export const PAGE_SIZE = 50;
 export const SEARCH_PAGE = 30;
 
-export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'era', 'genres', 'history', 'blocked'];
+export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'suspect-bpm', 'era', 'genres', 'history', 'blocked'];
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
-// One row of GET /dj/playlists — the Navidrome playlist index the Add-to-playlist
-// bar offers.
+// One row of GET /playlists, the music server's and the station's own, that the
+// Add-to-playlist bar offers.
 export interface PlaylistSummary {
   id: string;
   name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: string;
   songCount: number;
   durationSec: number;
   owner: string;

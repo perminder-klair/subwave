@@ -482,6 +482,7 @@ export default function CipherSkin({ contained }: SkinProps) {
                     <PowerKey
                       on={tunedIn}
                       gate={phase === 'standby'}
+                      songId={nowPlaying?.subsonic_id ?? null}
                       disabled={offline}
                       label="Power"
                       onPress={onPower}
@@ -692,6 +693,7 @@ export default function CipherSkin({ contained }: SkinProps) {
                           compact
                           on={tunedIn}
                           gate={phase === 'standby'}
+                          songId={nowPlaying?.subsonic_id ?? null}
                           disabled={offline}
                           label="Power"
                           onPress={onPower}
@@ -914,7 +916,7 @@ function Tape({ variant, mode, eyebrow, eyebrowR, keyText, store, song, talk, co
 
       {mode === 'music' && (
         <>
-          <div className={cn(styles.txt, styles.tapeTitle, 'font-display leading-[1.05] font-bold tracking-[-0.01em]', titleFit(Array.from(song.title).length, variant))}>
+          <div className={cn(styles.txt, styles.tapeTitle, 'pb-[0.07em] font-display font-bold tracking-[-0.01em]', titleFit(Array.from(song.title).length, variant), 'leading-[1.1]')}>
             <span className="sr-only">{song.title}</span>
             <span aria-hidden="true">
               <TapeChars store={store} text={song.title} base={0} />
@@ -984,7 +986,7 @@ function Tape({ variant, mode, eyebrow, eyebrowR, keyText, store, song, talk, co
 
       {mode === 'sent' && (
         <>
-          <div className={cn('line-clamp-2 font-display leading-[1.15] font-semibold italic', desk ? 'text-[30px]' : 'text-[16px]')}>
+          <div className={cn('line-clamp-2 pb-[0.07em] font-display leading-[1.15] font-semibold italic', desk ? 'text-[30px]' : 'text-[16px]')}>
             {sent.line}
           </div>
           <div className={cn('font-mono text-vermilion', desk ? 'text-[14px] tracking-[0.12em] break-words' : 'truncate text-[11px] tracking-[0.1em]')}>

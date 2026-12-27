@@ -81,7 +81,12 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
-import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
+import NowPlayingWaveform from './mixing-desk/NowPlayingWaveform';
+import { MixingDeskStatus } from './mixing-desk/MixingDeskStatus';
+
+// Steer and Takeover sit right above Broadcast and Listeners, so the two rows
+// take one split and their gutters meet.
+const PAIRED_ROW = 'stack-mobile grid grid-cols-[1.45fr_1fr] gap-4';
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
@@ -260,6 +265,23 @@ export default function DashPanel() {
       else notify.ok('skip track done');
     } catch (e) {
       notify.err(`skip track: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // No confirm: it exists to be quick, and the song plays on. The controller
+  // refuses with its reason when nothing is being said.
+  const stopSpeech = async () => {
+    setBusy('stop-speech');
+    try {
+      await actionMutation.mutateAsync({ path: '/dj/speech/stop', body: {} });
+      const lag = Math.round(status?.stream?.bufferSeconds ?? 0);
+      notify.ok(lag > 0
+        ? `Speech stopped. Listeners hear it end in about ${lag} seconds.`
+        : 'Speech stopped.');
+    } catch (e) {
+      notify.err(`stop speech: ${errorMessage(e)}`);
     } finally {
       setBusy(null);
     }
@@ -580,6 +602,7 @@ export default function DashPanel() {
         pickerBusy={!!q.pickerBusy}
         busy={busy}
         onSkip={openSkip}
+        onStopSpeech={() => void stopSpeech()}
         fileFormat={fileFormat}
       />
 
@@ -587,8 +610,8 @@ export default function DashPanel() {
 
       <Card title="Mixing Desk" right={<MixingDeskStatus />}>
         <NowPlayingWaveform>
-          {desk => <SeamCard
-            {...desk}
+          {onAir => <SeamCard
+            onAir={onAir}
             tz={tz}
             locale={locale}
             queueUpcoming={upcoming}
@@ -596,7 +619,6 @@ export default function DashPanel() {
             controls={controls}
             queueBusy={queueBusy}
             busy={busy}
-            nextTransition={q.nextTransition ?? undefined}
             canClear={!!q.queueRev && upcoming.length > 0}
             onClear={() => setConfirmClear(true)}
             onMove={moveQueued}
@@ -625,14 +647,14 @@ export default function DashPanel() {
           segment, or pin a show. */}
       <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
       {/* Side by side at one height (the row stretches both). */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
+      <div className={PAIRED_ROW}>
         <SteerCard tz={tz} locale={locale} />
         <TakeoverCard tz={tz} locale={locale} />
       </div>
 
       {/* Who runs the station, and who is in the room: neither fills the page
-          alone. The voice row's split, so the gutters meet. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
+          alone. */}
+      <div className={PAIRED_ROW}>
         <BroadcastCard
           mode={q.mode}
           modeRecord={modeRecord ?? null}

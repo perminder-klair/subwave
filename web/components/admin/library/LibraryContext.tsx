@@ -20,6 +20,7 @@ import type {
   BlockRef, BlockType, BrowseResponse, LikeIndex, QueueBlockKind, QueueBlockResult, Track,
 } from './types';
 import { refreshPlaylistCatalogues } from '../playlist-cache';
+import { landedCount, leftOut, type PlaylistReceipt } from '../playlist-receipt';
 import { blockSettle, coveragePollMs } from './coverage-poll';
 import {
   deleteBlockEntry, liftedText, notifyBlockedWithUndo, postBlock, reconcileBlockCaches,
@@ -313,26 +314,32 @@ export function LibraryProvider({
     setPlBusy(true);
     try {
       let detailId: string | undefined;
+      let receipt: PlaylistReceipt;
       if (target.playlistId) {
-        await adminJson(adminFetch, `/playlists/${encodeURIComponent(target.playlistId)}/tracks`, {
+        receipt = await adminJson<PlaylistReceipt>(adminFetch, `/playlists/${encodeURIComponent(target.playlistId)}/tracks`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ songIds }),
         });
         detailId = target.playlistId;
       } else {
-        const result = await adminJson<{ playlist?: { id?: string } }>(adminFetch, '/playlists', {
+        const result = await adminJson<PlaylistReceipt & { playlist?: { id?: string } }>(adminFetch, '/playlists', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: target.name, songIds }),
         });
         detailId = result.playlist?.id;
+        receipt = result;
       }
       await refreshPlaylistCatalogues(qc, detailId ? [detailId] : []);
       const plName = target.name
         || playlists?.find(p => p.id === target.playlistId)?.name
         || 'playlist';
-      notify.ok(`added ${songIds.length} track${songIds.length === 1 ? '' : 's'} to “${plName}”`);
+      const added = landedCount(receipt, songIds.length);
+      const missed = leftOut(receipt);
+      const text = `added ${added} track${added === 1 ? '' : 's'} to “${plName}”`;
+      if (missed) notify.info(`${text}. ${missed}`);
+      else notify.ok(text);
       setSelected(new Set());
     } catch (err) {
       notify.err(errorMessage(err));

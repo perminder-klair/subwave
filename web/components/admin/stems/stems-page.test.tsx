@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { STEM_NAMES } from '../mixing-desk/stem-preview';
 import type { StemBeatsCandidate } from '../StemBeatsCueReadyList';
 import { cueCounts, filterCueTracks } from './cue-filter';
+import { demoWays } from './useStemDemo';
 import { DEMO_LEAD_SEC, DEMO_SCORE, DEMO_SEC, demoChangeSec, demoLevel, type DemoMode } from './stem-demo';
 import { StemsStatusView } from './StemsStatus';
 import { jobFigures, jobTitle, type Job } from './StemsJob';
@@ -61,13 +62,13 @@ const view = (over?: Partial<StemStatus>) => renderToStaticMarkup(createElement(
 
 test('a blocked station says what is wrong first, and links to the fix', () => {
   const html = view({ verdict: 'blocked', checks: [{ id: 'stems-on', state: 'ok' }, { id: 'dj-mode', state: 'blocked' }] });
-  assert.ok(html.indexOf('Mara isn’t in DJ mode') < html.indexOf('Stems are on'));
+  assert.ok(html.indexOf('Mara isn’t in DJ mode') < html.indexOf('Stem mixes are on'));
   assert.match(html, /href="\/admin\/personas"/);
 });
 
 test('stems switched off shows the one switch, not a list of faults behind it', () => {
   const html = view({ verdict: 'off', checks: [{ id: 'stems-on', state: 'blocked' }, { id: 'dj-mode', state: 'blocked' }] });
-  assert.match(html, /Turn on stems/);
+  assert.match(html, /Turn on stem mixes/);
   assert.doesNotMatch(html, /DJ mode/);
 });
 
@@ -93,4 +94,11 @@ test('a job reads in words and leaves out the counts that are zero', () => {
   assert.equal(jobTitle(job), 'Looking for mix points');
   assert.deepEqual(jobFigures(job), { done: 5, parts: ['3 with mix points', '2 without'] });
   assert.equal(jobTitle({ ...job, status: 'complete' }), 'Mix point search finished');
+});
+
+test('the demo offers Stem Beats only on a station that uses it', () => {
+  const ways = (beats?: 'on' | 'off') => demoWays({ 'stem-blend': 'on', 'stem-beats': beats }).map(way => way.id);
+  assert.deepEqual(ways('on'), MODES);
+  assert.deepEqual(ways('off'), ['crossfade', 'stem-blend']);
+  assert.deepEqual(ways(), ['crossfade', 'stem-blend']);
 });

@@ -11,6 +11,8 @@ const message = (r: { success: boolean; error?: { issues: Array<{ message: strin
 
 test('settings patch needs one known field, each of its own type', () => {
   assert.deepEqual(beatGridSettingsBodySchema.parse({ paused: true }), { paused: true });
+  assert.deepEqual(beatGridSettingsBodySchema.parse({ pickTimeHybrid: true }), { pickTimeHybrid: true });
+  assert.equal(beatGridSettingsBodySchema.safeParse({ pickTimeHybrid: 'yes' }).success, false);
   assert.deepEqual(beatGridSettingsBodySchema.parse({ pickTimeDevice: 'gpu', extra: 1 }), { pickTimeDevice: 'gpu' });
   for (const body of [undefined, {}, { paused: 'yes' }, { enabled: 1 }, { pickTimeDevice: 'auto' }, 'x']) {
     const r = beatGridSettingsBodySchema.safeParse(body);
