@@ -195,4 +195,10 @@ assert.equal(shouldAcceptRuRetry(['a'], ['a', 'b']), false);
 assert.ok(findRuSpeechViolations('Тот случай, когда гитара говорит громче слов.').some((v) => v.startsWith('тот самый / тот случай')));
 assert.ok(findRuSpeechViolations('Теги peaceful и downtempo тут читаются прямо по звуку.').some((v) => v.startsWith('утечка сырых тегов карточки')));
 
+assert.ok(findRuSpeechViolations('У меня на стойке гитары звучат громко.').some((v) => v.startsWith('упоминание барной стойки/реквизита')));
+assert.deepEqual(findRuSpeechViolations('В эфире «Блюз за стойкой» на Андеграунд Холле.', { ignoreNames: ['Блюз за стойкой'] }), []);
+assert.ok(findRuSpeechViolations('Пиши в чат, тебе там точно ответят.').some((v) => v.startsWith('ложное обещание ответа в чате')));
+assert.ok(findRuSpeechViolations('Рассказывай, только коротко.').some((v) => v.startsWith('обрыв соведущего / псевдофилософия')));
+assert.ok(findRuSpeechViolations('Где блюз перестаёт быть блюзом и становится настроением.').some((v) => v.startsWith('обрыв соведущего / псевдофилософия')));
+
 console.log('ru-speech-guard: OK');
