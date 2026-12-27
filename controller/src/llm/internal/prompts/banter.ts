@@ -10,7 +10,7 @@ import { buildContextLines } from './context.js';
 import { onAirLocationGrounding } from './grounding.js';
 import * as library from '../../../music/library.js';
 import { lookupClubTrackMeta } from './sleeve-notes.js';
-import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote } from './ru-speech-guard.js';
+import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRuPlaceholderAlbum, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471 — it dominated every segment); the dedicated
@@ -96,7 +96,8 @@ export async function generateBanter({
     const cardParts: string[] = [];
     if (ruGenres.length) cardParts.push(`жанр: ${ruGenres.join(', ')}`);
     const rawAlb = String(club?.album || enriched?.album || '').trim();
-    if (rawAlb && !/^\[?unknown/i.test(rawAlb)) cardParts.push(`альбом «${cleanRuTrackTitle(rawAlb, cleanArtist)}»`);
+    const cleanAlb = cleanRuTrackTitle(rawAlb, cleanArtist);
+    if (cleanAlb && !isRuPlaceholderAlbum(cleanAlb, cleanArtist, cleanTitle)) cardParts.push(`альбом «${cleanAlb}»`);
     if (club?.country) cardParts.push(`страна: ${club.country}`);
     const yr = club?.year || enriched?.year;
     if (yr) cardParts.push(`год: ${yr}`);
@@ -134,23 +135,29 @@ export async function generateBanter({
 
   let lines = mapLines(out);
   if (isRu && lines.length >= 2) {
-    const violations = findRuSpeechViolations(lines.map((l: any) => l.text).join('\n'), {
-      recap,
-      ignoreNames: [cleanTitle, cleanArtist, show?.name].filter(Boolean),
-    });
-    if (countRuChatMentions(lines) > 0) violations.push('упоминание чата/заявок в середине часа');
+    const ignoreNames = [cleanTitle, cleanArtist, show?.name].filter(Boolean);
+    const evalBanter = (ls: any[]) => {
+      const v = findRuSpeechViolations(ls.map((l: any) => l.text).join('\n'), { recap, ignoreNames });
+      if (countRuChatMentions(ls) > 0) v.push('упоминание чата/заявок в середине часа');
+      return v;
+    };
+    const violations = evalBanter(lines);
     if (violations.length) {
+      const draftText = lines.map((l: any) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
         const retried = await djObject({
           system,
-          prompt: `${prompt}${ruSpeechRetryNote(violations)}`,
+          prompt: `${prompt}${ruSpeechRetryNote(violations, draftText)}`,
           schema,
           temperature: 0.85,
           kind: 'generateBanter',
         });
         const retryLines = mapLines(retried);
         const retrySpeakers = new Set(retryLines.map((l: any) => l.persona.id));
-        if (retryLines.length >= 2 && retrySpeakers.size >= 2) lines = retryLines;
+        if (retryLines.length >= 2 && retrySpeakers.size >= 2) {
+          const retryViolations = evalBanter(retryLines);
+          if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
+        }
       } catch {
         // Keep sanitized first exchange on retry failure.
       }

@@ -34,6 +34,65 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const RU_PLACEHOLDER_ALBUMS = new Set([
+  '[unknown album]', 'unknown album', 'unknown', 'untitled',
+  'selftitled', 'self-titled', 'self titled',
+  'single', 'ep', 'lp', 'demo', 'promo',
+  'jamendo', 'ccmixter', 'dogmazic', 'openverse',
+]);
+
+function normRuToken(v: unknown): string {
+  return String(v ?? '')
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function normRuCompact(v: unknown): string {
+  return normRuToken(v).replace(/\s+/g, '');
+}
+
+/** Reject placeholder albums (Selftitled, DEMO, [Unknown Album], bare years, or artist/title duplicates). */
+export function isRuPlaceholderAlbum(album: unknown, artist?: unknown, title?: unknown): boolean {
+  const raw = String(album ?? '').trim();
+  if (!raw) return true;
+  const low = raw.toLowerCase();
+  if (RU_PLACEHOLDER_ALBUMS.has(low)) return true;
+  if (/^\[?unknown/i.test(low)) return true;
+  if (/^\d{4}$/.test(raw)) return true;
+  const normAlb = normRuToken(raw);
+  if (!normAlb) return true;
+  if (artist && normAlb === normRuToken(artist)) return true;
+  if (title && normAlb === normRuToken(title)) return true;
+  return false;
+}
+
+function stripArtistFromSlug(spaced: string, cleanArtist: string): string {
+  const normArtist = normRuToken(cleanArtist);
+  const compactArtist = normRuCompact(cleanArtist);
+  if (!normArtist) return spaced;
+  const words = spaced.split(/\s+/).filter(Boolean);
+  const artistWords = normArtist.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return spaced;
+
+  // Leading / trailing multi-word artist match
+  if (words.length > artistWords.length) {
+    if (normRuToken(words.slice(0, artistWords.length).join(' ')) === normArtist) {
+      return words.slice(artistWords.length).join(' ').trim();
+    }
+    if (normRuToken(words.slice(words.length - artistWords.length).join(' ')) === normArtist) {
+      return words.slice(0, words.length - artistWords.length).join(' ').trim();
+    }
+  }
+  // Leading / trailing compact handle match (e.g. BassManu51 <-> bassmanu51)
+  if (compactArtist.length >= 3) {
+    if (normRuCompact(words[0]) === compactArtist) return words.slice(1).join(' ').trim();
+    if (normRuCompact(words[words.length - 1]) === compactArtist) return words.slice(0, -1).join(' ').trim();
+  }
+  return spaced;
+}
+
 /** Clean track titles before handing them to Russian DJ prompts / TTS. */
 export function cleanRuTrackTitle(title: unknown, artist?: unknown): string {
   const raw = String(title ?? '').replace(/\s+/g, ' ').trim();
@@ -56,18 +115,20 @@ export function cleanRuTrackTitle(title: unknown, artist?: unknown): string {
   // Strip technical / SEO suffixes in parentheses or brackets.
   out = out.replace(TECH_PARENS_RE, '').trim();
 
-  // Turn raw snake_case filenames (no spaces, contains underscores) into words
-  // and drop a leading snake_case artist prefix if present.
+  // Turn raw snake_case filenames or multi-hyphen slugs (no spaces) into words
+  // and drop leading/trailing artist tokens if present.
   if (!out.includes(' ') && out.includes('_')) {
     let spaced = out.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (cleanArtist.length >= 2) {
-      const normArtist = cleanArtist.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-      const normSpaced = spaced.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-      if (normArtist && normSpaced.startsWith(normArtist + ' ')) {
-        const artistTokens = normArtist.split(/\s+/).length;
-        const rest = spaced.split(/\s+/).slice(artistTokens).join(' ').trim();
-        if (rest) spaced = rest;
-      }
+    if (cleanArtist.length >= 2) spaced = stripArtistFromSlug(spaced, cleanArtist);
+    if (spaced && spaced === spaced.toLowerCase()) {
+      spaced = spaced.charAt(0).toUpperCase() + spaced.slice(1);
+    }
+    out = spaced;
+  } else if (!out.includes(' ') && (out.match(/-/g)?.length ?? 0) >= 2) {
+    let spaced = out.replace(/-+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cleanArtist.length >= 2) spaced = stripArtistFromSlug(spaced, cleanArtist);
+    if (spaced && spaced === spaced.toLowerCase()) {
+      spaced = spaced.charAt(0).toUpperCase() + spaced.slice(1);
     }
     out = spaced;
   }
@@ -254,7 +315,7 @@ export const RU_SPEECH_CLICHES: readonly { label: string; match: RegExp }[] = [
   { label: 'ну что', match: /(?:^|[.!?…]\s+)ну\s+что(?=[\s,!.:;—-]|$)/iu },
   {
     label: 'тот самый / тот случай',
-    match: /(?:^|[^а-яё])(?:(?:ровно|как\s+раз|это|вот|именно)\s+тот\s+случай|тот\s+сам[а-яё]*|та\s+сам[а-яё]*|то\s+сам[а-яё]*|те\s+сам[а-яё]*|того\s+сам[а-яё]*|той\s+сам[а-яё]*|(?:с|в|на)\s+тем\s+самым|(?:в|на)\s+том\s+самом)(?![а-яё])/iu,
+    match: /(?:^|[^а-яё])(?:(?:(?:ровно|как\s+раз|это|вот|именно)\s+)?тот\s+случай(?:,\s*когда)?|тот\s+сам[а-яё]*|та\s+сам[а-яё]*|то\s+сам[а-яё]*|те\s+сам[а-яё]*|того\s+сам[а-яё]*|той\s+сам[а-яё]*|(?:с|в|на)\s+тем\s+самым|(?:в|на)\s+том\s+самом)(?![а-яё])/iu,
   },
   { label: 'дикторский штамп «а теперь»', match: /(?:^|[.!?…]\s+)(?:а\s+теперь(?:\s+у\s+нас)?|далее\s+в\s+эфире)(?=[\s,:;—-])/iu },
   { label: 'как раз то, что нужно', match: /(?:как\s+раз|ровно)\s+то,\s*что\s+нужно/iu },
@@ -296,6 +357,14 @@ export const RU_SPEECH_CLICHES: readonly { label: string; match: RegExp }[] = [
     match: /(?:в\s+сети|в\s+интернете|в\s+поиске)\s+про\s+(?:эту\s+группу|них|него|неё|нее|артиста|команду)|поиск\s+выда[её]т/iu,
   },
   { label: 'сырой тег electroamplified', match: /electroamplified|electricguitar|acousticguitar|drummachine/i },
+  { label: 'утечка сырых тегов карточки', match: /(?:^|[^а-яё])тег[иаов]?\s+[a-z][a-z\s,&-]{2,}/iu },
+  { label: 'тихо и по делу', match: /тихо\s+и\s+по\s+делу/iu },
+  { label: 'без спешки / без суеты', match: /(?:^|[^а-яё])без\s+(?:спешк[а-яё]*|сует[а-яё]*)/iu },
+  { label: 'штамп про воздух/дыхание комнаты', match: /(?:воздух[а-яё]*|дыхани[а-яё]*)\s+(?:в\s+)?комнат[а-яё]*|жив[её]т\s+в\s+помещени[а-яё]*|слышно\s+(?:само\s+)?помещени[а-яё]*/iu },
+  { label: 'штамп про паузы/тишину в нотах', match: /(?:пауз[а-яё]*|расстояни[а-яё]*)\s+между\s+нотами|тишин[а-яё]*\s+(?:в\s+запис[а-яё]*|и\s+чистая)|вед[её]т\s+(?:всю\s+)?эту\s+тишин/iu },
+  { label: 'описание музыки через отрицание', match: /(?:не\s+пытается|не\s+старается)\s+(?:тебя\s+)?(?:ничем\s+|кому-то\s+|никому\s+)?(?:быть\s+громче|казаться|удив[а-яё]*|доказ[а-яё]*)|без\s+желания\s+кому-то\s+что-то\s+доказать|оставляет\s+место,\s*чтобы\s+услышать\s+собственные\s+мысли|песня\s+сама\s+себя\s+не\s+объясняет/iu },
+  { label: 'шаблонное поддакивание', match: /(?:^|\n)\s*(?:вот\s+и\s+я\s+про\s+то|вот\s+и\s+славно|да,\s*там\s+тембр)(?=[.,!?;:—–\s]|$)/imu },
+  { label: 'кривая мизансцена / галлюцинация', match: /садись\s+поближе|бумаж[а-яё]*\s+на\s+полях|кто\s+на\s+волне|ночной\s+камерный\s+час,\s*значит/iu },
 ];
 
 const STEM_STOPWORDS = new Set([
@@ -371,7 +440,11 @@ export function findRuSpeechViolations(
   const cleaned = stripIgnored(String(text ?? ''), opts.ignoreNames ?? []);
   const found: string[] = [];
   for (const rule of RU_SPEECH_CLICHES) {
-    if (rule.match.test(cleaned)) found.push(rule.label);
+    const m = rule.match.exec(cleaned);
+    if (m) {
+      const snippet = m[0].replace(/^[^\p{L}\p{N}«»"“”]+/u, '').trim().slice(0, 60);
+      found.push(snippet ? `${rule.label} («${snippet}»)` : rule.label);
+    }
   }
 
   if (opts.recap) {
@@ -439,8 +512,19 @@ export function hasRuDoubleSignoff(lines: readonly { text: string }[]): boolean 
   return count >= 2;
 }
 
-export function ruSpeechRetryNote(violations: readonly string[]): string {
-  return `\n\nРЕДАКТУРА ЭФИРА: В черновике проскочили заезженные штампы или нарушения (${violations.join(', ')}). Перепиши заново живым, естественным языком профессионального FM-ведущего БЕЗ этих слов, повторов и нарушений.`;
+export function ruSpeechRetryNote(violations: readonly string[], draftText?: string): string {
+  const draftBlock = draftText && draftText.trim()
+    ? `\nОТКЛОНЁННЫЙ ЧЕРНОВИК:\n${draftText.trim()}\n`
+    : '';
+  return `\n\nРЕДАКТУРА ЭФИРА:${draftBlock}В черновике найдены нарушения: ${violations.join('; ')}. Перепиши реплику/диалог живым, естественным языком профессионального FM-ведущего — сохрани смысл и обязательные элементы (название программы в интро, проверенные факты), но полностью убери перечисленные нарушения, штампы и повторы.`;
+}
+
+/** Accept a Russian guard retry only when it strictly lowers the violation count. */
+export function shouldAcceptRuRetry(
+  initialViolations: readonly string[],
+  retryViolations: readonly string[],
+): boolean {
+  return retryViolations.length < initialViolations.length;
 }
 
 const RU_LINK_STYLES: readonly string[] = [

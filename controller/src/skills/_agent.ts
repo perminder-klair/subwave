@@ -854,8 +854,8 @@ export interface CapabilityRun {
 export async function runCapability(
   which,
   ctx,
-  { brief = null, persona = null, pauseTalkEligible = true, automaticHostSpeech = false }:
-    { brief?: string | null; persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null; pauseTalkEligible?: boolean; automaticHostSpeech?: boolean } = {},
+  { brief = null, persona = null, pauseTalkEligible = true, automaticHostSpeech = false, deliveryKind = null }:
+    { brief?: string | null; persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null; pauseTalkEligible?: boolean; automaticHostSpeech?: boolean; deliveryKind?: string | null } = {},
 ): Promise<CapabilityRun> {
   const cap = allCapabilities().find(c => c.kind === which || c.skill === which);
   if (!cap) throw new Error(`unknown skill: ${which}`);
@@ -906,7 +906,7 @@ export async function runCapability(
     }
     // The caller's opt-in, as the solo announce below takes it: a programme
     // beat passes false and keeps its ducked placement on a co-hosted show too.
-    const delivery = await queue.deliverExchange(result.lines, cap.kind, {
+    const delivery = await queue.deliverExchange(result.lines, deliveryKind || cap.kind, {
       castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
@@ -1019,7 +1019,7 @@ export async function runCapability(
   // the persona that was speaking anyway.
   const voiced = skillVoiceFor(cap, speaker);
   const pinsSpeaker = Boolean(persona) || Boolean(automaticHostSpeech);
-  const delivery = await queue.announce(text, cap.kind, pinsSpeaker
+  const delivery = await queue.announce(text, deliveryKind || cap.kind, pinsSpeaker
     ? {
         persona: voiced.persona,
         meta: { personaId: speaker?.id, personaName: speaker?.name },

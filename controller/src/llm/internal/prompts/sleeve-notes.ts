@@ -6,7 +6,7 @@ import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
-import { cleanRuTrackTitle, formatRuGenres, formatRuInstruments } from './ru-speech-guard.js';
+import { cleanRuTrackTitle, formatRuGenres, formatRuInstruments, isRuPlaceholderAlbum } from './ru-speech-guard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -78,15 +78,16 @@ export function lookupClubTrackMeta(track: any): ClubTrackMeta | null {
 }
 
 export function briefClubMetaSummary(track: any, russian = false): string {
+  // RADIO-40: never attach previous track's album/instruments on Russian links —
+  // avoids robotic instrument-list comparisons ("были струнные, а теперь банджо").
+  if (russian) return '';
   const meta = lookupClubTrackMeta(track);
   if (!meta) return '';
   const parts: string[] = [];
-  // RADIO-39: omit country from previous-track summary so links never pair two
-  // countries into the mechanical "From Country A to Country B" stamp.
-  if (meta.album) parts.push(`album "${cleanRuTrackTitle(meta.album)}"`);
-  const inst = russian
-    ? formatRuInstruments(meta.instruments, { notableOnly: true })
-    : distinctiveInstruments(meta.instruments);
+  if (meta.album && !isRuPlaceholderAlbum(meta.album, track?.artist, track?.title)) {
+    parts.push(`album "${cleanRuTrackTitle(meta.album, track?.artist)}"`);
+  }
+  const inst = distinctiveInstruments(meta.instruments);
   if (inst.length) parts.push(inst.slice(0, 2).join(', '));
   return parts.join('; ');
 }
@@ -146,15 +147,17 @@ export function sleeveNotesFor(
   const rawAlbum = text(track?.album);
   const title = text(track?.title);
   const album = cleanRuTrackTitle(
-    rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase())
+    rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase()) && !isRuPlaceholderAlbum(rawAlbum, track?.artist, title)
       ? rawAlbum
       : text(club?.album),
+    track?.artist,
   );
   const albumLower = album.toLocaleLowerCase();
   if (
     album &&
     albumLower !== title.toLocaleLowerCase() &&
     !PLACEHOLDER_ALBUMS.has(albumLower) &&
+    !isRuPlaceholderAlbum(album, track?.artist, title) &&
     !albumIsCompilation(track)
   ) {
     notes.push(`Album: ${album}.`);

@@ -14,7 +14,7 @@ import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/sc
 import { rememberWriterSources } from '../../../util/script-leak-sources.js';
 import { logEvent } from '../../../observability/events.js';
 import { judgeHostNames } from '../../../broadcast/host-name-guard.js';
-import { findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../prompts/ru-speech-guard.js';
+import { findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../prompts/ru-speech-guard.js';
 import type { WrongHost } from '../../../util/host-name-policy.js';
 
 // Hard output-token cap. A reasoning model with no cap can generate until it
@@ -84,13 +84,14 @@ export async function djText(args: any): Promise<string> {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);
   }
+  let ruViolations: string[] = [];
+  const hasOtherRetry = Boolean(note);
+  const ruIgnoreNames = Array.isArray(args.suppliedNames) ? args.suppliedNames.map((v: unknown) => String(v ?? '')) : [];
   if (isRu) {
-    const ruViolations = findRuSpeechViolations(text, {
-      ignoreNames: Array.isArray(args.suppliedNames) ? args.suppliedNames.map((v: unknown) => String(v ?? '')) : [],
-    });
+    ruViolations = findRuSpeechViolations(text, { ignoreNames: ruIgnoreNames });
     if (ruViolations.length) {
       logEvent('speech.ruGuard', { kind, stage: 'retry', violations: ruViolations });
-      note += ruSpeechRetryNote(ruViolations);
+      note += ruSpeechRetryNote(ruViolations, text);
     }
   }
   if (!note) return answer(text);
@@ -100,7 +101,17 @@ export async function djText(args: any): Promise<string> {
       prompt: `${args.prompt}${note}`,
       seed: typeof args.seed === 'number' ? (args.seed + 1) % 2147483647 : args.seed,
     });
-    return answer(isRu ? sanitizeRuSpokenLine(retried) : retried);
+    if (!isRu) return answer(retried);
+    const cleanRetried = sanitizeRuSpokenLine(retried);
+    if (ruViolations.length && !hasOtherRetry) {
+      const retryViolations = findRuSpeechViolations(cleanRetried, { ignoreNames: ruIgnoreNames });
+      if (!shouldAcceptRuRetry(ruViolations, retryViolations)) {
+        logEvent('speech.ruGuard', { kind, stage: 'retry-rejected', initial: ruViolations, retry: retryViolations });
+        return answer(text);
+      }
+      logEvent('speech.ruGuard', { kind, stage: 'retry-accepted', initial: ruViolations, retry: retryViolations });
+    }
+    return answer(cleanRetried);
   } catch {
     // The first answer goes on to the gate, which drops it.
     return answer(isRu ? text : out);

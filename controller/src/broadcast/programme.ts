@@ -225,6 +225,15 @@ async function generatePlan(
   const hoursLeft = Math.max(1, span.total - span.index);
   const roster = settings.getOnAirRoster(now);
   const pinned = String(show.segmentSkill || '').trim() || null;
+  // RADIO-40: Russian shows with a pinned skill do not use the hallucinated
+  // producer angle/introNote/outroNote — skip the wasted LLM call cleanly.
+  if (isRussianPersona(roster.host) && pinned && generateProgrammePlan === dj.generateProgrammePlan) {
+    prog.status = 'ok';
+    prog.plan = null;
+    prog.preparationStamp = stamp;
+    attach(prog);
+    return;
+  }
   const prevAngle = await previousAngle(show.id);
   try {
     const plan = await withTrace({ kind: 'programme-plan', show: show.name }, () =>
@@ -477,7 +486,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
     if (kind && !reserved) {
       try {
         const featureBrief = isRussianPersona(speaker)
-          ? `Разговорный музыкальный выход программы «${show.name}» (${show.topic || ''}): обязательно вызови инструмент скилла и построй живой, содержательный диалог только на проверенных данных об артисте, треке и музыке этого часа — без выдуманных биографий, без объявления рубрик и без приглашений в чат.`
+          ? `Парный музыкальный выход программы «${show.name}»: построй живой диалог только на проверенных данных об отзвучавшем треке, в прошедшем времени — без выдуманных биографий, без объявления рубрик и без приглашений в чат.`
           : `This segment is the planned feature of the programme "${show.name}". Today's feature: ${topic}${plan?.angle ? ` (episode angle: ${plan.angle})` : ''}. Build the segment around it.`;
         const run = await runCapability(kind, ctx, {
           brief: featureBrief,
@@ -486,6 +495,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           // pause-and-talk is for director/skill segments, not the feature arc.
           pauseTalkEligible: false,
           automaticHostSpeech,
+          deliveryKind: 'programme-feature',
         });
         if (run.queued && run.text) return run.text;
         // Skill stood down for want of usable data (#1412). The beat is still
@@ -499,6 +509,9 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
     // capability placed it (placed-line.ts): the straight-talk floor would only
     // be refused again, after a second model call.
     if (placementRefused()) return null;
+    // RADIO-40: never fall back to ungrounded solo monologue when a Russian
+    // show's pinned co-hosted skill already ran and stood down/failed.
+    if (isRussianPersona(speaker) && pinned) return null;
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(speaker, now)
       : { persona: speaker, hostSpeech: null };

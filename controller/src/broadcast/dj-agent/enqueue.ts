@@ -17,6 +17,7 @@ import { writerSources } from '../../util/script-leak-sources.js';
 import { standInToken } from '../stand-in-policy.js';
 import { introMsOf } from './runs.js';
 import { previewedShowHandover } from '../../context.js';
+import { isRussianPersona } from '../../llm/internal/prompts/ru-speech-guard.js';
 import type { PromptHandover } from '../host-name-guard.js';
 
 export interface GeneratedHostLink {
@@ -28,12 +29,23 @@ export interface GeneratedHostLink {
 // The shared production seam for both picker paths: capture the author at the
 // actual listener-facing model call, then invalidate its result if the active
 // same-show host epoch changed while that call was in flight.
+let ruLinkTurn = 0;
+
 export async function generatePickLink(
   args: Record<string, unknown>,
   generate: (input: Record<string, unknown>) => Promise<string> = dj.generateLink,
 ): Promise<GeneratedHostLink> {
   const hostSpeech = session.captureHostSpeech();
-  const introPersona = session.onAirPersona();
+  let introPersona = session.onAirPersona();
+  // RADIO-40: on Russian co-hosted shows, rotate every 3rd solo track link to
+  // the co-host so they don't go silent for an hour if banter misses a boundary.
+  if (introPersona && isRussianPersona(introPersona)) {
+    const roster = settings.getOnAirRoster();
+    if (roster.guests.length > 0 && roster.host?.id === introPersona.id) {
+      ruLinkTurn += 1;
+      if (ruLinkTurn % 3 === 0) introPersona = roster.guests[0];
+    }
+  }
   const generated = await generate({ ...args, persona: introPersona });
   return {
     link: hostSpeech && !session.isHostSpeechCurrent(hostSpeech) ? null : generated,

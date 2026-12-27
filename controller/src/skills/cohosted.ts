@@ -8,7 +8,7 @@ import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { requiresGrounding, standDownReason } from './abstain-policy.js';
-import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine } from '../llm/internal/prompts/ru-speech-guard.js';
+import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
   id: string;
@@ -163,13 +163,17 @@ export async function runCohostedCapability({
   if (isRu) {
     const npArtist = cleanRuArtistName(context?.nowPlaying?.artist);
     const npTitle = cleanRuTrackTitle(context?.nowPlaying?.title, npArtist);
-    const violations = findRuSpeechViolations(lines.map((l) => l.text).join('\n'), {
-      ignoreNames: [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist, npArtist, npTitle].filter(Boolean).map(String),
-    });
-    if (countRuChatMentions(lines) > 0) violations.push('упоминание чата в рубрике середины часа');
+    const ignoreNames = [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist, npArtist, npTitle].filter(Boolean).map(String);
+    const evalCohost = (ls: { text: string }[]) => {
+      const v = findRuSpeechViolations(ls.map((l) => l.text).join('\n'), { ignoreNames });
+      if (countRuChatMentions(ls) > 0) v.push('упоминание чата в рубрике середины часа');
+      return v;
+    };
+    const violations = evalCohost(lines);
     if (violations.length) {
+      const draftText = lines.map((l) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
-        const retryPrompt = `${situation}${capturedToolData && !(capturedToolData as any).error ? dataBlock(capturedToolData) : ''}\n\n${ask}${ruSpeechRetryNote(violations)}`;
+        const retryPrompt = `${situation}${capturedToolData && !(capturedToolData as any).error ? dataBlock(capturedToolData) : ''}\n\n${ask}${ruSpeechRetryNote(violations, draftText)}`;
         const retryOut = await deadlinedObject(runObject, {
           system,
           prompt: retryPrompt,
@@ -180,7 +184,8 @@ export async function runCohostedCapability({
         if (retryOut?.air !== false) {
           const retryLines = mapCohostLines(retryOut);
           if (retryLines.length === cast.length && retryLines.every((l) => l.persona && l.text)) {
-            lines = retryLines;
+            const retryViolations = evalCohost(retryLines);
+            if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
           }
         }
       } catch {

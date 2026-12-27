@@ -103,7 +103,7 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   const showName = String(context?.activeShow?.name || "").trim();
   if (showName) moment.push("Current show: \"" + showName + "\".");
   const showTopic = String(context?.activeShow?.topic || "").trim();
-  if (showTopic) moment.push("Show format & premise: " + showTopic);
+  if (showTopic && !isRussianPersona(speaker)) moment.push("Show format & premise: " + showTopic);
   const handover = context?.showHandover;
   const hasFollowingShow = handover?.phase === "final-quarter-hour" && handover?.nextShow?.name && handover?.nextShow?.presenter;
   if (hasFollowingShow) {
@@ -445,7 +445,7 @@ export function linkPrompt({
   if (isRu) {
     rules.push(pickRuLinkStyle([current?.id || current?.title || '', current?.artist || ''].join('|')));
     rules.push('НЕ называй города, инструменты или темп трека, если они прямо не указаны в Sleeve Notes (например, не додумывай город по стране и не упоминай клавиши/гитары, которых нет в списке).');
-    rules.push('НЕ добавляй в конец пустые дежурные хвосты («так что устраивайся поудобнее», «держи уши открытыми», «честно говоря») — заканчивай подводку конкретной мыслью о треке.');
+    rules.push('НЕ добавляй в конец пустые дежурные хвосты («так что устраивайся поудобнее», «держи уши открытыми», «честно говоря»), не командуй слушателю («послушай, как…», «слушай, как…») и не описывай песню через отрицание («не пытается удивить / доказать»). Говори живо и конкретно в 1–2 предложения.');
   }
   const facts = verifiedContextPacket(context, current, clockIsAirTime, previous, speaker);
   if (clockIsAirTime && fuzzyAirTime(context?.clock)) {
