@@ -30,7 +30,7 @@ import { searchKeyProblem } from './web-search.js';
 import { searchKeyRequired } from './search-key-policy.js';
 import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
-import { claimsUnheardAudio, isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
+import { isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
@@ -509,7 +509,7 @@ ${onAirLocationGrounding()}
 
 Your job: decide whether to air ONE between-track "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
 
-${cap.desc}${isSourceRubric(cap) ? '\nUse only source facts. Opinions must be framed as opinions. You have not heard audio: never claim to have listened or describe sound from listening.' : ''}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
+${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
 }
 
 // Wall-clock guard for the simple path's single djObject call: djObject has no
@@ -579,9 +579,6 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData,
   });
   const text = out?.air ? String(out?.text || '').trim() : '';
   if (!text) return { seg: null, exchange: null, reason: out?.reason || 'nothing to add' };
-  if (isSourceRubric(cap) && claimsUnheardAudio(text, [data?.artist, data?.title, ctx?.nowPlaying?.artist, ctx?.nowPlaying?.title])) {
-    return { seg: null, exchange: null, reason: 'the segment claimed to hear audio that was not supplied' };
-  }
   return { seg: { kind: cap.kind, text, sfx: out?.sfx ?? null }, exchange: null, reason: out?.reason };
 }
 
@@ -803,7 +800,7 @@ ${onAirLocationGrounding()}
 
 The operator asked you to air ONE ${cap.kind} segment now — ${mandate} You are NOT choosing music.
 
-${cap.desc}${isSourceRubric(cap) ? '\nUse only source facts. Opinions must be framed as opinions. You have not heard audio: never claim to have listened or describe sound from listening.' : ''}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
+${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
 }
 
 // The operator-override variant of directorAgent. Two module-level agents rather
@@ -968,9 +965,6 @@ export async function runCapability(
       temperature: 0.9,
       kind: 'generateSegment',
     });
-    if (isSourceRubric(cap) && claimsUnheardAudio(String(object?.text || ''), [data?.artist, data?.title, ctx?.nowPlaying?.artist, ctx?.nowPlaying?.title])) {
-      return standDown('the segment claimed to hear audio that was not supplied');
-    }
   } else {
     // Agent mode: the agent calls the tool itself, so the check runs on what
     // the tool reported (onData). Enforced in code, not only in the prompt — a

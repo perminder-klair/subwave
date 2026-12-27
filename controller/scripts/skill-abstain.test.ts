@@ -55,7 +55,6 @@ writeSkill('pervy-signal-notes', 'export const requiresData = false;\nexport def
 
 const { requiresGrounding, unusableDataReason, standDownReason, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
-const { SHOW_EDITORIALS } = await import('../src/skills/show-editorials.js');
 const { agenticTick, forcedSchema, forcedSystem, runCapability } = await import('../src/skills/_agent.js');
 const { buildSegmentTools } = await import('../src/llm/segment-tools.js');
 const { queue } = await import('../src/broadcast/queue.js');
@@ -64,14 +63,16 @@ const nowPlayingDig = (await import('../src/skills/builtins/now-playing-dig/tool
 
 const dataCap = (over = {}) => ({ kind: 'web-search', toolFn: () => ({}), ...over });
 
-test('each show rubric requires a positive web evidence verdict, even with old opt-outs', () => {
-  for (const kind of Object.keys(SHOW_EDITORIALS)) {
+test('the six show rubrics require external evidence even with legacy opt-outs', () => {
+  for (const kind of ['pervy-signal-notes', 'blyuz-stoyka-vinyl', 'bez-granits-dossier',
+    'jimmy-club-session', 'podval-underground-dig', 'posledniy-seans-archive']) {
     const cap = dataCap({ kind, requiresData: false, config: { requiresData: 'false' } });
     assert.equal(requiresGrounding(cap), true);
-    for (const data of [null, {}, { found: false, clubMeta: { year: 2000 } }, { found: true, webSources: [] }]) {
+    for (const data of [null, {}, { found: false }, { found: true, webSources: [null, {}, { title: '' }] }]) {
       assert.ok(standDownReason(cap, data));
     }
     assert.equal(standDownReason(cap, { found: true, webAnswer: 'A sourced fact.' }), null);
+    assert.equal(standDownReason(cap, { found: true, webSources: [{ title: 'Source' }] }), null);
     assert.ok(standDownReason({ kind }, { found: true, webAnswer: 'Fact' }));
   }
 });
@@ -317,14 +318,14 @@ test('a forced run on empty data stands down without ever calling the model', as
   assert.match(String(run.reason), /nothing fresh/);
 });
 
-test('a solo show rubric in agentic mode fetches first and stands down without a model', async () => {
+test('a solo show rubric in agentic mode fetches before model generation', async () => {
   const settings = await import('../src/settings.js');
   await settings.update({ llm: { segmentRuntime: 'agentic' } });
   try {
     const run = await runCapability('pervy-signal-notes', { time: {}, clock: {} });
     assert.equal(run.aired, false);
     assert.equal(run.text, null);
-    assert.match(String(run.reason), /no verified external artist facts/);
+    assert.match(String(run.reason), /no external artist source data/);
   } finally {
     await settings.update({ llm: { segmentRuntime: 'direct' } });
   }

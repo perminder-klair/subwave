@@ -290,7 +290,8 @@ export function sanitizeRuSpokenLine(raw: unknown): string {
 
 /**
  * Sanitize and merge consecutive turns spoken by the exact same persona id.
- * Use for free-length exchanges (banter, programme intro/outro).
+ * Use ONLY for free-length exchanges (banter, programme intro/outro) — never
+ * for cohosted.ts where `lines.length === cast.length` is schema-required.
  */
 export function normalizeRuExchangeLines<
   T extends { persona?: { id?: string } | null; text: string },
@@ -532,10 +533,10 @@ export function shouldAcceptRuRetry(
 }
 
 const RU_LINK_STYLES: readonly string[] = [
-  'Подача подводки: лаконичный FM-анонс — назови исполнителя и трек, при желании добавь факт из Sleeve Notes. Не выдавай догадки о звучании за услышанное.',
+  'Подача подводки: лаконичный FM-анонс — назови исполнителя и трек в эфире, добавь 1 сухой факт из Sleeve Notes (альбом или год выпуска, если есть). Без оценки звука и без метафор.',
   'Подача подводки: короткий фактологический переход от предыдущего артиста к новому треку в эфире (кто звучит сейчас + год или страна из Sleeve Notes, если указаны). Никаких выдуманных описаний мелодии, вокала или ритма.',
-  'Подача подводки: представь композицию и, если уместно, деталь из карточки. Личное мнение обозначай как мнение, не придумывай факты.',
-  'Подача подводки: кратко и профессионально представь артиста и трек, с проверенной деталью при её наличии.',
+  'Подача подводки: одна чёткая фраза радиоведущего — кто сейчас в эфире, название композиции и деталь из карточки (альбом, год, инструментал или первая ротация). Без личных оценок («мне нравится») и без обыгрывания перевода названия.',
+  'Подача подводки: сухо и профессионально в 1 короткое предложение — объяви артиста и трек в эфире (плюс альбом или год из Sleeve Notes, если есть), и сразу дай звучать музыке.',
 ];
 
 let lastLinkStyleIdx = -1;

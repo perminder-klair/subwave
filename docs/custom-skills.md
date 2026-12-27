@@ -197,9 +197,9 @@ uses the **active scheduled show's roster**: the show's host followed by every
 resolved `guestPersonaIds` co-host. A skill cannot choose arbitrary personas, and
 the existing enable toggle and persona assignment remain keyed to the host.
 
-The discussion contains one to six contributions in natural speaking order.
-Only the live roster's persona IDs are accepted; not every person must speak.
-Each contribution is concise and in that persona's own character. Do not put labels
+The discussion contains exactly one contribution per live roster member, in that
+order. The model is instructed to give each person **2–5 short sentences**, in
+that persona's own character, as one coherent conversation. Do not put labels
 such as `Mara:` in the brief or returned speech: speaker identity is structured
 metadata, and each contribution is rendered through that persona's own TTS
 configuration and fallback. The clips are pre-rendered as a complete exchange
@@ -221,70 +221,14 @@ obtain usable source data before anyone speaks; `{ available: false }` or a tool
 error stands the whole exchange down instead of letting several personas amplify
 an invented fact.
 
-The six station-specific rubrics `pervy-signal-notes`, `blyuz-stoyka-vinyl`,
+The station-specific skills `pervy-signal-notes`, `blyuz-stoyka-vinyl`,
 `bez-granits-dossier`, `jimmy-club-session`, `podval-underground-dig`, and
-`posledniy-seans-archive` use their existing shared web-evidence contract:
-`found: true` and a non-empty `webAnswer` or `webSources`. A local metadata card
-alone is not evidence. These rubrics fetch before generation even in agentic
-mode, overriding an old `requiresData: false`; when one is eligible the
-automatic director uses code-side selection and fetching. Their text-only tool
-does not supply audio; explicit listening claims are rejected, but that
-pattern-based check cannot catch every possible wording.
-
-#### Updating the six existing station briefs
-
-The source update does not replace operator files. First back up the station
-state and install the new controller code by the station's usual deployment
-process. Stop the controller and any other skill editor before the offline
-update; do not edit the live file concurrently. On a machine with this checkout
-and controller dependencies installed, from `controller/`, preview one skill:
-
-```sh
-npx --no-install tsx scripts/update-show-editorial.ts /absolute/path/to/state pervy-signal-notes
-```
-
-After reviewing the preview, repeat with `--apply --offline`. Repeat separately
-for each of the six slugs above. Each application replaces only that skill's
-brief, preserving frontmatter and `tool.mjs`, and creates the exclusive
-`SKILL.md.before-show-editorial` backup beside it. If that backup already
-exists, the script refuses to overwrite it. To revert, while the controller is
-stopped, restore that backup to `SKILL.md`. Restart the controller afterwards
-to load the edits. The script does not change `settings.json`, `schedule.json`,
-personas, show topics, the station name or promotional text.
-
-Both tools are manual and never run at boot or deployment. `state/skills`,
-`settings.json` and `schedule.json` persist outside the deployed source/image;
-ordinary upgrades do not replace their existing operator edits. Built-in skill
-seeding creates missing files only. Reapplying an unchanged brief is a no-op;
-after a later edit, the existing backup makes the updater refuse to overwrite
-it. There is no migration version marker. Code-side prompt and safety changes
-do take effect when the new controller is deployed.
-
-Existing house rules and per-show topics remain operator-owned. The separate
-preview tool prepares changes for the admin editor without reading or writing
-state files:
-
-1. Make a station backup in the admin Backup panel. In **Personas → System
-   prompt → station house rules**, copy the complete current field.
-2. From `controller/`, run `npx --no-install tsx scripts/prepare-show-prompts.ts house`,
-   paste that field into the terminal and finish input with Ctrl-D (Windows:
-   Ctrl-Z then Enter). Review the printed replacement and paste it back into
-   **station house rules**, then save. It keeps the station brand, the existing
-   chat-lobby invitation, and the no-audio and factual rules. It replaces the
-   facts-only sentence with permission for clearly framed opinions and removes
-   the ban on evaluating the show's own selection. If the expected original
-   clauses are absent or repeated, it refuses; review that field manually.
-3. In the Shows editor, copy a show's current **topic** field and use the same
-   procedure with `npx --no-install tsx scripts/prepare-show-prompts.ts show ID`,
-   replacing `ID` in turn with `posledniy_seans`, `pervy_signal`,
-   `blyuz_za_stoykoy`, `bez_granits`, `v_gostyah_u_jimmy`, and
-   `vecherniy_podval`. Review and save each proposed topic in its own show.
-   The preview appends one distinct editorial direction; it preserves the
-   existing topic, cast and any brand mentions. It refuses an unknown show,
-   an empty topic, a repeated addition or a result over the topic size limit.
-
-The preview tool never saves an admin field. If a proposed change is unwanted,
-do not paste it; restore prior admin settings from the station backup if needed.
+`posledniy-seans-archive` fetch before generation even in agentic mode. Their
+existing tool must report `found: true` and a non-empty `webAnswer` or
+`webSources`; local metadata alone is not evidence. This overrides their old
+`requiresData: false`. When any is eligible, the automatic director uses
+code-side selection and fetching. Edit their briefs in **Admin → Skills**:
+deployments do not overwrite existing operator-owned skill files or settings.
 
 Set it in the admin editor with **Co-hosted discussion**, or in frontmatter:
 

@@ -26,7 +26,7 @@ const full = {
   ],
 };
 
-test('the prompt names the cast and brief, permits opinions, and does not claim audio', () => {
+test('the prompt names the exact cast, skill brief, language, and 2–5 sentence contract', () => {
   const system = cohostedSkillSystem({
     capability: { kind: 'case-discussion', desc: 'Find one historical murder case and discuss the investigation.' },
     host, guests, grounded: true,
@@ -36,34 +36,21 @@ test('the prompt names the cast and brief, permits opinions, and does not claim 
     assert.match(system, new RegExp(p.name));
   }
   assert.match(system, /Find one historical murder case/);
-  assert.match(system, /Not every cast member needs to speak/);
-  assert.match(system, /opinions.*opinions/i);
-  assert.match(system, /not heard the recording/i);
+  assert.match(system, /2–5 short sentences|2-5 short sentences/);
   assert.match(system, /English/);
   assert.match(system, /source data|tool/i);
   assert.match(system, /do not write speaker labels/i);
 });
 
-test('the schema accepts only cast speakers without requiring every host', () => {
+test('the schema accepts exactly one ordered contribution per real persona', () => {
   const schema = cohostedSkillSchema(cast);
   assert.deepEqual(schema.parse(full), full);
-  assert.equal(schema.safeParse({ ...full, lines: full.lines.slice(0, 1) }).success, true, 'one speaker');
-  assert.equal(schema.safeParse({ ...full, lines: [full.lines[1], full.lines[0], full.lines[1]] }).success, true, 'natural turn taking');
-  assert.equal(schema.safeParse({ ...full, lines: [] }).success, false, 'empty aired segment');
-  assert.equal(schema.safeParse({ ...full, lines: Array(7).fill(full.lines[0]) }).success, false, 'too many turns');
+  assert.equal(schema.safeParse({ ...full, lines: full.lines.slice(0, 2) }).success, false, 'missing speaker');
+  assert.equal(schema.safeParse({ ...full, lines: [full.lines[0], full.lines[0], full.lines[2]] }).success, false, 'duplicate speaker');
+  assert.equal(schema.safeParse({ ...full, lines: [full.lines[1], full.lines[0], full.lines[2]] }).success, false, 'wrong order');
   assert.equal(schema.safeParse({ ...full, lines: [...full.lines.slice(0, 2), { speaker: 'p_fake', text: 'Invented.' }] }).success, false, 'unknown speaker');
   assert.equal(schema.safeParse({ ...full, lines: [{ ...full.lines[0], text: '' }, ...full.lines.slice(1)] }).success, false, 'empty contribution');
   assert.equal(schema.safeParse({ reason: 'No source.', air: false, lines: [] }).success, true, 'stand-down is representable');
-});
-
-test('a segment may use a subset of the cast and repeat a speaker', async () => {
-  const lines = [full.lines[1], full.lines[0], full.lines[1]];
-  const result = await runCohostedCapability({
-    capability: { kind: 'case-discussion', desc: 'Discuss one case.' },
-    host, guests, context: {}, situation: 'The current moment.', segmentState: {}, forced: true,
-    runAgent: async () => ({ object: { ...full, lines } }),
-  });
-  assert.deepEqual(result.lines?.map(line => line.persona.id), ['p_ada', 'p_host', 'p_ada']);
 });
 
 test('a successful run maps immutable speaker ids back to the full persona objects', async () => {
@@ -181,10 +168,10 @@ test('pool mode stands a grounded discussion down BEFORE any model call', async 
   }
 });
 
-test('show rubric uses the existing evidence contract before either model path', async () => {
+test('show rubric stands down before either model path when its source is empty', async () => {
   const capability = {
-    kind: 'pervy-signal-notes', desc: 'A sourced note.', requiresData: false,
-    config: { requiresData: 'false' }, toolFn: async () => ({ found: false, clubMeta: { year: 2000 }, webAnswer: null, webSources: [] }),
+    kind: 'pervy-signal-notes', requiresData: false, config: { requiresData: 'false' },
+    toolFn: async () => ({ found: false, clubMeta: { year: 2000 }, webAnswer: null, webSources: [] }),
   };
   const result = await runCohostedCapability({
     capability, host, guests, context: {}, situation: 'Now.', segmentState: {}, forced: true,
@@ -193,19 +180,6 @@ test('show rubric uses the existing evidence contract before either model path',
   });
   assert.equal(result.aired, false);
   assert.equal(result.lines, null);
-});
-
-test('show rubric rejects claimed listening, but does not block track names', async () => {
-  const capability = {
-    kind: 'pervy-signal-notes', desc: 'A sourced note.',
-    toolFn: async () => ({ found: true, artist: 'Марта', title: 'Слышно', webAnswer: 'Released in 2000.', webSources: [] }),
-  };
-  const run = (text: string) => runCohostedCapability({
-    capability, host, guests, context: {}, situation: 'Now.', segmentState: {}, forced: true,
-    runObject: async () => ({ air: true, reason: 'Source.', lines: [{ speaker: 'p_host', text }] }),
-  });
-  assert.equal((await run('Марта выпустила «Слышно» в 2000 году.')).aired, true);
-  assert.equal((await run('Я прослушала эту запись.')).aired, false);
 });
 
 test('a forced prompt-only discussion cannot decline or omit dialogue', async () => {
