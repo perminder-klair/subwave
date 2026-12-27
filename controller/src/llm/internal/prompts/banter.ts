@@ -67,19 +67,18 @@ export async function generateBanter({
 }: any) {
   const cast = [host, ...guests];
   const ids = cast.map((p: any) => p.id);
+  const isRu = isRussianPersona(host);
   const schema = z.object({
     lines: z.array(z.object({
       speaker: z.enum(ids as [string, ...string[]]).describe('the persona id of who says this line, from the cast list'),
-      text: z.string().min(1).max(400).describe('the spoken line only — one or two short conversational sentences, with no speaker name or label prefix; the separate speaker field selects the voice'),
-    })).min(MIN_LINES).max(MAX_LINES).describe('the exchange, in air order'),
+      text: z.string().min(1).max(400).describe('the spoken line only — one short factual sentence, with no speaker name or label prefix; the separate speaker field selects the voice'),
+    })).min(isRu ? 2 : MIN_LINES).max(isRu ? 3 : MAX_LINES).describe('the exchange, in air order'),
   });
 
   // The host's on-air language governs the room — co-hosts on one show share
   // a broadcast language, same rule as the rest of the station. banterSystem
   // owns the language and spoken-name policy so pure prompt tests cover it.
   const system = banterSystem({ host, guests, show });
-
-  const isRu = isRussianPersona(host);
   const cleanArtist = isRu ? cleanRuArtistName(current?.artist) : String(current?.artist || '');
   const cleanTitle = isRu ? cleanRuTrackTitle(current?.title, cleanArtist) : String(current?.title || '');
 
@@ -107,11 +106,11 @@ export async function generateBanter({
     if (ruInst.length) {
       ctxLines.push(`Проверенные инструменты в записи: ${ruInst.join(', ')} (ЗАПРЕЩЕНО упоминать гитары, клавиши, духовые или любые другие инструменты, которых нет в этом списке!).`);
     } else {
-      ctxLines.push('Инструменты в карточке трека НЕ указаны — ЗАПРЕЩЕНО додумывать конкретные инструменты (гитары, клавиши, бочку, духовые и т.д.), обсуждайте общее настроение, ритм или подачу.');
+      ctxLines.push('Инструменты и детали звучания НЕ указаны — СТРОГО ЗАПРЕЩЕНО описывать вокал, мелодию, ритм, пульс, грув, подачу или настроение песни.');
     }
   }
   if (isRu) {
-    ctxLines.push('Правила диалога в середине часа: 3–4 короткие чередующиеся реплики по 1–2 простых предложения. Спокойно, тепло и профессионально обсудите только что отзвучавший трек как два радиоведущих в студии — БЕЗ пикировки, БЕЗ подколок, БЕЗ упоминания барной стойки/реквизита и БЕЗ псевдофилософии. Про чат клуба и заказы в середине часа НЕ упоминайте.');
+    ctxLines.push('Правила короткого включения в середине часа: РОВНО 2 короткие информативные реплики по одному предложению (ведущий и соведущий). 1) Первый спикер делает чистый FM бэк-анонс: называет только что прозвучавший трек и исполнителя (плюс год выпуска, альбом или страну, если они указаны в проверенной карточке выше) — СТРОГО БЕЗ выдуманных оценок звука, вокала, мелодии, пульса или «без лишней громкости/суеты». 2) Второй спикер коротко отмечает середину часа программы и переходит к следующему блоку музыки. Про чат и заказы НЕ упоминайте.');
   }
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);

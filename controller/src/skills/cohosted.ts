@@ -95,6 +95,11 @@ export async function runCohostedCapability({
     try { onData?.(capability.kind, data); } catch { /* observation is never fatal */ }
     const blocked = standDownReason(capability, data);
     if (blocked) return { aired: false, lines: null, reason: blocked };
+    // RADIO-40c: Russian co-hosted show rubrics stand down cleanly instead of
+    // bluffing audio reviews when no verified external artist/release facts exist.
+    if (isRu && data && typeof data === 'object' && (data as any).found === false) {
+      return { aired: false, lines: null, reason: 'no verified external artist facts' };
+    }
     out = await deadlinedObject(runObject, {
       system,
       prompt: `${situation}${data && !data.error ? dataBlock(data) : ''}\n\n${ask}`,

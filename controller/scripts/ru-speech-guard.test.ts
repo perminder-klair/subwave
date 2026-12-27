@@ -201,4 +201,12 @@ assert.ok(findRuSpeechViolations('Пиши в чат, тебе там точно
 assert.ok(findRuSpeechViolations('Рассказывай, только коротко.').some((v) => v.startsWith('обрыв соведущего / псевдофилософия')));
 assert.ok(findRuSpeechViolations('Где блюз перестаёт быть блюзом и становится настроением.').some((v) => v.startsWith('обрыв соведущего / псевдофилософия')));
 
+assert.ok(findRuSpeechViolations('Подборка получилась спокойная, без лишней суеты.').some((v) => v.startsWith('без лишних слов')));
+assert.ok(findRuSpeechViolations('Подборка получилась спокойная, без лишней суеты.').some((v) => v.startsWith('поучения слушателю / самооценка эфира')));
+assert.ok(findRuSpeechViolations('Всё собранно, без лишней громкости.').some((v) => v.startsWith('без лишних слов')));
+assert.ok(findRuSpeechViolations('Мелодия держит мягко, а голос звучит очень по-своему.').some((v) => v.startsWith('выдуманная аудиокритика')));
+assert.ok(findRuSpeechViolations('У трека есть внутренний пульс, который не отпускает до конца.').some((v) => v.startsWith('выдуманная аудиокритика')));
+assert.ok(findRuSpeechViolations('Место для плотного грува.').some((v) => v.startsWith('выдуманная аудиокритика')));
+assert.ok(findRuSpeechViolations('Музыка, которую приятно слушать внимательно.').some((v) => v.startsWith('поучения слушателю / самооценка эфира')));
+
 console.log('ru-speech-guard: OK');
