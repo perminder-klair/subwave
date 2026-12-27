@@ -7,7 +7,7 @@ import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-t
 import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
-import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { claimsUnheardAudio, isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
@@ -75,15 +75,13 @@ export async function runCohostedCapability({
   const system = cohostedSkillSystem({ capability, host, guests, grounded });
   const schema = cohostedSkillSchema(cast);
   const isRu = isRussianPersona(host);
-  const ask = isRu
-    ? `Write the complete co-hosted discussion now. CRITICAL: when air is true, lines MUST contain EXACTLY ${cast.length} items in exact order [${cast.map((p) => p.id).join(', ')}] — one turn per host, never ${cast.length + 1} items.`
-    : 'Write the complete co-hosted discussion now.';
+  const ask = 'Write the complete segment now using only the listed cast ids. Not every cast member needs to speak.';
 
   let out: CohostedObject;
   let capturedToolData: unknown = null;
   const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
 
-  if (settings.get().llm?.segmentRuntime === 'direct' || (isRu && hasZeroInputTool)) {
+  if (settings.get().llm?.segmentRuntime === 'direct' || isSourceRubric(capability) || (isRu && hasZeroInputTool)) {
     // Pool mode: fetch in code, decide in code, one structured call. A skill
     // that writes from the moment survives a failed fetch (it writes from its
     // brief, as it always could); a GROUNDED one doesn't get that degradation
@@ -95,9 +93,7 @@ export async function runCohostedCapability({
     try { onData?.(capability.kind, data); } catch { /* observation is never fatal */ }
     const blocked = standDownReason(capability, data);
     if (blocked) return { aired: false, lines: null, reason: blocked };
-    // RADIO-40c: Russian co-hosted show rubrics stand down cleanly instead of
-    // bluffing audio reviews when no verified external artist/release facts exist.
-    if (isRu && data && typeof data === 'object' && (data as any).found === false) {
+    if (isRu && data && typeof data === 'object' && data.found === false) {
       return { aired: false, lines: null, reason: 'no verified external artist facts' };
     }
     out = await deadlinedObject(runObject, {
@@ -162,7 +158,7 @@ export async function runCohostedCapability({
     text: isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim(),
   }));
   let lines = mapCohostLines(out);
-  if (lines.length !== cast.length || lines.some((line) => !line.persona || !line.text)) {
+  if (!lines.length || lines.length > 6 || lines.some((line) => !line.persona || !line.text)) {
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
   }
   if (isRu) {
@@ -188,7 +184,7 @@ export async function runCohostedCapability({
         }) as CohostedObject;
         if (retryOut?.air !== false) {
           const retryLines = mapCohostLines(retryOut);
-          if (retryLines.length === cast.length && retryLines.every((l) => l.persona && l.text)) {
+          if (retryLines.length > 0 && retryLines.length <= 6 && retryLines.every((l) => l.persona && l.text)) {
             const retryViolations = evalCohost(retryLines);
             if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
           }
@@ -197,6 +193,15 @@ export async function runCohostedCapability({
         // Keep sanitized first co-hosted output on retry failure.
       }
     }
+  }
+  const sourceNames = capturedToolData && typeof capturedToolData === 'object'
+    ? capturedToolData as { artist?: unknown; title?: unknown }
+    : null;
+  if (isSourceRubric(capability) && lines.some((line) => claimsUnheardAudio(line.text, [
+    context?.nowPlaying?.artist, context?.nowPlaying?.title,
+    sourceNames?.artist, sourceNames?.title,
+  ]))) {
+    return { aired: false, lines: null, reason: 'the segment claimed to hear audio that was not supplied' };
   }
   // The gate drops a stand-in before TTS (queue.speakable), so `lines` leaves
   // it out: callers report and record these lines as what aired. A discussion

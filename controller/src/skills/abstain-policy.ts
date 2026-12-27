@@ -2,9 +2,29 @@
 // manual, cron and programme runs. This checks facts, not operator authorization:
 // POST /dj/skill returns aired:false with a reason rather than inventing a script.
 
+import { SHOW_EDITORIALS } from './show-editorials.js';
+
 // A skill data tool's return value, as far as this policy cares. Everything
 // else in it is the skill's own business.
-export type SkillData = { error?: unknown; available?: unknown } | null | undefined;
+export type SkillData = { error?: unknown; available?: unknown; found?: unknown; webAnswer?: unknown; webSources?: unknown } | null | undefined;
+
+// These station-specific rubrics share a source tool. Its explicit `found`
+// verdict is based on web evidence, not the local metadata card.
+export function isSourceRubric(cap: { kind?: unknown } | null | undefined): boolean {
+  return Object.hasOwn(SHOW_EDITORIALS, String(cap?.kind || ''));
+}
+
+// The rubric tool supplies text, not audio. Reject explicit listening claims;
+// track and artist names are metadata, not claims by the presenter.
+export function claimsUnheardAudio(text: string, names: unknown[] = []): boolean {
+  let spoken = text;
+  for (const name of names) {
+    if (typeof name !== 'string' || !name.trim()) continue;
+    const escaped = name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    spoken = spoken.replace(new RegExp(escaped, 'giu'), ' ');
+  }
+  return /(?:слышно|слышу|слышим|(?:я|мы)\s+слышал[аи]?|послушал[аи]?|прослушал[аи]?|на слух|(?:я|мы)\s+слушал[аи]?|i(?:'ve| have)?\s+(?:heard|listened)|we(?:'ve| have)?\s+(?:heard|listened)|i hear|we hear)/iu.test(spoken);
+}
 
 // Skills whose tool treats "no external item" as a cue to write one from its
 // own knowledge rather than as a reason to stay quiet. curiosity is the shipped
@@ -52,6 +72,7 @@ interface GroundedCap {
 // description already promises callers that `{ available: false }` means
 // "nothing fresh worth airing", and airing anyway is precisely the bug.
 export function requiresGrounding(cap: GroundedCap | null | undefined): boolean {
+  if (isSourceRubric(cap)) return true;
   if (!cap || typeof cap.toolFn !== 'function') return false;
   const operator = declaredBool(cap.config?.requiresData);
   if (operator !== undefined) return operator;
@@ -77,6 +98,14 @@ export function unusableDataReason(data: SkillData): string | null {
 // The two decisions together: the reason this forced run should stand down, or
 // null to go ahead and speak.
 export function standDownReason(cap: GroundedCap | null | undefined, data: SkillData): string | null {
+  if (isSourceRubric(cap)) {
+    if (!cap || typeof cap.toolFn !== 'function') return 'the skill has no source tool';
+    const source = data;
+    const answer = typeof source?.webAnswer === 'string' && source.webAnswer.trim().length > 0;
+    const sources = Array.isArray(source?.webSources) && source.webSources.some((item: unknown) =>
+      typeof item === 'string' ? item.trim().length > 0 : item != null && typeof item === 'object' && Object.keys(item).length > 0);
+    if (source?.found !== true || (!answer && !sources)) return 'no verified external artist facts';
+  }
   if (!requiresGrounding(cap)) return null;
   return unusableDataReason(data);
 }
