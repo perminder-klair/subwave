@@ -94,8 +94,19 @@ jobs:
             (inputs.stage && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
           )
         working-directory: router/source-sdk
+        shell: bash   # turns on pipefail, so tee can't hide npm's exit code
         env:
           PKG: ${{ steps.version.outputs.name }}@${{ steps.version.outputs.version }}
+        # A staged version isn't public, so the check above can't see one that an
+        # earlier release staged and nobody has approved yet. npm refuses to stage
+        # it twice; that is a reminder to approve it, not a failed release. Any
+        # other error still fails the job.
         run: |
-          npm stage publish --access public
-          echo "::notice::Staged $PKG: approve it on npmjs.com to publish it."
+          LOG="$RUNNER_TEMP/npm-stage.log"
+          if npm stage publish --access public 2>&1 | tee "$LOG"; then
+            echo "::notice::Staged $PKG: approve it on npmjs.com to publish it."
+          elif grep -q 'npm error code E409' "$LOG" && grep -q 'Cannot stage previously published version' "$LOG"; then
+            echo "::warning::$PKG was staged earlier and isn't public yet: approve it on npmjs.com to publish it. If router/src/sdk changed since, reject it there and stage it again."
+          else
+            exit 1
+          fi
