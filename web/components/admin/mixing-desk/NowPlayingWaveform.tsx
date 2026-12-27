@@ -2,11 +2,12 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { AudioLines, AudioWaveform } from 'lucide-react';
 import { useLiteMode } from '../../../hooks/useLiteMode';
 import { restSlot } from '../../../lib/restFrames';
 import { useAdminStationFeed } from '../AdminStationFeed';
-import { adminResponse } from '../../../lib/admin-query';
+import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, resolveCssColor, watchTheme, type Rgb } from '../../../lib/theme-rgb';
 import { useDial } from '../../skins/useDial';
@@ -22,7 +23,7 @@ import { deskSwaps } from './desk-dial';
 import { SETTLE_WAIT_MS, incomingTint, lanesCloseAt, lanesOpenAt, lanesShown, plainChangeWords, settleTimes, spanZoom, stemChangeWords, type ViewPick } from './desk-view';
 import { Placed } from './Placed';
 import { useDeskNow } from './useDeskNow';
-import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemStyle, type StemName, type StemTransition } from './stem-preview';
+import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemStyle, waveformKeys, type StemName, type StemTransition } from './stem-preview';
 import { useVisualEvents, type VisualEvents } from './visual-events';
 
 const HISTORY_SECONDS = 30;
@@ -106,7 +107,26 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
   const waveformData = useRef<WaveformPeakResponse | null>(null);
   const [missingMix, setMissingMix] = useState(false);
   const [decodedDuration, setDecodedDuration] = useState<number | null>(null);
-  const [beatGrid, setBeatGrid] = useState<{ beatsMs: number[]; downbeatsMs: number[] } | null>(null);
+  const queryClient = useQueryClient();
+  const gridKey = waveformKeys.grid(id);
+  type DeskGrid = { revision: string | null; beatsMs: number[]; downbeatsMs: number[] };
+  const { data: beatGrid } = useAdminQuery<DeskGrid>({
+    key: gridKey, adminFetch, staleTime: 0,
+    refetchInterval: query => query.state.data?.revision ? 30_000 : 15_000,
+    request: async (fetcher, signal) => {
+      const previous = queryClient.getQueryData<DeskGrid>(gridKey);
+      const query = new URLSearchParams({ id });
+      if (previous?.revision) query.set('revision', previous.revision);
+      const result = await adminJson<DeskGrid | { revision: string; unchanged: true }>(
+        fetcher, `/now-playing/beat-grid?${query}`, undefined, signal);
+      if ('unchanged' in result && previous?.revision === result.revision) return previous;
+      if ('unchanged' in result) {
+        // The cache was replaced while this request was in flight.
+        return adminJson<DeskGrid>(fetcher, `/now-playing/beat-grid?id=${encodeURIComponent(id)}`, undefined, signal);
+      }
+      return result;
+    },
+  });
   const duration = decodedDuration ?? expectedDuration;
   const { fileStart, gridStart } = segmentOffsets(sourceIn, clipRole, expectedDuration);
   const width = Math.max(1, duration * pxPerSec);
@@ -142,24 +162,16 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
     let instance: WaveSurfer | null = null;
     void (async () => {
       try {
+        // Audio previews and waveform decoding are imperative downloads.
         // admin-query-imperative: now-playing-waveform-peaks
         const endpoint = mixClip ? `/now-playing/stem-mix-peaks?clip=${encodeURIComponent(mixClip)}`
           : `/now-playing/waveform-peaks?decode=1&id=${encodeURIComponent(id)}`;
-        const [response, gridResponse] = await Promise.all([
-          adminResponse(adminFetch, endpoint, { signal: abort.signal }),
-          mixClip
-            ? adminResponse(adminFetch, `/now-playing/waveform-peaks?id=${encodeURIComponent(id)}`, { signal: abort.signal })
-              .then(result => result.json() as Promise<WaveformPeakResponse>).catch(() => null)
-            : Promise.resolve(null),
-        ]);
+        // Audio previews and waveform decoding are imperative downloads.
+        // admin-query-imperative: now-playing-waveform-peaks
+        const response = await adminResponse(adminFetch, endpoint, { signal: abort.signal });
         const waveform = await response.json() as WaveformPeakResponse;
-        if (!Array.isArray(waveform.peaks) || !(waveform.durationSec > 0)) {
-          setBeatGrid({ beatsMs: [], downbeatsMs: [] });
-          return;
-        }
+        if (!Array.isArray(waveform.peaks) || !(waveform.durationSec > 0)) return;
         if (abort.signal.aborted || !host.current) return;
-        const grid = mixClip ? gridResponse : waveform;
-        if (grid) setBeatGrid({ beatsMs: grid.beatsMs ?? [], downbeatsMs: grid.downbeatsMs ?? [] });
         const { default: WaveSurfer } = await import('wavesurfer.js');
         if (abort.signal.aborted || !host.current) return;
         const options = renderOptions.current;

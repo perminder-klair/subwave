@@ -41,6 +41,7 @@ export const MIX_STYLE = {
 };
 
 export const waveformKeys = {
+  grid: (id: string) => ['now-playing', 'beat-grid', id] as const,
   events: (id: string | undefined, leadMs: number) => ['now-playing', 'visual-events', id, leadMs] as const,
   stems: (transition: StemTransition) => ['now-playing', 'stem-detail', transition.outgoingId, transition.incomingId,
     transition.kind, transition.regular, transition.timing, transition.sources, transition.durationSec] as const,
