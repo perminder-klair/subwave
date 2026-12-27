@@ -75,7 +75,7 @@ import * as backup from '../backup/scheduled.js';
 import { scheduledTagTick } from './tag-schedule.js';
 import { autoEnableRealPath, realPathOptedIn } from '../music/navidrome-players.js';
 import { onLibraryMountLost, proveLibraryMount } from '../music/library-mount.js';
-import { showOnlyOnAir } from './station-mode.js';
+import { onStationModeChange, showOnlyOnAir } from './station-mode.js';
 
 // take() hard-stops at the target, so TARGET_POOL must exceed the sum of the
 // non-show weights or the random top-up below becomes unreachable.
@@ -130,6 +130,12 @@ export async function refreshAutoPlaylist({ automatic = false } = {}) {
 }
 
 export const flushPendingAutoPlaylist = playlistRefresh.flushPending;
+
+onStationModeChange((next, prev) => {
+  if (next.mode !== 'show-only' && prev.mode !== 'show-only') return;
+  void refreshAutoPlaylist({ automatic: true }).catch(err =>
+    queue.log('error', `Fallback refresh after station mode change failed: ${err.message}`));
+});
 
 // Which show the file on disk holds (#1111); rules in auto-playlist-show.ts.
 const autoPlaylistBuild = createShowBuildTracker();
@@ -688,7 +694,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   const currentContext = { ...ctx, at: new Date().toISOString() };
   const currentShow = settings.resolveActiveShow();
   const currentKey = autoPlaylistShowKey(currentShow ? { ...currentShow, preparationIdentity: preparationIdentity(currentContext) } : null);
-  if (!canPublish() || epoch !== autoPlaylistPolicyEpoch || policyKey !== autoPlaylistPolicyKey() || currentKey !== buildKey) {
+  if (showOnlyOnAir() || !canPublish() || epoch !== autoPlaylistPolicyEpoch || policyKey !== autoPlaylistPolicyKey() || currentKey !== buildKey) {
     if (currentKey !== buildKey) setTimeout(() => { void refreshAutoPlaylist({ automatic: true }).catch(err => queue.log('error', `Episode fallback refresh failed: ${err.message}`)); }, 0);
     return 'deferred';
   }
@@ -1008,6 +1014,7 @@ type StationIdDeps = ReturnType<typeof stationIdDeps>;
 
 export function createStationIdRunner(deps: () => StationIdDeps = stationIdDeps) {
   return async function runStationId({ atNextTrack = false, automatic = false } = {}) {
+    if (showOnlyOnAir()) return null;
     const d = deps();
     return d.withTrace({ kind: 'station-id' }, async () => {
       let speaker = d.settings.pickOnAirSpeaker();
@@ -1111,6 +1118,7 @@ function markRolledPosition(position = currentStationPosition()) {
 // Whether a row due this minute may fire. The live gates, still owned by their
 // own modules; resolved lazily by the planner for open, unfired rows only.
 function talkEligible(kind: TalkKind, now: Date, rolled: SessionRoll | null): boolean {
+  if (showOnlyOnAir() && (kind === 'station-id' || kind === 'jingle')) return false;
   if (kind === 'hourly') {
     // A programme intro owns the top of the show's first hour, so the generic
     // time check stands down once it aired (#310). suppressHourly is asked

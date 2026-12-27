@@ -27,7 +27,7 @@ export function modeNote(
 ): string {
   if (!view) return 'mode unknown';
   if (view.runsAs === 'auto') return 'the DJ picks, links and talks on its schedule';
-  if (view.mode === 'show-only') return 'songs and the fallback are off. Shows, scheduled speech, TTS and jingles continue; listener song requests are closed.';
+  if (view.mode === 'show-only') return 'songs, the fallback, jingles and station IDs are off. Shows, scheduled speech and TTS continue; listener song requests are closed.';
   const lead = view.mode === 'assist' ? 'Assist is not on this station yet, so it runs as Manual: ' : '';
   return `${lead}nothing picks or talks by itself. Your presses, jingles, requests and the fallback playlist still play.${autoReturnNote(autoReturn, now)}`;
 }

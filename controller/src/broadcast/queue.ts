@@ -4972,6 +4972,9 @@ class Queue {
   // however it was decided. See PENDING_ROTATE_JINGLE_MAX for why the budgets
   // are separate rather than shared or reserved.
   async playJingle(filename: string, { rotate = false }: { rotate?: boolean } = {}) {
+    if (showOnlyOnAir()) {
+      return { ok: false as const, reason: 'show-only' as const };
+    }
     if (!filename) throw new Error('Jingle filename is required');
     const path = await jingles.getPath(filename);
     if (!path) throw new Error(`Unknown jingle: ${filename}`);
@@ -5082,6 +5085,7 @@ class Queue {
   // speech, nor retry it mid-song. The real voice serialiser owns playback;
   // the mixer rechecks its live gates when it consumes the annotated intro.
   async maybeAirJingleOverlay() {
+    if (showOnlyOnAir()) return;
     const boundary = this._overlayBoundary;
     const item = this.current;
     if (!boundary || boundary.offered || !item) return;

@@ -25,6 +25,13 @@ test('Assist says it runs as Manual', () => {
   assert.match(modeNote({ mode: 'auto', runsAs: 'auto', assistAvailable: false }), /picks, links and talks/);
 });
 
+test('Show only names the blocked and allowed surfaces', () => {
+  const note = modeNote({ mode: 'show-only', runsAs: 'manual', assistAvailable: false });
+  assert.match(note, /jingles and station IDs are off/i);
+  assert.match(note, /scheduled speech and TTS continue/i);
+  assert.match(note, /listener song requests are closed/i);
+});
+
 test('no change record, no attribution', () => {
   assert.equal(modeChangedBy({ mode: 'auto', runsAs: 'auto', assistAvailable: false, autoReturn: AR }), null);
   assert.equal(modeChangedBy({ mode: 'manual', runsAs: 'manual', assistAvailable: false, autoReturn: AR, changedAt: '2026-12-02T21:06:00Z', reason: 'operator', via: 'web-admin' }), 'set from the web admin');

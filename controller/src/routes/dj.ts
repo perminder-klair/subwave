@@ -34,7 +34,7 @@ import {
   skillCreateBodySchema,
 } from '../schemas/skill-server.js';
 import { validateBody } from '../middleware/validate.js';
-import { setStationMode, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
+import { setStationMode, showOnlyOnAir, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
 import { stationModeBodySchema, type StationModeBody } from '../schemas/station-mode.js';
 import {
   queueClearBodySchema, queueMoveBodySchema,
@@ -958,6 +958,9 @@ router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
   // inherited name ("constructor") with a function that was not a runner.
   if (!isDjSegmentType(type)) {
     return res.status(400).json({ error: `type must be one of: ${DJ_SEGMENT_TYPES.join(', ')}` });
+  }
+  if (showOnlyOnAir() && type === 'station-id') {
+    return res.status(409).json({ error: 'Station IDs are unavailable in Show only mode', reason: 'show-only' });
   }
   const run = SEGMENTS[type];
   // Placed (placed-line.ts): only a segment that is not about the moment it

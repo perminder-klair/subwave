@@ -128,6 +128,13 @@ test('Show only forbids music and requests while keeping scheduled speech', asyn
   assert.equal(queue.stationHoldsPicks(), true);
   assert.equal((queue.snapshot() as any).autoPick, false);
   assert.equal((queue.snapshot() as any).autoLink, false);
+  assert.deepEqual(await queue.playJingle('test.wav'), { ok: false, reason: 'show-only' });
+  const stationId = await fetch(`${base}/dj/segment`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'station-id' }),
+  });
+  assert.equal(stationId.status, 409);
   assert.equal(scheduledTalkAir(), 'immediate');
   assert.equal(await withTalkAir('next-track', async () => (await import('../src/broadcast/talk-air.js')).currentTalkAir()), 'immediate');
   const plan = talkTickPlan({

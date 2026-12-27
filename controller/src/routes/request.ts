@@ -654,6 +654,12 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     });
     if (cancelled()) return;
     entry.pick = pick;
+    if (pos === -3) {
+      entry.outcome = 'show-only';
+      entry.pickSource = `${entry.pickSource}:show-only`;
+      entry.refused = true;
+      return failed('Song requests are unavailable in Show only mode.');
+    }
     if (pos === -2) {
       // Blocklist refused the pick; decline with the standard not-found copy so
       // the block doesn't leak.
@@ -1266,6 +1272,12 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   });
   if (cancelled()) return;
   entry.pick = pick;
+  if (pos === -3) {
+    entry.outcome = 'show-only';
+    entry.pickSource = `${pickSource}:show-only`;
+    entry.refused = true;
+    return failed('Song requests are unavailable in Show only mode.');
+  }
   if (pos === -2) {
     // Blocklist refused the pick; standard not-found copy so it doesn't leak.
     entry.outcome = 'no-match';

@@ -489,8 +489,12 @@ def poll_jingle_now() =
     contents = string.trim(file.contents("#{state_dir}/jingle-now.txt"))
     file.remove("#{state_dir}/jingle-now.txt")
     if contents != "" then
-      log("Queueing on-demand jingle: #{contents}")
-      ignore(jingle_now_queue.push(request.create(contents)))
+      if show_only_mode() then
+        log("Show only: discarded on-demand jingle")
+      else
+        log("Queueing on-demand jingle: #{contents}")
+        ignore(jingle_now_queue.push(request.create(contents)))
+      end
     end
   end
 end
@@ -1922,7 +1926,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
+      not show_only_mode() and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -1965,7 +1969,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
+    ({not show_only_mode() and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -2169,7 +2173,7 @@ intro_queue = request.queue(id="intro_queue")
 # the ID for it would only lose the ID. Presses and the handoff files are
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
-  stream_on() and not idle_mode() and not music_starved() and
+  not show_only_mode() and stream_on() and not idle_mode() and not music_starved() and
   source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end

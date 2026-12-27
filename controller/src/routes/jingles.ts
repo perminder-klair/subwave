@@ -15,6 +15,7 @@ import { hostedVoiceSlot } from '../setup/hosted.js';
 import * as settings from '../settings.js';
 import { sendAudioFile } from '../util/audio-response.js';
 import { tagger, startTagger, stopTagger } from '../broadcast/tagger.js';
+import { showOnlyOnAir } from '../broadcast/station-mode.js';
 
 export const router = express.Router();
 
@@ -83,12 +84,18 @@ router.get('/jingles/:filename/audio', requireAdmin, async (req, res) => {
 // safe track boundary, deferring behind speech or a bed/track pair.
 router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, res) => {
   try {
+    if (showOnlyOnAir()) {
+      return res.status(409).json({ error: 'Jingles are unavailable in Show only mode', reason: 'show-only' });
+    }
     if (!(await jingles.getPath(req.params.filename))) {
       const names = (await jingles.list()).map(j => j.filename).join(', ');
       return res.status(404).json({ error: `unknown jingle: ${req.params.filename}${names ? `. Available: ${names}` : ''}` });
     }
     const result = await queue.playJingle(req.params.filename);
     if (!result.ok) {
+      if (result.reason === 'show-only') {
+        return res.status(409).json({ error: 'Jingles are unavailable in Show only mode', reason: result.reason });
+      }
       // Not a rate limit: the priority queue has no remove path, so a retried
       // call would air the same announcement twice.
       const msg = result.reason === 'already-queued'
