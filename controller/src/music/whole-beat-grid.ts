@@ -22,7 +22,7 @@ import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
-import { CURRENT_GRID_SQL, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
 import { bindBlendRetag } from './library-db/blend-retag.js';
 
@@ -129,21 +129,6 @@ function savedGridFor(
 // Candidate only. The mixer compares its raw download to source before use.
 export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTrackBeatGrid | null {
   return cachedWholeBeatGridEvidence(trackId)?.grid ?? null;
-}
-
-// A desk poll can compare the indexed metadata before reading or decoding the
-// grid blob. Only a revision already validated by a full read may be reused.
-export function cachedWholeBeatGridRevision(trackId: string): string | null {
-  if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
-  try {
-    const row = requireDb().prepare(`SELECT g.revision FROM tracks t
-      JOIN whole_track_beat_grids g ON g.track_id = t.id
-      WHERE t.id = ? AND g.status = 'ready' AND ${CURRENT_GRID_SQL}`)
-      .get(trackId) as { revision: string } | undefined;
-    return row?.revision ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export function cachedWholeBeatGridEvidence(trackId: string | null | undefined): { grid: WholeTrackBeatGrid; revision: string | null; filePath?: string | null } | null {

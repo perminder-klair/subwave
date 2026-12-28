@@ -50,6 +50,8 @@ type WaveformPeakResponse = {
   downbeatsMs?: number[];
 };
 
+type DeskGrid = { revision: string | null; beatsMs: number[]; downbeatsMs: number[] };
+
 type DeckAudio = NonNullable<VisualEvents['deckAudio']>[number];
 
 function audioPlaybackSpan(audio: DeckAudio | undefined, duration: number): number {
@@ -109,7 +111,6 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
   const [decodedDuration, setDecodedDuration] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const gridKey = waveformKeys.grid(id);
-  type DeskGrid = { revision: string | null; beatsMs: number[]; downbeatsMs: number[] };
   const { data: beatGrid } = useAdminQuery<DeskGrid>({
     key: gridKey, adminFetch, staleTime: 0,
     refetchInterval: query => query.state.data?.revision ? 30_000 : 15_000,
@@ -117,14 +118,10 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
       const previous = queryClient.getQueryData<DeskGrid>(gridKey);
       const query = new URLSearchParams({ id });
       if (previous?.revision) query.set('revision', previous.revision);
-      const result = await adminJson<DeskGrid | { revision: string; unchanged: true }>(
+      const result = await adminJson<DeskGrid & { unchanged?: true }>(
         fetcher, `/now-playing/beat-grid?${query}`, undefined, signal);
-      if ('unchanged' in result && previous?.revision === result.revision) return previous;
-      if ('unchanged' in result) {
-        // The cache was replaced while this request was in flight.
-        return adminJson<DeskGrid>(fetcher, `/now-playing/beat-grid?id=${encodeURIComponent(id)}`, undefined, signal);
-      }
-      return result;
+      // `unchanged` answers the revision `previous` named, and carries no beats.
+      return result.unchanged && previous ? previous : result;
     },
   });
   const duration = decodedDuration ?? expectedDuration;
@@ -162,8 +159,6 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
     let instance: WaveSurfer | null = null;
     void (async () => {
       try {
-        // Audio previews and waveform decoding are imperative downloads.
-        // admin-query-imperative: now-playing-waveform-peaks
         const endpoint = mixClip ? `/now-playing/stem-mix-peaks?clip=${encodeURIComponent(mixClip)}`
           : `/now-playing/waveform-peaks?decode=1&id=${encodeURIComponent(id)}`;
         // Audio previews and waveform decoding are imperative downloads.

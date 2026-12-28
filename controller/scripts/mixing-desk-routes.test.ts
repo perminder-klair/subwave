@@ -34,7 +34,7 @@ test('every desk route requires admin authentication', async () => {
 });
 
 test('absent tracks and unprepared pairs cannot expose audio', async () => {
-  for (const route of routes) assert.equal((await get(route)).status, 404, route);
+  for (const route of [...routes, 'beat-grid?id=a']) assert.equal((await get(route)).status, 404, route);
   for (const route of routes.slice(3)) {
     assert.equal((await get(route.replace('role=outgoing', 'role=invalid'))).status, 400);
   }
@@ -212,6 +212,11 @@ test('desk grid reads follow late preparation and subsequent revisions', async (
       .run('second', JSON.stringify({ ...grid, beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] }), id);
     assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=first`)).json(),
       { revision: 'second', beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] });
+    // The row's columns still name revision 'second', but the grid no longer reads.
+    sql.prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?')
+      .run(JSON.stringify({ ...grid, beatsMs: [1000, 0] }), id);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=second`)).json(),
+      { revision: null, beatsMs: [], downbeatsMs: [] });
   } finally {
     queue.current = current;
     sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
