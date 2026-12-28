@@ -39,7 +39,7 @@ import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
 import { pickTempoLeanEnabled } from './regular-stem-mode.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
-import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
+import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, seedCandidatesOutside, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
   HANDOFF_MAX_AGE_MS,
   agentDeadline,
@@ -292,10 +292,9 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
 // and under a strict playlist lock a sample of the locked playlist as well
 // (#2426), all through the picker's own scope and `collect()`, so recency,
 // show locks (the playlist lock included), the blocklist and the track-length
-// floor all apply. No model call. The sound-alike and playlist reads keep at
-// most their `collect()` cap (eight neighbours, twelve playlist tracks) BEFORE
-// the guard drops the run's genre, so when most of them share the genre the
-// re-pick sees only a few; the waypoint read applies the guard's rule first.
+// floor all apply. No model call. The sound-alike and waypoint reads apply the
+// guard's rule before their cap. Under a strict playlist lock the sound-alike
+// and playlist reads keep their caps BEFORE the guard drops the run's genre.
 // New tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
   scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>, outsideRun: (song: CandidateLike) => boolean,
@@ -318,9 +317,16 @@ async function steerAwayCandidates<T>(
     try {
       for (const [id, song] of await waypointCandidatesOutside(scope, outsideRun)) if (!fresh.has(id)) fresh.set(id, song);
     } catch { /* no extra candidates */ }
-  } else {
+  } else if (scope.playlistLock) {
+    // The playlist sample below reads this list's fresh tracks, in the run or
+    // not, to decide whether recency may relax. So a locked show keeps the
+    // tool's own read.
     try {
       await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
+    } catch { /* no extra candidates */ }
+  } else {
+    try {
+      for (const [id, song] of await seedCandidatesOutside(scope, seedId!, outsideRun)) if (!fresh.has(id)) fresh.set(id, song);
     } catch { /* no extra candidates */ }
   }
   // Under a strict playlist lock the sound-alike neighbours may all fall

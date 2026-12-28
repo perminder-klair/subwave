@@ -146,6 +146,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 // builder, and the index-coverage flags the conditional tools gate on.
 type CollectOptions = {
   maxPerArtist?: number;
+  // Shared by the calls of one read that comes in parts, so the per-artist cap
+  // holds over all of them. Counts accepted tracks only.
+  artistCounts?: Map<string, number>;
   order?: 'source';
   // What the listener named: offered though it just played, whatever else the
   // run has shown, so the request path can refuse it by name.
@@ -284,6 +287,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // contributes nothing rather than letting them in beside it.
       allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
       maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
+      ...(opts.artistCounts ? { artistCounts: opts.artistCounts } : {}),
       cap,
     });
     const out: any[] = [];
