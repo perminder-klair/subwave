@@ -493,7 +493,7 @@ export function linkPrompt({
 }
 
 // Announce mode normally never needs a model: announceLine composes the fixed
-// English frame in code. A non-English persona or CJK artist tag does need one
+// English frame in code. A non-English persona or non-Latin artist tag does need one
 // narrow translation/romanisation pass, but it must not inherit linkPrompt's
 // editorial task, sleeve notes, recap or high-variance sampling. Those inputs
 // turn a two-word continuity job back into a natural DJ link.

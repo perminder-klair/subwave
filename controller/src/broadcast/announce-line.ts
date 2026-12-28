@@ -2,19 +2,13 @@
 // personas use the model.
 const ENGLISH_LANGUAGE = /^english$/i;
 
-// A composed line interpolates the artist tag verbatim, so a name in one of
-// these scripts has to go through the model (which romanizes) or an English
-// voice reads nothing at all.
-const NON_LATIN_NAME = new RegExp(
-  '[\\u3000-\\u303f'   // CJK punctuation
-  + '\\u3040-\\u30ff'  // hiragana + katakana
-  + '\\u31f0-\\u31ff'  // katakana phonetic extensions
-  + '\\u3400-\\u4dbf'  // CJK unified ideographs extension A
-  + '\\u4e00-\\u9fff'  // CJK unified ideographs
-  + '\\uac00-\\ud7af'  // hangul syllables
-  + '\\uf900-\\ufaff'  // CJK compatibility ideographs
-  + '\\uff65-\\uff9f]' // halfwidth katakana
-);
+// A composed line interpolates the artist tag verbatim, so a name with a letter
+// from another script has to go through the model (which romanizes) or an
+// English voice reads nothing at all, or letter names. Letters that no one
+// script owns (µ, the ʻokina) stay. CJK marks are not letters, and the kana
+// length marks are nobody's, so both are named.
+const NON_LATIN_NAME =
+  /[\u3000-\u303f\u3040-\u30ff\uff65-\uff9f]|(?![\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}])\p{L}/u;
 
 export type AnnounceForm = 'this-is' | 'next-up';
 
