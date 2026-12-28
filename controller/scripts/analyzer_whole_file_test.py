@@ -1056,6 +1056,7 @@ def lyrics3():
 def t_grid_decode_takes_a_file_with_a_tag_after_its_last_frame():
     # Under -xerror ffmpeg stops on these, and such files play normally: every
     # track of a library tagged this way failed its grid (#2567).
+    import subprocess
     if not shutil.which("ffmpeg"):
         print("      (skipped: no ffmpeg on PATH)")
         return
@@ -1064,6 +1065,10 @@ def t_grid_decode_takes_a_file_with_a_tag_after_its_last_frame():
             path = ffmpeg_file(d, name)
             want = len(aw.decode_for_grid(path, 22050))
             append(path, tail)
+            strict = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", path, "-f", "null", "-"],
+                                    capture_output=True)
+            # ffmpeg 5.1 takes the FLAC's tag and 7.1 does not; both stop on the MP3's.
+            assert name != "lyrics.mp3" or strict.returncode != 0, "the tag no longer stops a strict decode"
             got = len(aw.decode_for_grid(path, 22050))
             assert abs(got - want) / 4 / 22050 <= aw.GRID_TRAILING_ERROR_S, (name, want, got)
             assert abs(got / 4 / 22050 - 12) < 0.2, (name, got)

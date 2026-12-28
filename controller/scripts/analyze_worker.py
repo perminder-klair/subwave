@@ -4502,7 +4502,8 @@ def decode_for_grid(path, sr):
     bytes that hold no music, such as a lyrics tag after an MP3's last frame or
     an ID3v1 tag on a FLAC, and files like that play normally (#2567). So a
     decode that stopped is run again without it, and kept only when the first
-    error lay in the last GRID_TRAILING_ERROR_S, where no beat can move."""
+    error lay in the last GRID_TRAILING_ERROR_S. Real damage that late can still
+    shift the last beats by the audio it lost; no beat before it moves."""
     deadline = time.monotonic() + WHOLE_FILE_TIMEOUT_S
 
     def run(*flags):
@@ -4521,6 +4522,7 @@ def decode_for_grid(path, sr):
     if strict.returncode < 0 or not strict.stdout:
         raise RuntimeError(failure)
     good_s = len(strict.stdout) / 4 / sr
+    del strict  # about 320 MB an hour of audio, so never held beside the second decode
     lenient = run()
     if lenient.returncode != 0:
         raise RuntimeError(failure)
