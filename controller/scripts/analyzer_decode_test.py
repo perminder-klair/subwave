@@ -428,6 +428,8 @@ def t_partial_url_download_is_removed_when_fetch_is_interrupted():
             return fd, download
 
         class InterruptedResponse:
+            headers = {"Content-Type": "audio/mpeg"}
+
             def __init__(self):
                 self.reads = 0
 
