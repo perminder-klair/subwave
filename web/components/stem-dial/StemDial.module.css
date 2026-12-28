@@ -171,6 +171,7 @@
 }
 .glow {
   /* No blend mode: it would redraw the ring under it whenever the voice moves. */
+  opacity: var(--voice, 0);
   background-image: radial-gradient(closest-side, #0000 17%, #fff3 24%, #0000 31%);
   will-change: opacity;
 }
@@ -237,6 +238,9 @@
 .dial[data-hot='other'] .ring[data-stem]:not([data-stem='other'], [data-muted]) .face,
 .dial[data-hot='drums'] .ring[data-stem]:not([data-stem='drums'], [data-muted]) .face {
   opacity: 0.45;
+}
+.dial[data-hot]:not([data-hot='vocals']) .glow {
+  opacity: calc(var(--voice, 0) * 0.45);
 }
 
 @media (prefers-reduced-motion: no-preference) {

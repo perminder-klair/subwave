@@ -11,7 +11,8 @@
 // flat: one leaning plane, where a ring off the platter is only moved and scaled
 // to look it (geometry.ts `seenFlat`), its metal has the mask painted in, and the
 // names turn beside it, not in it. It is `solid`, the real scene, only while a
-// mouse has it tipped or it is on its way to or from its lean.
+// mouse has it tipped, or lifts a ring where it holds still, or it is on its way
+// to or from its lean.
 //
 // It is a picture: hidden from a screen reader, and out of the keyboard's way.
 // Whoever shows it also says what it says in words, with a real button for
@@ -150,6 +151,8 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
 }) {
   const root = useRef<HTMLDivElement>(null);
   const { lite } = useLiteMode();
+  // Holding still is about the rings. The record itself still eases to its lean
+  // in lite mode, so what is under way is asked of the deck, never told from this.
   const still = !!useReducedMotion() || lite;
   const last = useRef<DialState | null>(null);
 
@@ -159,11 +162,15 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
     root.current.toggleAttribute('data-solid', on);
     if (last.current) paint.current(last.current);
   };
+  /** Whether the record is on its way to or from a lean. Asking applies any style
+   *  just written, so a move that is about to start counts. */
+  const leaning = () => !!root.current?.querySelector(`.${styles.deck}`)?.getAnimations()
+    .some(move => move instanceof CSSTransition && move.transitionProperty === 'transform');
   const leant = useRef(tilted);
   useLayoutEffect(() => {
-    if (leant.current !== tilted && !still) root.current?.setAttribute('data-solid', '');
+    if (leant.current !== tilted && leaning()) root.current?.setAttribute('data-solid', '');
     leant.current = tilted;
-  }, [tilted, still]);
+  }, [tilted]);
   useLayoutEffect(() => {
     const host = root.current;
     if (!host) return;
@@ -220,7 +227,7 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
         put(meter, 'visibility', share > 0.002 ? 'visible' : 'hidden');
         ghost.toggleAttribute('data-on', muted);
       }
-      for (const glow of glows) put(glow, 'opacity', state.voice.toFixed(3));
+      for (const glow of glows) put(glow, '--voice', state.voice.toFixed(3));
       if (under) {
         put(under, 'opacity', state.waiting.toFixed(3));
         put(under, 'transform', `${lift(-7.5)} scale(${(1 + 0.08 * (still ? 1 : state.waiting)).toFixed(4)})`);
@@ -262,7 +269,8 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
   }), []);
   const settle = (e: TransitionEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.propertyName !== 'transform' || held.current || given.current) return;
-    setSolid(false);
+    // A move cut short by the next one ends here too, with that one under way.
+    if (!leaning()) setSolid(false);
   };
   const tip = () => {
     setSolid(true);
@@ -274,9 +282,9 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
     held.current = null;
     given.current = null;
     root.current?.removeAttribute('data-held');
-    // With no spring back there is no end of one to wait for.
-    if (still) setSolid(false);
     for (const name of ['--rx', '--ry']) root.current?.style.removeProperty(name);
+    // With no spring back there is no end of one to wait for.
+    if (!leaning()) setSolid(false);
   };
   const hold = (e: PointerEvent<HTMLDivElement>) => {
     if (!loose || e.pointerType === 'touch' || e.button !== 0) return;
@@ -324,7 +332,7 @@ export function StemDial({ ref, className, songs, warm = 'to', tilted = false, l
       root.current?.removeAttribute('data-over');
       if (given.current || still) letGo();
     }}>
-    <div className={styles.deck} onTransitionEnd={settle}>
+    <div className={styles.deck} onTransitionEnd={settle} onTransitionCancel={settle}>
       <div data-under="" className={cn(styles.under, styles[warm === 'to' ? rim.warm : rim.cool])} />
       {/* eslint-disable-next-line react/forbid-dom-props -- the thickness is worked out in geometry.ts, as custom properties */}
       <div className={styles.platter} style={{
