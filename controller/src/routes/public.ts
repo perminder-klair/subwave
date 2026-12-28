@@ -44,7 +44,7 @@ import {
 } from '../util/similar-tracks.js';
 import { checkAuthRateLimit, clientIp, listenerAuthFailureDelayMs } from '../middleware/ratelimit.js';
 import { requireStationAuth } from '../middleware/station-auth.js';
-import { BOOT_MULTI_STATION, BOOT_STATION_ID, configuredSiteUrl } from '../stations/identity.js';
+import { BOOT_MULTI_STATION, BOOT_STATION_ID, configuredSiteUrl, stationName } from '../stations/identity.js';
 
 export const router = express.Router();
 
@@ -564,7 +564,7 @@ router.get('/state', (req, res) => {
     },
     station: {
       id: BOOT_STATION_ID,
-      name: s?.station || 'SUB/WAVE',
+      name: stationName(),
       multiStation: BOOT_MULTI_STATION,
     },
   });

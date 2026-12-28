@@ -162,7 +162,7 @@ const PAYLOADS: PayloadDoc[] = [
   },
   {
     event: 'request.received',
-    blurb: 'A listener submitted a request. `text` is their raw ask; the picker resolves it to a track separately.',
+    blurb: 'A listener submitted a request. `text` is their raw ask; the picker resolves it to a track separately. A request made through Alexa also carries `source: "alexa"`.',
     json: `{
   "event": "request.received",
   "t": "2026-06-02T19:10:33.412Z",

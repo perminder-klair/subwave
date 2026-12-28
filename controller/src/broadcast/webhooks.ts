@@ -5,7 +5,7 @@
 // listener-gated at its call site in queue.ts.
 
 import * as settings from '../settings.js';
-import { BOOT_STATION_ID, configuredSiteUrl } from '../stations/identity.js';
+import { BOOT_STATION_ID, configuredSiteUrl, stationName } from '../stations/identity.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { WEBHOOK_EVENTS, type Webhook, type WebhookEvent } from '../schemas/webhook.js';
 export { WEBHOOK_EVENTS };
@@ -65,7 +65,7 @@ export function deliveryErrorReason(err: any): string {
 function sender() {
   return {
     id: BOOT_STATION_ID,
-    name: settings.get()?.station || 'SUB/WAVE',
+    name: stationName(),
     url: configuredSiteUrl() || null,
   };
 }

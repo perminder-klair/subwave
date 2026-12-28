@@ -64,6 +64,15 @@ test('a rename shows on the next event, and url does not move', async () => {
   assert.deepEqual(sent[0].station, { id: null, name: 'Radio Two', url: 'https://one.example.com' });
 });
 
+test('a blank station name sends the one GET /state falls back to', (t) => {
+  const s = settings.get();
+  const named = s.station;
+  t.after(() => { s.station = named; });
+  s.station = '';
+  notify('track.play', {});
+  assert.equal(sent[0].station.name, 'SUB/WAVE');
+});
+
 test("an event's own field can never replace the station", () => {
   notify('track.play', { station: 'spoofed' });
   assert.equal(sent[0].station.url, 'https://one.example.com');
