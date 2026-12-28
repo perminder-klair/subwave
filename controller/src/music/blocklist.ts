@@ -439,18 +439,6 @@ export function isBlocked(song: any): boolean {
   return hitOf(song) !== null;
 }
 
-/**
- * Whether any entry or any rule names this row, in season and on air or not.
- * For a search nobody asked for, whose pick may air after the clock has moved
- * to another show or season: leaving such a track out costs nothing there.
- */
-export function namedByAnyRule(song: any): boolean {
-  if (matchOf(song)) return true;
-  if (!song || !compiledRules.length) return false;
-  maybeRefreshPlaylistMembers();
-  return compiledRules.some((cr) => ruleMatches(cr, song, playlistMembers));
-}
-
 export function refOf(entry: BlockEntry): BlockRef {
   return { kind: 'entry', type: entry.type, id: entry.id, name: entry.name };
 }

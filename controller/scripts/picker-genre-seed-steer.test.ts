@@ -56,18 +56,21 @@ test('a never-play tag known only from Last.fm keeps a track out', async (t) => 
   assert.deepEqual([...ids].sort(), ['calm-10', 'calm-11', 'calm-8', 'calm-9']);
 });
 
-test('a rule that is not in force now, by show or by season, still keeps a track out', async (t) => {
+test('a rule keeps a track out only while it is in force, by show and by season', async (t) => {
   upsertTrackEnrichment('calm-1', { lastfmTags: ['Polka'], lyricExcerpt: null });
   const { month } = zonedParts();
   const rules = [
     await blocklist.addRule({ label: 'Not on Next', field: 'artist', values: ['artist calm-0'], showIds: ['s_next'] }),
     await blocklist.addRule({ label: 'Polka in season only', field: 'tag', values: ['Polka'],
       season: { from: { month, day: 1 }, to: { month: month % 12 + 1, day: 28 } } }),
+    await blocklist.addRule({ label: 'Out of season', field: 'artist', values: ['artist calm-2'],
+      season: { from: { month: (month + 5) % 12 + 1, day: 1 }, to: { month: (month + 5) % 12 + 1, day: 28 } } }),
   ];
   t.after(async () => { for (const rule of rules) await blocklist.removeRule(rule.id); });
   assert.equal(blocklist.isBlocked(library.get('calm-0')), false, 'no show is on air');
   assert.equal(blocklist.isBlocked(library.get('calm-1')), false, 'in season');
-  assert.deepEqual((await offer({ excludedIds: new Set(calmIds.slice(4)) })).sort(), ['calm-2', 'calm-3']);
+  assert.equal(blocklist.isBlocked(library.get('calm-2')), true, 'out of season');
+  assert.deepEqual((await offer({ excludedIds: new Set(calmIds.slice(4)) })).sort(), ['calm-0', 'calm-1', 'calm-3']);
 });
 
 test('recent tracks stay out by id and by title key, with nothing fresh to offer instead', async () => {

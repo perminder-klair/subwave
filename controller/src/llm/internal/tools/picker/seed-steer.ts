@@ -9,9 +9,8 @@
 // collect(), so the show's locks, exclusions, the explicit filter, the length
 // limits and recency all still apply. A sound-alike row lacks the Last.fm and
 // Discogs tags a never-play rule can name, so each one is checked again
-// against its full library record. This search reaches farther than the
-// sound-alike tool, and its pick may air under another show or season, so a
-// track that any rule names is left out, whether that rule is in force or not.
+// against its full library record, by the rules in force now: the same answer
+// queue.push() gives the pick.
 import * as blocklist from '../../../../music/blocklist.js';
 import * as library from '../../../../music/library.js';
 import { trackKey } from '../../../../music/recency.js';
@@ -36,7 +35,7 @@ export async function seedCandidatesOutside(
   // lost the run's fresh tracks to `keep`.
   const usable = (song: WaypointRow) =>
     !recentIds.has(song.id as string) && !recentKeys.has(trackKey(song)) && keep(song);
-  const ruledOut = (id: string) => blocklist.namedByAnyRule({ ...library.get(id), id });
+  const ruledOut = (id: string) => blocklist.isBlocked({ ...library.get(id), id });
   const artistCounts = new Map<string, number>();
   const read = (k: number): { rows: WaypointRow[]; kind: 'audio' | 'text' } => {
     const opts = { excludeIds: ctx.knnExclude };
