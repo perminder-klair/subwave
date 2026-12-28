@@ -4,7 +4,22 @@
 
 // A skill data tool's return value, as far as this policy cares. Everything
 // else in it is the skill's own business.
-export type SkillData = { error?: unknown; available?: unknown } | null | undefined;
+export type SkillData = { error?: unknown; available?: unknown; found?: unknown; webAnswer?: unknown; webSources?: unknown } | null | undefined;
+
+// These six existing station skills share a tool whose `found` verdict counts
+// external web evidence, not the local metadata card.
+const SOURCE_RUBRICS = new Set([
+  'pervy-signal-notes',
+  'blyuz-stoyka-vinyl',
+  'bez-granits-dossier',
+  'jimmy-club-session',
+  'podval-underground-dig',
+  'posledniy-seans-archive',
+]);
+
+export function isSourceRubric(cap: { kind?: unknown } | null | undefined): boolean {
+  return SOURCE_RUBRICS.has(String(cap?.kind || ''));
+}
 
 // Skills whose tool treats "no external item" as a cue to write one from its
 // own knowledge rather than as a reason to stay quiet. curiosity is the shipped
@@ -46,12 +61,13 @@ interface GroundedCap {
 
 // True when this capability's forced run must not speak without usable data.
 //
-// A skill with no data tool is never grounded — it writes from the moment and
-// its brief, which is all it ever had, so there is nothing for missing data to
-// invalidate. Everything else defaults to grounded: the generated tool
+// Apart from the six source rubrics, a skill with no data tool is never grounded:
+// it writes from the moment and its brief. Everything else defaults to grounded:
+// the generated tool
 // description already promises callers that `{ available: false }` means
 // "nothing fresh worth airing", and airing anyway is precisely the bug.
 export function requiresGrounding(cap: GroundedCap | null | undefined): boolean {
+  if (isSourceRubric(cap)) return true;
   if (!cap || typeof cap.toolFn !== 'function') return false;
   const operator = declaredBool(cap.config?.requiresData);
   if (operator !== undefined) return operator;
@@ -77,6 +93,14 @@ export function unusableDataReason(data: SkillData): string | null {
 // The two decisions together: the reason this forced run should stand down, or
 // null to go ahead and speak.
 export function standDownReason(cap: GroundedCap | null | undefined, data: SkillData): string | null {
+  if (isSourceRubric(cap)) {
+    if (!cap || typeof cap.toolFn !== 'function') return 'the skill has no source tool';
+    const answer = typeof data?.webAnswer === 'string' && data.webAnswer.trim().length > 0;
+    const sources = Array.isArray(data?.webSources) && data.webSources.some((item: unknown) =>
+      typeof item === 'string' ? item.trim().length > 0
+        : item != null && typeof item === 'object' && Object.values(item).some(value => typeof value === 'string' && value.trim().length > 0));
+    if (data?.found !== true || (!answer && !sources)) return 'no external artist source data';
+  }
   if (!requiresGrounding(cap)) return null;
   return unusableDataReason(data);
 }

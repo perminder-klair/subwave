@@ -221,6 +221,15 @@ obtain usable source data before anyone speaks; `{ available: false }` or a tool
 error stands the whole exchange down instead of letting several personas amplify
 an invented fact.
 
+The station-specific skills `pervy-signal-notes`, `blyuz-stoyka-vinyl`,
+`bez-granits-dossier`, `jimmy-club-session`, `podval-underground-dig`, and
+`posledniy-seans-archive` fetch before generation even in agentic mode. Their
+existing tool must report `found: true` and a non-empty `webAnswer` or
+`webSources`; local metadata alone is not evidence. This overrides their old
+`requiresData: false`. When any is eligible, the automatic director uses
+code-side selection and fetching. Edit their briefs in **Admin → Skills**:
+deployments do not overwrite existing operator-owned skill files or settings.
+
 Set it in the admin editor with **Co-hosted discussion**, or in frontmatter:
 
 ```yaml

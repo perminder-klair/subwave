@@ -168,6 +168,20 @@ test('pool mode stands a grounded discussion down BEFORE any model call', async 
   }
 });
 
+test('show rubric stands down before either model path when its source is empty', async () => {
+  const capability = {
+    kind: 'pervy-signal-notes', requiresData: false, config: { requiresData: 'false' },
+    toolFn: async () => ({ found: false, clubMeta: { year: 2000 }, webAnswer: null, webSources: [] }),
+  };
+  const result = await runCohostedCapability({
+    capability, host, guests, context: {}, situation: 'Now.', segmentState: {}, forced: true,
+    runAgent: async () => { throw new Error('must not generate without evidence'); },
+    runObject: async () => { throw new Error('must not generate without evidence'); },
+  });
+  assert.equal(result.aired, false);
+  assert.equal(result.lines, null);
+});
+
 test('a forced prompt-only discussion cannot decline or omit dialogue', async () => {
   await assert.rejects(
     runCohostedCapability({

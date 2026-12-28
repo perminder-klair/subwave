@@ -7,7 +7,7 @@ import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-t
 import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
-import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
@@ -83,7 +83,7 @@ export async function runCohostedCapability({
   let capturedToolData: unknown = null;
   const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
 
-  if (settings.get().llm?.segmentRuntime === 'direct' || (isRu && hasZeroInputTool)) {
+  if (settings.get().llm?.segmentRuntime === 'direct' || isSourceRubric(capability) || (isRu && hasZeroInputTool)) {
     // Pool mode: fetch in code, decide in code, one structured call. A skill
     // that writes from the moment survives a failed fetch (it writes from its
     // brief, as it always could); a GROUNDED one doesn't get that degradation

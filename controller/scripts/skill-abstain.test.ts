@@ -51,6 +51,7 @@ export default async () => {
 };
 `);
 writeSkill('own-material', 'export const requiresData = false;\nexport default async () => ({ available: false });\n');
+writeSkill('pervy-signal-notes', 'export const requiresData = false;\nexport default async () => ({ found: false, clubMeta: { year: 2000 }, webAnswer: null, webSources: [] });\n');
 
 const { requiresGrounding, unusableDataReason, standDownReason, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
@@ -61,6 +62,20 @@ const webSearch = (await import('../src/skills/builtins/web-search/tool.mjs')).d
 const nowPlayingDig = (await import('../src/skills/builtins/now-playing-dig/tool.mjs')).default;
 
 const dataCap = (over = {}) => ({ kind: 'web-search', toolFn: () => ({}), ...over });
+
+test('the six show rubrics require external evidence even with legacy opt-outs', () => {
+  for (const kind of ['pervy-signal-notes', 'blyuz-stoyka-vinyl', 'bez-granits-dossier',
+    'jimmy-club-session', 'podval-underground-dig', 'posledniy-seans-archive']) {
+    const cap = dataCap({ kind, requiresData: false, config: { requiresData: 'false' } });
+    assert.equal(requiresGrounding(cap), true);
+    for (const data of [null, {}, { found: false }, { found: true, webSources: [null, {}, { title: '' }] }]) {
+      assert.ok(standDownReason(cap, data));
+    }
+    assert.equal(standDownReason(cap, { found: true, webAnswer: 'A sourced fact.' }), null);
+    assert.equal(standDownReason(cap, { found: true, webSources: [{ title: 'Source' }] }), null);
+    assert.ok(standDownReason({ kind }, { found: true, webAnswer: 'Fact' }));
+  }
+});
 
 // --- 1. which skills may stand down ----------------------------------------
 
@@ -303,6 +318,19 @@ test('a forced run on empty data stands down without ever calling the model', as
   assert.match(String(run.reason), /nothing fresh/);
 });
 
+test('a solo show rubric in agentic mode fetches before model generation', async () => {
+  const settings = await import('../src/settings.js');
+  await settings.update({ llm: { segmentRuntime: 'agentic' } });
+  try {
+    const run = await runCapability('pervy-signal-notes', { time: {}, clock: {} });
+    assert.equal(run.aired, false);
+    assert.equal(run.text, null);
+    assert.match(String(run.reason), /no external artist source data/);
+  } finally {
+    await settings.update({ llm: { segmentRuntime: 'direct' } });
+  }
+});
+
 test('pool mode skips generation and backs off when grounded data is unavailable', async () => {
   const settings = await import('../src/settings.js');
   await settings.update({
@@ -333,6 +361,19 @@ test('pool mode skips generation and backs off when grounded data is unavailable
 
   await agenticTick({ time: {}, clock: {} });
   assert.equal(attempts(), before + 1, 'the unavailable skill is backed off on the next scheduler tick');
+});
+
+test('automatic agentic selection fetches a show rubric before generation', async () => {
+  const settings = await import('../src/settings.js');
+  await settings.update({
+    llm: { segmentRuntime: 'agentic' },
+    skills: { enabled: { 'dry-well': false, 'pervy-signal-notes': true } },
+  });
+  queue.djLog = [];
+  await agenticTick({ time: {}, clock: {} });
+  assert.ok(queue.djLog.some(e => e.kind === 'scheduler'
+    && e.message.includes('[segment] pervy-signal-notes → unavailable → skipped before LLM')));
+  assert.ok(!queue.djLog.some(e => e.kind === 'error' && e.message.startsWith('Segment agent failed:')));
 });
 
 test("a skill's own requiresData export survives the loader", async () => {
