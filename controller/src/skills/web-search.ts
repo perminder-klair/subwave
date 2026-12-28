@@ -739,14 +739,15 @@ export async function contextSearch(
   if (refusal) throw new Error(refusal);
   const { url, init } = buildContextRequest({ query, apiKey, recency });
   const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true })
-    .catch(contextRequestFailed);
+    .catch((error) => contextRequestFailed(error, signal));
   if (!res.ok) throw new Error(contextStatusMessage(res.status));
-  const data = await res.json().catch(contextRequestFailed);
+  const data = await res.json().catch((error) => contextRequestFailed(error, signal));
   return parseContextResponse(data);
 }
 
 // Transport and JSON errors can include headers or response text. Keep the category without the cause.
-export function contextRequestFailed(error: unknown): never {
+export function contextRequestFailed(error: unknown, signal?: AbortSignal): never {
+  if (signal?.aborted) throw new DOMException('Context.dev search aborted', 'AbortError');
   if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
     throw new WebSearchProviderError('context', 'timeout', 'Context.dev search timed out');
   }
