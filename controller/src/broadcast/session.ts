@@ -397,6 +397,28 @@ export function getSession() {
   return _session;
 }
 
+/** The latest private picker rationale for programme-local grounding. */
+export function latestPickRationale(): {
+  text: string;
+  trackId: string | null;
+  title: string | null;
+  artist: string | null;
+} | null {
+  for (let i = (_session?.messages.length ?? 0) - 1; i >= 0; i--) {
+    const turn = _session!.messages[i];
+    if (turn.role !== 'dj' || turn.kind !== 'pick') continue;
+    const text = String(turn.text || '').trim();
+    if (!text) return null;
+    return {
+      text,
+      trackId: typeof turn.meta?.trackId === 'string' ? turn.meta.trackId : null,
+      title: typeof turn.meta?.title === 'string' ? turn.meta.title : null,
+      artist: typeof turn.meta?.artist === 'string' ? turn.meta.artist : null,
+    };
+  }
+  return null;
+}
+
 // Aired speech of the current editorial session, newest first. A hard roll is
 // the prompt-memory boundary by construction; Queue.djLog stays station-wide.
 export function promptMemory(): PromptMemoryEntry[] {
@@ -856,8 +878,9 @@ export function attachProgramme(programme: ProgrammeState) {
   schedulePersist();
 }
 
-// Flip one beat flag ('intro', 'outro', 'feature:0'). Called BEFORE the beat
-// airs, like markHandoffAired.
+// Flip one beat flag ('intro', 'outro', 'feature:0'). Intro/outro callers keep
+// their pre-air idempotency claim; programme features call this only after the
+// rendered speech has been accepted into an air path.
 export function markProgrammeBeat(beat: string) {
   if (!_session?.programme) return;
   _session.programme.beats = _session.programme.beats || {};

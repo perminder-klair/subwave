@@ -30,8 +30,9 @@ import { searchKeyProblem } from './web-search.js';
 import { searchKeyRequired } from './search-key-policy.js';
 import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
-import { isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
+import { groundingDecision, isSourceRubric, requiresGrounding, standDownReason, type GroundingIssue } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
+import { programmeFeatureSourceData, type ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
@@ -839,6 +840,10 @@ export interface CapabilityRun {
   deferred: boolean;
   text: string | null;
   reason: string | null;
+  outcome?: 'queued' | 'no_data' | 'source_failure' | 'model_standdown' | 'placement_refused';
+  evidence?: 'web' | 'local' | 'none';
+  sourceIssue?: GroundingIssue | null;
+  completion?: Promise<boolean>;
 }
 
 // Forced capability core shared by POST /dj/skill, per-skill crons and the
@@ -854,16 +859,21 @@ export interface CapabilityRun {
 export async function runCapability(
   which,
   ctx,
-  { brief = null, persona = null, pauseTalkEligible = true, automaticHostSpeech = false, deliveryKind = null }:
-    { brief?: string | null; persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null; pauseTalkEligible?: boolean; automaticHostSpeech?: boolean; deliveryKind?: string | null } = {},
+  { brief = null, persona = null, pauseTalkEligible = true, automaticHostSpeech = false, deliveryKind = null, programmeEvidence = null }:
+    { brief?: string | null; persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null; pauseTalkEligible?: boolean; automaticHostSpeech?: boolean; deliveryKind?: string | null; programmeEvidence?: ProgrammeFeatureEvidence | null } = {},
 ): Promise<CapabilityRun> {
   const cap = allCapabilities().find(c => c.kind === which || c.skill === which);
   if (!cap) throw new Error(`unknown skill: ${which}`);
   if (automaticHostSpeech && cap.skill === preparationSkillAt(ctx)) {
-    return { aired: false, queued: false, deferred: false, text: null, reason: 'reserved for episode preparation' };
+    return {
+      aired: false, queued: false, deferred: false, text: null,
+      reason: 'reserved for episode preparation', outcome: 'model_standdown',
+      evidence: 'none', sourceIssue: null,
+    };
   }
   ctx = await prepareEpisodeContext(ctx);
   const weather = weatherRun();
+  let sourcePreflightError: string | null = null;
   if (cap.ready && !cap.ready()) {
     // Hint at the missing key when the capability is keyed.
     let hint = '';
@@ -879,7 +889,9 @@ export async function runCapability(
     } else if (cap.requiresKey) {
       hint = ` — set ${cap.requiresKey}`;
     }
-    throw new Error(`skill "${cap.skill}" is not ready${hint}`);
+    const reason = `skill "${cap.skill}" is not ready${hint}`;
+    if (programmeEvidence && isSourceRubric(cap)) sourcePreflightError = reason;
+    else throw new Error(reason);
   }
 
   if (cap.cohosts) {
@@ -890,39 +902,70 @@ export async function runCapability(
     if (!host || !guests.length) {
       const reason = 'requires a co-hosted show';
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
-      return { aired: false, queued: false, deferred: false, text: null, reason };
+      return {
+        aired: false, queued: false, deferred: false, text: null, reason,
+        outcome: 'model_standdown', evidence: 'none', sourceIssue: null,
+      };
     }
+    const speechOwner = automaticHostSpeech
+      ? session.captureAutomaticHostSpeech(host)
+      : { persona: host, hostSpeech: null };
     const situation = buildCohostedSituation(ctx, cap, { forced: true, brief });
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx, situation, segmentState, forced: true,
-      onData: weather.onData,
+      onData: weather.onData, programmeEvidence, sourcePreflightError,
     });
     if (!result.aired || !result.lines) {
       // The same backoff as a solo forced run that wrote a stand-in, below.
       if (result.standIn) lastUnavailable.set(cap.kind, Date.now());
       const reason = result.reason || 'nothing usable to discuss';
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
-      return { aired: false, queued: false, deferred: false, text: null, reason };
+      return {
+        aired: false, queued: false, deferred: false, text: null, reason,
+        outcome: result.outcome || 'model_standdown',
+        evidence: result.evidence || 'none', sourceIssue: result.sourceIssue || null,
+      };
     }
     // The caller's opt-in, as the solo announce below takes it: a programme
     // beat passes false and keeps its ducked placement on a co-hosted show too.
     const delivery = await queue.deliverExchange(result.lines, deliveryKind || cap.kind, {
       castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
+      hostSpeech: speechOwner.hostSpeech,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.
-    if (!delivery.accepted && delivery.reason === 'boundary-taken') {
-      const reason = 'the next track boundary is already taken';
+    if (!delivery.accepted && (delivery.reason === 'boundary-taken' || delivery.reason === 'host-stale')) {
+      const reason = delivery.reason === 'host-stale'
+        ? 'the host or show changed while the discussion was being written'
+        : 'the next track boundary is already taken';
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
-      return { aired: false, queued: false, deferred: false, text: null, reason };
+      return {
+        aired: false, queued: false, deferred: false, text: null, reason,
+        outcome: 'placement_refused', evidence: result.evidence || 'none',
+        sourceIssue: result.sourceIssue || null,
+      };
     }
-    if (!delivery.accepted) throw new Error(`skill "${cap.skill}" co-hosted exchange failed to render`);
+    if (!delivery.accepted) {
+      if (programmeEvidence) {
+        const reason = `skill "${cap.skill}" co-hosted exchange failed to render`;
+        queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
+        return {
+          aired: false, queued: false, deferred: false, text: null, reason,
+          outcome: 'placement_refused', evidence: result.evidence || 'none',
+          sourceIssue: result.sourceIssue || null,
+        };
+      }
+      throw new Error(`skill "${cap.skill}" co-hosted exchange failed to render`);
+    }
     lastFired.set(cap.kind, Date.now());
     segmentState.lastAnySegment = Date.now();
     if (cap.kind === 'weather') weather.aired(ctx);
     if (cap.kind === 'curiosity') recordCuriosity(result.lines.map((line) => line.text).join(' '), { aired: true });
     const text = result.lines.map((line) => `${line.persona.name || 'DJ'}: ${line.text}`).join('\n');
-    return { aired: true, queued: true, deferred: false, text, reason: result.reason };
+    return {
+      aired: true, queued: true, deferred: false, text, reason: result.reason,
+      outcome: 'queued', evidence: result.evidence || 'none', sourceIssue: result.sourceIssue || null,
+    };
   }
 
   let speaker = persona || settings.getEffectivePersona(new Date());
@@ -942,25 +985,36 @@ export async function runCapability(
   const mayAbstain = requiresGrounding(cap);
   // Logged here rather than at each caller, so the booth log carries one
   // wording whichever forced caller fired the skill.
-  const standDown = (reason: string): CapabilityRun => {
+  let evidence: 'web' | 'local' | 'none' = 'none';
+  let sourceIssue: GroundingIssue | null = null;
+  const standDown = (
+    reason: string,
+    outcome: 'no_data' | 'source_failure' | 'model_standdown' | 'placement_refused' = 'model_standdown',
+  ): CapabilityRun => {
     queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
-    return { aired: false, queued: false, deferred: false, text: null, reason };
+    return { aired: false, queued: false, deferred: false, text: null, reason, outcome, evidence, sourceIssue };
   };
 
   let object: { reason?: string; air?: boolean; text?: string; sfx?: string | null } | undefined;
   if (settings.get().llm?.segmentRuntime === 'direct' || isSourceRubric(cap)) {
     // Pool mode: fetch the data directly, one structured call. A skill that
     // writes from the moment survives a failed fetch (it writes from the brief
-    // and the moment alone); a GROUNDED skill does not, since its whole segment
-    // was to be about what the fetch didn't return, so there is no model call.
-    const data = await fetchSegmentData(cap, ctx, segmentState);
+    // and the moment alone); a GROUNDED skill gets no model call unless a
+    // programme caller supplied separate local evidence.
+    const data = sourcePreflightError
+      ? { error: sourcePreflightError }
+      : await fetchSegmentData(cap, ctx, segmentState);
     weather.onData(cap.kind, data);
-    sources.add(data);
-    const blocked = standDownReason(cap, data);
-    if (blocked) return standDown(blocked);
+    const localData = programmeFeatureSourceData(programmeEvidence, data);
+    const grounding = groundingDecision(cap, data, { programmeFallback: Boolean(localData) });
+    evidence = grounding.evidence;
+    sourceIssue = grounding.issue;
+    if (grounding.reason) return standDown(grounding.reason, grounding.issue || 'no_data');
+    const promptData = grounding.evidence === 'local' ? localData : data;
+    sources.add(promptData);
     object = await deadlinedSegmentObject({
       system: forcedSystem(speaker, cap, sfxCatalog, { mayAbstain }),
-      prompt: situation + (data && !data.error ? dataBlock(data) : ''),
+      prompt: situation + (promptData && !(promptData as any).error ? dataBlock(promptData) : ''),
       schema: forcedSchema({ mayAbstain }),
       temperature: 0.9,
       kind: 'generateSegment',
@@ -975,6 +1029,7 @@ export async function runCapability(
     // single usable result clears the run; the reason kept is the last failure.
     let usableSeen = false;
     let blocked: string | null = null;
+    let blockedIssue: GroundingIssue | null = null;
     ({ object } = await (mayAbstain ? groundedDirectorAgent : forcedDirectorAgent).run({
       messages: [{ role: 'user', content: situation }],
       persona: speaker, cap, sfxCatalog,
@@ -982,11 +1037,21 @@ export async function runCapability(
       onData: (kind: string, data: unknown) => {
         weather.onData(kind, data);
         sources.add(data);
-        const why = standDownReason(cap, data as never);
-        if (why) blocked = why; else usableSeen = true;
+        const decision = groundingDecision(cap, data as never);
+        if (decision.reason) {
+          blocked = decision.reason;
+          blockedIssue = decision.issue;
+        } else {
+          usableSeen = true;
+          evidence = decision.evidence;
+          sourceIssue = decision.issue;
+        }
       },
     }));
-    if (!usableSeen && blocked) return standDown(blocked);
+    if (!usableSeen && blocked) {
+      sourceIssue = blockedIssue;
+      return standDown(blocked, blockedIssue || 'no_data');
+    }
   }
 
   // An explicit decline, reachable only when the schema offered `air` at all.
@@ -1041,20 +1106,23 @@ export async function runCapability(
       // on the co-hosted path, so the director is not offered a skill that has
       // just written one.
       lastUnavailable.set(cap.kind, Date.now());
-      return standDown('the DJ wrote a stand-in, not a line, so nothing aired');
+      return standDown('the DJ wrote a stand-in, not a line, so nothing aired', 'model_standdown');
     }
     // A stray word from another writing system is one bad draft, not a skill
     // with nothing to say: no backoff, so the next run may air.
     if (delivery.reason === 'script-leak') {
-      return standDown('the DJ\'s line slipped into another writing system, so nothing aired');
+      return standDown('the DJ\'s line slipped into another writing system, so nothing aired', 'placement_refused');
     }
     // So is a line naming another presenter who is not on the air.
     if (delivery.reason === 'wrong-host') {
-      return standDown('the DJ\'s line named another presenter who is not on the air, so nothing aired');
+      return standDown('the DJ\'s line named another presenter who is not on the air, so nothing aired', 'placement_refused');
     }
     const reason = 'the station could not queue the rendered segment';
     queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
-    return { aired: false, queued: false, deferred: false, text: null, reason };
+    return {
+      aired: false, queued: false, deferred: false, text: null, reason,
+      outcome: 'placement_refused', evidence, sourceIssue,
+    };
   }
 
   // Reserve the capability once it has an air path; the durable ledger below
@@ -1075,6 +1143,10 @@ export async function runCapability(
     deferred: delivery.deferred,
     text,
     reason: object?.reason?.trim() || null,
+    outcome: 'queued',
+    evidence,
+    sourceIssue,
+    completion: delivery.completed,
   };
 }
 

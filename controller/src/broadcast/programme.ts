@@ -1,7 +1,8 @@
 import { planStampCurrent, prepareEpisodeContext, preparationOpening, preparationPlanStamp, preparationPlanSubject, preparationSettled, preparationSkillAt, showPreparation } from './show-preparation.js';
 import { skillEligible } from '../skills/eligibility.js';
-// Keep episode plans and aired beats on the session. Mark beats before generation to avoid
-// duplicate playback after failure. Inject the queue to avoid an import cycle.
+// Keep episode plans and claimed beats on the session. Feature beats are
+// claimed only after rendered speech is accepted by the queue; intros/outros
+// keep their pre-air idempotency claim. Inject the queue to avoid an import cycle.
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { config } from '../config.js';
@@ -23,6 +24,7 @@ import { nextShowBoundaryMs } from './show-boundary.js';
 import { withoutStandIns } from './stand-in-policy.js';
 import { placementRefused } from './placed-line.js';
 import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
+import { buildProgrammeFeatureEvidence } from './programme-feature-context.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -432,6 +434,8 @@ export async function runIntro(
 }
 
 // Feature — the planned mid-hour segment. Cron-driven at :35 each show hour.
+const featureRuns = new WeakMap<session.ProgrammeState, Set<string>>();
+
 export async function featureTick(queue: QueueApi, ctx: SessionContext, now = new Date()): Promise<void> {
   const ep = activeEpisode(now);
   const prog = ep && session.getProgramme();
@@ -442,18 +446,73 @@ export async function featureTick(queue: QueueApi, ctx: SessionContext, now = ne
   if (!autoVoiceAllowed()) return;  // station voice is off (manual /dj/segment still runs the beat)
   if (!djCallsAllowed() || !optionalSegmentsAllowed()) return;
   await ensurePlan(ctx, now);  // late plan (budget freed up mid-show) still helps
-  session.markProgrammeBeat(beat);
+  const liveProg = session.getProgramme();
+  if (!liveProg || liveProg.beats?.[beat]) return;
+  const running = featureRuns.get(liveProg) ?? new Set<string>();
+  if (running.has(beat)) return;
+  running.add(beat);
+  featureRuns.set(liveProg, running);
   try {
-    await runFeature(queue, ctx, { hourIndex: span.index, now, automaticHostSpeech: true });
+    const script = await runFeature(queue, ctx, { hourIndex: span.index, now, automaticHostSpeech: true });
+    if (script !== null && session.getProgramme() === liveProg) session.markProgrammeBeat(beat);
   } catch (err) {
     queue.log('error', `Programme feature failed: ${(err as Error).message}`);
+  } finally {
+    running.delete(beat);
+    if (!running.size) featureRuns.delete(liveProg);
   }
+}
+
+type ProgrammeFeatureOutcome =
+  | 'no_data'
+  | 'source_failure'
+  | 'model_standdown'
+  | 'placement_refused'
+  | 'queued';
+
+function programmeFeatureOutcome(
+  queue: QueueApi,
+  {
+    show,
+    hourIndex,
+    capability,
+    reason,
+    detail = null,
+    evidence = 'none',
+    recovered = false,
+  }: {
+    show: { id?: unknown; name?: unknown };
+    hourIndex: number;
+    capability: string | null;
+    reason: ProgrammeFeatureOutcome;
+    detail?: string | null;
+    evidence?: 'web' | 'local' | 'none';
+    recovered?: boolean;
+  },
+) {
+  const meta = {
+    beat: `feature:${hourIndex}`,
+    showId: String(show.id || ''),
+    show: String(show.name || ''),
+    capability,
+    reason,
+    evidence,
+    recovered,
+    detail: detail ? detail.slice(0, 500) : null,
+  };
+  queue.log(
+    'scheduler',
+    `[programme] ${meta.beat} ${reason} — capability=${capability || 'talk'} evidence=${evidence}${recovered ? ' (local fallback recovered)' : ''}${detail ? ` — ${detail}` : ''}`,
+    meta,
+  );
+  logEvent('programme.feature.outcome', meta);
 }
 
 // Gate-free feature core. Resolution order: the show's pinned segmentSkill,
 // else the plan's kind for this hour, both through the forced segment director
-// with the feature topic as the brief. Any miss falls to the straight-talk
-// floor so the beat still airs.
+// with the feature topic as the brief. Non-pinned misses fall to the
+// straight-talk floor; a Russian pinned miss remains silent rather than
+// replacing source grounding with an ungrounded monologue.
 export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourIndex = null, now = new Date(), automaticHostSpeech = false }: { hourIndex?: number | null; now?: Date; automaticHostSpeech?: boolean } = {}): Promise<string | null> {
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
@@ -482,6 +541,11 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
 
   return withTrace({ kind: 'programme-feature', show: show.name, capability: kind || 'talk' }, async () => {
     let speaker = settings.pickOnAirSpeaker(now);
+    const programmeEvidence = buildProgrammeFeatureEvidence(queue, ctx, {
+      show,
+      featureTopic: topic,
+      angle: plan?.angle || null,
+    });
     const reserved = automaticHostSpeech && kind === preparationSkillAt(ctx);
     if (kind && !reserved) {
       try {
@@ -496,22 +560,73 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           pauseTalkEligible: false,
           automaticHostSpeech,
           deliveryKind: 'programme-feature',
+          programmeEvidence,
         });
-        if (run.queued && run.text) return run.text;
+        if (run.sourceIssue === 'source_failure') {
+          programmeFeatureOutcome(queue, {
+            show, hourIndex: idx, capability: kind, reason: 'source_failure',
+            detail: run.reason, evidence: run.evidence || 'local', recovered: run.queued,
+          });
+        }
+        if (run.queued && run.text) {
+          programmeFeatureOutcome(queue, {
+            show, hourIndex: idx, capability: kind, reason: 'queued',
+            detail: run.reason, evidence: run.evidence || 'none',
+          });
+          return run.text;
+        }
+        const runReason = run.outcome === 'no_data'
+          ? 'no_data'
+          : run.outcome === 'source_failure'
+            ? 'source_failure'
+            : run.outcome === 'placement_refused'
+              ? 'placement_refused'
+              : 'model_standdown';
+        programmeFeatureOutcome(queue, {
+          show, hourIndex: idx, capability: kind, reason: runReason,
+          detail: run.reason, evidence: run.evidence || 'none',
+        });
+        if (run.outcome === 'placement_refused') return null;
         // Skill stood down for want of usable data (#1412). The beat is still
         // mandatory, so fall through to the straight-talk floor.
-        queue.log('scheduler', `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — airing straight talk instead`);
+        queue.log(
+          'scheduler',
+          `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — ${
+            isRussianPersona(speaker) && pinned
+              ? 'remaining silent for a Russian pinned show'
+              : 'airing straight talk instead'
+          }`,
+        );
       } catch (err) {
-        queue.log('error', `Programme feature capability "${kind}" failed (${(err as Error).message}) — airing straight talk instead`);
+        queue.log(
+          'error',
+          `Programme feature capability "${kind}" failed (${(err as Error).message}) — ${
+            isRussianPersona(speaker) && pinned
+              ? 'remaining silent for a Russian pinned show'
+              : 'airing straight talk instead'
+          }`,
+        );
+        programmeFeatureOutcome(queue, {
+          show, hourIndex: idx, capability: kind, reason: 'model_standdown',
+          detail: (err as Error).message, evidence: 'none',
+        });
       }
     }
     // A press placed before a queued track that its row refused as the
     // capability placed it (placed-line.ts): the straight-talk floor would only
     // be refused again, after a second model call.
-    if (placementRefused()) return null;
+    if (placementRefused()) {
+      programmeFeatureOutcome(queue, {
+        show, hourIndex: idx, capability: kind, reason: 'placement_refused',
+        detail: 'the programme feature was not placed', evidence: 'none',
+      });
+      return null;
+    }
     // RADIO-40: never fall back to ungrounded solo monologue when a Russian
     // show's pinned co-hosted skill already ran and stood down/failed.
-    if (isRussianPersona(speaker) && pinned) return null;
+    if (isRussianPersona(speaker) && pinned) {
+      return null;
+    }
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(speaker, now)
       : { persona: speaker, hostSpeech: null };
@@ -525,6 +640,17 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
       meta: { personaId: speaker?.id, personaName: speaker?.name },
       hostSpeech: speechOwner.hostSpeech,
     });
+    if (!outcome.accepted) {
+      programmeFeatureOutcome(queue, {
+        show, hourIndex: idx, capability: null, reason: 'placement_refused',
+        detail: outcome.reason || 'queue refused the rendered segment', evidence: 'none',
+      });
+    } else {
+      programmeFeatureOutcome(queue, {
+        show, hourIndex: idx, capability: null, reason: 'queued',
+        evidence: 'none',
+      });
+    }
     return airedScript(outcome, script);
   });
 }

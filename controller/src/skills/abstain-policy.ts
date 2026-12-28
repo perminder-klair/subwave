@@ -6,6 +6,21 @@
 // else in it is the skill's own business.
 export type SkillData = { error?: unknown; available?: unknown; found?: unknown; webAnswer?: unknown; webSources?: unknown } | null | undefined;
 
+export type GroundingIssue = 'no_data' | 'source_failure';
+export interface GroundingDecision {
+  reason: string | null;
+  issue: GroundingIssue | null;
+  evidence: 'web' | 'local' | 'none';
+}
+
+function hasWebEvidence(data: SkillData): boolean {
+  const answer = typeof data?.webAnswer === 'string' && data.webAnswer.trim().length > 0;
+  const sources = Array.isArray(data?.webSources) && data.webSources.some((item: unknown) =>
+    typeof item === 'string' ? item.trim().length > 0
+      : item != null && typeof item === 'object' && Object.values(item).some(value => typeof value === 'string' && value.trim().length > 0));
+  return data?.found === true && (answer || sources);
+}
+
 // These six existing station skills share a tool whose `found` verdict counts
 // external web evidence, not the local metadata card.
 const SOURCE_RUBRICS = new Set([
@@ -92,17 +107,41 @@ export function unusableDataReason(data: SkillData): string | null {
 
 // The two decisions together: the reason this forced run should stand down, or
 // null to go ahead and speak.
-export function standDownReason(cap: GroundedCap | null | undefined, data: SkillData): string | null {
+export function groundingDecision(
+  cap: GroundedCap | null | undefined,
+  data: SkillData,
+  { programmeFallback = false }: { programmeFallback?: boolean } = {},
+): GroundingDecision {
   if (isSourceRubric(cap)) {
-    if (!cap || typeof cap.toolFn !== 'function') return 'the skill has no source tool';
-    const answer = typeof data?.webAnswer === 'string' && data.webAnswer.trim().length > 0;
-    const sources = Array.isArray(data?.webSources) && data.webSources.some((item: unknown) =>
-      typeof item === 'string' ? item.trim().length > 0
-        : item != null && typeof item === 'object' && Object.values(item).some(value => typeof value === 'string' && value.trim().length > 0));
-    if (data?.found !== true || (!answer && !sources)) return 'no external artist source data';
+    if (!cap || typeof cap.toolFn !== 'function') {
+      return { reason: 'the skill has no source tool', issue: 'source_failure', evidence: 'none' };
+    }
+    if (hasWebEvidence(data)) return { reason: null, issue: null, evidence: 'web' };
+    if (programmeFallback) {
+      return {
+        reason: null,
+        issue: data?.error ? 'source_failure' : null,
+        evidence: 'local',
+      };
+    }
+    return {
+      reason: 'no external artist source data',
+      issue: data?.error ? 'source_failure' : 'no_data',
+      evidence: 'none',
+    };
   }
-  if (!requiresGrounding(cap)) return null;
-  return unusableDataReason(data);
+  if (!requiresGrounding(cap)) return { reason: null, issue: null, evidence: 'none' };
+  const reason = unusableDataReason(data);
+  if (!reason) return { reason: null, issue: null, evidence: 'none' };
+  return {
+    reason,
+    issue: data?.error ? 'source_failure' : 'no_data',
+    evidence: 'none',
+  };
+}
+
+export function standDownReason(cap: GroundedCap | null | undefined, data: SkillData): string | null {
+  return groundingDecision(cap, data).reason;
 }
 
 // Whole-word, case-insensitive: a substring test lets an artist called "Low"

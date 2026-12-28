@@ -53,7 +53,7 @@ export default async () => {
 writeSkill('own-material', 'export const requiresData = false;\nexport default async () => ({ available: false });\n');
 writeSkill('pervy-signal-notes', 'export const requiresData = false;\nexport default async () => ({ found: false, clubMeta: { year: 2000 }, webAnswer: null, webSources: [] });\n');
 
-const { requiresGrounding, unusableDataReason, standDownReason, declaredBool, repairLegacySkillData, mentionsArtist } =
+const { requiresGrounding, unusableDataReason, standDownReason, groundingDecision, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
 const { agenticTick, forcedSchema, forcedSystem, runCapability } = await import('../src/skills/_agent.js');
 const { buildSegmentTools } = await import('../src/llm/segment-tools.js');
@@ -74,6 +74,24 @@ test('the six show rubrics require external evidence even with legacy opt-outs',
     assert.equal(standDownReason(cap, { found: true, webAnswer: 'A sourced fact.' }), null);
     assert.equal(standDownReason(cap, { found: true, webSources: [{ title: 'Source' }] }), null);
     assert.ok(standDownReason({ kind }, { found: true, webAnswer: 'Fact' }));
+  }
+});
+
+test('a programme-only local fallback never weakens ordinary sourced runs', () => {
+  for (const kind of ['pervy-signal-notes', 'blyuz-stoyka-vinyl', 'bez-granits-dossier',
+    'jimmy-club-session', 'podval-underground-dig', 'posledniy-seans-archive']) {
+    const cap = dataCap({ kind });
+    const empty = { found: false, webAnswer: null, webSources: [], clubMeta: { year: 2000 } };
+    assert.equal(groundingDecision(cap, empty).issue, 'no_data');
+    const local = groundingDecision(cap, empty, { programmeFallback: true });
+    assert.equal(local.reason, null);
+    assert.equal(local.evidence, 'local');
+    assert.equal(local.issue, null);
+    const failed = groundingDecision(cap, { error: 'search offline' }, { programmeFallback: true });
+    assert.equal(failed.reason, null);
+    assert.equal(failed.evidence, 'local');
+    assert.equal(failed.issue, 'source_failure');
+    assert.equal(groundingDecision(cap, { error: 'search offline' }).issue, 'source_failure');
   }
 });
 

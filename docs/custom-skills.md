@@ -223,12 +223,20 @@ an invented fact.
 
 The station-specific skills `pervy-signal-notes`, `blyuz-stoyka-vinyl`,
 `bez-granits-dossier`, `jimmy-club-session`, `podval-underground-dig`, and
-`posledniy-seans-archive` fetch before generation even in agentic mode. Their
-existing tool must report `found: true` and a non-empty `webAnswer` or
-`webSources`; local metadata alone is not evidence. This overrides their old
-`requiresData: false`. When any is eligible, the automatic director uses
-code-side selection and fetching. Edit their briefs in **Admin → Skills**:
-deployments do not overwrite existing operator-owned skill files or settings.
+`posledniy-seans-archive` fetch before generation even in agentic mode. Outside a
+programme feature their existing tool must still report `found: true` and a
+non-empty `webAnswer` or `webSources`; local metadata alone is not evidence.
+This overrides their old `requiresData: false`. A programme feature may opt into
+a bounded station-local packet instead: current/previous/next queue metadata,
+the private picker rationale (flow-only, never a biographical fact source),
+settled episode context, and allowlisted local metadata returned by the
+skill's own tool. The fallback is passed only by `broadcast/programme.ts`; it
+does not change autonomous, cron or ordinary **Run now** grounding. Valid web
+evidence still wins, and the model may write only from the selected packet, not
+memory. When any source rubric is eligible, the automatic director continues
+to use code-side selection and fetching. Edit their briefs in **Admin →
+Skills**: deployments do not overwrite existing operator-owned skill files or
+settings.
 
 Set it in the admin editor with **Co-hosted discussion**, or in frontmatter:
 

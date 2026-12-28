@@ -182,6 +182,55 @@ test('show rubric stands down before either model path when its source is empty'
   assert.equal(result.lines, null);
 });
 
+test('all Russian pinned show rubrics may recover from local programme evidence', async () => {
+  const ruHost = { id: 'p_ru_host', name: 'Ведущий', language: 'Russian', tts: { engine: 'piper' } };
+  const ruGuest = { id: 'p_ru_guest', name: 'Гость', language: 'Russian', tts: { engine: 'piper' } };
+  const evidence = {
+    mode: 'local-programme-evidence',
+    tracks: {
+      current: { id: 'track', title: 'Ночь', artist: 'Группа', album: null, year: 2001, bpm: null, musicalKey: null },
+      previous: null,
+      next: null,
+    },
+    queue: { depth: 0, nextOrigin: null },
+    picker: { rationale: 'перемена тембра после мягкой концовки', trackId: 'track', title: 'Ночь', artist: 'Группа' },
+    episode: {
+      show: { id: 'show', name: 'Программа', topic: 'Музыка и память' },
+      featureTopic: 'Музыкальный контекст',
+      angle: null,
+      preparationSubject: null,
+      editorial: null,
+    },
+  } as never;
+  const object = {
+    reason: 'Есть локальные данные.',
+    air: true,
+    lines: [
+      { speaker: ruHost.id, text: 'Вы только что услышали «Ночь» — эта запись пришла после мягкой концовки предыдущего трека.' },
+      { speaker: ruGuest.id, text: 'Именно такая смена тембра продолжает музыкальный разговор без лишних обещаний.' },
+    ],
+  };
+  for (const kind of ['pervy-signal-notes', 'blyuz-stoyka-vinyl', 'bez-granits-dossier',
+    'jimmy-club-session', 'podval-underground-dig', 'posledniy-seans-archive']) {
+    let prompt = '';
+    const result = await runCohostedCapability({
+      capability: {
+        kind, requiresData: false, config: { requiresData: 'false' },
+        toolFn: async () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }),
+      },
+      host: ruHost, guests: [ruGuest], context: {}, situation: 'Программа сейчас.', segmentState: {},
+      forced: true, programmeEvidence: evidence,
+      runAgent: async () => { throw new Error('show rubrics must not use the tool-loop path'); },
+      runObject: async (args: any) => { prompt = String(args.prompt); return object; },
+    });
+    assert.equal(result.aired, true, kind);
+    assert.equal(result.evidence, 'local');
+    assert.match(prompt, /local-programme-evidence/);
+    assert.match(prompt, /clubMeta/);
+    assert.match(prompt, /перемена тембра/);
+  }
+});
+
 test('a forced prompt-only discussion cannot decline or omit dialogue', async () => {
   await assert.rejects(
     runCohostedCapability({

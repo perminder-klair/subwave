@@ -154,3 +154,15 @@ test('the same co-hosted capability run by itself takes the break', async t => {
   assert.deepEqual(asked, [true], 'a skill run keeps its default opt-in');
   assert.equal(queue._pendingVoice?.pauseTalk, true, 'a co-hosted skill segment takes the break');
 });
+
+test('a co-hosted exchange refuses stale programme ownership before rendering', async () => {
+  await startEpisode();
+  const result = await queue.deliverExchange([
+    { persona: HOST, text: 'Old show first line.' },
+    { persona: GUEST, text: 'Old show reply.' },
+  ], 'programme-feature', {
+    hostSpeech: { showKey: 'show:another-session', personaId: HOST.id, revision: 0 },
+  });
+  assert.deepEqual(result, { accepted: false, reason: 'host-stale' });
+  assert.equal(queue._pendingVoice, null);
+});

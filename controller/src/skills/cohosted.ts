@@ -7,7 +7,8 @@ import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-t
 import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
-import { isSourceRubric, requiresGrounding, standDownReason } from './abstain-policy.js';
+import { groundingDecision, isSourceRubric, requiresGrounding, type GroundingIssue } from './abstain-policy.js';
+import { programmeFeatureSourceData, type ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
@@ -23,6 +24,9 @@ interface CohostedResult {
   aired: boolean;
   lines: Array<{ persona: Persona; text: string }> | null;
   reason: string | null;
+  outcome?: 'no_data' | 'source_failure' | 'model_standdown';
+  evidence?: 'web' | 'local' | 'none';
+  sourceIssue?: GroundingIssue | null;
   /** Nothing aired because every line was a stand-in (stand-in-policy). */
   standIn?: boolean;
 }
@@ -54,6 +58,7 @@ async function deadlinedObject(runObject: ObjectRunner, args: Record<string, unk
 
 export async function runCohostedCapability({
   capability, host, guests, context, situation, segmentState, forced = false, onData,
+  programmeEvidence = null, sourcePreflightError = null,
   runAgent = djAgent as unknown as AgentRunner,
   runObject = djObject as unknown as ObjectRunner,
 }: {
@@ -64,6 +69,8 @@ export async function runCohostedCapability({
   situation: string;
   segmentState: any;
   forced?: boolean;
+  programmeEvidence?: ProgrammeFeatureEvidence | null;
+  sourcePreflightError?: string | null;
   // Sees every result the skill's tool returns, on both paths (the weather
   // segment records what its tool handed over). Never fatal.
   onData?: (kind: string, data: unknown) => void;
@@ -81,28 +88,36 @@ export async function runCohostedCapability({
 
   let out: CohostedObject;
   let capturedToolData: unknown = null;
+  let promptSourceData: unknown = null;
+  let evidence: 'web' | 'local' | 'none' = 'none';
+  let sourceIssue: GroundingIssue | null = null;
   const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
 
   if (settings.get().llm?.segmentRuntime === 'direct' || isSourceRubric(capability) || (isRu && hasZeroInputTool)) {
     // Pool mode: fetch in code, decide in code, one structured call. A skill
     // that writes from the moment survives a failed fetch (it writes from its
-    // brief, as it always could); a GROUNDED one doesn't get that degradation
-    // — the discussion was supposed to be ABOUT what the fetch didn't return,
-    // so there is no model call at all. Same rule, same wording, as the solo
-    // pool path in runCapability.
-    const data = await fetchSegmentData(capability, context, segmentState);
+    // brief, as it always could); a GROUNDED one gets no model call unless a
+    // programme caller supplied separate local evidence. Same rule and wording
+    // as the solo pool path in runCapability.
+    const data = sourcePreflightError
+      ? { error: sourcePreflightError }
+      : await fetchSegmentData(capability, context, segmentState);
     capturedToolData = data;
     try { onData?.(capability.kind, data); } catch { /* observation is never fatal */ }
-    const blocked = standDownReason(capability, data);
-    if (blocked) return { aired: false, lines: null, reason: blocked };
-    // RADIO-40c: Russian co-hosted show rubrics stand down cleanly instead of
-    // bluffing audio reviews when no verified external artist/release facts exist.
-    if (isRu && data && typeof data === 'object' && (data as any).found === false) {
-      return { aired: false, lines: null, reason: 'no verified external artist facts' };
+    const localData = programmeFeatureSourceData(programmeEvidence, data);
+    const grounding = groundingDecision(capability, data, { programmeFallback: Boolean(localData) });
+    evidence = grounding.evidence;
+    sourceIssue = grounding.issue;
+    if (grounding.reason) {
+      return {
+        aired: false, lines: null, reason: grounding.reason,
+        outcome: grounding.issue || 'no_data', evidence, sourceIssue,
+      };
     }
+    promptSourceData = grounding.evidence === 'local' ? localData : data;
     out = await deadlinedObject(runObject, {
       system,
-      prompt: `${situation}${data && !data.error ? dataBlock(data) : ''}\n\n${ask}`,
+      prompt: `${situation}${promptSourceData && !(promptSourceData as any).error ? dataBlock(promptSourceData) : ''}\n\n${ask}`,
       schema,
       temperature: 0.9,
       kind: 'generateCohostedSkill',
@@ -114,13 +129,20 @@ export async function runCohostedCapability({
     // most recent failure, for the log.
     let usableSeen = false;
     let blocked: string | null = null;
+    let blockedIssue: GroundingIssue | null = null;
     const tools = buildSegmentTools(context, segmentState, [capability], {
       onResult: (kind, data) => {
         capturedToolData = data;
         try { onData?.(kind, data); } catch { /* observation is never fatal */ }
-        const why = standDownReason(capability, data);
-        if (why) blocked = why;
-        else usableSeen = true;
+        const decision = groundingDecision(capability, data);
+        if (decision.reason) {
+          blocked = decision.reason;
+          blockedIssue = decision.issue;
+        } else {
+          usableSeen = true;
+          evidence = decision.evidence;
+          sourceIssue = decision.issue;
+        }
       },
     });
 
@@ -146,6 +168,9 @@ export async function runCohostedCapability({
         aired: false,
         lines: null,
         reason: blocked || 'the skill obtained no usable source data for the discussion',
+        outcome: blockedIssue || 'no_data',
+        evidence: 'none',
+        sourceIssue: blockedIssue,
       };
     }
   }
@@ -153,7 +178,7 @@ export async function runCohostedCapability({
   if (out?.air === false) {
     const reason = String(out.reason || '').trim() || 'nothing usable to discuss';
     if (forced && !grounded) throw new Error(`skill "${capability.skill || capability.kind}" declined the forced co-hosted discussion`);
-    return { aired: false, lines: null, reason };
+    return { aired: false, lines: null, reason, outcome: 'model_standdown', evidence, sourceIssue };
   }
 
   const byId = new Map(cast.map((persona) => [persona.id, persona]));
@@ -178,7 +203,8 @@ export async function runCohostedCapability({
     if (violations.length) {
       const draftText = lines.map((l) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
-        const retryPrompt = `${situation}${capturedToolData && !(capturedToolData as any).error ? dataBlock(capturedToolData) : ''}\n\n${ask}${ruSpeechRetryNote(violations, draftText)}`;
+        const retryData = promptSourceData ?? capturedToolData;
+        const retryPrompt = `${situation}${retryData && !(retryData as any).error ? dataBlock(retryData) : ''}\n\n${ask}${ruSpeechRetryNote(violations, draftText)}`;
         const retryOut = await deadlinedObject(runObject, {
           system,
           prompt: retryPrompt,
@@ -204,11 +230,16 @@ export async function runCohostedCapability({
   // failed render, and that holds for a forced run too.
   const spoken = withoutStandIns(lines, cast.map((persona) => persona.name || ''));
   if (!spoken.length) {
-    return { aired: false, lines: null, reason: 'the DJs wrote stand-ins, not lines, so nothing aired', standIn: true };
+    return {
+      aired: false, lines: null, reason: 'the DJs wrote stand-ins, not lines, so nothing aired',
+      standIn: true, outcome: 'model_standdown', evidence, sourceIssue,
+    };
   }
   return {
     aired: true,
     lines: spoken as Array<{ persona: Persona; text: string }>,
     reason: String(out?.reason || '').trim() || null,
+    evidence,
+    sourceIssue,
   };
 }
