@@ -18,13 +18,14 @@ const trackSchema = z.object({
   id: z.string().min(1).max(128), title: z.string().min(1).max(500),
   artist: z.string().max(500).nullable(), album: z.string().max(500).nullable(),
   duration: z.number().positive().nullable(),
-  fingerprint: z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), decodedSeconds: z.number().positive(), bytes: z.number().int().positive() }).nullable(),
+  fingerprint: z.object({ pcmSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), sha256: z.string().regex(/^[a-f0-9]{64}$/), decodedSeconds: z.number().positive(), bytes: z.number().int().positive() }).nullable(),
 });
 const flowSchema = z.object({
   id: z.string().uuid(), name: z.string().min(1).max(200), enabled: z.boolean(),
   revision: z.number().int().positive(), tracks: z.array(trackSchema).min(2).max(3),
   orderVerified: z.boolean().default(false),
   verification: z.enum(['pending', 'verified', 'failed']), verificationError: z.string().max(500).nullable(),
+  maintenance: z.object({ checkedAt: z.string(), state: z.enum(['ok', 'review', 'retry']), message: z.string() }).optional(),
   createdAt: z.string(), updatedAt: z.string(),
 });
 const storeSchema = z.array(flowSchema).max(1000).superRefine((flows, ctx) => {
@@ -152,6 +153,7 @@ export async function preparePlayback(id: string, revision: number) {
   const flow = read().find(item => item.id === id);
   if (!flow || flow.revision !== revision) throw new Error('This Flow changed or was deleted; reload before queueing it.');
   if (!flow.enabled) throw new Error('Enable the Flow before queueing it.');
+  if (flow.maintenance?.state === 'review') throw new Error('Review and check this Flow before queueing it.');
   preparingPlayback = true;
   try {
     await checkTrackOrder(flow.tracks.map(track => track.id), await Promise.all(flow.tracks.map(track => subsonic.getSong(track.id))));
@@ -230,4 +232,76 @@ export async function setEnabled(id: string, revision: number, enabled: boolean)
   write(flows);
   active.delete(id);
   return flow;
+}
+
+// Maintenance checks run serially with the same verification queue as saves.
+// A legacy fingerprint can only be upgraded automatically when its raw bytes match.
+let maintenanceRunning = false;
+export function maintenanceStatus() {
+  const items = list().filter(flow => flow.enabled && (flow.maintenance?.state === 'review' || flow.maintenance?.state === 'retry' || flow.verification === 'failed'))
+    .map(flow => ({ id: flow.id, name: flow.name, state: flow.maintenance?.state ?? 'review', message: flow.maintenance?.message ?? flow.verificationError ?? 'Check this Flow again.', checkedAt: flow.maintenance?.checkedAt ?? null }));
+  return { running: maintenanceRunning, count: items.length, items };
+}
+
+export async function recheckAllFlows({ confirmLegacy = false }: { confirmLegacy?: boolean } = {}) {
+  if (maintenanceRunning) throw new Error('A Flow maintenance check is already running.');
+  maintenanceRunning = true;
+  const startedGeneration = generation;
+  const work = queue.then(async () => {
+    let checked = 0;
+    for (const flow of read().filter(item => (item.enabled || confirmLegacy) && item.verification !== 'pending')) {
+      if (generation !== startedGeneration) break;
+      let state: 'ok' | 'review' | 'retry' = 'ok';
+      let message = 'Audio and track order checked.';
+      let fingerprints: Awaited<ReturnType<typeof verifyTrack>>[] | null = null;
+      try {
+        const songs = await Promise.all(flow.tracks.map(track => subsonic.getSong(track.id)));
+        if (songs.some(song => !song)) {
+          state = 'review'; message = 'A track is missing from the music library.';
+        } else {
+          try { await checkTrackOrder(flow.tracks.map(track => track.id), songs); }
+          catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            if (/blocked|same album|consecutive|adjacent|order/i.test(reason)) {
+              state = 'review'; message = reason;
+            } else throw error;
+          }
+          if (state === 'ok') {
+            const measured: Awaited<ReturnType<typeof verifyTrack>>[] = [];
+            for (const track of flow.tracks) measured.push(await verifyTrack(track.id, track.duration));
+            for (let i = 0; i < measured.length; i++) {
+              const baseline = flow.tracks[i]!.fingerprint;
+              const current = measured[i]!;
+              if (!baseline || (!baseline.pcmSha256 && !confirmLegacy &&
+                (baseline.sha256 !== current.sha256 || baseline.bytes !== current.bytes))) {
+                state = 'review'; message = 'Previous audio cannot be confirmed. Review and check this Flow again.'; break;
+              }
+              if (baseline.pcmSha256 && baseline.pcmSha256 !== current.pcmSha256) {
+                state = 'review'; message = 'The decoded audio changed. Review and check this Flow again.'; break;
+              }
+            }
+            if (state === 'ok') fingerprints = measured;
+          }
+        }
+      } catch (error) {
+        state = 'retry';
+        message = 'The music server or audio check was unavailable. The next daily check will retry.';
+      }
+      if (generation !== startedGeneration) break;
+      const flows = read();
+      const index = flows.findIndex(item => item.id === flow.id && item.revision === flow.revision);
+      if (index < 0) continue;
+      const current = flows[index]!;
+      // A temporary outage must not clear an earlier finding of changed audio.
+      if (state === 'retry' && current.maintenance?.state === 'review') { checked++; continue; }
+      flows[index] = { ...current, maintenance: { checkedAt: new Date().toISOString(), state, message },
+        ...(fingerprints ? { tracks: current.tracks.map((track, i) => ({ ...track, fingerprint: fingerprints![i]! })),
+          revision: current.revision + (current.tracks.some((track, i) => JSON.stringify(track.fingerprint) !== JSON.stringify(fingerprints![i])) ? 1 : 0), verification: 'verified' as const, verificationError: null, orderVerified: true } : {}) };
+      write(flows);
+      checked++;
+    }
+    return { checked };
+  });
+  queue = work.then(() => undefined, () => undefined);
+  try { return await work; } finally { maintenanceRunning = false; }
 }

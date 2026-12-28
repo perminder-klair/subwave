@@ -85,6 +85,15 @@ export default function SubFlowDraft() {
     request: (fetcher, signal) => adminJson<{ flows: Flow[] }>(fetcher, '/library/sub-flow', undefined, signal),
   });
   const flows = flowsQuery.data?.flows ?? [];
+  const maintenance = useAdminQuery<{ running: boolean; count: number; items: { id: string; name: string; state: string; message: string }[] }>({
+    key: ['sub-flow', 'maintenance'], adminFetch, enabled: hydrated && !needsAuth, refetchInterval: 15_000,
+    request: (fetcher, signal) => adminJson(fetcher, '/library/sub-flow/maintenance', undefined, signal),
+  });
+  const recheck = useAdminMutation({
+    adminFetch,
+    request: (_: void, fetcher) => adminJson<{ checked: number }>(fetcher, '/library/sub-flow/maintenance', { method: 'POST' }),
+    onDone: async (_data, _value, client) => { await client.invalidateQueries({ queryKey: ['sub-flow'] }); },
+  });
   const saveFlow = useAdminMutation({
     adminFetch,
     request: (value: { id: string | null; revision?: number; name: string; enabled: boolean; trackIds: string[] }, fetcher) =>
@@ -185,6 +194,15 @@ export default function SubFlowDraft() {
           <p className="mt-2 max-w-3xl text-[11px] leading-[1.6] text-muted">Build a Flow below, then queue it yourself or let the DJ choose it when it suits the show. Choosing any of its tracks from the Library plays the whole Flow. Only one Flow can be queued or playing at a time. Listener requests and playlists set to play in order still play tracks separately.</p>
         </div>
       </section>
+      <Card headingLevel={2} title="Maintenance" sub="Daily Flow integrity checks">
+        <div className="grid gap-3">
+          <p className="text-sm text-muted">Flows are checked daily. Changes to tags are accepted when the decoded audio matches. Changed audio or missing tracks need review. Recheck all Flows establishes a new audio baseline for older checks after verifying track order. Review those Flows first if their audio may have changed.</p>
+          {maintenance.data?.items.map(item => <p key={item.id} className="text-sm"><strong>{item.name}</strong> · {item.message}</p>)}
+          {maintenance.isError && <p className="text-sm text-muted">Could not load maintenance status.</p>}
+          {recheck.isError && <p role="alert" className="text-sm">{recheck.error.message}</p>}
+          <div><Btn disabled={recheck.isPending || maintenance.data?.running} onClick={() => recheck.mutate()}> {recheck.isPending || maintenance.data?.running ? 'Checking…' : 'Recheck all Flows'}</Btn></div>
+        </div>
+      </Card>
       <Card headingLevel={2} title="Build a Flow" sub="Choose an album, then add its tracks in order">
         <fieldset disabled={saveFlow.isPending} className="grid min-w-0 gap-5">
           <form onSubmit={findAlbum} className="flex flex-wrap gap-2">

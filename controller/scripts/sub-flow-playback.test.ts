@@ -214,3 +214,26 @@ test('the Flow speech hold has a ceiling, past which the clip goes to the mixer 
   } finally { expectFlowPlayback(false); }
   assert.equal(await waitForFlowWindow(3000, () => true, { ask: async () => 'false' }), 'no-flow');
 });
+
+test('tag-only changes preserve a PCM baseline while changed samples are refused', async () => {
+  const { verifyTrack } = await import('../src/music/sub-flow-verify.js');
+  const baseline = await verifyTrack('two', 2);
+  const withTag = Buffer.concat([audio.two, Buffer.from('metadata changed')]);
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = (async input => {
+    const id = new URL(String(input)).searchParams.get('id') as keyof typeof audio;
+    return new Response(id === 'two' ? withTag : audio[id], { headers: { 'content-type': 'audio/wav' } });
+  }) as typeof fetch;
+  const tagged = { ...definition, tracks: definition.tracks.map(track => ({
+    ...track, fingerprint: track.id === 'two' ? baseline : track.fingerprint,
+  })) };
+  try {
+    const prepared = await prepareFlow(tagged);
+    await discardFlow(prepared);
+    globalThis.fetch = (async input => {
+      const id = new URL(String(input)).searchParams.get('id') as keyof typeof audio;
+      return new Response(id === 'two' ? wav(201) : audio[id], { headers: { 'content-type': 'audio/wav' } });
+    }) as typeof fetch;
+    await assert.rejects(() => prepareFlow(tagged), /changed/);
+  } finally { globalThis.fetch = fetchBefore; }
+});

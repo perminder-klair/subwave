@@ -15,6 +15,7 @@ import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { DeskRecord } from './DeskRecord';
+import { FlowRecord } from './FlowRecord';
 import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
 import { EventMarkers, type PlacedMarker, type TimedMarker } from './EventMarkers';
@@ -276,6 +277,8 @@ export default function NowPlayingWaveform({ children }: {
   /** The view the operator picked for one pair, over the desk's own timing. */
   const [viewPick, setViewPick] = useState<ViewPick | null>(null);
   const currentId = nowPlaying?.subsonic_id;
+  // The station queue can lead the listener's on-air track by the stream buffer.
+  const flowOnAir = [state.current, ...state.history].find(item => item?.subsonic_id === currentId && item?.flow)?.flow;
   const events = useVisualEvents().data;
   const deckAudioRef = useRef(events?.deckAudio);
   deckAudioRef.current = events?.deckAudio;
@@ -696,9 +699,10 @@ export default function NowPlayingWaveform({ children }: {
 
   return children(<section className={desk.frame} aria-label="On Air waveform and timeline">
     <div className={desk.row}>
+      {flowOnAir && currentId ? <FlowRecord trackId={currentId} index={flowOnAir.index} size={flowOnAir.size} label={flowOnAir.label} durations={flowOnAir.durations} startedAt={currentStartedAt} duration={currentDuration} syncOffsetMs={syncOffsetMs} /> :
       <DeskRecord onAirId={currentId} onAirAt={currentStartedAt} crossSec={crossSec} settleFrom={settleFrom}
         stem={recordStem} swaps={swaps} startAt={currentStartedAt > 0 ? stemWindow?.startAt ?? null : null} sure={stemStartConfirmed}
-        incoming={incomingSong?.title || 'the next song'} syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />
+        incoming={incomingSong?.title || 'the next song'} syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />}
       <div className="min-w-0 space-y-2">
         <div className="flex h-5 min-w-0 items-baseline justify-between gap-3 whitespace-nowrap">
           <span className="min-w-0 truncate text-[13px] text-ink">

@@ -37,7 +37,7 @@ export function selectionFlows<T extends { id?: string | null; subFlow?: FlowSel
     if (candidate.subFlow && (candidate.subFlow.id !== flow.id || candidate.subFlow.revision !== flow.revision)) return [];
     if (emitted.has(flow.id)) return [];
     emitted.add(flow.id);
-    if (scope.flowUnavailable || flow.verification !== 'verified' || !flow.orderVerified
+    if (scope.flowUnavailable || flow.maintenance?.state === 'review' || flow.verification !== 'verified' || !flow.orderVerified
       || flow.tracks.some(track => !track.fingerprint)) return [];
     const members = flow.tracks.map(track => ({ ...lookup(track.id), ...track, duration: track.fingerprint!.decodedSeconds }));
     const duration = members.reduce((sum, track) => sum + track.duration, 0);

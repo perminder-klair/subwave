@@ -35,11 +35,13 @@ export async function verifyTrack(id: string, expectedDuration: number | null, o
     try { await pipeline(Readable.from(response.body as unknown as AsyncIterable<Uint8Array>), meter, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal }); }
     catch { throw new Error(size > MAX_BYTES ? 'Track exceeds the verification size limit' : 'The track download did not complete'); }
     if (size < 4096) throw new Error('The downloaded track is too small to verify');
+    const pcmHash = createHash('sha256');
     const duration = await new Promise<number>((resolve, reject) => {
       const proc = spawn('ffmpeg', ['-v', 'error', '-xerror', '-i', path, '-map', '0:a:0', '-f', 's16le', '-ac', '2', '-ar', '44100', '-'], { timeout: TIMEOUT_MS, signal });
       let bytes = 0;
       proc.stdout.on('data', (chunk: Buffer) => {
         bytes += chunk.length;
+        pcmHash.update(chunk);
         try { options.onPcm?.(chunk); }
         catch (error) { proc.kill(); reject(error); }
       });
@@ -50,7 +52,7 @@ export async function verifyTrack(id: string, expectedDuration: number | null, o
     if (expectedDuration != null && Math.abs(duration - expectedDuration) > 2) {
       throw new Error('Decoded duration differs from the library duration by more than two seconds');
     }
-    return { sha256: hash.digest('hex'), decodedSeconds: duration, bytes: size };
+    return { sha256: hash.digest('hex'), pcmSha256: pcmHash.digest('hex'), decodedSeconds: duration, bytes: size };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

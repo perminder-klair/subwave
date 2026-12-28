@@ -8588,7 +8588,7 @@ class Queue {
       // its own index/size rather than being counted here, so a block half
       // played still reads "9 of 11" instead of shrinking with the queue.
       block: i.block || undefined,
-      flow: i.flow ? { id: i.flow.occurrenceId, label: i.flow.label, index: i.flow.index, size: i.flow.members.length } : undefined,
+      flow: i.flow ? { id: i.flow.occurrenceId, label: i.flow.label, index: i.flow.index, size: i.flow.members.length, durations: i.flow.members.map(member => member.duration) } : undefined,
       // The track arrives via a pre-rendered stem blend rather than a plain
       // crossfade (#1257 — the admin queue badges the seam type). Stamped at
       // pair drain, cleared if the clip is pulled with a cancel, so it's

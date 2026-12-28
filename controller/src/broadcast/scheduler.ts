@@ -6,6 +6,7 @@ import { autoPlaylistShowKey } from './auto-playlist-show.js';
 // its own, plus the unconditional station-hour session roll), and the maintenance crons.
 
 import cron, { type ScheduledTask } from 'node-cron';
+import { recheckAllFlows } from '../music/sub-flow.js';
 import { config } from '../config.js';
 import { writeFileAtomicSync } from '../util/atomic-file.js';
 import { shuffle } from '../util/shuffle.js';
@@ -1769,6 +1770,10 @@ export function startScheduler() {
   cron.schedule('*/5 * * * *', steerJanitor);
   cron.schedule('2 * * * *', cleanup, { noOverlap: true });
   cron.schedule('17 4 * * *', nightlyDoctor);
+  cron.schedule('32 4 * * *', async () => {
+    try { await recheckAllFlows(); }
+    catch (error) { queue.log('error', `[sub-flow] Daily maintenance failed: ${String(error)}`); }
+  }, { noOverlap: true });
 
   // Hourly so a station only up part of the day still gets its daily snapshot;
   // the elapsed-time cadence lives in backup/pure.ts. :23 keeps it off the :02

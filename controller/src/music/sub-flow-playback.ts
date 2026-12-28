@@ -52,7 +52,8 @@ export async function prepareFlow(flow: Flow): Promise<FlowPlayback> {
         writeFileSync(fd!, chunk);
       } });
       const baseline = track.fingerprint!;
-      if (measured.sha256 !== baseline.sha256 || measured.bytes !== baseline.bytes
+      if ((baseline.pcmSha256 ? measured.pcmSha256 !== baseline.pcmSha256 :
+          measured.sha256 !== baseline.sha256 || measured.bytes !== baseline.bytes)
           || Math.abs(measured.decodedSeconds - baseline.decodedSeconds) > 1 / RATE) {
         throw new Error(`The audio for “${track.title}” changed. Check the Flow again before queueing it.`);
       }

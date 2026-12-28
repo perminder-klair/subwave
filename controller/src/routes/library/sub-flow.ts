@@ -9,6 +9,15 @@ import { discardFlow } from '../../music/sub-flow-playback.js';
 
 export const router = express.Router();
 
+router.get('/library/sub-flow/maintenance', requireAdmin, (_req, res) => {
+  res.json(flows.maintenanceStatus());
+});
+
+router.post('/library/sub-flow/maintenance', requireAdmin, async (_req, res) => {
+  try { res.json(await flows.recheckAllFlows({ confirmLegacy: true })); }
+  catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Flow maintenance failed' }); }
+});
+
 // Queuing a Flow is an on-air press, like /dj/queue-track: it resets the
 // auto-return clock (broadcast/auto-return-policy.ts).
 router.post('/library/sub-flow/:id/queue', requireAdmin, operatorOnAir, async (req, res) => {

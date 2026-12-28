@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { adminJson, useAdminQuery } from '../../lib/admin-query';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -432,6 +433,11 @@ function AdminSidebar({
   onSignOut: () => void;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
 }) {
+  const flowStatus = useAdminQuery<{ count: number }>({
+    key: ['sub-flow', 'maintenance'], adminFetch,
+    request: (fetcher, signal) => adminJson(fetcher, '/library/sub-flow/maintenance', undefined, signal),
+    staleTime: 10_000, refetchInterval: 30_000,
+  });
   const { setOpenMobile, isMobile } = useSidebar();
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   // The shell lives in the persistent layout, so a client-side nav doesn't
@@ -455,6 +461,7 @@ function AdminSidebar({
                   <CollapsibleNavItem
                     key={n.id}
                     item={n}
+                    flowReview={n.id === 'library' ? flowStatus.data?.count ?? 0 : 0}
                     pathname={pathname}
                     onNavigate={closeOnMobileNav}
                   />
@@ -606,12 +613,19 @@ function NavItemRow({
 
 // In the icon-collapsed rail both the chevron and the sub-list hide, so the
 // parent icon links straight through.
+function FlowReviewCount({ count, className }: { count: number; className?: string }) {
+  if (!count) return null;
+  return <span className={cn('shrink-0 bg-primary px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary-foreground', className)}>{count}<span className="sr-only"> Flows need attention</span></span>;
+}
+
 function CollapsibleNavItem({
   item,
+  flowReview = 0,
   pathname,
   onNavigate,
 }: {
   item: NavItem;
+  flowReview?: number;
   pathname: string | null;
   onNavigate: () => void;
 }) {
@@ -657,6 +671,7 @@ function CollapsibleNavItem({
               aria-hidden="true"
             />
             <span className="relative z-[1] flex-1 truncate">{item.label}</span>
+            {!open && <FlowReviewCount count={flowReview} className="relative z-[1] mr-5" />}
           </Link>
         </SidebarMenuButton>
         <CollapsibleTrigger asChild>
@@ -676,7 +691,8 @@ function CollapsibleNavItem({
                   <SidebarMenuSubButton asChild isActive={childActive(sub)}>
                     <Link href={sub.href} transitionTypes={turn(sub.href)} onClick={onNavigate}>
                       <SubIcon aria-hidden="true" />
-                      <span className="truncate">{sub.label}</span>
+                      <span className="flex-1 truncate">{sub.label}</span>
+                      {sub.id === 'sub-flow' && <FlowReviewCount count={flowReview} />}
                     </Link>
                   </SidebarMenuSubButton>
                 </SidebarMenuSubItem>
