@@ -283,6 +283,28 @@ it and counts as current. The stamp leaves out the preparation's status and
 music on purpose: a ready preparation whose catalogue refresh later fails keeps
 its subject and grounding, so its plan's angle is still right.
 
+An occurrence owns one versioned `EpisodeBrief` alongside that plan. The brief
+contains the episode topic, its main question, exactly three semantic blocks,
+server-attached verified facts, explicit uncertainties, an opening hook and a
+closing callback. The six Russian source rubrics resolve their format contracts
+from their stable pinned skill kind, never from a mutable display title. The
+producer still chooses the per-hour feature kinds; it writes the editorial arc
+and the brief in the same structured call, then the controller attaches facts
+from the bounded show/preparation data and stamps the occurrence plus preparation
+identity. A missing or malformed brief is repaired lazily without clearing an old
+plan or beat flags. A changed occurrence or preparation stamp invalidates only
+the brief/plan for that airing, never a later object's state.
+
+The handoff greeting/standalone intro, programme feature and outro all read this
+same persisted object. The opening promises the question, each feature selects a
+semantic block, and the outro callbacks to that question plus only the
+observations available in the session recap. The brief is editorial structure,
+not evidence: it never makes a show title, persona name or picker rationale a
+biographical fact. A provider failure can fall back to a conservative brief,
+but the stage's source abstention still remains: a Russian pinned feature with no
+usable web or programme-local evidence stays pending rather than becoming an
+invented solo monologue.
+
 Every beat trusts a current plan's angle by the same rule: the opening, the
 feature and the outro. A plan written after the tool failed for good was told no
 subject was chosen and none is to be named (`NO_SUBJECT_LINE`), and that brief is
@@ -312,6 +334,19 @@ and consumed beats across rolls and restarts. Boundary-prepared programmes retai
 precedence; a continuous cap keeps the owned programme object. Delayed producer
 completion may attach only while that object is still owned by the live session
 or its boundary record.
+
+Programme-local midshow co-hosted discussion is a guarded 4–8-turn exchange, not
+the old fixed back-announce/mid-hour pair. Source-rubric and automatic banter
+prompts receive the same brief, but generic co-hosted skills retain their
+one-contribution-per-cast-member contract. Every live turn names its active
+speaker, its kind (`fact`, `impression`, or `transition`) and, for facts, one
+finite evidence reference. Impressions must say `мне кажется`, `меня зацепило`
+or `для меня`; questions, reactions, soft disagreement and callback are allowed.
+Biography, credits, quotes, meetings, concerts, personal experience, release
+promises, guest presence and playout cues remain forbidden unless the supplied
+evidence actually establishes them. Normalisation must leave at least four
+turns and two speakers or the exchange stands down. Queue placement still owns
+one atomic exchange, one measured duration and one per-line post-air event.
 
 Preparation runs with station voice off too because it can constrain music. It
 executes one configured data tool, behind its existing eight-second deadline,

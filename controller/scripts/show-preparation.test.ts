@@ -262,7 +262,20 @@ test('producer planning, solo beats and guest exchanges send the same accepted r
   const host = { ...settings.get().personas[0], id: 'p_host', name: 'Host' };
   const guest = { ...host, id: 'p_guest', name: 'Guest' };
   const show = { name: 'Artist hour', topic: 'Discuss the prepared artist using the supplied sources.' };
-  const plan = { angle: 'Artist records', introNote: 'Introduce Artist', features: [{ topic: 'The sourced fact', kind: null }], outroNote: 'Wrap Artist records' };
+  const plan = {
+    angle: 'Artist records',
+    introNote: 'Introduce Artist',
+    features: [{ topic: 'The sourced fact', kind: null }],
+    outroNote: 'Wrap Artist records',
+    episodeBrief: {
+      topic: 'Artist records',
+      mainQuestion: 'What does the supplied record evidence change?',
+      blocks: ['verified record', 'sourced contrast', 'return to the question'],
+      uncertainties: ['No catalogue detail beyond the supplied record is assumed.'],
+      openingHook: 'Begin with the verified record.',
+      closingCallback: 'Return to what the supplied evidence changed.',
+    },
+  };
   const exchange = { lines: [host, guest, host, guest, host].map(persona => ({ speaker: persona.id, text: 'Artist records.' })) };
   const args = { show, host, guests: [guest], persona: host, plan, context: { ...context, episodeEditorial: view.editorial } };
   const prompts: string[] = [];

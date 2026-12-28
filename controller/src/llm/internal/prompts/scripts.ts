@@ -23,6 +23,8 @@ import * as library from '../../../music/library.js';
 import { briefClubMetaSummary, contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
+import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
+import { markedOpinionRule } from './dialogue.js';
 
 // The feel note appended to a track line (track-feel.ts) is a STEER, not copy.
 // Without this the model reads the label out — "high-energy" spoken flat is
@@ -330,7 +332,7 @@ export async function generateSignoff(args: any) {
   });
 }
 
-export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, episodeAngle = null, episodeSubject = null, sameHost = false, context = null, recap = null, recentOpeners = null }: any) {
+export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, episodeAngle = null, episodeSubject = null, episodeBrief = null, sameHost = false, context = null, recap = null, recentOpeners = null }: any) {
   const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS });
   const inName = personaIn?.name || 'your host';
   const outName = personaOut?.name || 'the previous host';
@@ -342,11 +344,14 @@ export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, ep
   // and add nothing about it or the music, because nothing verified backs it.
   const angleClause = showIn && episodeAngle ? ` Today's episode angle: ${episodeAngle} — set it up as you open.`
     : showIn && episodeSubject ? ` ${namedSubjectLine(String(episodeSubject))}` : '';
+  const briefClause = showIn && episodeBrief
+    ? `\n${episodeBriefPrompt(episodeBrief)}\nPromise the main question and openingHook, not a genre/CTA rundown. ${markedOpinionRule(personaIn?.language)}`
+    : '';
   const showClause = showIn ? ` You're kicking off "${showIn}".${angleClause}` : '';
   const handoffTask = sameHost
     ? `Task: you're ${inName}, continuing with listeners as the station moves into a new show. Give one short, natural acknowledgement of the change${showIn ? ` into "${showIn}"` : ''}. Do not thank, introduce, or refer to yourself as another DJ; this is one continuous voice, not a handover.`
     : `Task: you're ${inName}, just taking over the mic from ${outName}. Acknowledge ${outName} warmly and naturally by name, then ease into your own shift without continuing their topic.`;
-  ctxLines.push(`${handoffTask}${showClause} ${lengthPhrase('link', personaIn)}. Keep it easy and in character; you're stepping up to the decks, not reading a bulletin.`);
+  ctxLines.push(`${handoffTask}${showClause}${briefClause} ${lengthPhrase('link', personaIn)}. Keep it easy and in character; you're stepping up to the decks, not reading a bulletin.`);
   return decoratePrompt(ctxLines.join('\n'), { kind: 'handoff', recap, recentOpeners });
 }
 

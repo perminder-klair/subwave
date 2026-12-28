@@ -53,6 +53,87 @@ test('the schema accepts exactly one ordered contribution per real persona', () 
   assert.equal(schema.safeParse({ reason: 'No source.', air: false, lines: [] }).success, true, 'stand-down is representable');
 });
 
+test('a programme source rubric switches to a 4–8 turn evidence-labelled dialogue schema', () => {
+  const schema = cohostedSkillSchema(cast, {
+    programmeDialogue: true,
+    evidenceRefs: ['tracks.current', 'show.topic'],
+  });
+  const dialogue = {
+    reason: 'Есть локальные данные.',
+    air: true,
+    lines: [
+      { speaker: host.id, turnKind: 'fact', evidenceRef: 'tracks.current', text: 'Карточка называет 2001 год.' },
+      { speaker: guests[0].id, turnKind: 'impression', text: 'Меня зацепило это возвращение к вопросу.' },
+      { speaker: host.id, turnKind: 'transition', text: 'Что именно мы можем подтвердить дальше?' },
+      { speaker: guests[1].id, turnKind: 'impression', text: 'Для меня спор держится на этой детали.' },
+    ],
+  };
+  assert.equal(schema.safeParse(dialogue).success, true);
+  assert.equal(schema.safeParse({ ...dialogue, lines: dialogue.lines.slice(0, 3) }).success, false);
+  assert.equal(schema.safeParse({
+    ...dialogue,
+    lines: dialogue.lines.map((line, index) => index === 1 ? { ...line, text: 'Звучит прекрасно.' } : line),
+  }).success, false);
+});
+
+test('a programme source rubric maps 4–8 turns from the active cast without changing ordinary skills', async () => {
+  const programmeEvidence = {
+    mode: 'local-programme-evidence',
+    tracks: { current: { title: 'Track' }, previous: null, next: null },
+    queue: { depth: 0, nextOrigin: null },
+    picker: null,
+    episode: {
+      show: { id: 'show', name: 'Программа', topic: 'Вопрос' },
+      featureTopic: 'Блок',
+      angle: 'Угол',
+      preparationSubject: null,
+      editorial: null,
+      brief: {
+        version: 1, formatKind: 'pervy-signal-notes', topic: 'Вопрос',
+        mainQuestion: 'Что подтверждает карточка?',
+        blocks: ['наблюдение', 'контраст', 'возврат'],
+        facts: [{ ref: 'preparation.subject', text: 'Проверенный предмет' }], uncertainties: [],
+        openingHook: 'Начнём с вопроса.', closingCallback: 'Вернёмся к вопросу.',
+        occurrenceId: 'occ', preparationStamp: 'stamp',
+      },
+    },
+  } as never;
+  const object = {
+    reason: 'Локальный контекст достаточен.',
+    air: true,
+    lines: [
+      { speaker: host.id, turnKind: 'fact', evidenceRef: 'tracks.current.title', text: 'Карточка называет запись.' },
+      { speaker: guests[0].id, turnKind: 'impression', text: 'Меня зацепил этот вопрос.' },
+      { speaker: host.id, turnKind: 'transition', text: 'Что можно проверить дальше?' },
+      { speaker: guests[1].id, turnKind: 'impression', text: 'Для меня именно здесь возникает спор.' },
+    ],
+  };
+  let objectArgs: any = null;
+  const result = await runCohostedCapability({
+    capability: {
+      kind: 'pervy-signal-notes', requiresData: false, config: { requiresData: 'false' },
+      toolFn: async () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }),
+    },
+    host, guests, context: {}, situation: 'Programme feature.', segmentState: {},
+    forced: true, programmeEvidence,
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async (args) => {
+      objectArgs = args;
+      return object;
+    },
+  });
+  assert.equal(result.aired, true);
+  assert.equal(result.lines?.length, 4);
+  assert.ok(result.lines?.some(line => line.persona.id === guests[1].id));
+  assert.doesNotMatch(String(objectArgs.prompt), /tracks\.previous/);
+  assert.equal(objectArgs.schema.safeParse({
+    ...object,
+    lines: object.lines.map((line, index) => index === 0
+      ? { ...line, evidenceRef: 'tracks.previous.title' }
+      : line),
+  }).success, false, 'a missing track cannot become an evidence reference');
+});
+
 test('a successful run maps immutable speaker ids back to the full persona objects', async () => {
   const result = await runCohostedCapability({
     capability: { kind: 'case-discussion', desc: 'Discuss one case.' },

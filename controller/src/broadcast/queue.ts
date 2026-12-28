@@ -453,7 +453,7 @@ export interface ExchangeOutcome {
   accepted: boolean;
   /** Why it was not accepted, when the caller acts on the cause: see
    *  Queue.deliverExchange. Absent for a render failure. */
-  reason?: 'boundary-taken' | 'host-stale';
+  reason?: 'boundary-taken' | 'host-stale' | 'shape-invalid';
 }
 
 /** Why model-written speech was dropped before TTS: 'stand-in' = the line was a
@@ -3501,7 +3501,7 @@ class Queue {
   //
   // Each line is booth-logged speaker-prefixed and appended to the session
   // tagged with its speaker, so windowMessages names a guest's words as theirs.
-  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null } = {}): Promise<boolean> {
+  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null; minLines?: number; minSpeakers?: number } = {}): Promise<boolean> {
     return (await this.deliverExchange(lines, kind, opts)).accepted;
   }
 
@@ -3519,7 +3519,7 @@ class Queue {
   async deliverExchange(
     lines: { persona: Persona; text: string }[],
     kind = 'banter',
-    { castNames = [], pauseTalkEligible = false, streamLines = false, hostSpeech = null }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null } = {},
+    { castNames = [], pauseTalkEligible = false, streamLines = false, hostSpeech = null, minLines = 0, minSpeakers = 0 }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null; minLines?: number; minSpeakers?: number } = {},
   ): Promise<ExchangeOutcome> {
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
       return { accepted: false, reason: 'host-stale' };
@@ -3536,27 +3536,48 @@ class Queue {
     // mid-exchange engine failure strands the lines after it, logged at the
     // line, never on air. Only an immediate-talk context takes it; a
     // boundary-deferred intro keeps the atomic path.
-    if (streamLines && currentTalkAir() === 'immediate') {
+    if (streamLines && currentTalkAir() === 'immediate' && !minLines && !minSpeakers) {
       return this.deliverExchangeStreaming(lines, kind, { castNames, hostSpeech });
     }
-    const rendered: { persona: Persona; text: string; wavPath: string }[] = [];
+    const speakable: { persona: Persona; text: string }[] = [];
     // The whole cast, not just the line's own speaker: a model that prefixes a
     // label picks any name on the call sheet, including the one it is replying to.
     const knownNames = [...castNames, ...lines.map(l => l.persona?.name).filter(Boolean) as string[]];
     try {
-      // Each clip owns its speaker's gain, attribution and live-edge marker.
-      // Conversational batching must preserve those before it can air here.
       for (const l of lines) {
         const text = this.speakable(stripSpeakerLabel(l.text || '', knownNames), kind, { persona: l.persona, cast: lines.map(c => c.persona) });
         if (!text) continue;
+        speakable.push({ ...l, text });
+      }
+      const speakers = new Set(speakable.map(line => line.persona?.id || line.persona?.name).filter(Boolean));
+      if (speakable.length < minLines || speakers.size < minSpeakers) {
+        this.log('scheduler', `Dropped ${kind} exchange — speech guards left ${speakable.length} lines from ${speakers.size} speakers (requires ${minLines}/${minSpeakers})`);
+        return { accepted: false, reason: 'shape-invalid' };
+      }
+      if (!speakable.length) return { accepted: false };
+      const rendered: { persona: Persona; text: string; wavPath: string }[] = [];
+      // Each clip owns its speaker's gain, attribution and live-edge marker.
+      // Conversational batching must preserve those before it can air here.
+      for (const l of speakable) {
+        const text = l.text;
         const wavPath = await this._speak(text, { kind, persona: l.persona });
         rendered.push({ ...l, text, wavPath });
       }
+      if (!rendered.length) return { accepted: false };
+      return this.finishExchangeDelivery(rendered, kind, {
+        pauseTalkEligible, hostSpeech,
+      });
     } catch (err) {
       this.log('error', `Exchange render failed: ${(err as Error).message}`);
       return { accepted: false };
     }
-    if (!rendered.length) return { accepted: false };
+  }
+
+  async finishExchangeDelivery(
+    rendered: { persona: Persona; text: string; wavPath: string }[],
+    kind: string,
+    { pauseTalkEligible = false, hostSpeech = null }: { pauseTalkEligible?: boolean; hostSpeech?: HostSpeechStamp | null } = {},
+  ): Promise<ExchangeOutcome> {
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
       return { accepted: false, reason: 'host-stale' };
     }

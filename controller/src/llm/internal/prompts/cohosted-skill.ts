@@ -6,6 +6,8 @@ import { z } from 'zod';
 import * as settings from '../../../settings.js';
 import { soulBrief } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
+import { episodeBriefPrompt, type EpisodeBrief } from '../../../broadcast/episode-brief.js';
+import { midshowDialogueRules, midshowSkillDialogueSchema } from './dialogue.js';
 
 interface CastPersona {
   id: string;
@@ -14,7 +16,10 @@ interface CastPersona {
   language?: string;
 }
 
-export function cohostedSkillSchema(cast: CastPersona[]) {
+export function cohostedSkillSchema(cast: CastPersona[], options: { programmeDialogue?: boolean; evidenceRefs?: string[] } = {}) {
+  if (options.programmeDialogue) {
+    return midshowSkillDialogueSchema(cast.map(persona => persona.id), options.evidenceRefs || []);
+  }
   const ids = cast.map((p) => p.id) as [string, ...string[]];
   const line = z.object({
     speaker: z.enum(ids).describe('the exact immutable persona id for this contribution, in the cast order'),
@@ -49,16 +54,23 @@ function castBlock(host: CastPersona, guests: CastPersona[]): string {
   return [entry(host, 'HOST'), ...guests.map((guest) => entry(guest, 'GUEST CO-HOST'))].join('\n');
 }
 
-export function cohostedSkillSystem({ capability, host, guests, grounded = false }: {
+export function cohostedSkillSystem({ capability, host, guests, grounded = false, episodeBrief = null }: {
   capability: { kind?: string; desc?: string };
   host: CastPersona;
   guests: CastPersona[];
   grounded?: boolean;
+  episodeBrief?: EpisodeBrief | null;
 }): string {
   const lang = String(host.language || '').trim() || 'English';
   const grounding = grounded
     ? 'Use the skill tool before writing. Build the discussion only from usable source data it returns; if it returns nothing usable or fails, set air to false. Never fill gaps from memory or plausibility.'
     : 'Build the discussion from the skill brief and current moment. Do not invent quotes, listener messages, callers, or purported events.';
+  const dialogue = episodeBrief
+    ? `\n${episodeBriefPrompt(episodeBrief)}\n${midshowDialogueRules()}`
+    : '';
+  const contributionRule = episodeBrief
+    ? 'Build 4–8 conversational turns with at least two speakers; a speaker may return, and the host need not close every turn.'
+    : `Return exactly one contribution for every cast member, in the cast order above. Use each immutable persona id exactly once; never invent a speaker.`;
   return `You write one co-hosted between-track discussion for a personal internet radio station.
 
 The active cast (persona id — name (role): voice notes), in required speaking order:
@@ -68,11 +80,11 @@ Skill "${capability.kind || 'discussion'}" brief:
 ${capability.desc || ''}
 
 Rules:
-- Return exactly one contribution for every cast member, in the cast order above. Use each immutable persona id exactly once; never invent a speaker.
-- Each contribution is 2–5 short sentences. Together they form one coherent discussion: react to each other, differ naturally, and avoid repeated points.
+- ${contributionRule}
+- ${episodeBrief ? 'Each turn is one or two short sentences.' : 'Each contribution is 2–5 short sentences.'} Together they form one coherent discussion: react to each other, differ naturally, and avoid repeated points.
 - Each speaker stays in THEIR OWN character. The host carries the room and the guest co-hosts speak as themselves.
 - ${grounding}
 - ${onAirLocationGrounding()}
 - Plain spoken words only. Do not write speaker labels such as "Name:" inside text; speaker identity travels separately and each line will use that persona's own TTS voice.
-- Everyone speaks ${lang} on air. ${settings.spokenProperNounDirective({ language: lang })}${settings.castHouseRulesBlock()}`;
+- Everyone speaks ${lang} on air. ${settings.spokenProperNounDirective({ language: lang })}${settings.castHouseRulesBlock()}${dialogue}`;
 }

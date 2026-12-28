@@ -115,6 +115,7 @@ function generators() {
     showOut?: string | null;
     showIn: string | null;
     episodeAngle?: string | null;
+    episodeBrief?: any;
     context: any;
     prompt: string;
   }> = {};
@@ -131,11 +132,11 @@ function generators() {
         return 'That was the hour. Gigi has the next one.';
       },
       generateHandoffGreeting: async (args: any) => {
-        const { recap, recentOpeners, personaOut, personaIn, showIn, episodeAngle } = args;
+        const { recap, recentOpeners, personaOut, personaIn, showIn, episodeAngle, episodeBrief } = args;
         seen.greeting = {
           recap: recap ?? null, recentOpeners: recentOpeners ?? [],
           personaOut: personaOut.name, personaIn: personaIn.name, showIn,
-          episodeAngle: episodeAngle ?? null, context: args.context,
+          episodeAngle: episodeAngle ?? null, episodeBrief, context: args.context,
           prompt: promptScripts.handoffGreetingPrompt(args),
         };
         return 'Cultural Currents starts now.';
@@ -303,6 +304,8 @@ test('a final-track handoff uses the incoming identity captured at arm time', as
   assert.equal(seen.greeting.personaIn, GIGI.name);
   assert.equal(seen.greeting.episodeAngle, 'Incoming programme angle',
     'the greeting reads the incoming programme plan prepared before the roll');
+  assert.equal(seen.greeting.episodeBrief.mainQuestion.length > 0, true,
+    'the handoff intro reads the same persisted EpisodeBrief');
   assert.deepEqual(aired, [WREN.name, GIGI.name]);
   assert.equal(session.pendingHandoff(), null,
     'a live controller keeps the rendered pair in its queue instead of generating it twice');

@@ -15,6 +15,7 @@ const session = await import('../src/broadcast/session.js');
 const programme = await import('../src/broadcast/programme.js');
 const context = await import('../src/context.js');
 const { config } = await import('../src/config.js');
+const { buildEpisodeBrief } = await import('../src/broadcast/episode-brief.js');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const host = { ...settings.get().personas[0], id: 'p_continuity', name: 'Host' };
@@ -58,6 +59,32 @@ function age() {
 function save() {
   writeFileSync(config.session.currentFile, JSON.stringify(session.getSession()));
 }
+
+test('recovery keeps a valid EpisodeBrief and drops only a malformed one', async () => {
+  const week = emptyWeek();
+  for (const day of Object.values(week)) day.fill(show.id);
+  await schedule(week);
+  const valid = buildEpisodeBrief({
+    show,
+    format: null,
+    plan: { angle: 'A recovered question', features: [{ topic: 'A semantic block' }] },
+    occurrenceId: 'recovered-occurrence',
+    preparationStamp: 'recovered-stamp',
+  });
+
+  for (const episodeBrief of [valid, { ...valid, blocks: ['broken'] } as never]) {
+    session.start(ctx(friday));
+    const programme = episode();
+    programme.episodeBrief = episodeBrief;
+    session.attachProgramme(programme);
+    save();
+    const recovered = await session.recover(ctx(friday));
+    assert.deepEqual(recovered.programme?.plan, programme.plan);
+    assert.deepEqual(recovered.programme?.beats, programme.beats);
+    if (episodeBrief === valid) assert.deepEqual(recovered.programme?.episodeBrief, valid);
+    else assert.equal(recovered.programme?.episodeBrief, undefined);
+  }
+});
 
 test('legacy recovery in next week\'s same show starts a fresh programme and archives the old beats', async () => {
   const week = emptyWeek();

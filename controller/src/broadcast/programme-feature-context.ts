@@ -6,6 +6,7 @@ import type { QueueApi, QueueItem, Track } from './queue.js';
 import type { SessionContext } from './session.js';
 import * as session from './session.js';
 import { currentPlacement } from './placed-line.js';
+import type { EpisodeBrief } from './episode-brief.js';
 
 const TEXT_MAX = 600;
 const ARRAY_MAX = 12;
@@ -35,6 +36,7 @@ export interface ProgrammeFeatureEvidence {
     angle: string | null;
     preparationSubject: string | null;
     editorial: string | null;
+    brief?: EpisodeBrief | null;
   };
   skillLocal?: Record<string, unknown>;
 }
@@ -105,10 +107,12 @@ export function buildProgrammeFeatureEvidence(
     show,
     featureTopic,
     angle,
+    episodeBrief = null,
   }: {
     show: { id?: unknown; name?: unknown; topic?: unknown };
     featureTopic: unknown;
     angle: unknown;
+    episodeBrief?: EpisodeBrief | null;
   },
 ): ProgrammeFeatureEvidence {
   const placing = currentPlacement() != null;
@@ -148,6 +152,7 @@ export function buildProgrammeFeatureEvidence(
       angle: text(angle),
       preparationSubject: text(programme?.preparationSubject),
       editorial: text(ctx.episodeEditorial),
+      brief: episodeBrief,
     },
   };
 }

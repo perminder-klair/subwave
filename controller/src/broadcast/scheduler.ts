@@ -907,16 +907,23 @@ export async function runBanter() {
       throw new Error('banter needs a show with guest co-hosts on air');
     }
     const ctx = await prepareEpisodeContext(await getFullContext());
+    if (show?.programme) await programme.ensurePlan(ctx);
+    const episodeBrief = show?.programme ? session.getProgramme()?.episodeBrief ?? null : null;
     const lines = await dj.generateBanter({
       host, guests, show,
       current: queue.current?.track || null,
       context: ctx,
       recap: queue.getDjRecap(),
       recentOpeners: queue.getRecentOpeners(),
+      episodeBrief,
     });
     if (!lines) throw new Error('banter generation returned no usable exchange');
     const castNames = [host, ...guests].map(p => p.name);
-    const ok = await queue.announceExchange(lines, 'banter', { castNames });
+    const ok = await queue.announceExchange(lines, 'banter', {
+      castNames,
+      minLines: episodeBrief ? 4 : undefined,
+      minSpeakers: episodeBrief ? 2 : undefined,
+    });
     const spoken = withoutStandIns(lines as { persona: { name: string }; text: string }[], castNames);
     // Every line was a stand-in: the gate dropped them and the booth log says
     // so. That is a refused segment like any other, not a failed render.

@@ -9,6 +9,7 @@ import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompt
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, type GroundingIssue } from './abstain-policy.js';
 import { programmeFeatureSourceData, type ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
+import { populatedEvidenceRefs } from '../llm/internal/prompts/dialogue.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
@@ -31,7 +32,11 @@ interface CohostedResult {
   standIn?: boolean;
 }
 
-type CohostedObject = { reason?: unknown; air?: unknown; lines?: Array<{ speaker?: unknown; text?: unknown }> } | undefined;
+type CohostedObject = {
+  reason?: unknown;
+  air?: unknown;
+  lines?: Array<{ speaker?: unknown; text?: unknown; turnKind?: unknown; evidenceRef?: unknown }>;
+} | undefined;
 
 type AgentRunner = (args: Record<string, unknown>) => Promise<{ object?: unknown; steps?: number; toolCalls?: unknown[] }>;
 type ObjectRunner = (args: Record<string, unknown>) => Promise<unknown>;
@@ -79,16 +84,29 @@ export async function runCohostedCapability({
 }): Promise<CohostedResult> {
   const cast = [host, ...guests];
   const grounded = requiresGrounding(capability);
-  const system = cohostedSkillSystem({ capability, host, guests, grounded });
-  const schema = cohostedSkillSchema(cast);
+  const episodeBrief = programmeEvidence?.episode.brief ?? null;
+  const programmeDialogue = Boolean(isSourceRubric(capability) && episodeBrief);
   const isRu = isRussianPersona(host);
-  const ask = isRu
-    ? `Write the complete co-hosted discussion now. CRITICAL: when air is true, lines MUST contain EXACTLY ${cast.length} items in exact order [${cast.map((p) => p.id).join(', ')}] — one turn per host, never ${cast.length + 1} items.`
-    : 'Write the complete co-hosted discussion now.';
+  const dialogueContract = (sourceData: unknown) => {
+    const evidenceRefs = [...new Set([
+      ...populatedEvidenceRefs(sourceData),
+      ...(episodeBrief?.facts || []).map(fact => fact.ref),
+    ])];
+    return {
+      system: cohostedSkillSystem({ capability, host, guests, grounded, episodeBrief }),
+      schema: cohostedSkillSchema(cast, { programmeDialogue, evidenceRefs }),
+      ask: programmeDialogue
+        ? `Write the complete 4–8-turn programme discussion now. Use the episode question, ask/answer/react/disagree gently, and finish with a callback. Every fact turn must cite one supplied evidenceRef: ${evidenceRefs.join(', ') || '(none)'}.`
+        : isRu
+        ? `Write the complete co-hosted discussion now. CRITICAL: when air is true, lines MUST contain EXACTLY ${cast.length} items in exact order [${cast.map((p) => p.id).join(', ')}] — one turn per host, never ${cast.length + 1} items.`
+        : 'Write the complete co-hosted discussion now.',
+    };
+  };
 
   let out: CohostedObject;
   let capturedToolData: unknown = null;
   let promptSourceData: unknown = null;
+  let contract: ReturnType<typeof dialogueContract> | null = null;
   let evidence: 'web' | 'local' | 'none' = 'none';
   let sourceIssue: GroundingIssue | null = null;
   const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
@@ -115,6 +133,8 @@ export async function runCohostedCapability({
       };
     }
     promptSourceData = grounding.evidence === 'local' ? localData : data;
+    contract = dialogueContract(promptSourceData);
+    const { system, schema, ask } = contract;
     out = await deadlinedObject(runObject, {
       system,
       prompt: `${situation}${promptSourceData && !(promptSourceData as any).error ? dataBlock(promptSourceData) : ''}\n\n${ask}`,
@@ -130,6 +150,8 @@ export async function runCohostedCapability({
     let usableSeen = false;
     let blocked: string | null = null;
     let blockedIssue: GroundingIssue | null = null;
+    contract = dialogueContract(null);
+    const { system, schema, ask } = contract;
     const tools = buildSegmentTools(context, segmentState, [capability], {
       onResult: (kind, data) => {
         capturedToolData = data;
@@ -187,7 +209,10 @@ export async function runCohostedCapability({
     text: isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim(),
   }));
   let lines = mapCohostLines(out);
-  if (lines.length !== cast.length || lines.some((line) => !line.persona || !line.text)) {
+  const usableLineCount = (items: typeof lines) => programmeDialogue
+    ? items.length >= 4 && items.length <= 8 && new Set(items.map(line => line.persona?.id).filter(Boolean)).size >= 2
+    : items.length === cast.length;
+  if (!usableLineCount(lines) || lines.some((line) => !line.persona || !line.text)) {
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
   }
   if (isRu) {
@@ -204,17 +229,18 @@ export async function runCohostedCapability({
       const draftText = lines.map((l) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
         const retryData = promptSourceData ?? capturedToolData;
-        const retryPrompt = `${situation}${retryData && !(retryData as any).error ? dataBlock(retryData) : ''}\n\n${ask}${ruSpeechRetryNote(violations, draftText)}`;
+        const retryContract = contract!;
+        const retryPrompt = `${situation}${retryData && !(retryData as any).error ? dataBlock(retryData) : ''}\n\n${retryContract.ask}${ruSpeechRetryNote(violations, draftText)}`;
         const retryOut = await deadlinedObject(runObject, {
-          system,
+          system: retryContract.system,
           prompt: retryPrompt,
-          schema,
+          schema: retryContract.schema,
           temperature: 0.85,
           kind: 'generateCohostedSkill',
         }) as CohostedObject;
         if (retryOut?.air !== false) {
           const retryLines = mapCohostLines(retryOut);
-          if (retryLines.length === cast.length && retryLines.every((l) => l.persona && l.text)) {
+          if (usableLineCount(retryLines) && retryLines.every((l) => l.persona && l.text)) {
             const retryViolations = evalCohost(retryLines);
             if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
           }
@@ -229,6 +255,12 @@ export async function runCohostedCapability({
   // with nothing left is a stand-down the callers already back off on, not a
   // failed render, and that holds for a forced run too.
   const spoken = withoutStandIns(lines, cast.map((persona) => persona.name || ''));
+  if (programmeDialogue && (spoken.length < 4 || new Set(spoken.map(line => line.persona?.id).filter(Boolean)).size < 2)) {
+    return {
+      aired: false, lines: null, reason: 'the programme dialogue lost its minimum 4-turn/two-speaker shape after speech guards',
+      standIn: true, outcome: 'model_standdown', evidence, sourceIssue,
+    };
+  }
   if (!spoken.length) {
     return {
       aired: false, lines: null, reason: 'the DJs wrote stand-ins, not lines, so nothing aired',

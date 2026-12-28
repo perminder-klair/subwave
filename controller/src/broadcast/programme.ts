@@ -25,6 +25,8 @@ import { withoutStandIns } from './stand-in-policy.js';
 import { placementRefused } from './placed-line.js';
 import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
 import { buildProgrammeFeatureEvidence } from './programme-feature-context.js';
+import { resolveProgrammeFormat } from './programme-format.js';
+import { buildEpisodeBrief, episodeBriefIsCurrent, episodeBriefPrompt, type EpisodeBrief } from './episode-brief.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -122,6 +124,7 @@ interface PlanDeps {
 }
 
 type ProgrammeShow = NonNullable<ReturnType<typeof settings.resolveActiveShow>>;
+type AttachProgramme = (next: session.ProgrammeState, immediate?: boolean) => void;
 
 function programmeIsOwned(prog: session.ProgrammeState): boolean {
   return session.getProgramme() === prog || session.getBoundaryProgramme() === prog;
@@ -132,7 +135,7 @@ async function fillPlan(
   ctx: SessionContext,
   now: Date,
   prog: session.ProgrammeState,
-  attach: (next: session.ProgrammeState) => void,
+  attach: AttachProgramme,
   { generateProgrammePlan = dj.generateProgrammePlan }: PlanDeps = {},
 ): Promise<void> {
   ctx = await prepareEpisodeContext(ctx);
@@ -183,6 +186,7 @@ async function fillPlan(
     delete prog.preparationStamp;
     attach(prog);
   }
+  ensureEpisodeBrief(show, ctx, prog, prog.plan, attach);
   if (prog.status !== 'pending') return;
   // A preparation still waiting on a retry has no subject to give the plan, and
   // a plan written now invents one (#2321). Stay pending: the beats fall back,
@@ -211,13 +215,45 @@ async function fillPlan(
 
 const planning = new WeakMap<session.ProgrammeState, Promise<void>>();
 
+function ensureEpisodeBrief(
+  show: ProgrammeShow,
+  ctx: SessionContext,
+  prog: session.ProgrammeState,
+  plan: session.ProgrammeState['plan'] = prog.plan,
+  attach?: AttachProgramme,
+  immediate = false,
+  replace = false,
+): EpisodeBrief {
+  const occurrenceId = prog.preparationOccurrence?.id
+    ?? showPreparation.occurrence({ context: ctx })?.id
+    ?? null;
+  const preparationStamp = preparationPlanStamp(ctx);
+  if (!replace && prog.episodeBrief
+      && prog.episodeBrief.formatKind === (resolveProgrammeFormat(show)?.kind || String(show.segmentSkill || '').trim() || 'generic-programme')
+      && episodeBriefIsCurrent(prog.episodeBrief, { occurrenceId, preparationStamp })) {
+    return prog.episodeBrief;
+  }
+  const brief = buildEpisodeBrief({
+    show,
+    format: resolveProgrammeFormat(show),
+    plan,
+    draft: plan?.episodeBrief,
+    preparationSubject: prog.preparationSubject,
+    occurrenceId,
+    preparationStamp,
+  });
+  prog.episodeBrief = brief;
+  attach?.(prog, immediate);
+  return brief;
+}
+
 async function generatePlan(
   show: ProgrammeShow,
   ctx: SessionContext,
   planCtx: SessionContext,
   now: Date,
   prog: session.ProgrammeState,
-  attach: (next: session.ProgrammeState) => void,
+  attach: AttachProgramme,
   subject: string,
   generateProgrammePlan: typeof dj.generateProgrammePlan,
 ): Promise<void> {
@@ -227,15 +263,6 @@ async function generatePlan(
   const hoursLeft = Math.max(1, span.total - span.index);
   const roster = settings.getOnAirRoster(now);
   const pinned = String(show.segmentSkill || '').trim() || null;
-  // RADIO-40: Russian shows with a pinned skill do not use the hallucinated
-  // producer angle/introNote/outroNote — skip the wasted LLM call cleanly.
-  if (isRussianPersona(roster.host) && pinned && generateProgrammePlan === dj.generateProgrammePlan) {
-    prog.status = 'ok';
-    prog.plan = null;
-    prog.preparationStamp = stamp;
-    attach(prog);
-    return;
-  }
   const prevAngle = await previousAngle(show.id);
   try {
     const plan = await withTrace({ kind: 'programme-plan', show: show.name }, () =>
@@ -258,12 +285,12 @@ async function generatePlan(
     prog.status = 'ok';
     prog.plan = plan;
     prog.preparationStamp = stamp;
-    attach(prog);
+    ensureEpisodeBrief(show, ctx, prog, plan, attach, true, true);
     logEvent('programme.plan', { show: show.name, angle: plan?.angle || null });
   } catch (err) {
     if (!programmeIsOwned(prog) || (prog.preparationSubject || '') !== subject) return;
     prog.status = 'fallback';
-    attach(prog);
+    attach(prog, true);
     logEvent('programme.plan', { show: show.name, error: (err as Error).message });
   }
 }
@@ -301,11 +328,11 @@ export async function prepareBoundaryPlan(
     prog = { status: 'pending', plan: null, beats: {}, introAiredAt: null };
     session.attachBoundaryProgramme(prog);
   }
-  await fillPlan(show, ctx, now, prog, next => {
+  await fillPlan(show, ctx, now, prog, (next, immediate) => {
     // It may have transferred from the boundary to the live session while the
     // producer was awaiting the model. Persist through its current owner.
-    if (session.getProgramme() === prog || session.getProgramme() === next) session.attachProgramme(next);
-    else session.attachBoundaryProgramme(next);
+    if (session.getProgramme() === prog || session.getProgramme() === next) session.attachProgramme(next, immediate);
+    else session.attachBoundaryProgramme(next, immediate);
   }, deps);
 }
 
@@ -394,6 +421,7 @@ export async function runIntro(
   const show = settings.resolveActiveShow(now);
   if (!show?.programme) throw new Error('no programme show is on air');
   const prog = session.getProgramme();
+  const episodeBrief = prog ? ensureEpisodeBrief(show, ctx, prog, prog.plan, session.attachProgramme, true) : null;
   // The same read as the handoff greeting (#2321): a chosen subject with no
   // angle while the preparation is unsettled, else a current plan's angle.
   const opening = preparationOpening(prog, ctx);
@@ -401,7 +429,7 @@ export async function runIntro(
   return withTrace({ kind: 'programme-intro', show: show.name }, async () => {
     const roster = settings.getOnAirRoster(now);
     const common = {
-      show, plan, context: ctx, episodeSubject: opening.subject,
+      show, plan, episodeBrief, context: ctx, episodeSubject: opening.subject,
       recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
     };
     if (roster.guests.length && roster.host) {
@@ -412,7 +440,11 @@ export async function runIntro(
         // rendered, the rest of the dialog pipelining behind it — the atomic
         // render of a five-line exchange put the first word minutes into the
         // hour (queue.ts deliverExchangeStreaming).
-        if (lines && await queue.announceExchange(lines, 'programme-intro', { castNames })) {
+        if (lines && await queue.announceExchange(lines, 'programme-intro', {
+          castNames,
+          minLines: episodeBrief ? 4 : undefined,
+          minSpeakers: episodeBrief ? 2 : undefined,
+        })) {
           return exchangeText(lines, castNames);
         }
       } catch (err) {
@@ -519,6 +551,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
   if (!show?.programme) throw new Error('no programme show is on air');
   const prog = session.getProgramme();
   const plan = prog?.plan || null;
+  const episodeBrief = prog ? ensureEpisodeBrief(show, ctx, prog, plan, session.attachProgramme, true) : null;
   const idx = hourIndex ?? episodeSpan(now).index;
   const feature = planFeature(plan, idx);
   const topic = feature?.topic || show.topic || `the heart of "${show.name}"`;
@@ -545,12 +578,13 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
       show,
       featureTopic: topic,
       angle: plan?.angle || null,
+      episodeBrief,
     });
     const reserved = automaticHostSpeech && kind === preparationSkillAt(ctx);
     if (kind && !reserved) {
       try {
         const featureBrief = isRussianPersona(speaker)
-          ? `Парный музыкальный выход программы «${show.name}»: построй живой диалог только на проверенных данных об отзвучавшем треке, в прошедшем времени — без выдуманных биографий, без объявления рубрик и без приглашений в чат.`
+          ? `Парный музыкальный выход программы «${show.name}»: построй живой диалог на вопросе выпуска и только на проверенных данных. ${episodeBrief ? episodeBriefPrompt(episodeBrief) : ''} Говори об отзвучавшем треке в прошедшем времени — без выдуманных биографий, встреч, концертов, цитат, личного опыта, объявления рубрик, гостей и приглашений в чат.`
           : `This segment is the planned feature of the programme "${show.name}". Today's feature: ${topic}${plan?.angle ? ` (episode angle: ${plan.angle})` : ''}. Build the segment around it.`;
         const run = await runCapability(kind, ctx, {
           brief: featureBrief,
@@ -632,7 +666,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
       : { persona: speaker, hostSpeech: null };
     speaker = speechOwner.persona;
     const script = await dj.generateProgrammeFeature({
-      show, topic, plan, persona: speaker, context: ctx,
+      show, topic, plan, episodeBrief, persona: speaker, context: ctx,
       recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
     });
     const outcome = await queue.announce(script, 'programme-feature', {
@@ -690,20 +724,25 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
   if (!show?.programme) throw new Error('no programme show is on air');
   const prog = session.getProgramme();
   const plan = prog?.plan || null;
+  const episodeBrief = prog ? ensureEpisodeBrief(show, ctx, prog, plan, session.attachProgramme, true) : null;
   // Tease whatever the grid says follows this show, if anything.
   const next = settings.resolveActiveShow(new Date(now.getTime() + 60 * 60 * 1000));
   const nextShowName = next && next.id !== show.id ? next.name : null;
   return withTrace({ kind: 'programme-outro', show: show.name }, async () => {
     const roster = settings.getOnAirRoster(now);
     const common = {
-      show, plan, context: ctx, nextShowName,
+      show, plan, episodeBrief, context: ctx, nextShowName,
       recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
     };
     if (roster.guests.length && roster.host) {
       try {
         const lines = await dj.generateProgrammeExchange({ beat: 'outro', host: roster.host, guests: roster.guests, ...common });
         const castNames = [roster.host, ...roster.guests].map(p => p.name);
-        if (lines && await queue.announceExchange(lines, 'programme-outro', { castNames })) {
+        if (lines && await queue.announceExchange(lines, 'programme-outro', {
+          castNames,
+          minLines: episodeBrief ? 4 : undefined,
+          minSpeakers: episodeBrief ? 2 : undefined,
+        })) {
           return exchangeText(lines, castNames);
         }
       } catch (err) {

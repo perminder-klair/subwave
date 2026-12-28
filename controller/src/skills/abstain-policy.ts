@@ -4,6 +4,8 @@
 
 // A skill data tool's return value, as far as this policy cares. Everything
 // else in it is the skill's own business.
+import { isProgrammeFormatKind } from '../broadcast/programme-format.js';
+
 export type SkillData = { error?: unknown; available?: unknown; found?: unknown; webAnswer?: unknown; webSources?: unknown } | null | undefined;
 
 export type GroundingIssue = 'no_data' | 'source_failure';
@@ -21,19 +23,8 @@ function hasWebEvidence(data: SkillData): boolean {
   return data?.found === true && (answer || sources);
 }
 
-// These six existing station skills share a tool whose `found` verdict counts
-// external web evidence, not the local metadata card.
-const SOURCE_RUBRICS = new Set([
-  'pervy-signal-notes',
-  'blyuz-stoyka-vinyl',
-  'bez-granits-dossier',
-  'jimmy-club-session',
-  'podval-underground-dig',
-  'posledniy-seans-archive',
-]);
-
 export function isSourceRubric(cap: { kind?: unknown } | null | undefined): boolean {
-  return SOURCE_RUBRICS.has(String(cap?.kind || ''));
+  return isProgrammeFormatKind(cap?.kind);
 }
 
 // Skills whose tool treats "no external item" as a cue to write one from its

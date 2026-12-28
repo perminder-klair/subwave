@@ -11,6 +11,9 @@ import { onAirLocationGrounding } from './grounding.js';
 import * as library from '../../../music/library.js';
 import { lookupClubTrackMeta } from './sleeve-notes.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRuPlaceholderAlbum, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
+import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
+import { programmeFormatPrompt, resolveProgrammeFormat } from '../../../broadcast/programme-format.js';
+import { MIDSHOW_MAX_LINES, MIDSHOW_MIN_LINES, midshowDialogueRules, midshowDialogueSchema, populatedEvidenceRefs } from './dialogue.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471 — it dominated every segment); the dedicated
@@ -35,26 +38,32 @@ function castBlock(host: any, guests: any[]): string {
 // programme.ts's exchangeSystem: the station house rules have to be PROVABLY
 // on this path (issue #1420 — they weren't), and a test that only asserts the
 // block builder exists is exactly the regression it fails to catch.
-export function banterSystem({ host, guests, show = null }: any): string {
+export function banterSystem({ host, guests, show = null, episodeBrief = null }: any): string {
   const showClause = show?.name ? ` of "${show.name}"` : '';
   const lang = String(host?.language || '').trim() || 'English';
   // Primary language only (see personaLanguages): a guest's line is spoken
   // and scrubbed as the GUEST, who may not share the host's second script.
   const langClause = ` Everyone speaks ${lang} on air. ${settings.spokenProperNounDirective({ language: lang })}`;
+  const programmeArc = episodeBrief
+    ? `\n${episodeBriefPrompt(episodeBrief)}${programmeFormatPrompt(show)}\n${midshowDialogueRules()}`
+    : '';
+  const lineRule = episodeBrief
+    ? `${MIDSHOW_MIN_LINES} to ${MIDSHOW_MAX_LINES} turns, at least two speakers, with genuine question/answer/reaction/callback.`
+    : `${MIN_LINES} to ${MAX_LINES} lines total, at least two different speakers. Let the turn-taking breathe — it doesn't have to alternate mechanically, but nobody monologues.`;
   return `You write short on-air exchanges between the hosts${showClause} on a personal internet radio station, mid-show. This is people who know each other talking in one studio: quick, warm, a little loose — real speech, not sketch comedy or a scripted bit.
 
 The cast (persona id — name (role): voice notes):
 ${castBlock(host, guests)}
 
 Rules:
-- ${MIN_LINES} to ${MAX_LINES} lines total, at least two different speakers. Let the turn-taking breathe — it doesn't have to alternate mechanically, but nobody monologues.
+- ${lineRule}
 - ${settings.castSpeakerIdRule()}
 - Each speaker stays in THEIR OWN character per the voice notes. The host carries the room; guests chip in as themselves.
 - Ground it in the moment you're given (the track playing, the hour, the show) — react, riff, disagree gently, tease. One thread, not a topic list.
 - This is a conversation, NOT a link: do not introduce, back-announce, or name-drop the next track, do not read a station ident, do not announce the time.
 - No greetings or sign-offs — the show is already rolling. No invented listener messages, callers, or events.
 - ${onAirLocationGrounding()}
-- Plain spoken words only: no stage directions, no asterisks, no emoji. Speaker names in supplied recap are reference-only: never prefix a spoken line with any speaker name or a name-and-colon label; the separate speaker field already routes each line to the right voice.${langClause}${settings.castHouseRulesBlock()}`;
+- Plain spoken words only: no stage directions, no asterisks, no emoji. Speaker names in supplied recap are reference-only: never prefix a spoken line with any speaker name or a name-and-colon label; the separate speaker field already routes each line to the right voice.${langClause}${settings.castHouseRulesBlock()}${programmeArc}`;
 }
 
 // Returns air-ready lines [{ persona, text }] in order, or null when the model
@@ -63,24 +72,17 @@ Rules:
 // masquerade as banter).
 export async function generateBanter({
   host, guests, show = null, current = null,
-  context = null, recap = null, recentOpeners = null,
+  context = null, recap = null, recentOpeners = null, episodeBrief = null,
 }: any) {
   const cast = [host, ...guests];
   const ids = cast.map((p: any) => p.id);
   const isRu = isRussianPersona(host);
-  const schema = z.object({
-    lines: z.array(z.object({
-      speaker: z.enum(ids as [string, ...string[]]).describe('the persona id of who says this line, from the cast list'),
-      text: z.string().min(1).max(400).describe('the spoken line only — one short factual sentence, with no speaker name or label prefix; the separate speaker field selects the voice'),
-    })).min(isRu ? 2 : MIN_LINES).max(isRu ? 3 : MAX_LINES).describe('the exchange, in air order'),
-  });
-
-  // The host's on-air language governs the room — co-hosts on one show share
-  // a broadcast language, same rule as the rest of the station. banterSystem
-  // owns the language and spoken-name policy so pure prompt tests cover it.
-  const system = banterSystem({ host, guests, show });
+  const authoredDialogue = Boolean(episodeBrief && resolveProgrammeFormat(show));
   const cleanArtist = isRu ? cleanRuArtistName(current?.artist) : String(current?.artist || '');
   const cleanTitle = isRu ? cleanRuTrackTitle(current?.title, cleanArtist) : String(current?.title || '');
+  const dialogueEvidence: { track: Record<string, unknown> } = { track: {} };
+  if (cleanTitle) dialogueEvidence.track.title = cleanTitle;
+  if (cleanArtist) dialogueEvidence.track.artist = cleanArtist;
 
   const ctxLines = buildContextLines(context, { contextFields: BANTER_CONTEXT_FIELDS, steer: true });
   if (cleanTitle) ctxLines.push(`Track that just finished (this dialogue airs AFTER it ends, over a different track — if you mention it, speak strictly in PAST tense, NEVER say "playing now", "а теперь из..." or "listening to this right now", and NEVER promise what plays next): "${cleanTitle}" by ${cleanArtist || 'unknown'}`);
@@ -93,28 +95,62 @@ export async function generateBanter({
       : (typeof enriched?.genres === 'string' && enriched.genres.startsWith('[') ? (() => { try { return JSON.parse(enriched.genres); } catch { return []; } })() : []);
     const ruGenres = formatRuGenres(rawGenres, club?.tags);
     const cardParts: string[] = [];
-    if (ruGenres.length) cardParts.push(`жанр: ${ruGenres.join(', ')}`);
+    if (ruGenres.length) {
+      cardParts.push(`жанр: ${ruGenres.join(', ')}`);
+      dialogueEvidence.track.genres = ruGenres;
+    }
     const rawAlb = String(club?.album || enriched?.album || '').trim();
     const cleanAlb = cleanRuTrackTitle(rawAlb, cleanArtist);
-    if (cleanAlb && !isRuPlaceholderAlbum(cleanAlb, cleanArtist, cleanTitle)) cardParts.push(`альбом «${cleanAlb}»`);
-    if (club?.country) cardParts.push(`страна: ${club.country}`);
+    if (cleanAlb && !isRuPlaceholderAlbum(cleanAlb, cleanArtist, cleanTitle)) {
+      cardParts.push(`альбом «${cleanAlb}»`);
+      dialogueEvidence.track.album = cleanAlb;
+    }
+    if (club?.country) {
+      cardParts.push(`страна: ${club.country}`);
+      dialogueEvidence.track.country = club.country;
+    }
     const yr = club?.year || enriched?.year;
-    if (yr) cardParts.push(`год: ${yr}`);
-    if (club?.language === 'instrumental') cardParts.push('инструментал без вокала');
+    if (yr) {
+      cardParts.push(`год: ${yr}`);
+      dialogueEvidence.track.year = yr;
+    }
+    if (club?.language === 'instrumental') {
+      cardParts.push('инструментал без вокала');
+      dialogueEvidence.track.instrumental = true;
+    }
     const ruInst = formatRuInstruments(club?.instruments, { notableOnly: false });
     if (cardParts.length) ctxLines.push(`Проверенная карточка отзвучавшего трека: ${cardParts.join('; ')}.`);
     if (ruInst.length) {
       ctxLines.push(`Проверенные инструменты в записи: ${ruInst.join(', ')} (ЗАПРЕЩЕНО упоминать гитары, клавиши, духовые или любые другие инструменты, которых нет в этом списке!).`);
+      dialogueEvidence.track.instruments = ruInst;
     } else {
       ctxLines.push('Инструменты и детали звучания НЕ указаны — СТРОГО ЗАПРЕЩЕНО описывать вокал, мелодию, ритм, пульс, грув, подачу или настроение песни.');
     }
   }
-  if (isRu) {
+  if (isRu && !authoredDialogue) {
     ctxLines.push('Правила короткого включения в середине часа: РОВНО 2 короткие информативные реплики по одному предложению (ведущий и соведущий). 1) Первый спикер делает чистый FM бэк-анонс: называет только что прозвучавший трек и исполнителя (плюс год выпуска, альбом или страну, если они указаны в проверенной карточке выше) — СТРОГО БЕЗ выдуманных оценок звука, вокала, мелодии, пульса или «без лишней громкости/суеты». 2) Второй спикер коротко отмечает середину часа программы и переходит к следующему блоку музыки. Про чат и заказы НЕ упоминайте.');
+  }
+  const evidenceRefs = [...new Set([
+    ...populatedEvidenceRefs(dialogueEvidence),
+    ...(episodeBrief?.facts || []).map((fact: { ref: string }) => fact.ref),
+  ])];
+  if (isRu && authoredDialogue) {
+    ctxLines.push('Это тематический диалог выпуска, а не фиксация середины часа. Используйте проверенную карточку отзвучавшего трека как источник fact-turns; отсутствие поля — uncertainty, а не приглашение помнить факт.');
+    ctxLines.push(`Доступные evidenceRef: ${evidenceRefs.join(', ')}.`);
   }
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);
   const prompt = `${ctxLines.join('\n')}\n\nWrite the exchange.`;
+  const ordinarySchema = z.object({
+    lines: z.array(z.object({
+      speaker: z.enum(ids as [string, ...string[]]).describe('the persona id of who says this line, from the cast list'),
+      text: z.string().min(1).max(400).describe('the spoken line only — one short factual sentence, with no speaker name or label prefix; the separate speaker field selects the voice'),
+    })).min(isRu ? 2 : MIN_LINES).max(isRu ? 3 : MAX_LINES).describe('the exchange, in air order'),
+  });
+  const schema = authoredDialogue
+    ? midshowDialogueSchema(ids, evidenceRefs)
+    : ordinarySchema;
+  const system = banterSystem({ host, guests, show, episodeBrief: authoredDialogue ? episodeBrief : null });
 
   const byId = new Map(cast.map((p: any) => [p.id, p]));
   const mapLines = (rawOut: any) => {
@@ -163,6 +199,7 @@ export async function generateBanter({
     }
   }
   const speakers = new Set(lines.map((l: any) => l.persona.id));
+  if (authoredDialogue && (lines.length < MIDSHOW_MIN_LINES || lines.length > MIDSHOW_MAX_LINES)) return null;
   if (lines.length < 2 || speakers.size < 2) return null;
   return lines;
 }

@@ -229,6 +229,22 @@ test('exchange delivery uses the generation cast even when a member has no speak
   assert.deepEqual(speakers, [IRIS.id, LUCIFER.id, IRIS.id]);
 });
 
+test('a structured programme exchange is rejected before TTS when speech guards truncate it', async () => {
+  const accepted = await queue.announceExchange([
+    { persona: IRIS as never, text: 'A verified observation.' },
+    { persona: LUCIFER as never, text: 'placeholder' },
+    { persona: IRIS as never, text: 'A callback to the question.' },
+    { persona: LUCIFER as never, text: 'placeholder' },
+  ], 'programme-feature', {
+    castNames: [IRIS.name, LUCIFER.name],
+    minLines: 4,
+    minSpeakers: 2,
+  });
+  assert.equal(accepted, false);
+  assert.deepEqual(spoken, []);
+  assert.deepEqual(speakers, []);
+});
+
 async function geminiExchange(t: TestContext) {
   const originalKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'isolated-label-test';

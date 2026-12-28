@@ -2537,7 +2537,8 @@ export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps 
   // Unsettled but already chosen: the greeting names the subject, with no plan
   // angle (the plan is still pending). Otherwise a current plan's angle, or
   // nothing (#2321). The standalone intro reads the same helper.
-  const opening = preparationOpening(isBoundaryHandoff ? session.getBoundaryProgramme() : session.getProgramme(), ctx);
+  const incomingProgramme = isBoundaryHandoff ? session.getBoundaryProgramme() : session.getProgramme();
+  const opening = preparationOpening(incomingProgramme, ctx);
   const promptContext = incomingEditorial
     ? { ...speechContext, episodeEditorial: incomingEditorial }
     : speechContext;
@@ -2586,6 +2587,7 @@ export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps 
         sameHost: isSameHostAcknowledgement,
         episodeAngle: opening.angle,
         episodeSubject: opening.subject,
+        episodeBrief: incomingProgramme?.episodeBrief ?? null,
         context: promptContext, recap: incomingRecap, recentOpeners,
       });
     } catch (err: any) {

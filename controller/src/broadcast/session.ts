@@ -16,6 +16,7 @@ import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs, showKeyAt, showRunContinu
 import type { Persona } from './queue/types.js';
 import { leaningsBlindPickReason } from './dj-agent/leanings-review.js';
 import { pickNoteLanguage } from './dj-agent/pick-reason-language.js';
+import { normalizeEpisodeBrief, type EpisodeBrief } from './episode-brief.js';
 
 // Type-only import, erased at runtime, so no cycle with context.ts.
 export type SessionContext = Awaited<ReturnType<typeof getFullContext>> & { episodeOccurrenceId?: string | null };
@@ -67,6 +68,7 @@ interface ProgrammeEpisode {
   preparationStamp?: string;
   preparationOccurrence?: { id: string; endsAt: number };
   plan: ProgrammePlan | null;
+  episodeBrief?: EpisodeBrief;
   beats?: Record<string, boolean>;
   introAiredAt: string | null;
 }
@@ -255,7 +257,7 @@ function rollEndsShowRun(prevKey: string, nextKey: string): boolean {
   return prevKey !== nextKey && (prevKey.startsWith('show:') || nextKey.startsWith('show:'));
 }
 
-async function persist() {
+function persistNow() {
   if (!_session) return;
   try {
     // Session state is small and some mutations are synchronous commit
@@ -263,6 +265,10 @@ async function persist() {
     // async rename cannot land after a newer host epoch and roll it backwards.
     writeFileAtomicSync(config.session.currentFile, JSON.stringify(_session, null, 2));
   } catch {}
+}
+
+async function persist() {
+  persistNow();
 }
 
 function schedulePersist() {
@@ -709,10 +715,11 @@ export function getBoundaryProgramme(): ProgrammeState | null {
   return _session?.boundaryHandoff?.programme ?? null;
 }
 
-export function attachBoundaryProgramme(programme: ProgrammeState) {
+export function attachBoundaryProgramme(programme: ProgrammeState, immediate = false) {
   if (!_session?.boundaryHandoff || _session.boundaryHandoff.aired) return;
   _session.boundaryHandoff.programme = programme;
-  schedulePersist();
+  if (immediate) persistNow();
+  else schedulePersist();
 }
 
 // Arm a mic-pass for the final outgoing track without rolling the live
@@ -872,10 +879,37 @@ export function rememberOpeningOccurrence(occurrence: { id: string; endsAt: numb
   if (missing) schedulePersist();
 }
 
-export function attachProgramme(programme: ProgrammeState) {
+export function attachProgramme(programme: ProgrammeState, immediate = false) {
   if (!_session) return;
   _session.programme = programme;
-  schedulePersist();
+  if (immediate) persistNow();
+  else schedulePersist();
+}
+
+function normalizeProgramme(programme: unknown): ProgrammeState | null {
+  if (!programme || typeof programme !== 'object' || Array.isArray(programme)) return null;
+  const normalized = { ...(programme as ProgrammeState) };
+  const brief = normalizeEpisodeBrief(normalized.episodeBrief);
+  if (brief) normalized.episodeBrief = brief;
+  else delete normalized.episodeBrief;
+  if (Array.isArray(normalized.interruptedEpisodes)) {
+    normalized.interruptedEpisodes = normalized.interruptedEpisodes.map((episode) => {
+      const next = normalizeEpisodeBrief(episode?.episodeBrief);
+      if (next) return { ...episode, episodeBrief: next };
+      const copy = { ...episode };
+      delete copy.episodeBrief;
+      return copy;
+    });
+  }
+  return normalized;
+}
+
+function normalizeStoredProgrammeState(stored: any) {
+  if (!stored || typeof stored !== 'object') return;
+  stored.programme = normalizeProgramme(stored.programme);
+  if (stored.boundaryHandoff) {
+    stored.boundaryHandoff.programme = normalizeProgramme(stored.boundaryHandoff.programme);
+  }
 }
 
 // Flip one beat flag ('intro', 'outro', 'feature:0'). Intro/outro callers keep
@@ -1093,6 +1127,7 @@ export async function recover(ctx: SessionContext): Promise<Session> {
   if (existsSync(config.session.currentFile)) {
     try {
       const stored = JSON.parse(await readFile(config.session.currentFile, 'utf8'));
+      normalizeStoredProgrammeState(stored);
       if (stored?.id && !stored.endedAt && stored.key === sessionKeyFor(ctx)
           && Array.isArray(stored.messages) && sessionRunContinues(stored, contextDate(ctx))) {
         _session = stored as Session;
