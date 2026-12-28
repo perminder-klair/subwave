@@ -81,6 +81,46 @@ export function standDownReason(cap: GroundedCap | null | undefined, data: Skill
   return unusableDataReason(data);
 }
 
+// Weather's reading is in the prompt whenever the station has one, so a model
+// that wrote from it without calling the tool invented nothing. Every other
+// data skill's facts exist only in its tool's result.
+function factsInPrompt(cap: GroundedCap, ctx: PromptContext): boolean {
+  const condition = ctx?.weather?.condition;
+  return cap.kind === 'weather' && Boolean(condition) && condition !== 'unknown';
+}
+type PromptContext = { weather?: { condition?: unknown } | null } | null | undefined;
+
+// The same decision for a run where the MODEL calls the tools (the autonomous
+// director, the forced run, the co-hosted discussion), judged on what the tools
+// handed back. Shared, because each runner once had its own version: the
+// director had none and aired a sample credit off an empty search (#2757), and
+// the forced run let a tool that was never called through.
+//
+// Judged across all of a skill's calls: one usable result clears it, since an
+// empty second search is no reason to discard a good first one. A tool that was
+// never called counts as no data. Kept per kind, because the director offers
+// several skills at once and another skill's result grounds nothing.
+export function groundingWatch(ctx: PromptContext) {
+  const usable = new Set<string>();
+  const failed = new Map<string, string>();
+  return {
+    onResult(kind: string, data: unknown): void {
+      const why = unusableDataReason(data as SkillData);
+      if (why) failed.set(kind, why);
+      else usable.add(kind);
+    },
+    // Why this skill's line must not air, or null when it may.
+    standDown(cap: GroundedCap | null | undefined): string | null {
+      if (!cap || !requiresGrounding(cap)) return null;
+      const kind = String(cap.kind || '');
+      if (usable.has(kind)) return null;
+      const why = failed.get(kind);
+      if (why) return why;
+      return factsInPrompt(cap, ctx) ? null : 'the DJ never fetched the skill\'s data, so there was nothing to write from';
+    },
+  };
+}
+
 // Whole-word, case-insensitive: a substring test lets an artist called "Low"
 // match "below". Twin of mentionsArtist in skills/builtins/now-playing-dig/
 // tool.mjs, which must stay self-contained because it is copied into
