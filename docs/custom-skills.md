@@ -622,6 +622,11 @@ How a built-in still differs from a skill you add:
   way back from a broken edit — and the way to pull in a newer image's `tool.mjs`
   (the seeder never overwrites a file that already exists, so a shipped fix only
   reaches an existing install when you reset).
+- **`now-playing-dig` gets one extra lookup on DuckDuckGo.** DuckDuckGo's free
+  answers know names, not keywords, so when the dig's `services.searchWeb` finds
+  nothing there, the controller looks the song on air up by name and returns its
+  entry if there is one. This applies to your edited copy too. No other skill or
+  provider gets it.
 
 > The seeder never clobbers a file that already exists, so your edits survive a
 > restart and an upgrade. Only **Reset to default** (or deleting the file on disk)
