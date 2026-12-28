@@ -192,13 +192,15 @@ test('with the window off, a journey pick is left alone and nothing extra is rea
   assert.ok(!r.logs.some(line => line.includes('genre run')));
 });
 
-test('without a journey the steer reads the anchor\'s sound-alikes, and the re-pick prompt names no journey', async (t) => {
+test('the anchor steer reaches beyond eight same-genre offers and the first KNN read', async (t) => {
   const r = await pick(t, { window: 4, journey: false });
   assert.equal(r.journeyTool, false, 'no journey for this pick');
-  // The anchor's sound-alikes are all reggae too, so the guard keeps the pick.
-  assert.equal(repickOffers.length, 0);
-  assert.ok(isReggae(r.queued.at(-1)!));
-  assert.ok(r.logs.some(line => /genre run .* allowed/.test(line)), 'the run is allowed, and logged');
+  assert.equal(r.discovered.length, 8, 'the model tool still offers eight tracks');
+  assert.ok(r.discovered.every(isReggae), 'the model tool still reads the dense reggae neighbourhood');
+  assert.equal(repickOffers.length, 1, 'the genre steer reached the farther soul tracks');
+  assert.ok(repickOffers[0].length === 8 && repickOffers[0].every(isSoul));
+  assert.doesNotMatch(repickPrompts[0], /A sonic journey is active/);
+  assert.ok(isSoul(r.queued.at(-1)!));
 });
 
 // A show filter widens every read fivefold (300), so the guard's wider read asks
