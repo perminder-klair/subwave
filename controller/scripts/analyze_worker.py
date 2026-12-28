@@ -258,6 +258,8 @@ MP4_STAGE_MAX_BYTES = 128 * 1024 * 1024
 MP4_MAX_ATOMS = 1024
 # The answer for a truncated copy that stops short of its index.
 INDEX_PAST_CAP = "index-past-cap"
+# A body under this that opens like JSON or markup is an error page, not audio.
+NON_AUDIO_MAX_BYTES = 1024
 
 
 # --- Downbeat tracker (optional, opt-in) -----------------------------------
@@ -2309,6 +2311,32 @@ def declared_length(resp):
     return int(value) if value is not None and value.strip().isdigit() else None
 
 
+def subsonic_error_message(body):
+    """The message out of a Subsonic error body (JSON, or the XML attribute),
+    else a trimmed snippet. Twin of subsonicErrorMessage in
+    controller/src/music/analyzer.ts."""
+    text = body.decode("utf-8", "replace")
+    try:
+        message = json.loads(text)["subsonic-response"]["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        found = re.search(r'message="([^"]+)"', text)
+        message = found.group(1) if found else " ".join(text.split())
+    return redact_urls(str(message))[:200] or "empty response"
+
+
+def refuse_non_audio(content_type, head):
+    """Raise when a music source's 200 answer is an error page and not audio
+    (Navidrome's answer for a file missing on disk). Saved as audio it reaches
+    ffmpeg, which can only say "invalid data" (#2567). The same rule as
+    downloadCapped in controller/src/music/analyzer.ts: the content type, then
+    a tiny body that opens like JSON or markup, which real audio never does."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    if "json" in kind or "xml" in kind or kind.startswith("text/"):
+        raise ValueError(f"music source returned {kind}, not audio: {subsonic_error_message(head)}")
+    if len(head) < NON_AUDIO_MAX_BYTES and head[:1] in (b"{", b"<"):
+        raise ValueError(f"music source returned a {len(head)}-byte non-audio response: {subsonic_error_message(head)}")
+
+
 def fetch_audio(url, *, whole=False):
     """Download (capped) to a temp file. Returns (path, complete) — `complete`
     is False when the byte cap truncated the download, which vetoes outro
@@ -2327,6 +2355,8 @@ def fetch_audio(url, *, whole=False):
                     chunk = resp.read(65536)
                     if not chunk:
                         break
+                    if read == 0:
+                        refuse_non_audio(resp.headers.get("Content-Type"), chunk)
                     out.write(chunk)
                     read += len(chunk)
                     if not whole and read >= limit:
@@ -4460,6 +4490,47 @@ def whole_grid_model_refusal(tracker):
     return "A supported Beat This model is unavailable"
 
 
+# How close to the end a decode error may sit and still be ignored.
+GRID_TRAILING_ERROR_S = 1.0
+
+
+def decode_for_grid(path, sr):
+    """The whole recording as mono f32le PCM, for a beat grid.
+
+    Strict first: ffmpeg skips a frame it cannot decode, and every beat after
+    the gap would then sit early against what airs. But -xerror also stops on
+    bytes that hold no music, such as a lyrics tag after an MP3's last frame or
+    an ID3v1 tag on a FLAC, and files like that play normally (#2567). So a
+    decode that stopped is run again without it, and kept only when the first
+    error lay in the last GRID_TRAILING_ERROR_S. Real damage that late can still
+    shift the last beats by the audio it lost; no beat before it moves."""
+    deadline = time.monotonic() + WHOLE_FILE_TIMEOUT_S
+
+    def run(*flags):
+        return subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", *flags, "-i", path, "-map", "0:a:0",
+             "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1"],
+            capture_output=True, timeout=max(1.0, deadline - time.monotonic()),
+        )
+
+    strict = run("-xerror")
+    if strict.returncode == 0:
+        return strict.stdout
+    reason = ffmpeg_failure_reason(strict.stderr.decode("utf-8", "replace"))
+    failure = f"ffmpeg could not decode the recording (exit {strict.returncode}): {reason}"
+    # Nothing decoded, or ffmpeg was killed: a second run has nothing to add.
+    if strict.returncode < 0 or not strict.stdout:
+        raise RuntimeError(failure)
+    good_s = len(strict.stdout) / 4 / sr
+    del strict  # about 320 MB an hour of audio, so never held beside the second decode
+    lenient = run()
+    if lenient.returncode != 0:
+        raise RuntimeError(failure)
+    if len(lenient.stdout) / 4 / sr - good_s > GRID_TRAILING_ERROR_S:
+        raise RuntimeError(f"the recording is damaged {good_s:.0f}s in: {reason}")
+    return lenient.stdout
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
@@ -4505,12 +4576,7 @@ def whole_beat_grid_facet(librosa, req, name):
         import numpy as np
 
         decode_started = time.monotonic()
-        pcm = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
-             "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"],
-            capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S,
-        ).stdout
-        audio = np.frombuffer(pcm, dtype="<f4")
+        audio = np.frombuffer(decode_for_grid(path, BT_SR), dtype="<f4")
         duration_s = len(audio) / BT_SR
         duration_ms = round(duration_s * 1000)
         if duration_ms <= 0 or not np.all(np.isfinite(audio)):

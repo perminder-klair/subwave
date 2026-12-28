@@ -1032,6 +1032,130 @@ def t_one_shot_answers_in_the_facet_shape():
     assert got["source"]["kind"] == "whole-file", got
 
 
+def ffmpeg_file(d, name, seconds=12):
+    """A tone encoded to `name`, for the grid decode cases below."""
+    import subprocess
+    path = os.path.join(d, name)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=440:d={seconds}", path], check=True)
+    return path
+
+
+def append(path, data):
+    with open(path, "ab") as f:
+        f.write(data)
+
+
+ID3V1 = b"TAG" + bytes(125)
+
+
+def lyrics3():
+    body = b"LYRICSBEGIN" + b"IND0000210" + b"LYR00300" + b"a" * 300
+    return body + b"%06d" % len(body) + b"LYRICS200"
+
+
+def t_grid_decode_takes_a_file_with_a_tag_after_its_last_frame():
+    # Under -xerror ffmpeg stops on these, and such files play normally: every
+    # track of a library tagged this way failed its grid (#2567).
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        for name, tail in (("lyrics.mp3", lyrics3() + ID3V1), ("id3v1.flac", ID3V1), ("clean.mp3", b"")):
+            path = ffmpeg_file(d, name)
+            want = len(aw.decode_for_grid(path, 22050))
+            append(path, tail)
+            strict = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", path, "-f", "null", "-"],
+                                    capture_output=True)
+            # ffmpeg 5.1 takes the FLAC's tag and 7.1 does not; both stop on the MP3's.
+            assert name != "lyrics.mp3" or strict.returncode != 0, "the tag no longer stops a strict decode"
+            got = len(aw.decode_for_grid(path, 22050))
+            assert abs(got - want) / 4 / 22050 <= aw.GRID_TRAILING_ERROR_S, (name, want, got)
+            assert abs(got / 4 / 22050 - 12) < 0.2, (name, got)
+
+
+def t_grid_decode_refuses_a_file_damaged_before_its_end():
+    # Every beat past a skipped frame would sit early against what airs.
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = ffmpeg_file(d, "x.mp3")
+        with open(path, "r+b") as f:
+            f.seek(os.path.getsize(path) // 2)
+            f.write(bytes(600))
+        try:
+            aw.decode_for_grid(path, 22050)
+        except RuntimeError as e:
+            assert "damaged 6s in" in str(e) or "damaged 5s in" in str(e), e
+        else:
+            raise AssertionError("a file damaged halfway got a grid decode")
+
+
+def t_grid_decode_failure_says_what_ffmpeg_said():
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "x.audio")
+        append(path, b"not audio at all" * 64)
+        try:
+            aw.decode_for_grid(path, 22050)
+        except RuntimeError as e:
+            assert "could not decode" in str(e) and "nvalid data" in str(e), e
+            assert "-xerror" not in str(e), e
+        else:
+            raise AssertionError("garbage decoded")
+
+
+def t_an_error_page_is_never_saved_as_audio():
+    import http.server
+    import threading
+    xml = b'<?xml version="1.0"?><subsonic-response status="failed"><error code="70" message="data not found"/></subsonic-response>'
+    js = b'{"subsonic-response":{"status":"failed","error":{"code":70,"message":"data not found"}}}'
+    answers = {
+        "/xml": ("application/xml", xml), "/json": ("application/json; charset=utf-8", js),
+        "/html": ("text/html", b"<html>" + b"x" * 5000), "/mislabelled": ("audio/mpeg", xml),
+        "/untyped": (None, js), "/audio": ("audio/mpeg", b"\xff\xfb" + bytes(4000)),
+        "/octets": ("application/octet-stream", b"fLaC" + bytes(4000)),
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — http.server's name
+            kind, body = answers[self.path.split("?")[0]]
+            self.send_response(200)
+            if kind:
+                self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        for whole in (True, False):
+            for at in ("/xml", "/json", "/html", "/mislabelled", "/untyped"):
+                try:
+                    path, _ = aw.fetch_audio(f"{base}{at}?u=dj&t=secret", whole=whole)
+                except ValueError as e:
+                    assert "secret" not in str(e), e
+                    assert at == "/html" or "data not found" in str(e), (at, e)
+                else:
+                    os.remove(path)
+                    raise AssertionError(f"{at} was saved as audio")
+            for at in ("/audio", "/octets"):
+                path, complete = aw.fetch_audio(f"{base}{at}", whole=whole)
+                assert complete and os.path.getsize(path) == len(answers[at][1]), at
+                os.remove(path)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def t_one_shot_redacts_a_failing_url():
     if not shutil.which("ffmpeg"):
         print("      (skipped: no ffmpeg on PATH)")
