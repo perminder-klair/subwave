@@ -16,11 +16,11 @@ import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
 import { fullDateText, skillWantsFullDate, stationYear, withPublishedAgo, withYearsAgo } from '../../../broadcast/date-policy.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
-// `{ error }` degradation. The forced segment path needs it because the AGENT
-// calls the tool, not the caller: without it, "did this skill actually get
-// anything to write from" could only be asserted in the prompt, and a model
-// that speaks anyway would face no check (issue #1412). Optional — the
-// autonomous director reads the same results in its own window and passes none.
+// `{ error }` degradation. Every agent path needs it because the AGENT calls
+// the tool, not the caller: without it, "did this skill actually get anything
+// to write from" could only be asserted in the prompt, and a model that speaks
+// anyway would face no check (#1412, #2757; skills/abstain-policy.ts
+// groundingWatch).
 export function buildSegmentTools(
   ctx: any,
   state: any,
