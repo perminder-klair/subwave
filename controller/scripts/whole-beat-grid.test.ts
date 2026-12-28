@@ -41,6 +41,12 @@ let missingModel = false;
 let workerFailed = false;
 let cueRequests = 0;
 let cueFixture: object | undefined;
+let enrichmentCalls = 0;
+let enrichmentHandler: (() => Promise<object>) | undefined;
+let enrichmentFailure: object | undefined;
+let cueStatus: 'unknown' | 'running' | 'completed' = 'unknown';
+let cueStatusCalls = 0;
+let sourceHandler: (() => Promise<void>) | undefined;
 let replaceWhileFittingCues = false;
 let measured = 0;
 let facetRequests = 0;
@@ -53,11 +59,20 @@ let lastGridComplete: boolean | undefined;
 let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
-  const send = (value: object) => res.end(JSON.stringify(value));
-  if (req.url === '/health') return send({ ok: true, engines: ['analyze'] });
+  let receipt: object = {};
+  const send = (value: object) => res.end(JSON.stringify({ ...value, ...receipt }));
+  if (req.url === '/health') return send({ ok: true, engines: ['analyze'], analyze_stem_beats_enrichment_capable: true,
+    cue_enrichment_session: 'a'.repeat(32) });
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
+  if (req.url === '/cue-enrichment/status') {
+    cueStatusCalls++;
+    return send({ session: payload.session, request: payload.request, state: cueStatus });
+  }
+  if (payload.cue_session && payload.cue_request) receipt = {
+    cue_receipt: { session: payload.cue_session, request: payload.cue_request, state: 'completed' },
+  };
   facetRequests++;
   const facet = payload.facets[0];
   if (facet === 'beat_grid') {
@@ -67,6 +82,17 @@ const sidecar = createServer(async (req, res) => {
   }
   if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
+  if (facet === 'stem_beats_cue_enrichment') {
+    enrichmentCalls++;
+    assert.equal(payload.whole_beat_grid_opt_in, true);
+    assert.equal(payload.stem_beats_grid.source.sha256, current.sha256);
+    if (enrichmentFailure) {
+      if (enrichmentHandler) await enrichmentHandler();
+      return send({ ok: true, facets: { [facet]: enrichmentFailure } });
+    }
+    return enrichmentHandler ? answer({ stem_beats_cues: await enrichmentHandler() })
+      : send({ ok: true, facets: { [facet]: { status: 'unavailable' } } });
+  }
   if (facet === 'tail') {
     tailRequests.push(payload);
     return tailAnswer ? answer(tailAnswer()) : send({ ok: true, facets: { tail: { status: 'failed', reason: 'fixture' } } });
@@ -90,6 +116,7 @@ const sidecar = createServer(async (req, res) => {
     } });
   }
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
+    if (sourceHandler) await sourceHandler();
     return answer({ beat_grid_source: current });
   }
   if (workerFailed) return send({ ok: true, facets: { [facet]: { status: 'failed', reason: 'Beat This downbeats are not a subset of beats' } } });
@@ -1057,5 +1084,505 @@ test('Stem Beats persists optional evidence without refitting a valid hit', asyn
     if (downbeats === undefined) delete process.env.ANALYZE_DOWNBEATS;
     else process.env.ANALYZE_DOWNBEATS = downbeats;
     await updateSettings({ transitions: { stemMixes: old.stemMixes } });
+  }
+});
+
+test('Stem Beats queued enrichment preserves playable timing and reuses completed evidence', async t => {
+  const settings = await import('../src/settings.js');
+  const { queue } = await import('../src/broadcast/queue.js');
+  const { cachedStemBeatsCues } = await import('../src/music/whole-beat-grid.js');
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/stem-beats-enrichment.json', import.meta.url), 'utf8'));
+  const ids = ['enrich-next', 'enrich-current', 'enrich-unpicked'];
+  const previous = { current: queue.current, upcoming: queue.upcoming, source: current };
+  const old = settings.get();
+  const sql = db.requireDb();
+  const raw = { cuePolicy: 3, incoming: [{ sourceSeconds: 1, bpm: 120, strength: 1,
+    reason: 'opening', timingSource: 'fitted-grid' }], outgoing: fixture.natural.outgoing,
+    extra: { keep: true } };
+  current = fingerprint('a');
+  const beats = Array.from({ length: 80 }, (_, i) => i * 500);
+  measureFixture = async () => ({ ...playbackGrid, durationMs: 40000, source: current,
+    beatsMs: beats, downbeatsMs: beats.filter((_, i) => i % 4 === 0) });
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true, pickTimeHybrid: false,
+      beatGridBackgroundPaused: false, analyzeQuietOnly: false }, transitions: { stemMixes: true } });
+    for (const id of ids) {
+      db.upsertTrackMeta(id, { ...file, duration: 200, filePath: 'Fixture/Fixture.flac' });
+      assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+      const revision = sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id=?').pluck().get(id);
+      sql.prepare('INSERT INTO stem_beats_cues VALUES (?,?,?)').run(id, revision, JSON.stringify(raw));
+    }
+    const at = new Date().toISOString();
+    const item = (id: string) => ({ track: { id, duration: 200 }, queuedAt: at, startedAt: at, sent: true });
+    queue.current = item(ids[1]);
+    queue.upcoming = [item(ids[0])];
+    let remaining: number | null = 150;
+    t.mock.method(queue, 'remainingSecOnAir', () => remaining);
+    let start!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const blocked = new Promise<void>(resolve => { finish = resolve; });
+    enrichmentHandler = async () => { start(); await blocked; return fixture.natural; };
+    const before = enrichmentCalls;
+    remaining = null;
+    await queue.maybePrepareQueuedBeatGrid();
+    remaining = 89;
+    await queue.maybePrepareQueuedBeatGrid();
+    remaining = 90;
+    await settings.update({ audio: { beatGridBackgroundPaused: true } });
+    await queue.maybePrepareQueuedBeatGrid();
+    await settings.update({ audio: { beatGridBackgroundPaused: false, analyzeQuietOnly: true } });
+    await queue.maybePrepareQueuedBeatGrid();
+    await settings.update({ audio: { analyzeQuietOnly: false } });
+    const { tagger } = await import('../src/broadcast/tagger.js');
+    tagger.running = true;
+    try { await queue.maybePrepareQueuedBeatGrid(); } finally { tagger.running = false; }
+    assert.equal(enrichmentCalls, before);
+    remaining = 150;
+    const pending = queue.maybePrepareQueuedBeatGrid();
+    await Promise.race([started, pending.then(() => assert.fail('enrichment did not start'))]);
+    // Reads and repeated ticks stay nonblocking while the response is held.
+    assert.deepEqual(cachedStemBeatsCues(ids[0])?.cues.outgoing, raw.outgoing);
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(enrichmentCalls, before + 1);
+    const originalNext = queue.upcoming[0];
+    queue.upcoming = [item('different-occurrence')];
+    finish();
+    await pending;
+    assert.equal(cachedStemBeatsCues(ids[0])?.cues.outgoingEvidence, undefined, 'changed queue discards result');
+    queue.upcoming = [originalNext];
+    enrichmentHandler = async () => fixture.natural;
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.ok(cachedStemBeatsCues(ids[0])?.cues.outgoingEvidence);
+    const read = (id: string) => JSON.parse(sql.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id=?').pluck().get(id) as string);
+    const updated = read(ids[0]);
+    delete updated.outgoingEvidence;
+    assert.deepEqual(updated, raw);
+    enrichmentHandler = async () => fixture.natural;
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.ok(cachedStemBeatsCues(ids[1])?.cues.outgoingEvidence, 'current is not starved by covered next');
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(enrichmentCalls, before + 3);
+    await settings.update({ audio: { pickTimeHybrid: true } });
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(enrichmentCalls, before + 3);
+    assert.deepEqual(read(ids[2]), raw, 'unpicked rows are untouched');
+  } finally {
+    enrichmentHandler = undefined;
+    measureFixture = undefined;
+    current = previous.source;
+    queue.current = previous.current;
+    queue.upcoming = previous.upcoming;
+    await settings.update({ audio: { wholeTrackBeatGrids: old.audio.wholeTrackBeatGrids,
+      pickTimeHybrid: old.audio.pickTimeHybrid, beatGridBackgroundPaused: old.audio.beatGridBackgroundPaused,
+      analyzeQuietOnly: old.audio.analyzeQuietOnly }, transitions: { stemMixes: old.transitions.stemMixes } });
+    for (const id of ids) {
+      sql.prepare('DELETE FROM stem_beats_cues WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
+  }
+});
+
+test('Stem Beats enrichment rejects stale, conflicting and unsupported writes', async () => {
+  const settings = await import('../src/settings.js');
+  const { prepareQueuedCueEnrichment } = await import('../src/music/whole-beat-grid.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const handle = await import('../src/music/library-db/handle.js');
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/stem-beats-enrichment.json', import.meta.url), 'utf8'));
+  const cases = ['ordinary', 'reordered', 'duplicate', 'filtered', 'old', 'partial', 'newer', 'source',
+    'revision', 'raw', 'owner', 'deadline', 'claim', 'claim-next', 'nonce', 'capability', 'rollback', 'timeout'];
+  const ids = cases.map(c => 'enrich-case-' + c);
+  const sql = db.requireDb();
+  const old = settings.get();
+  const previous = current;
+  current = fingerprint('a');
+  const beats = Array.from({ length: 80 }, (_, i) => i * 500);
+  measureFixture = async () => ({ ...playbackGrid, durationMs: 40000, source: current,
+    beatsMs: beats, downbeatsMs: beats.filter((_, i) => i % 4 === 0) });
+  const raw = { cuePolicy: 3, incoming: [], outgoing: fixture.natural.outgoing, extra: 'keep' };
+  const getRaw = (id: string) => sql.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id=?').pluck().get(id) as string;
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false,
+      analyzeQuietOnly: false }, transitions: { stemMixes: true } });
+    for (const id of ids) {
+      db.upsertTrackMeta(id, { ...file, duration: 200, filePath: 'Fixture/Fixture.flac' });
+      assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+      const rev = sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id=?').pluck().get(id);
+      const row = structuredClone(raw);
+      if (id.endsWith('ordinary')) row.outgoing = fixture.ordinary.outgoing;
+      if (id.endsWith('filtered')) row.outgoing[0].timingValidated = false;
+      sql.prepare('INSERT INTO stem_beats_cues VALUES (?,?,?)').run(id, rev, JSON.stringify(row));
+    }
+    const run = async (kind: string) => {
+      const id = 'enrich-case-' + kind;
+      let clock = Date.now();
+      let capability = 'test-' + kind;
+      const nonce = handle.getDbNonce();
+      const io = {
+        capability: () => capability,
+        now: () => clock,
+        fit: async () => {
+          const payload = structuredClone(fixture.natural);
+          if (kind === 'ordinary') return { status: 'ok', data: { stem_beats_cues: fixture.ordinary } };
+          if (kind === 'reordered') payload.outgoing.reverse();
+          if (kind === 'duplicate') payload.outgoing[1] = payload.outgoing[0];
+          if (kind === 'filtered') {
+            payload.outgoing[0].timingValidated = false;
+            payload.outgoingEvidence.entries[0].timing.timingValidated = false;
+          }
+          if (kind === 'old') delete payload.operation;
+          if (kind === 'partial') payload.outgoingEvidence.entries[0].levels.E = { reason: 'unavailable' };
+          if (kind === 'raw') {
+            const row = JSON.parse(getRaw(id)); row.extra = 'concurrent';
+            sql.prepare('UPDATE stem_beats_cues SET cues_json=? WHERE track_id=?').run(JSON.stringify(row), id);
+          }
+          if (kind === 'revision') sql.prepare('UPDATE whole_track_beat_grids SET revision=? WHERE track_id=?').run('changed', id);
+          if (kind === 'owner') sql.prepare('UPDATE stem_beats_enrichment_claims SET owner=? WHERE track_id=?').run('other', id);
+          if (kind === 'deadline') clock += 10_001;
+          if (kind === 'nonce') handle.setHandle({ nonce: 'changed' });
+          if (kind === 'capability') capability = 'changed';
+          if (kind === 'timeout') throw new Error('transport abandoned');
+          return { status: 'ok', data: { stem_beats_cues: payload } };
+        },
+        source: async () => ({ status: 'ok', data: { beat_grid_source: kind === 'source' ? fingerprint('b') : current } }),
+      };
+      try { return await prepareQueuedCueEnrichment([{ id, duration: 200 }], () => true, io); }
+      finally { if (kind === 'nonce') handle.setHandle({ nonce }); }
+    };
+    assert.equal(await run('ordinary'), 'completed');
+    assert.equal(JSON.parse(getRaw(ids[0])).outgoingEvidence.entries[0].origin, 'ordinary');
+    assert.equal(sql.prepare('SELECT count(*) FROM stem_beats_enrichment_claims').pluck().get(), 0);
+    assert.equal(await run('filtered'), 'completed');
+    const { cachedStemBeatsCues } = await import('../src/music/whole-beat-grid.js');
+    assert.deepEqual(cachedStemBeatsCues('enrich-case-filtered')?.cues.outgoingEvidence?.entries.map(e => e.index), [0, 1]);
+    const newer = JSON.parse(getRaw('enrich-case-newer')); newer.outgoingEvidence = { version: 99 };
+    sql.prepare('UPDATE stem_beats_cues SET cues_json=? WHERE track_id=?').run(JSON.stringify(newer), 'enrich-case-newer');
+    assert.equal(await run('newer'), 'idle');
+    for (const kind of ['reordered', 'duplicate', 'old', 'partial', 'source', 'revision', 'raw', 'owner', 'deadline', 'nonce', 'capability']) {
+      assert.notEqual(await run(kind), 'completed', kind);
+      assert.equal(JSON.parse(getRaw('enrich-case-' + kind)).outgoingEvidence, undefined, kind);
+    }
+    // A second SQLite connection holds a claim. The upcoming claim must not starve current.
+    const { default: Database } = await import('better-sqlite3');
+    const other = new Database(sql.name);
+    try {
+      other.prepare('INSERT INTO stem_beats_enrichment_claims VALUES (?,?,?,?)')
+        .run('enrich-case-claim', 'other', 'snapshot', Date.now() + 60_000);
+      assert.equal(await run('claim'), 'idle');
+      const io = {
+        capability: () => 'shared-test', now: Date.now,
+        fit: async () => ({ status: 'ok', data: { stem_beats_cues: fixture.natural } }),
+        source: async () => ({ status: 'ok', data: { beat_grid_source: current } }),
+      };
+      assert.equal(await prepareQueuedCueEnrichment(
+        ['enrich-case-claim', 'enrich-case-claim-next'].map(id => ({ id, duration: 200 })), () => true, io,
+      ), 'completed');
+      other.prepare('DELETE FROM stem_beats_enrichment_claims WHERE owner=?').run('other');
+    } finally { other.close(); }
+    assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
+    try { assert.equal(await run('rollback'), 'deferred'); } finally { slot.releaseAnalyzerJob('pick-time-stems'); }
+    slot.prioritizeAnalyzerJob('pick-time-grid');
+    try { assert.equal(slot.tryClaimCueEnrichment(), false); } finally { slot.cancelAnalyzerJobWait('pick-time-grid'); }
+    assert.equal(slot.tryClaimCueEnrichment(), true);
+    assert.equal(slot.claimAnalyzerJob('pick-time-grid'), false, 'surprise required work cannot preempt');
+    slot.releaseAnalyzerJob('stem-cue-enrichment');
+    assert.equal(slot.claimAnalyzerJob('pick-time-grid'), true);
+    slot.releaseAnalyzerJob('pick-time-grid');
+    sql.exec(`CREATE TRIGGER reject_enrichment BEFORE UPDATE ON stem_beats_cues
+      WHEN NEW.track_id='enrich-case-rollback' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    try { assert.equal(await run('rollback'), 'failed'); } finally { sql.exec('DROP TRIGGER reject_enrichment'); }
+    assert.equal(JSON.parse(getRaw('enrich-case-rollback')).outgoingEvidence, undefined);
+    assert.equal(await run('timeout'), 'failed');
+    assert.equal(await run('timeout'), 'deferred', 'unknown remote release blocks optional redispatch');
+    assert.equal(slot.anyAnalyzerJobActive(), false, 'required slot is released');
+    assert.equal(slot.claimAnalyzerJob('pick-time-grid'), true);
+    slot.releaseAnalyzerJob('pick-time-grid');
+  } finally {
+    measureFixture = undefined;
+    current = previous;
+    await settings.update({ audio: { wholeTrackBeatGrids: old.audio.wholeTrackBeatGrids,
+      beatGridBackgroundPaused: old.audio.beatGridBackgroundPaused, analyzeQuietOnly: old.audio.analyzeQuietOnly },
+      transitions: { stemMixes: old.transitions.stemMixes } });
+    for (const id of ids) {
+      sql.prepare('DELETE FROM stem_beats_enrichment_claims WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM stem_beats_cues WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
+  }
+});
+
+test('Stem Beats confirmed decode failure cools down only its snapshot; timeout remains uncertain', async () => {
+  const settings = await import('../src/settings.js');
+  const { prepareQueuedCueEnrichment, cachedStemBeatsCues } = await import('../src/music/whole-beat-grid.js');
+  const { cueEnrichmentCapability, requestCueEnrichment, requestCueSource } = await import('../src/music/analyzer.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/stem-beats-enrichment.json', import.meta.url), 'utf8'));
+  const ids = ['decode-failed', 'decode-other', 'decode-timeout', 'source-timeout', 'recovered'];
+  const sql = db.requireDb();
+  const old = settings.get();
+  const previous = current;
+  current = fingerprint('a');
+  const beats = Array.from({ length: 80 }, (_, i) => i * 500);
+  measureFixture = async () => ({ ...playbackGrid, durationMs: 40000, source: current,
+    beatsMs: beats, downbeatsMs: beats.filter((_, i) => i % 4 === 0) });
+  let clock = Date.now();
+  let allowed = true;
+  let sourceChecks = 0;
+  const io = {
+    capability: cueEnrichmentCapability, now: () => clock,
+    fit: (id: string, grid: Parameters<typeof requestCueEnrichment>[1]) => requestCueEnrichment(id, grid, Date.now() + 10_000),
+    source: (...args: Parameters<typeof requestCueSource>) => { sourceChecks++; return requestCueSource(...args); },
+  };
+  const run = (id: string) => prepareQueuedCueEnrichment([{ id, duration: 200 }], () => allowed, io);
+  const read = (id: string) => sql.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id=?').pluck().get(id) as string;
+  const gridRow = (id: string) => sql.prepare('SELECT * FROM whole_track_beat_grids WHERE track_id=?').get(id);
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false,
+      analyzeQuietOnly: false }, transitions: { stemMixes: true } });
+    for (const id of ids) {
+      db.upsertTrackMeta(id, { ...file, duration: 200, filePath: 'Fixture/Fixture.flac' });
+      assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+      const rev = sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id=?').pluck().get(id);
+      const row = { cuePolicy: 3, incoming: [], outgoing: fixture.natural.outgoing,
+        outgoingEvidence: { version: 1, entries: [] }, extra: 'preserve partial' };
+      sql.prepare('INSERT INTO stem_beats_cues VALUES (?,?,?)').run(id, rev, JSON.stringify(row));
+    }
+    const original = read(ids[0]);
+    const grid = gridRow(ids[0]);
+    const before = enrichmentCalls;
+    let start!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    enrichmentFailure = { status: 'failed', code: 'recording_decode_failed', stage: 'decode', exitCode: 183 };
+    enrichmentHandler = async () => { start(); await held; return {}; };
+    const pending = run(ids[0]);
+    await Promise.race([started, pending.then(() => assert.fail('decode did not start'))]);
+    allowed = false;
+    finish();
+    assert.equal(await pending, 'failed');
+    allowed = true;
+    enrichmentHandler = undefined;
+    assert.equal(read(ids[0]), original);
+    assert.deepEqual(gridRow(ids[0]), grid);
+    assert.ok(cachedStemBeatsCues(ids[0])?.cues.outgoing.length);
+    assert.equal(sourceChecks, 0);
+    assert.equal(sql.prepare('SELECT count(*) FROM stem_beats_enrichment_claims WHERE track_id=?').pluck().get(ids[0]), 0);
+    assert.equal(slot.anyAnalyzerJobActive(), false);
+    assert.equal(await run(ids[0]), 'idle');
+    clock += 30 * 60_000 - 1;
+    assert.equal(await run(ids[0]), 'idle');
+    assert.equal(enrichmentCalls, before + 1);
+    enrichmentFailure = undefined;
+    enrichmentHandler = async () => fixture.natural;
+    assert.equal(await run(ids[1]), 'completed', 'another recording can proceed');
+    clock++;
+    assert.equal(await run(ids[0]), 'completed', 'retry after the 30-minute cooldown');
+    assert.equal(sourceChecks, 2);
+    assert.ok(cachedStemBeatsCues(ids[0])?.cues.outgoingEvidence);
+
+    // A transport timeout is unacknowledged even if the server later finishes.
+    let release!: () => void;
+    let entered!: () => void;
+    const startedTimeout = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    enrichmentHandler = async () => { entered(); await wait; return fixture.natural; };
+    const timeoutIO = { ...io, fit: (id: string, g: Parameters<typeof requestCueEnrichment>[1]) =>
+      requestCueEnrichment(id, g, Date.now() + 250) };
+    const timeout = prepareQueuedCueEnrichment([{ id: ids[2], duration: 200 }], () => true, timeoutIO);
+    await Promise.race([startedTimeout, timeout.then(() => assert.fail('timeout request did not start'))]);
+    const timeoutRaw = read(ids[2]);
+    try { assert.equal(await timeout, 'failed'); } finally { release(); }
+    assert.equal(read(ids[2]), timeoutRaw);
+    assert.equal(slot.anyAnalyzerJobActive(), false);
+    assert.equal(await run(ids[2]), 'deferred');
+    assert.equal(slot.claimAnalyzerJob('pick-time-grid'), true);
+    slot.releaseAnalyzerJob('pick-time-grid');
+    // A different replica cannot prove release. Probes are single-flight and
+    // rate limited, even when the cached backend keeps advertising support.
+    cueStatus = 'unknown';
+    const probes = cueStatusCalls;
+    assert.equal(await run(ids[3]), 'deferred');
+    await delay(30);
+    assert.equal(await run(ids[3]), 'deferred');
+    assert.equal(cueStatusCalls, probes + 1);
+    cueStatus = 'completed';
+    const realNow = Date.now;
+    Date.now = () => realNow() + 31_000;
+    try {
+      assert.equal(await run(ids[3]), 'deferred');
+      await delay(30);
+    } finally { Date.now = realNow; }
+    assert.equal(await run(ids[2]), 'idle', 'same snapshot retains its cooldown');
+    cueStatus = 'running';
+    let sourceEntered!: () => void;
+    let sourceRelease!: () => void;
+    const sourceStarted = new Promise<void>(resolve => { sourceEntered = resolve; });
+    const sourceHeld = new Promise<void>(resolve => { sourceRelease = resolve; });
+    sourceHandler = async () => { sourceEntered(); await sourceHeld; };
+    const sourceIO = { ...io, source: (id: string) => requestCueSource(id, 'beat_grid_source', undefined, undefined, undefined, Date.now() + 250) };
+    const sourcePending = prepareQueuedCueEnrichment([{ id: ids[3], duration: 200 }], () => true, sourceIO);
+    await Promise.race([sourceStarted, sourcePending.then(() => assert.fail('source did not start'))]);
+    try { assert.equal(await sourcePending, 'failed'); } finally { sourceRelease(); sourceHandler = undefined; }
+    assert.equal(await run(ids[4]), 'deferred', 'source uncertainty also blocks dispatch');
+    await delay(30);
+    cueStatus = 'completed';
+    Date.now = () => realNow() + 31_000;
+    try {
+      assert.equal(await run(ids[4]), 'deferred');
+      await delay(30);
+    } finally { Date.now = realNow; }
+    assert.equal(await run(ids[4]), 'completed', 'a verified completion releases a different track');
+  } finally {
+    cueStatus = 'unknown';
+    sourceHandler = undefined;
+    enrichmentFailure = undefined;
+    enrichmentHandler = undefined;
+    measureFixture = undefined;
+    current = previous;
+    await settings.update({ audio: { wholeTrackBeatGrids: old.audio.wholeTrackBeatGrids,
+      beatGridBackgroundPaused: old.audio.beatGridBackgroundPaused, analyzeQuietOnly: old.audio.analyzeQuietOnly },
+      transitions: { stemMixes: old.transitions.stemMixes } });
+    for (const id of ids) {
+      sql.prepare('DELETE FROM stem_beats_enrichment_claims WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM stem_beats_cues WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
+  }
+});
+
+test('required preparation takes the next turn after cue enrichment', async t => {
+  const settings = await import('../src/settings.js');
+  const grid = await import('../src/music/whole-beat-grid.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  const sql = db.requireDb();
+  const old = settings.get();
+  const previous = current;
+  current = fingerprint('a');
+  const beats = Array.from({ length: 80 }, (_, i) => i * 500);
+  measureFixture = async () => ({ ...playbackGrid, durationMs: 40000, source: current,
+    beatsMs: beats, downbeatsMs: beats.filter((_, i) => i % 4 === 0) });
+  cueFixture = { incoming: [{ sourceSeconds: 1, bpm: 120, strength: 1, reason: 'opening', timingSource: 'fitted-grid' }], outgoing: [] };
+  const ids = ['priority-cue', 'priority-grid', 'priority-pair', 'priority-expire', 'priority-leave', 'priority-pause', 'priority-filled', 'priority-enrich'];
+  const track = (id: string) => ({ id, duration: 200 });
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false, analyzeQuietOnly: false },
+      transitions: { stemMixes: true } });
+    for (const id of ids) {
+      db.upsertTrackMeta(id, { ...file, duration: 200, filePath: 'Fixture/Fixture.flac' });
+      if (id !== 'priority-grid') assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    }
+    for (const id of ids.slice(0, 2)) {
+      await t.test('background ' + id, async () => {
+        const messages: string[] = [];
+        const counts = [measured, cueRequests];
+        assert.equal(slot.tryClaimCueEnrichment(), true);
+        try {
+          await grid.prepareQueuedWholeBeatGrid([track(id)], (_, m) => messages.push(m));
+          assert.deepEqual([measured, cueRequests], counts);
+          assert.equal(messages.length, 0);
+        } finally {
+          slot.releaseAnalyzerJob('stem-cue-enrichment');
+          slot.cancelAnalyzerJobWait('pick-time-grid');
+        }
+        await grid.prepareQueuedWholeBeatGrid([track(id)]);
+        assert.ok(sql.prepare('SELECT 1 FROM stem_beats_cues WHERE track_id=?').get(id), 'next tick must prepare cues');
+      });
+    }
+    await t.test('selected pair waits for enrichment', async () => {
+      assert.equal(slot.tryClaimCueEnrichment(), true);
+      const before = cueRequests;
+      const start = Date.now();
+      let settled = false;
+      const pending = grid.prepareStemPairEvidence([track(ids[2])], start + 5000, () => true)
+        .finally(() => { settled = true; });
+      try {
+        await delay(220);
+        assert.equal(settled, false);
+        assert.equal(cueRequests, before);
+        assert.equal(slot.tryClaimCueEnrichment(), false);
+      } finally { slot.releaseAnalyzerJob('stem-cue-enrichment'); }
+      await pending;
+      assert.equal(cueRequests, before + 1);
+      assert.ok(sql.prepare('SELECT 1 FROM stem_beats_cues WHERE track_id=?').get(ids[2]));
+      console.log('bounded pair wait elapsed ms', Date.now() - start);
+    });
+    await t.test('wait exits without leaking priority on expiry, departure or pause', async () => {
+      for (const mode of ['expire', 'leave', 'pause']) {
+        assert.equal(slot.tryClaimCueEnrichment(), true);
+        let adjacent = true;
+        const pending = grid.prepareStemPairEvidence([track('priority-' + mode)],
+          Date.now() + (mode === 'expire' ? 120 : 5000), () => adjacent);
+        try {
+          await delay(110);
+          assert.equal(slot.analyzerJobWaiting('pick-time-grid'), true);
+          if (mode === 'leave') adjacent = false;
+          if (mode === 'pause') await settings.update({ audio: { beatGridBackgroundPaused: true } });
+          await pending;
+          assert.equal(slot.analyzerJobWaiting('pick-time-grid'), false);
+        } finally {
+          slot.releaseAnalyzerJob('stem-cue-enrichment');
+          await settings.update({ audio: { beatGridBackgroundPaused: false } });
+        }
+      }
+    });
+    await t.test('another writer satisfies the row during the wait', async () => {
+      assert.equal(slot.tryClaimCueEnrichment(), true);
+      const before = cueRequests;
+      const pending = grid.prepareStemPairEvidence([track('priority-filled')], Date.now() + 5000, () => true);
+      try {
+        await delay(120);
+        const rev = sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id=?').pluck().get('priority-filled');
+        sql.prepare('INSERT INTO stem_beats_cues VALUES (?,?,?)').run('priority-filled', rev,
+          JSON.stringify({ ...cueFixture, cuePolicy: 3 }));
+      } finally { slot.releaseAnalyzerJob('stem-cue-enrichment'); }
+      await pending;
+      assert.equal(cueRequests, before);
+    });
+    await t.test('held real enrichment yields and cannot overwrite required work', async () => {
+      const fixture = JSON.parse(await readFile(new URL('./fixtures/stem-beats-enrichment.json', import.meta.url), 'utf8'));
+      const rev = sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id=?').pluck().get('priority-enrich');
+      sql.prepare('INSERT INTO stem_beats_cues VALUES (?,?,?)').run('priority-enrich',
+        rev, JSON.stringify({ cuePolicy: 3, incoming: [], outgoing: fixture.natural.outgoing }));
+      let finish!: () => void;
+      let start!: () => void;
+      const started = new Promise<void>(r => { start = r; });
+      const held = new Promise<void>(r => { finish = r; });
+      const before = cueRequests;
+      const enrichment = grid.prepareQueuedCueEnrichment([track('priority-enrich')], () => true, {
+        capability: () => 'priority-test', now: Date.now,
+        fit: async () => { start(); await held; return { status: 'ok', data: { stem_beats_cues: fixture.natural } }; },
+        source: async () => { assert.fail('required priority must prevent source verification'); },
+      });
+      await started;
+      const pair = grid.prepareStemPairEvidence([track('priority-expire')], Date.now() + 5000, () => true);
+      try {
+        await delay(120);
+        assert.equal(cueRequests, before);
+        assert.equal(slot.tryClaimCueEnrichment(), false);
+      } finally { finish(); }
+      assert.equal(await enrichment, 'deferred');
+      await pair;
+      assert.equal(cueRequests, before + 1);
+      const raw = JSON.parse(sql.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id=?')
+        .pluck().get('priority-enrich') as string);
+      assert.equal(raw.outgoingEvidence, undefined);
+      assert.equal(slot.analyzerJobWaiting('pick-time-grid'), false);
+    });
+  } finally {
+    measureFixture = undefined; cueFixture = undefined; current = previous;
+    slot.cancelAnalyzerJobWait('pick-time-grid');
+    await settings.update({ audio: { wholeTrackBeatGrids: old.audio.wholeTrackBeatGrids,
+      beatGridBackgroundPaused: old.audio.beatGridBackgroundPaused, analyzeQuietOnly: old.audio.analyzeQuietOnly },
+      transitions: { stemMixes: old.transitions.stemMixes } });
+    for (const id of ids) {
+      sql.prepare('DELETE FROM stem_beats_cues WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
   }
 });

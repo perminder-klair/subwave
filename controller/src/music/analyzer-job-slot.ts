@@ -1,18 +1,36 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { claimStemCacheGate } from './stem-cache-gate.js';
 
-export type AnalyzerJob = 'pick-time-grid' | 'beat-grid' | 'pick-time-stems' | 'hybrid-observation';
+export type AnalyzerJob = 'pick-time-grid' | 'beat-grid' | 'pick-time-stems' | 'hybrid-observation' | 'stem-cue-enrichment';
 
 let releaseGate: (() => void) | null = null;
 let active: AnalyzerJob | null = null;
 let pickTimeGridWaiting = false;
+const requiredWaiters = new Set<symbol>();
+
+// Each bounded selected-pair wait releases only its own reservation.
+export function reserveRequiredAnalyzerTurn(): () => void {
+  const owner = Symbol();
+  requiredWaiters.add(owner);
+  return () => { requiredWaiters.delete(owner); };
+}
+
+// Speculative work never waits or changes the required-grid priority flag.
+export function tryClaimCueEnrichment(): boolean {
+  if (active || pickTimeGridWaiting || requiredWaiters.size) return false;
+  const release = claimStemCacheGate();
+  if (!release) return false;
+  releaseGate = release;
+  active = 'stem-cue-enrichment';
+  return true;
+}
 
 export function claimAnalyzerJob(job: AnalyzerJob): boolean {
   if (active) {
     prioritizeAnalyzerJob(job);
     return false;
   }
-  if (job !== 'pick-time-grid' && pickTimeGridWaiting) return false;
+  if (job !== 'pick-time-grid' && (pickTimeGridWaiting || requiredWaiters.size)) return false;
   releaseGate = claimStemCacheGate();
   if (!releaseGate) return false;
   active = job;
@@ -53,7 +71,7 @@ export function cancelAnalyzerJobWait(job: AnalyzerJob): void {
 }
 
 export function analyzerJobWaiting(job: AnalyzerJob): boolean {
-  return job === 'pick-time-grid' && pickTimeGridWaiting;
+  return job === 'pick-time-grid' && (pickTimeGridWaiting || requiredWaiters.size > 0);
 }
 
 export function prioritizeAnalyzerJob(job: AnalyzerJob): void {

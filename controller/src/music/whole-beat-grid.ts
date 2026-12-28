@@ -1,19 +1,21 @@
 // Verify the complete recording before reusing a grid during preparation and
 // before saving new evidence. Playback verifies against the resolved audio.
-import { randomUUID } from 'node:crypto';
-import { stemBeatsCuesSchema, parseStemBeatsEvidence, type StemBeatsEvidence } from './stem-beats-evidence.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { stemBeatsCueSchema, stemBeatsCuesSchema, parseStemBeatsEvidence, type StemBeatsEvidence } from './stem-beats-evidence.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { statSync } from 'node:fs';
 import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { analyzeFacets, tailWindowFor, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
+import { analyzeFacets, tailWindowFor, requestStemBeatsCues, requestWholeBeatGrid, requestCueEnrichment, requestCueSource, cueEnrichmentCapability, CueDispatchError, cueSessionRetired, cueSessionSettled, type BeatGridDevice } from './analyzer.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
 import {
   analyzerJobActive,
   analyzerJobWaiting,
+  anyAnalyzerJobActive,
+  reserveRequiredAnalyzerTurn,
   cancelAnalyzerJobWait,
   claimAnalyzerJob,
   prioritizeAnalyzerJob,
@@ -26,6 +28,8 @@ import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
 import { bindBlendRetag } from './library-db/blend-retag.js';
+import { servedFilter } from './held-rows.js';
+import { tryClaimCueEnrichment } from './analyzer-job-slot.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
@@ -143,7 +147,7 @@ export function cachedWholeBeatGridEvidence(trackId: string | null | undefined):
   }
 }
 
-const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
+const sameSource = (a: BeatGridSource, b?: Pick<BeatGridSource, 'sha256' | 'bytes'>) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
 const sourceChanged: Extract<Preparation, { outcome: 'conflict' }> = { outcome: 'conflict', code: 'changed', reason: 'The recording or its library entry changed during preparation. Try again.' };
 function analyzerConflict(): Extract<Preparation, { outcome: 'conflict' }> {
   if (analyzerJobWaiting('pick-time-grid')) {
@@ -181,6 +185,23 @@ function firstQueuedGridUpgrade(
   });
 }
 
+function queuedPreparationDue(tracks: readonly QueuedBeatGridTrack[], nonce: string): boolean {
+  if (firstQueuedGridUpgrade(tracks, nonce)) return true;
+  if (!settings.get().transitions.stemMixes) return false;
+  return tracks.some(t => {
+    if (!t?.id || !t.duration || t.duration < 0 || t.duration > MAX_BACKGROUND_TRACK_SEC) return false;
+    const row = snapshot(t.id);
+    const grid = row && savedGridFor(row);
+    const retry = backgroundRetries.get(t.id);
+    return !!row && (row.bytes ?? 0) <= MAX_BACKGROUND_TRACK_BYTES && !!grid && hasCueCoverage(grid)
+      && !row.hasCurrentCues && !(retry?.dbNonce === nonce && sameSnapshot(retry.row, row) && Date.now() < retry.after);
+  });
+}
+
+function preparationBusy(result: Preparation | StemBeatsCuePreparation): boolean {
+  return result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy');
+}
+
 /** Reserve the next analyzer turn when a queued track needs its first grid. */
 export function prioritizeQueuedWholeBeatGrid(
   tracks: readonly QueuedBeatGridTrack[],
@@ -188,8 +209,7 @@ export function prioritizeQueuedWholeBeatGrid(
   if (preparingPairEvidence) return false;
   cancelAnalyzerJobWait('pick-time-grid');
   if (!wholeBeatGridEnabled() || bulkPassRunning() || !getDb()) return false;
-  const track = firstQueuedGridUpgrade(tracks, getDbNonce());
-  if (!track) return false;
+  if (!queuedPreparationDue(tracks, getDbNonce())) return false;
   prioritizeAnalyzerJob('pick-time-grid');
   return true;
 }
@@ -204,8 +224,8 @@ export async function prepareQueuedWholeBeatGrid(
   const dbNonce = getDbNonce();
   // A stem mix holds the analyzer for half a minute and more. Trying anyway
   // fails at once and is tried again on every tick, a warning each time.
-  if (preparing || analyzerJobActive('pick-time-stems')) {
-    if (firstQueuedGridUpgrade(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
+  if (preparing || anyAnalyzerJobActive()) {
+    if (queuedPreparationDue(tracks, dbNonce)) prioritizeAnalyzerJob('pick-time-grid');
     return;
   }
   const prepareCues = settings.get().transitions.stemMixes;
@@ -238,6 +258,10 @@ export async function prepareQueuedWholeBeatGrid(
         : await prepareWholeBeatGrid(trackId, settings.get().audio.beatGridPickTimeDevice, refreshDue, 'pick-time-grid');
     } catch {
       result = { outcome: 'failed', reason: 'Background analysis request failed.' };
+    }
+    if (preparationBusy(result)) {
+      prioritizeAnalyzerJob('pick-time-grid');
+      return;
     }
     logEvent(grid ? 'stemBeats.backgroundFinished' : 'beatGrid.backgroundFinished', {
       trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
@@ -276,6 +300,10 @@ export async function prepareQueuedWholeBeatGrid(
         cues = await prepareStemBeatsCues(trackId, false, 'pick-time-grid');
       } catch {
         cues = { outcome: 'failed', reason: 'Background cue analysis request failed.' };
+      }
+      if (preparationBusy(cues)) {
+        prioritizeAnalyzerJob('pick-time-grid');
+        return;
       }
       const cuesElapsedMs = Math.round(performance.now() - cuesStarted);
       const totalElapsedMs = Math.round(performance.now() - started);
@@ -329,6 +357,15 @@ export async function prepareQueuedWholeBeatGrid(
 
 // Failed opportunistic requests cool down while the same recording is queued.
 const tailRepairRetry = new Map<string, { revision: string | null; after: number }>();
+
+function selectedTailDue(id: string, row: TrackSnapshot): boolean {
+  const grid = savedGridFor(row);
+  const track = getTrack(id);
+  const old = track?.outro?.gridProvenance?.source;
+  const retry = tailRepairRetry.get(id);
+  return !!grid && grid.status === 'ready' && !!old?.complete && !!tailWindowFor(track)
+    && !sameSource(grid.source, old) && !(retry?.revision === row.revision && retry.after > Date.now());
+}
 
 async function repairSelectedTail(id: string, deadlineMs: number, canContinue: () => boolean): Promise<void> {
   const row = snapshot(id);
@@ -390,24 +427,25 @@ export async function prepareStemPairEvidence(
   try {
     const label = (track: NonNullable<QueuedBeatGridTrack>) => track.title ?? track.id;
     // Runs RUN for each track whose row is still DUE, one at a time.
-    const prepare = async (due: (row: TrackSnapshot) => boolean, run: (track: NonNullable<QueuedBeatGridTrack>, id: string) => Promise<void>) => {
-      for (const track of tracks) {
+    const prepare = async (due: (row: TrackSnapshot, id: string) => boolean,
+      run: (track: NonNullable<QueuedBeatGridTrack>, id: string) => Promise<void>, selected = tracks) => {
+      for (const track of selected) {
         if (!canContinue()) return;
         if (!track?.id) continue;
         const id = track.id;
         const duration = track.duration || getTrackLite(id)?.durationSec;
         if (!duration || duration < 0 || duration > MAX_BACKGROUND_TRACK_SEC) continue;
         const row = snapshot(id);
-        if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || !due(row)) continue;
-        // Background prep may already own this track. Wait within the prep
-        // budget, then reread the row so the pair never repeats completed work.
-        while (canContinue() && (preparing || analyzerJobActive('pick-time-stems'))) {
-          prioritizeAnalyzerJob('pick-time-grid');
-          await delay(100);
+        if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || !due(row, id)) continue;
+        const release = reserveRequiredAnalyzerTurn();
+        try {
+          while (canContinue() && (preparing || anyAnalyzerJobActive())) await delay(100);
+          if (!canContinue()) return;
+          const current = snapshot(id);
+          if (current && due(current, id)) await run(track, id);
+        } finally {
+          release();
         }
-        if (!canContinue()) return;
-        const current = snapshot(id);
-        if (current && due(current)) await run(track, id);
       }
     };
     await prepare(row => !savedGridFor(row), async (track, id) => {
@@ -419,8 +457,9 @@ export async function prepareStemPairEvidence(
     });
     // Only the outgoing tail participates in this pair's Blend decision.
     const outgoing = tracks[0]?.id;
-    if (outgoing && canContinue() && !preparing && !analyzerJobActive('pick-time-stems')) {
-      try { await repairSelectedTail(outgoing, deadlineMs, canContinue); }
+    if (outgoing && canContinue()) {
+      try { await prepare((row, id) => selectedTailDue(id, row),
+        async (_, id) => repairSelectedTail(id, deadlineMs, canContinue), [tracks[0]]); }
       catch (error) { log?.('warn', `Stem Blend tail preparation deferred: ${error instanceof Error ? error.message : String(error)}`); }
     }
     if (!fitCues || cuesNeeded?.() === false) return;
@@ -441,7 +480,6 @@ export async function prepareStemPairEvidence(
     log?.('warn', `Selected pair preparation stopped: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
     preparingPairEvidence = false;
-    cancelAnalyzerJobWait('pick-time-grid');
   }
 }
 
@@ -701,4 +739,221 @@ export async function prepareStemBeatsCues(
     preparing = false;
     releaseAnalyzerJob(job);
   }
+}
+
+// This path runs only after the normal queued and Hybrid passes report idle.
+// It never changes readiness or the timing row, and never waits for the slot.
+const CUE_ENRICHMENT_BUDGET_MS = 10_000;
+const CUE_ENRICHMENT_CLAIM_MS = 60_000;
+const cueEnrichmentRetries = new Map<string, { fingerprint: string; after: number }>();
+const abandonedCueSessions = new Map<string, { request: string | null; lastProbe: number; checking: boolean }>();
+const CUE_SETTLEMENT_PROBE_INTERVAL_MS = 30_000;
+function cueSessionFamily(session: string): string {
+  return /^(local-v1|sidecar-v1):/.test(session) ? 'production' : session;
+}
+function cueDispatchBlocked(session: string): boolean {
+  let blocked = false;
+  for (const [old, entry] of abandonedCueSessions) {
+    if (cueSessionFamily(old) !== cueSessionFamily(session)) continue;
+    if (cueSessionRetired(old)) { abandonedCueSessions.delete(old); continue; }
+    blocked = true;
+    const now = Date.now();
+    if (!entry.checking && entry.request && now - entry.lastProbe >= CUE_SETTLEMENT_PROBE_INTERVAL_MS) {
+      entry.checking = true;
+      entry.lastProbe = now;
+      void cueSessionSettled(old, entry.request).then(settled => {
+        if (settled && abandonedCueSessions.get(old) === entry) abandonedCueSessions.delete(old);
+      }).finally(() => { entry.checking = false; });
+    }
+  }
+  return blocked;
+}
+function abandonCueDispatch(error: unknown, session: string): boolean {
+  if (error instanceof CueDispatchError && (!error.dispatched || error.settled)) return false;
+  const old = error instanceof CueDispatchError ? error.session : session;
+  if (cueSessionRetired(old)) return false;
+  abandonedCueSessions.set(old, {
+    request: error instanceof CueDispatchError ? error.request : null, lastProbe: 0, checking: false,
+  });
+  return true;
+}
+let unsupportedCueCapability: string | null = null;
+const cueRetry = (id: string, fingerprint: string, terminal: boolean, now: number) => {
+  cueEnrichmentRetries.delete(id);
+  cueEnrichmentRetries.set(id, { fingerprint, after: now + (terminal ? 24 * 60 : 30) * 60_000 });
+  if (cueEnrichmentRetries.size > MAX_BACKGROUND_RETRIES) {
+    const oldest = cueEnrichmentRetries.keys().next().value;
+    if (oldest !== undefined) cueEnrichmentRetries.delete(oldest);
+  }
+};
+
+type EnrichmentIO = {
+  capability: typeof cueEnrichmentCapability;
+  fit: typeof requestCueEnrichment;
+  source: typeof requestCueSource;
+  now: () => number;
+};
+const enrichmentIO: EnrichmentIO = {
+  capability: cueEnrichmentCapability, fit: requestCueEnrichment, source: requestCueSource, now: Date.now,
+};
+
+/** Best effort only. `allowed` rechecks the exact queue occurrences and all
+ * playback gates. The injectable transport keeps tests off the analyzer. */
+export async function prepareQueuedCueEnrichment(
+  tracks: readonly QueuedBeatGridTrack[], allowed: () => boolean, io: EnrichmentIO = enrichmentIO,
+): Promise<'idle' | 'deferred' | 'completed' | 'failed'> {
+  const db = getDb();
+  const nonce = getDbNonce();
+  const capability = io.capability();
+  const enabled = () => !!db && getDb() === db && getDbNonce() === nonce && wholeBeatGridEnabled()
+    && settings.get().transitions.stemMixes && !settings.get().audio.beatGridBackgroundPaused
+    && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, settings.get().audio)
+    && !preparing && !preparingPairEvidence && !bulkPassRunning()
+    && !analyzerJobWaiting('pick-time-grid') && allowed()
+    && !tracks.slice(0, 2).some(t => {
+      if (!t?.id || !t.duration || t.duration <= 0 || t.duration > MAX_BACKGROUND_TRACK_SEC) return false;
+      const row = snapshot(t.id);
+      if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES) return false;
+      const retry = backgroundRetries.get(t.id);
+      if (retry?.dbNonce === nonce && sameSnapshot(retry.row, row) && Date.now() < retry.after) return false;
+      const grid = row.transitionRefreshDue === 1 ? null : savedGridFor(row);
+      return !grid || (!row.hasCurrentCues && hasCueCoverage(grid));
+    });
+  if (!db || !capability || cueDispatchBlocked(capability) || unsupportedCueCapability === capability
+    || !stemBeatsCuesReady() || !enabled()) return 'deferred';
+  const served = servedFilter();
+  for (const track of tracks.slice(0, 2)) {
+    const id = track?.id;
+    if (!id || !track.duration || !Number.isFinite(track.duration) || track.duration <= 0
+      || track.duration > MAX_BACKGROUND_TRACK_SEC || (served && !served(id))) continue;
+    const before = snapshot(id);
+    const grid = before && savedGridFor(before);
+    if (!before || !before.revision || !grid || grid.status !== 'ready' || !before.hasCurrentCues
+      || before.transitionRefreshDue === 1 || before.bytes == null || before.bytes > MAX_BACKGROUND_TRACK_BYTES) continue;
+    const saved = db.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id=? AND grid_revision=?')
+      .pluck().get(id, before.revision);
+    if (typeof saved !== 'string') continue;
+    let raw: Record<string, unknown>;
+    try { raw = JSON.parse(saved) as Record<string, unknown>; } catch { continue; }
+    const timing = storedStemBeatsCuesSchema.safeParse(raw);
+    if (!timing.success || !timing.data.outgoing.length) continue;
+    const outgoing = timing.data.outgoing;
+    if (new Set(outgoing.map(q => JSON.stringify(q))).size !== outgoing.length) continue;
+    const oldEvidence = raw.outgoingEvidence as { version?: unknown } | null | undefined;
+    if (oldEvidence && oldEvidence.version !== 1) continue;
+    if (parseStemBeatsEvidence(raw.outgoingEvidence, raw.outgoing, grid, before.revision, true)?.entries.length) continue;
+    const fingerprint = createHash('sha256').update(JSON.stringify([nonce, 'stem-beats-outgoing-v1', before.revision,
+      grid.source, saved, before.bytes, before.path])).digest('hex');
+    const retry = cueEnrichmentRetries.get(id);
+    if (retry?.fingerprint === fingerprint && io.now() < retry.after) continue;
+    if (!enabled() || !tryClaimCueEnrichment()) return 'deferred';
+    const token = randomUUID();
+    const deadline = io.now() + CUE_ENRICHMENT_BUDGET_MS;
+    let claimed = false;
+    let uncertain = false;
+    const current = () => {
+      if (!enabled() || io.capability() !== capability || io.now() >= deadline || servedFilter()?.(id) === false) return false;
+      const row = snapshot(id);
+      return sameSnapshot(before, row) && row?.gridJson === before.gridJson
+        && row?.encodingVersion === before.encodingVersion && row?.sourceBytes === before.sourceBytes
+        && (!row?.gridBlob ? !before.gridBlob : !!before.gridBlob && row.gridBlob.equals(before.gridBlob))
+        && !!db.prepare('SELECT 1 FROM tracks WHERE id=? AND duration_sec>0 AND duration_sec<=900 AND file_size>0 AND file_size<=134217728').get(id);
+    };
+    const sameRow = () => db.prepare('SELECT 1 FROM stem_beats_cues WHERE track_id=? AND grid_revision=? AND cues_json=?')
+      .get(id, before.revision, saved) != null;
+    try {
+      // A short transaction coordinates controllers sharing this library.
+      // No transaction is held across analyzer I/O. Expiry recovers crashed owners.
+      claimed = db.transaction(() => {
+        if (!current() || !sameRow()) return false;
+        db.exec(`CREATE TABLE IF NOT EXISTS stem_beats_enrichment_claims (
+          track_id TEXT PRIMARY KEY, owner TEXT NOT NULL, fingerprint TEXT NOT NULL, expires INTEGER NOT NULL)`);
+        db.prepare('DELETE FROM stem_beats_enrichment_claims WHERE expires <= ?').run(io.now());
+        return db.prepare('INSERT OR IGNORE INTO stem_beats_enrichment_claims VALUES (?,?,?,?)')
+          .run(id, token, fingerprint, io.now() + CUE_ENRICHMENT_CLAIM_MS).changes === 1;
+      }).immediate();
+      if (!claimed) continue;
+      if (!current() || !sameRow()) return 'deferred';
+      let answer;
+      try {
+        answer = await io.fit(id, grid, deadline);
+      } catch (error) {
+        // A transport failure cannot establish remote release. Required work
+        // may still claim the local slot; no further speculative dispatch this session.
+        uncertain = abandonCueDispatch(error, capability);
+        cueRetry(id, fingerprint, false, io.now());
+        return 'failed';
+      }
+      // A completed decoder failure belongs to this snapshot even if the
+      // occurrence moved. The worker has returned, so its slot is not abandoned.
+      if (answer?.status === 'failed' && answer.code === 'recording_decode_failed' && answer.stage === 'decode') {
+        cueRetry(id, fingerprint, false, io.now());
+        return 'failed';
+      }
+      if (!current()) return 'deferred';
+      const data = answer?.data?.stem_beats_cues as {
+        operation?: unknown; outgoing?: unknown; outgoingEvidence?: unknown;
+      } | undefined;
+      if (!answer || (answer.status === 'ok' && data?.operation !== 'stem-beats-outgoing-v1')) {
+        // A stale backend advertised support but did not speak this operation.
+        // Do not probe it again for every track.
+        unsupportedCueCapability = capability;
+        return 'failed';
+      }
+      if (answer?.status !== 'ok' || data?.operation !== 'stem-beats-outgoing-v1') {
+        cueRetry(id, fingerprint, answer?.status === 'ok' || answer?.status === 'unavailable', io.now());
+        return 'failed';
+      }
+      const fresh = z.array(stemBeatsCueSchema).max(8).safeParse(data.outgoing);
+      if (!fresh.success || JSON.stringify(fresh.data.filter(q => q.timingValidated !== false)) !== JSON.stringify(outgoing)) {
+        cueRetry(id, fingerprint, true, io.now());
+        return 'failed';
+      }
+      const evidence = parseStemBeatsEvidence(data.outgoingEvidence, data.outgoing, grid, before.revision, false);
+      if (!evidence || evidence.entries.length !== outgoing.length || evidence.entries.some(e =>
+        [e.levels.E, e.levels.L, e.levels.F, e.levels.tail].some(p => p.reason === 'unavailable'))) {
+        cueRetry(id, fingerprint, true, io.now());
+        return 'failed';
+      }
+      const rawIndices = (raw.outgoing as { timingValidated?: boolean }[])
+        .flatMap((q, i) => q.timingValidated === false ? [] : [i]);
+      const storedEvidence = { ...evidence, entries: evidence.entries.map((e, i) => ({ ...e, index: rawIndices[i] })) };
+      if (!parseStemBeatsEvidence(storedEvidence, raw.outgoing, grid, before.revision, true)) {
+        cueRetry(id, fingerprint, true, io.now());
+        return 'failed';
+      }
+      let verified;
+      try {
+        verified = await io.source(id, 'beat_grid_source', undefined, undefined, undefined, deadline);
+      } catch (error) {
+        uncertain = abandonCueDispatch(error, capability);
+        cueRetry(id, fingerprint, false, io.now());
+        return 'failed';
+      }
+      if (verified?.status !== 'ok' || !sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)) {
+        cueRetry(id, fingerprint, false, io.now());
+        return 'failed';
+      }
+      const written = db.transaction(() => {
+        if (!current() || !sameRow()) return false;
+        const owner = db.prepare(`SELECT 1 FROM stem_beats_enrichment_claims
+          WHERE track_id=? AND owner=? AND fingerprint=? AND expires>?`).get(id, token, fingerprint, io.now());
+        if (!owner) return false;
+        // Preserve unknown fields and the exact original timing arrays.
+        const merged = JSON.stringify({ ...raw, outgoingEvidence: storedEvidence });
+        return db.prepare(`UPDATE stem_beats_cues SET cues_json=? WHERE track_id=? AND grid_revision=? AND cues_json=?`)
+          .run(merged, id, before.revision, saved).changes === 1;
+      }).immediate();
+      return written ? 'completed' : 'deferred';
+    } catch {
+      cueRetry(id, fingerprint, false, io.now());
+      return 'failed';
+    } finally {
+      if (claimed && !uncertain) {
+        try { db.prepare('DELETE FROM stem_beats_enrichment_claims WHERE track_id=? AND owner=?').run(id, token); } catch { /* expires */ }
+      }
+      releaseAnalyzerJob('stem-cue-enrichment');
+    }
+  }
+  return 'idle';
 }
