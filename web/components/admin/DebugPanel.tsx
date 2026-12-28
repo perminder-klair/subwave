@@ -1,29 +1,27 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AnimatePresence, m } from 'motion/react';
-import { fmtClock } from '../../lib/format';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { useAdminQuery } from '../../lib/admin-query';
 import { errorMessage } from '../../lib/notify';
-import { Checkbox } from '../ui/checkbox';
-import { Label } from '../ui/label';
 import { Card, Btn, Pill, Eyebrow } from './ui';
 import { ScrollArea } from '../ui/scroll-area';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { ErrorState } from '@/components/ui/error-state';
-import { Terminal, TerminalContent } from '../ai-elements/terminal';
 import { BudgetMeter } from './debug/BudgetMeter';
 import { StateTree } from './debug/StateTree';
 import { DjContext } from './debug/DjContext';
+import { DjLog } from './debug/DjLog';
 import { PlaybackFailures } from './debug/PlaybackFailures';
 import { LlmCalls } from './debug/LlmCalls';
+import { MixerLog } from './debug/MixerLog';
 import { MountsTable } from './debug/MountsTable';
 import { SessionChat } from './debug/SessionChat';
 import { SubsonicCalls } from './debug/SubsonicCalls';
 import { TtsRouting } from './debug/TtsPanels';
 import { HealthCell, KvTable } from './debug/bits';
-import { fmtListeners, fmtListenerPeak, kindTone } from './debug/format';
+import { fmtListeners, fmtListenerPeak } from './debug/format';
 import type { DebugData } from './debug/types';
 import { debugKeys, fetchDebug } from './debug/queries';
 import { useCardHashJump } from '../../hooks/useCardHashJump';
@@ -32,8 +30,8 @@ class DebugShapeError extends Error {}
 
 export default function DebugPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
+  const client = useQueryClient();
   const [paused, setPaused] = useState(false);
-  const [autoScroll, setAutoScroll] = useState(true);
   const enabled = hydrated && !needsAuth && !paused;
   // Stats' health lamps link to cards here by hash (#llm-recent-calls).
   useCardHashJump();
@@ -46,7 +44,7 @@ export default function DebugPanel() {
     // completion-to-next gap and preventing overlap on this expensive endpoint.
     refetchInterval: () => 2_000,
     request: async (fetcher, signal) => {
-      const body = await fetchDebug(fetcher, signal);
+      const body = await fetchDebug(fetcher, signal, client.getQueryData<DebugData>(debugKeys.status()));
       if (!body || typeof body !== 'object' || !body.queue) {
         throw new DebugShapeError(body?.error || 'unexpected response shape from /debug');
       }
@@ -164,29 +162,7 @@ export default function DebugPanel() {
 
           <SubsonicCalls subsonic={data.subsonic} />
 
-          <Card
-            title="Liquidsoap log"
-            sub="last 100 lines"
-            className="flex h-[440px] flex-col"
-            bodyClass="flex flex-1 flex-col min-h-0"
-            right={
-              <Label className="flex min-h-9 cursor-pointer items-center gap-1.5 text-[10px] tracking-[0.18em] text-muted uppercase sm:min-h-0">
-                <Checkbox
-                  checked={autoScroll}
-                  onCheckedChange={v => setAutoScroll(v === true)}
-                />
-                auto-scroll
-              </Label>
-            }
-          >
-            <Terminal
-              output={data.liquidsoapLog || '— no log —'}
-              autoScroll={autoScroll}
-              className="min-h-0 flex-1 rounded-none border-separator-strong"
-            >
-              <TerminalContent className="max-h-none min-h-0 flex-1 p-2.5 text-[11px] leading-[1.6]" />
-            </Terminal>
-          </Card>
+          <MixerLog log={data.liquidsoapLog} />
 
           <Card title="State dir" sub="read-only · lazy">
             <ScrollArea className="max-h-[480px]">
@@ -209,7 +185,7 @@ export default function DebugPanel() {
               ) : (
                 <ScrollArea className="max-h-80">
                   {data.queue?.upcoming?.map((t, i) => (
-                    <div key={i} className="track-row grid grid-cols-[24px_1fr_auto]">
+                    <div key={i} className="track-row !grid-cols-[24px_minmax(0,1fr)_auto]">
                       <span className="idx">{i + 1}</span>
                       <span className="title">
                         {t.title} <span className="artist">— {t.artist}</span>
@@ -240,31 +216,7 @@ export default function DebugPanel() {
             </Card>
           )}
 
-          <Card title="DJ log" sub={`${data.queue?.djLogCount} total · last 30${data.timezone ? ` · times in ${data.timezone}` : ''}`}>
-            <ScrollArea className="max-h-72">
-              <div className="grid gap-1">
-                <AnimatePresence initial={false} mode="popLayout">
-                  {(data.queue?.djLog || []).map(e => (
-                    <m.div
-                      key={e.id}
-                      layout
-                      initial={{ opacity: 0, y: -8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.14, ease: [0.2, 0.7, 0.2, 1] }}
-                      className={`log ${kindTone(e.kind)}`}
-                    >
-                      <span className="t">
-                        {fmtClock(e.t, data.timezone, data.locale) || '—'}
-                      </span>
-                      <span className="k">[{e.kind}]</span>
-                      <span className="msg">{e.message}</span>
-                    </m.div>
-                  ))}
-                </AnimatePresence>
-              </div>
-            </ScrollArea>
-          </Card>
+          <DjLog queue={data.queue} timezone={data.timezone} locale={data.locale} />
         </>
       )}
 

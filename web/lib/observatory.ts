@@ -5,10 +5,11 @@
 // the credential, because it lives outside AdminShell (app/observatory/page.tsx).
 //
 // Four reads:
-// - the bulk map (GET /library/observatory?shape=columns), laid out in the
-//   queryFn so the cache holds what the map draws. It revalidates every few
-//   minutes behind an ETag, so the play counts and likes catch up without a
-//   reload, and a changed map keeps the view, selection and filters;
+// - the map, in two halves read together: the rows (GET /library/observatory
+//   ?shape=map) and the station's history of them (GET /library/observatory/
+//   history). The rows are laid out in the queryFn, so the cache holds what the
+//   map draws. It revalidates every few minutes: rows that have not changed are
+//   a 304 and keep the sky already laid out, so an airing costs the small half;
 // - one track's dossier;
 // - the live layer (GET /library/observatory/live): on air, queue, recent
 //   airings, polled like the dashboard;
@@ -19,8 +20,10 @@ import {
   buildMockLibrary,
   toneScaleOf,
   unpackObservatory,
+  withHistory,
   type LibraryData,
   type MapProjectionStatus,
+  type PackedHistory,
   type PackedNodes,
   type RawTrack,
   type ObservatoryStats,
@@ -50,8 +53,10 @@ export const observatoryKeys = {
 };
 
 export interface BulkResponse {
-  // One of the two: the packed columns this client asks for, or rows from a
-  // controller that predates them.
+  // The rows this map holds, which the history half names. Absent from a
+  // controller before the split, which answers with `tracks` and the history,
+  // job status and moods in the one body.
+  rev?: string;
   packed?: PackedNodes;
   tracks?: RawTrack[];
   truncated: boolean;
@@ -59,8 +64,13 @@ export interface BulkResponse {
   max: number;
   hardMax?: number;
   mapProjection?: MapProjectionStatus;
-  moodVocab: string[];
+  moodVocab?: string[];
   stats: ObservatoryStats;
+}
+
+export interface HistoryResponse extends PackedHistory {
+  mapProjection: MapProjectionStatus;
+  moodVocab: string[];
 }
 
 // The bulk answer as the map draws it. An empty library shows the sample sky.
@@ -82,6 +92,7 @@ export function libraryFromBulk(body: BulkResponse, now = Date.now()): LibraryDa
     mapProjection: body.mapProjection ?? null,
     toneScale: toneScaleOf(raw, now),
     hasHistory: raw.some((t) => typeof t.plays === 'number'),
+    rev: body.rev ?? null,
     mock: false,
   };
 }
@@ -89,16 +100,44 @@ export function libraryFromBulk(body: BulkResponse, now = Date.now()): LibraryDa
 // A large map is a long read on a NAS-class box; the bridge's 15 s default
 // would fail it before the controller answers.
 export const BULK_READ_TIMEOUT_MS = 120_000;
-// How often an open map revalidates. Behind the ETag an unchanged library is a
-// 304, and a playing station moves the token every track, so this is the
-// cadence a map catches up at, not one per airing.
+// How often an open map revalidates: the cadence its play counts catch up at.
 export const BULK_REFRESH_MS = 5 * 60_000;
 
-export async function fetchObservatory(fetcher: AdminFetch, max: number | null, signal: AbortSignal): Promise<LibraryData> {
-  const qs = new URLSearchParams({ shape: 'columns' });
-  if (max != null) qs.set('max', String(max));
-  const body = await adminJson<BulkResponse>(fetcher, `/library/observatory?${qs}`, undefined, signal);
-  return libraryFromBulk(body);
+// The history answers for the map the controller built last, so a library that
+// changes between the two reads can leave them naming different rows. By then
+// the new map is the last one built, and asking again settles it.
+const HISTORY_ASKS = 3;
+
+/** `have` is the map on screen: rows it already holds are not laid out again. */
+export async function fetchObservatory(
+  fetcher: AdminFetch,
+  max: number | null,
+  signal: AbortSignal,
+  have?: LibraryData,
+): Promise<LibraryData> {
+  const size = max != null ? `max=${max}` : '';
+  const readHistory = () =>
+    adminJson<HistoryResponse>(fetcher, `/library/observatory/history${size && `?${size}`}`, undefined, signal);
+  // Both at once, so the first sky waits for one round trip, and the map first,
+  // so the history answers for it. A failed history is only this read's failure
+  // if the map needs one.
+  const rows = adminJson<BulkResponse>(fetcher, `/library/observatory?shape=map${size && `&${size}`}`, undefined, signal);
+  const first = readHistory().then((value) => ({ value }), (error: unknown) => ({ error }));
+  const body = await rows;
+  if (!body.rev) return libraryFromBulk(body);
+
+  const map = have?.rev === body.rev ? have : libraryFromBulk(body);
+  if (map.mock) return map;
+  const asked = await first;
+  if ('error' in asked) throw asked.error;
+  let history = asked.value;
+  for (let ask = 1; history.rev !== body.rev && ask < HISTORY_ASKS; ask++) history = await readHistory();
+  if (history.rev !== body.rev) throw new Error('The library kept changing while the map was being read. Reload it in a moment.');
+  return {
+    ...withHistory(map, history, Date.now()),
+    mapProjection: history.mapProjection,
+    moodVocab: history.moodVocab,
+  };
 }
 
 export async function fetchTrackDetail(fetcher: AdminFetch, id: string, signal: AbortSignal): Promise<TrackDetail> {
@@ -148,6 +187,7 @@ export async function fetchSoundSearch(fetcher: AdminFetch, q: string, signal: A
 export interface PlaylistSummary {
   id: string;
   name: string;
+  source?: string;
   songCount: number;
 }
 

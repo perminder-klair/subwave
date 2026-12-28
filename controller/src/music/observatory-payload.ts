@@ -15,6 +15,10 @@
 // in well under half the bytes at 25k nodes, and it describes its own columns
 // (`columns`), so the client decodes it without a copy of this table. The row
 // form stays the default for any other reader.
+//
+// The web map asks for the packed form in two halves (observatory-map.ts): the
+// rows without the station's history, which change only with the library, and
+// the history on its own, which changes with every airing.
 
 import type { ObservatoryTrackRow } from './library-db/browse.js';
 
@@ -102,7 +106,49 @@ function roundTo(v: number, places: number | undefined): number {
   return Math.round(v * f) / f;
 }
 
+const HISTORY_KEYS: ReadonlySet<string> = new Set(['plays', 'lastPlayedAt', 'likes', 'likedByOperator'] satisfies Array<keyof ObservatoryNode>);
+const MAP_COLUMNS = OBSERVATORY_COLUMNS.filter((c) => !HISTORY_KEYS.has(c.key));
+
 export function packNodes(nodes: readonly ObservatoryNode[]): PackedNodes {
+  return packColumns(nodes, OBSERVATORY_COLUMNS);
+}
+
+export function packMapRows(rows: readonly ObservatoryTrackRow[]): PackedNodes {
+  return packColumns(rows, MAP_COLUMNS);
+}
+
+// The history of the rows that have any, each named by its place in the map it
+// was read for: an id is random text, which barely compresses.
+export interface PackedHistory {
+  played: { at: number[]; plays: number[]; lastSec: Array<number | null> };
+  liked: { at: number[]; likes: number[]; operator: Array<0 | 1> };
+}
+
+export function packHistory<T extends { id: string }>(
+  rows: readonly T[],
+  playStatsFor: (row: T) => PlayStats | null,
+  likeIndex: Readonly<Record<string, { count: number; operator: boolean }>>,
+): PackedHistory {
+  const played: PackedHistory['played'] = { at: [], plays: [], lastSec: [] };
+  const liked: PackedHistory['liked'] = { at: [], likes: [], operator: [] };
+  rows.forEach((row, i) => {
+    const p = playStatsFor(row);
+    if (p && p.count > 0) {
+      played.at.push(i);
+      played.plays.push(p.count);
+      played.lastSec.push(Number.isFinite(p.lastPlayedAtMs) && p.lastPlayedAtMs > 0 ? Math.floor(p.lastPlayedAtMs / 1000) : null);
+    }
+    const l = likeIndex[row.id];
+    if (l && (l.count > 0 || l.operator)) {
+      liked.at.push(i);
+      liked.likes.push(l.count);
+      liked.operator.push(l.operator ? 1 : 0);
+    }
+  });
+  return { played, liked };
+}
+
+function packColumns(nodes: readonly Partial<ObservatoryNode>[], specs: readonly ColumnSpec[]): PackedNodes {
   const strings: string[] = [];
   const at = new Map<string, number>();
   const intern = (s: unknown): number => {
@@ -116,7 +162,7 @@ export function packNodes(nodes: readonly ObservatoryNode[]): PackedNodes {
     return i;
   };
   const data: Record<string, unknown[]> = {};
-  for (const col of OBSERVATORY_COLUMNS) {
+  for (const col of specs) {
     const out = new Array(nodes.length);
     for (let r = 0; r < nodes.length; r++) {
       const v = nodes[r]![col.key];
@@ -144,7 +190,7 @@ export function packNodes(nodes: readonly ObservatoryNode[]): PackedNodes {
     format: 'columns-v1',
     n: nodes.length,
     strings,
-    columns: OBSERVATORY_COLUMNS.map(({ key, kind }) => ({ key, kind })),
+    columns: specs.map(({ key, kind }) => ({ key, kind })),
     data,
   };
 }

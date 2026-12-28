@@ -455,6 +455,14 @@ function requestPrompt(f: Frame, m: TtyModel, r: Rect, out: Target[]): TtyLayout
 
 const BOOT_AT = [0.05, 0.3, 0.6, 0.9, 1.2, 1.45, 1.8];
 
+/** Seconds until the boot screen next changes, once its lines are up and only
+ *  the cursor blinks; 0 while anything else may move. */
+export function bootRest(m: Pick<TtyModel, 'boot' | 't'>): number {
+  if (!m.boot || m.t < BOOT_AT[BOOT_AT.length - 1]!) return 0;
+  const phase = m.t % BLINK;
+  return (phase < BLINK * 0.55 ? BLINK * 0.55 : BLINK) - phase;
+}
+
 function bootScreen(f: Frame, m: TtyModel, out: Target[]): void {
   const r = f.rect;
   const x = r.columns >= 80 ? 6 : 2;

@@ -161,8 +161,8 @@ export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 // ---------------------------------------------------------------- clip QA
 //
 // The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
-// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
-// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// step 5): what controller/scripts/clip_qa.py measured on a
+// Stem Blend or a Stem Beats clip, carried on the seam and logged.
 // Log only: nothing reads these numbers to decide anything yet. Thresholds and
 // a veto are later steps, in their own policy module.
 //
@@ -279,6 +279,8 @@ export const seamItemSchema = z.object({
   title: z.string().nullable(),
   artist: z.string().nullable(),
   bpm: z.number().optional(),
+  headBpm: z.number().optional(),
+  tailBpm: z.number().optional(),
   musicalKey: z.string().optional(),
   gainDb: z.number().optional(),
   /** The playable span, after both cues: the queue's own duration ladder. */
@@ -464,6 +466,10 @@ export const seamReadSchema = z.object({
      *  the anchor the forecasts count from; can be past asOf while the jingle
      *  plays. Absent when nothing delayed it. */
     heardAt: z.number().optional(),
+    /** How long the track is on air from startedAt, where the stem clips that
+     *  bring it in or take it out add to `durationSec`, which counts neither.
+     *  Absent when none does. */
+    onAirSec: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

@@ -1,6 +1,6 @@
 # Stem-aware transitions — research & design
 
-*Research notes, July 2026. Status: **Options A and B implemented.** A =
+*Research notes, July 2026. The saved stem cache and this first blend have since been replaced by Stem mixes (#2661, `internals/broadcast.md`). Status then: **Options A and B implemented.** A =
 vocal-aware transitions (tail vocal ranges, sung-ending exit shaping,
 chop-over-voice veto, never-talk-over-a-singer link gating). B = pair-aware
 drain scheduling (`transitions.pairDrain`, the #749 fix), the stem cache
@@ -10,6 +10,11 @@ commercial real-time stem-separation DJ software works under the hood, what
 SUB/WAVE has that maps onto it, and the design that was built.*
 
 ---
+
+> **Update, December 2026 (#2661):** the v1 "beat carry" render, the stems it
+> read from the cache and pick-time stems were removed. Stem mixes now separate
+> two short windows per pair and render a tempo-matched Stem Blend; see
+> `docs/internals/broadcast.md`, Stem mixes. What follows is the original record.
 
 ## TL;DR
 
@@ -251,8 +256,8 @@ Without that mixer fix,
 station crossfades of 0 or 0.1 seconds can shorten a clip seam below its
 0.3-second stamp, so compensating for 0.3 seconds still leaves a stutter.
 
-`bash scripts/stem-seam-test.sh` renders synthetic tracks through the real
-worker and the production annotation writers (cues applied at request
+`bash scripts/stem-seam-test.sh` renders synthetic tracks and a synthetic
+clip through the production annotation writers (cues applied at request
 resolution, as on air), `dj_transition` and `cross` wiring. It lifts mixer code directly from `liquidsoap/radio.liq`
 and checks 0, 0.1 and the mixer default, including an ordinary predecessor
 whose duration stamp can affect a broken mixer's buffers. It checks both

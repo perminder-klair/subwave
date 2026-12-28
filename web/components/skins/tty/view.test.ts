@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTestApp, type Rect } from 'tui';
 import { TTY_THEME } from './term/tuiScreen';
-import { createTtyMotion, drawTty, type TargetId, type TtyLayout, type TtyModel } from './view';
+import { bootRest, createTtyMotion, drawTty, type TargetId, type TtyLayout, type TtyModel } from './view';
 import { fixtureModel } from './view.fixture';
 
 function render(over: Partial<TtyModel> = {}, columns = 140, rows = 40) {
@@ -221,5 +221,22 @@ test('a tall banner title never pushes the scope out', () => {
     const { layout, text } = render({ banner: (_t, _c, maxRows) => tall(maxRows * 2 + 1) }, columns, rows);
     assert.ok(layout.scope, `no scope at ${columns}x${rows}`);
     assert.ok(text.includes('TEARDROP') || text.includes('█'), `no title at ${columns}x${rows}`);
+  }
+});
+
+test('the boot screen sleeps between blinks, and not one frame of it is missed', () => {
+  const at = (t: number) => {
+    const model = fixtureModel({ calm: false, boot: true, playing: false, tunedIn: false, t });
+    const app = createTestApp({ view: f => { drawTty(f, model, createTtyMotion()); }, theme: TTY_THEME, columns: 120, rows: 40, fps: 60 });
+    return app.screen().join('\n');
+  };
+  assert.equal(bootRest({ boot: true, t: 1 }), 0, 'its lines are still printing');
+  assert.equal(bootRest({ boot: false, t: 9 }), 0, 'the face itself never sleeps');
+  for (let t = 1.8; t < 9;) {
+    const quiet = bootRest({ boot: true, t });
+    assert.ok(quiet > 0 && quiet < 0.7, String(quiet));
+    assert.equal(at(t), at(t + quiet - 0.01), 'nothing changes while it sleeps');
+    assert.notEqual(at(t), at(t + quiet + 0.01), 'it wakes for the change');
+    t += quiet + 0.01;
   }
 });

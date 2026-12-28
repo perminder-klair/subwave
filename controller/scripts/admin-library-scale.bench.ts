@@ -12,6 +12,7 @@
 // code under test cannot leak into the next comparison. One process start to
 // finish: the seed runs in-process and a cached seed is only ever copied.
 import { createTempDir } from './test-utils/temp-dir.js';
+import { claimLibraryCreation } from '../src/music/library-db/creator.js';
 import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,6 +125,8 @@ async function seed(dir: string) {
 // One process, no children: the seed lands in workDir directly, and a cached
 // seed is only ever a file copy in either direction.
 process.env.STATE_DIR = workDir;
+// Seeds a scratch library in its own temp dir (music/library-db/creator.ts).
+claimLibraryCreation('bench: scratch library');
 // The coverage route's backend probe has nowhere to go here; fail it fast.
 process.env.ANALYZE_URL ||= 'http://127.0.0.1:9';
 const cached = seedDir ? join(seedDir, 'library.db') : '';

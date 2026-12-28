@@ -5,8 +5,8 @@
 // playlist recipes, show playlist pins — and removes the manifest.
 //
 // Ordering is the point: this must complete BEFORE the post-tag playlist sync,
-// or syncRecipe() sees every recipe's playlist id as vanished and deletes the
-// lot (playlist-sync.ts prunedMissing).
+// or syncRecipe() finds none of the recipes' playlists and skips the lot
+// (playlist-sync.ts `missing`).
 //
 // Playlist ids are the half the manifest CAN'T prove (the walk only confirms
 // song ids), so they are checked against the live playlist index instead — and
@@ -17,13 +17,13 @@
 //                   still lands and the manifest survives for the next attempt.
 //                   Guessing and then deleting the manifest would leave a wrong
 //                   playlist id with no way to notice or retry, and a wrong
-//                   playlist id is not inert — it is a recipe syncAllAfterTag
-//                   deletes as vanished.
+//                   playlist id is not inert — it is a recipe that never
+//                   syncs again.
 // A tiny local HTTP server stands in for Navidrome so the reachable branch is
 // exercised for real, rather than only in the sandbox's unreachable mode.
 //
 // Runs against a temp STATE_DIR set before any src import (dynamic imports
-// below), matching scripts/stem-backfill.test.ts.
+// below), matching scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- id-rotation-state` (folded into `npm run test`).
 
 import test, { after } from 'node:test';

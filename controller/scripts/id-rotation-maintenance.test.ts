@@ -5,6 +5,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLibraryFile } from './test-utils/library-file.js';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -225,6 +226,10 @@ globalThis.fetch = (input, init) => {
 }
 
 if (process.argv[2]) {
+  // A scenario child plays the controller, whose replay (applyRotation) writes the
+  // station playlists: only the process that claimed creation may (#2794).
+  const { claimLibraryCreation } = await import('../src/music/library-db/creator.js');
+  claimLibraryCreation('controller (scenario child)');
   await scenario(process.argv[2]);
 } else {
   for (const [mode, name] of [
@@ -239,6 +244,8 @@ if (process.argv[2]) {
   ]) {
     test(name, { timeout: 30_000 }, () => {
       const state = mkdtempSync(join(tmpdir(), 'rotation-maintenance-'));
+      // The library a station's controller made first: a child never creates it.
+      createLibraryFile(state);
       try {
         const result = spawnSync(process.execPath, ['--import', 'tsx', self, mode], {
           env: { ...process.env, STATE_DIR: state }, encoding: 'utf8', timeout: 25_000,

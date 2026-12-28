@@ -44,6 +44,9 @@ export interface SeamReadInput {
   /** queue.upcomingTiming(), index-aligned with `upcoming`. */
   timing: { durationSec: number | null; airsInSec: number | null }[];
   currentDurationSec: number | null;
+  /** How long it is on air where stem clips add to that (queue/pure.ts
+   *  onAirSecWith), or null. */
+  currentOnAirSec?: number | null;
   crossfadeSec: number | null;
   enabledEffects: readonly TransitionEffect[];
   markers: SeamMarkers;
@@ -92,6 +95,8 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     title: t.title ?? null,
     artist: t.artist ?? null,
     ...bpmAndKey(item),
+    headBpm: item.libraryMix?.headBpm,
+    tailBpm: num(item.libraryMix?.tailBpm),
     gainDb: num(t.gainDb),
     durationSec: tenth(durationSec),
     sent,
@@ -145,6 +150,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       ? {
           ...projectItem(current, input.currentDurationSec),
           startedAt: input.currentStartedAtMs ?? undefined,
+          ...(input.currentOnAirSec != null ? { onAirSec: tenth(input.currentOnAirSec) } : {}),
           ...(input.currentHeardAtMs != null ? { heardAt: Math.round(input.currentHeardAtMs) } : {}),
           seamIn: { label: input.currentSeamLabel ?? null, source: 'recorded' },
         }
@@ -247,6 +253,12 @@ export function noteSpokenClip(clip: {
   // Lines are recorded as they air, but two awaits can settle out of order.
   spokenClips.sort((a, b) => a.startedAt - b.startedAt);
   if (spokenClips.length > SPOKEN_MAX) spokenClips.splice(0, spokenClips.length - SPOKEN_MAX);
+}
+
+/** The operator stopped this clip `heardMs` in (#2759). */
+export function cutSpokenClip(voiceId: string, heardMs: number): void {
+  const clip = spokenClips.find(c => c.voiceId === voiceId);
+  if (clip) clip.durationSec = tenth(heardMs / 1000);
 }
 
 // Test seam: forget every recorded clip.

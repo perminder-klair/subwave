@@ -40,9 +40,11 @@ const PLAN_TTL_MS = 10 * 60_000;
 
 export class CleanupConflict extends Error {}
 
-const freshRun = 'Cache contents, style or mount changed. Run a new dry run.';
-function currentStyle(): Style {
-  return settings.get().transitions.stemsStyle;
+const freshRun = 'The cache, Stem mixes or the mount changed. Check the space used again.';
+// The cache in use, which is never cleaned up: New Style's while stem mixes
+// are on, none while they are off. Legacy's is never in use, so it can always go.
+function currentStyle(): Style | null {
+  return settings.get().transitions.stemMixes ? 'new-style' : null;
 }
 
 async function assertCurrent(style: Style, identity: string): Promise<void> {
@@ -158,8 +160,8 @@ export function createStemCleanup(protectedIds: () => ReadonlySet<string>) {
 
   return {
     async preview(style: Style, choice: Choice) {
-      if (style === currentStyle()) throw new CleanupConflict('Cleanup is available for the inactive stem style.');
-      if (style === 'legacy' && choice === 'stale') throw new CleanupConflict('Stale window cleanup is for New Style.');
+      if (style === currentStyle()) throw new CleanupConflict('Stem mixes are using this cache. Turn them off to delete it.');
+      if (style === 'legacy' && choice === 'stale') throw new CleanupConflict('Only stems kept for stem mixes can be stale.');
       const status = await online();
       if (!status.online) throw new CleanupConflict(status.message ?? 'The stems mount is offline.');
       const root = await openStemRoot(cache.stemsRoot());

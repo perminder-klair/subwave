@@ -14,12 +14,19 @@ export interface IdleWindow {
 /** `subsonic_id` drives MediaSession artwork via the `/api/cover/:id` proxy;
  *  jingles and scanning have no id. */
 export interface NowPlayingTrack {
+  /** When the file on air reached the final mix (epoch ms): the track's start,
+   *  or, past a stem clip, where its own file took over from the clip. */
   outputStartedAt?: number;
+  /** When the track itself did, its stem clip included. */
+  outputTrackStartedAt?: number;
   title?: string;
   artist?: string;
   album?: string;
   year?: number;
+  /** The span of its own file it airs, in seconds. */
   duration?: number;
+  /** How long it is on air, where stem clips add to `duration`; else absent. */
+  onAirSec?: number;
   subsonic_id?: string;
   // Merged in from the library DB. A not-yet-tagged track omits all of these.
   genre?: string | null;

@@ -74,14 +74,14 @@ test('the catalogue, the normaliser and the validator', () => {
   // normaliser drops, and one it accepts reads the same through both.
   const rows: Array<[string, unknown]> = [
     ['djAgentPick', ' a '], ['djAgentPick', ''], ['djAgentPick', '   '], ['djAgentPick', 3], ['djAgentPick', null],
-    ['djAgentPick', 'x'.repeat(200)], ['djAgentPick', 'x'.repeat(201)], ['nope', 'a'], ['tag-library-batch', 'a'],
+    ['djAgentPick', 'x'.repeat(256)], ['djAgentPick', 'x'.repeat(257)], ['nope', 'a'], ['tag-library-batch', 'a'],
   ];
   for (const [k, m] of rows) {
     let strict: Record<string, string> | null = null;
     try { strict = validateCallModels({ [k]: m }, 'llm.callModels'); } catch { /* refused */ }
     assert.deepEqual(normalizeCallModels({ [k]: m }), strict ?? {}, `${k}: ${JSON.stringify(m)}`);
   }
-  assert.throws(() => validateCallModels({ djAgentPick: 'x'.repeat(201) }, 'llm.callModels'), /llm\.callModels\.djAgentPick is longer than 200 characters/);
+  assert.throws(() => validateCallModels({ djAgentPick: 'x'.repeat(257) }, 'llm.callModels'), /llm\.callModels\.djAgentPick is longer than 256 characters/);
   assert.equal(callModelFor({ djAgentPick: 'tools' }, 'djAgentPick'), 'tools');
   assert.equal(callModelFor({ djAgentPick: 'tools' }, 'generateLink'), undefined, 'no row: the leg keeps its own model');
   assert.equal(callModelFor(undefined, 'djAgentPick'), undefined);

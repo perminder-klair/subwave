@@ -1,5 +1,7 @@
-// The analyzer writes cached head/tail stems on the shared volume. The controller manages
-// paths and evicts by the same priority the backfill uses.
+// The stems volume. Stem mixes keep their recent windows here (pick-window-cache.ts).
+// Older stations also hold a folder of saved stems per track; nothing writes or
+// mixes from those any more (#2661), so they are only measured, evicted to the
+// budget by stem priority, moved with an id and deleted.
 
 import { claimStemCacheGate } from './stem-cache-gate.js';
 import { access, constants, readdir, stat, rm, readFile, mkdir, chmod, writeFile } from 'node:fs/promises';
@@ -9,8 +11,7 @@ import { config } from '../config.js';
 import * as settings from '../settings.js';
 import * as db from './library-db.js';
 import * as likes from '../broadcast/likes.js';
-import { evictQueuedLast, stemEvictionOrder, UNKNOWN_TRACK_PRIORITY } from './stem-priority.js';
-import { HEAD_META, TAIL_META, UNKNOWN_STAMP, parseStemStamp, windowUsable, type StemStamp } from './stem-provenance.js';
+import { stemEvictionOrder, UNKNOWN_TRACK_PRIORITY } from './stem-priority.js';
 import { mapPool } from '../util/async-pool.js';
 import type { StemScanOpts } from './library-db.js';
 import { stemRootIdentity } from './stem-root-identity.js';
@@ -19,12 +20,11 @@ import {
   _journalStepsForTests, appendLines, dropJournal, ensureJournal, newSessionId, readJournal, trimJournal, type JournalRead,
 } from './stem-usage-journal.js';
 import {
-  closeLine, inFlightKey, journalAccounts, openLine, passOpenLine, procStartTime, settleDecision, unknownLine, walkReconcile,
-  UNNAMED_DIRS, type InFlight, type JournalMark, type SessionDir, type WalkReconcile,
+  closeLine, inFlightKey, journalAccounts, openLine, procStartTime, settleDecision, unknownLine, walkReconcile,
+  type InFlight, type JournalMark, type SessionDir, type WalkReconcile,
 } from './stem-usage-policy.js';
 
 export const STEM_NAMES = ['drums', 'bass', 'other', 'vocals'] as const;
-export type StemWindow = 'head' | 'tail';
 // Feature-owned workspaces share the configured stems volume, not the track-id namespace.
 export const PICK_WINDOW_DIR = /^\.pick-window-v1-[0-9a-f]{64}-[0-9a-f]{64}$/;
 export const STEM_FEATURE_DIRS = new Set(['stemblends', 'stembeats']);
@@ -64,76 +64,12 @@ export function dirFor(trackId: string): string {
   return path.join(stemsRoot(), safe);
 }
 
-export function stemPath(trackId: string, window: StemWindow, stem: string): string {
-  return path.join(dirFor(trackId), `${window}-${stem}.flac`);
-}
-
-// Whether a track has a complete stem set for the window; the render is
-// cache-hit-only, so "all four present" is the eligibility fact. The tail window
-// also needs its alignment sidecar (tail-meta.json: decoded duration + the exact
-// tail offset the stems were cut at), without which the bar grid misaligns.
-// And the window must be cut from the recording the row measured (#2238,
-// stem-provenance.ts): its stamp agrees with the other window's and with the
-// row's tracks.file_size, read here so no caller can leave the check out
-// (`expect.fileSize` overrides it, for tests; no library open reads unknown,
-// which judges nothing). A mismatch is a plain miss: nothing is evicted here.
-export async function hasWindow(
-  trackId: string,
-  window: StemWindow,
-  expect: { fileSize?: number | null } = {},
-): Promise<boolean> {
-  try {
-    const expectedFileSize = 'fileSize' in expect ? expect.fileSize : rowFileSize(trackId);
-    const files = STEM_NAMES.map(s => stemPath(trackId, window, s));
-    if (window === 'tail') files.push(path.join(dirFor(trackId), TAIL_META));
-    const checks = await Promise.all(
-      files.map(f => stat(f).then(st => st.size > 0, () => false)),
-    );
-    if (!checks.every(Boolean)) return false;
-    const [own, other] = await Promise.all([
-      readStemStamp(trackId, window),
-      readStemStamp(trackId, window === 'head' ? 'tail' : 'head'),
-    ]);
-    // An unreadable stamp of its own is no evidence; the tail's sidecar is
-    // the render's alignment, so an unreadable one is a miss as it always was
-    // at render time. An unreadable other window is judged when it is read.
-    if (own === 'unreadable') return false;
-    return windowUsable({
-      own: own ?? UNKNOWN_STAMP,
-      other: other === 'unreadable' ? null : other,
-      expectedFileSize,
-    });
-  } catch {
-    return false;
-  }
-}
-
-function rowFileSize(trackId: string): number | null {
-  return db.getDb() ? db.trackFileSize(trackId) : null;
-}
-
-// A window's provenance stamp: null when its meta file is absent (a head from
-// before the stamps), 'unreadable' when it is there but does not parse.
-async function readStemStamp(trackId: string, window: StemWindow): Promise<StemStamp | null | 'unreadable'> {
-  let text: string;
-  try {
-    text = await readFile(path.join(dirFor(trackId), window === 'head' ? HEAD_META : TAIL_META), 'utf8');
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? null : 'unreadable';
-  }
-  try {
-    return parseStemStamp(JSON.parse(text)) ?? 'unreadable';
-  } catch {
-    return 'unreadable';
-  }
-}
-
 // Stems share marker. A relocated cache usually lives on a network mount
 // (STEMS_DIR), and an unmounted share looks exactly like an empty cache: the
-// mount point is still there, with nothing in it. Read as "empty", that sends
-// the backfill off to re-separate the whole budget onto the local disk, and
-// stamps those tracks as attempted. So the cache carries a marker file at its
-// root, and nothing writes, backfills or sweeps without it.
+// mount point is still there, with nothing in it. Read as "empty", that
+// sends new windows to the local disk under the mount point and counts the share
+// as gone. So the cache carries a marker file at its root, and nothing writes or
+// sweeps without it.
 export const STEMS_MARKER = '.subwave-stems';
 
 export type StemsRootAction = 'ok' | 'adopt' | 'create' | 'offline' | 'none';
@@ -161,7 +97,7 @@ export function stemsRootDecision(opts: {
 }
 
 export interface StemsRootStatus {
-  // true = stems may be written, backfilled and swept.
+  // true = stems may be written and swept.
   online: boolean;
   action: StemsRootAction;
   // Set when offline, or when an existing cache could not take the marker:
@@ -200,7 +136,7 @@ async function writeMarker(root: string): Promise<string | undefined> {
   }
   await writeFile(
     path.join(root, STEMS_MARKER),
-    JSON.stringify({ createdAt: new Date().toISOString(), note: 'SUB/WAVE stem cache root; stems are only written, backfilled and swept while this file is present' }) + '\n',
+    JSON.stringify({ createdAt: new Date().toISOString(), note: 'SUB/WAVE stem cache root; stems are only written and swept while this file is present' }) + '\n',
   );
   return warnings.length > 0 ? warnings.join('\n') : undefined;
 }
@@ -254,7 +190,7 @@ export async function stemsRootStatus(opts: { prepare?: boolean; readOnly?: bool
       action,
       message:
         `Stem cache: ${root} is empty and has no ${STEMS_MARKER} marker, but the library has stems recorded for some tracks. ` +
-        'If the stems share is not mounted, mount it; stems are not written, backfilled or swept until the marker is back. ' +
+        'If the stems share is not mounted, mount it; stems are not written or swept until the marker is back. ' +
         `To start an empty cache on purpose, create the file ${path.join(root, STEMS_MARKER)}.`,
     };
   }
@@ -265,42 +201,6 @@ export async function stemsRootStatus(opts: { prepare?: boolean; readOnly?: bool
 // a corrupt/zero setting can't collapse the cache to nothing.
 export function budgetBytes(): number {
   return Math.max(1, Number(settings.get()?.audio?.stemCacheGb) || 15) * 1024 ** 3;
-}
-
-// Cold-start guess at one track's cached stem set, and the ceiling the admin UI
-// quotes. Only used to SIZE a backfill, never to account for real usage (that
-// walks the dirs). Real caches run well under it, so once enough dirs exist the
-// measured average takes over (estimateTrackBytes).
-export const APPROX_TRACK_BYTES = 25 * 1024 ** 2;
-
-// How many dirs the cache needs before its own average outranks the guess —
-// a handful of outliers must not swing the backfill sizing.
-export const MEASURED_MIN_DIRS = 50;
-
-// Floor for the measured average: failed/near-empty dirs would otherwise report
-// a tiny per-track cost and oversize the backfill.
-const MIN_TRACK_BYTES = 8 * 1024 ** 2;
-
-// Pure sizing seam (pinned by scripts/stem-cache-sweep.test.ts): what one
-// cached track costs, given what's actually on disk.
-export function estimateTrackBytes(totalBytes: number, dirCount: number): number {
-  if (dirCount < MEASURED_MIN_DIRS) return APPROX_TRACK_BYTES;
-  return Math.max(MIN_TRACK_BYTES, Math.round(totalBytes / dirCount));
-}
-
-// Pure per-track gate for the analysis pass (#1257): stems ride along with every
-// analysis when the cache is on, but must not grow it past the budget. An
-// existing dir spends no slot; its possible growth is measured after the pass.
-export function stemWriteDecision(opts: {
-  cacheOn: boolean;
-  slotsLeft: number;
-  hasExistingDir: boolean;
-}): { want: boolean; consumesSlot: boolean } {
-  if (!opts.cacheOn) return { want: false, consumesSlot: false };
-  if (opts.hasExistingDir) return { want: true, consumesSlot: false };
-  return opts.slotsLeft > 0
-    ? { want: true, consumesSlot: true }
-    : { want: false, consumesSlot: false };
 }
 
 // How many track dirs one walk measures at once. Each dir is a readdir plus a
@@ -331,7 +231,7 @@ async function measureDir(dir: string): Promise<{ dir: string; bytes: number; mt
   }
 }
 
-// Walks of the cache root since start (scanDirs + cachedTrackIdSet). Tests
+// Walks of the cache root since start (scanDirs). Tests
 // read it to pin which paths walk the cache: on a NAS a full walk takes minutes.
 let cacheWalks = 0;
 export function _cacheWalksForTests(): number {
@@ -366,9 +266,7 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
 // on a network share, takes minutes. Nearly every hour nothing has changed, so
 // the last walk's totals are kept in <stateDir>/stem-cache-usage.json and
 // reused while they can be trusted:
-// - the analysis pass writes stem dirs in bulk: it marks the snapshot
-//   `pending` while it runs and adds the dirs it wrote when it ends;
-// - every other writer that changes a stem dir (a pick-time separation, a
+// - every writer that changes a stem dir (a stem window kept for reuse, a
 //   replaced file's stems dropped by forgetStems, the orphan purge's moves, an
 //   id rotation's renames, the sweep's own evictions) brackets each dir in the
 //   usage journal, <stateDir>/stem-cache-usage.journal, and settles what it
@@ -381,8 +279,8 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
 //   being written, and stores its figure at the journal's end, holding what it
 //   counted for the writes still open (`inFlight`), so a separation that
 //   settles during or after it is counted against that. Before the journal, any
-//   change during a walk left its figure stale, which with pick-time stems on
-//   and a 16-minute walk on a share was most hours, in runs;
+//   change during a walk left its figure stale, which with a 16-minute walk on
+//   a share could be most hours, in runs;
 // - a change that cannot be counted exactly (a delete refused part-way, a
 //   separation that timed out with the worker perhaps still writing) marks it
 //   `stale` (markUsageStale): the next read walks, and until then the figure
@@ -393,12 +291,11 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
 //   opening is not live (writerAlive: its pid gone, or reused by a process
 //   with another start identity; or past OPEN_MAX_AGE_MS), whether it lies
 //   past the position or the snapshot holds it in `inFlight` (#2352);
-// - anything else (dirs deleted or copied in by hand, a pass that died before
-//   settling) is caught by a full walk at least every SNAPSHOT_MAX_AGE_MS.
+// - anything else (dirs deleted or copied in by hand) is caught by a full walk at least every SNAPSHOT_MAX_AGE_MS.
 //
 // Two processes share these files: the controller (the hourly sweep, pick-time
 // separations, the purge, most reads) and the tagger child (forgetStems, id
-// rotations, the analysis pass and its reads). In this process every
+// rotations). In this process every
 // read-and-write of the snapshot runs under one lock (underUsageLock); across
 // the two, the journal's order is what keeps a figure from being trusted and
 // wrong. The orderings, for a walk W and a writer X in either process (X opens
@@ -429,8 +326,6 @@ async function scanDirs(): Promise<Array<{ dir: string; bytes: number; mtimeMs: 
 // - The journal missing, unreadable or unwritable: no figure is trusted (a
 //   writer that cannot record its change removes the journal), today's walk.
 export const SNAPSHOT_MAX_AGE_MS = 24 * 3600_000;
-// A pass that has been "running" longer than this is treated as dead.
-const PENDING_MAX_AGE_MS = 48 * 3600_000;
 let snapshotUntrusted = false;
 
 export interface UsageSnapshot {
@@ -444,20 +339,15 @@ export interface UsageSnapshot {
   // Last FULL walk; the snapshot is stale once this is older than the max age.
   measuredAt: string;
   updatedAt: string;
-  // An analysis pass that may be writing stem dirs right now. `start` is its
-  // process's start identity (as on a journal opening, writerAlive): a pid
-  // reused after the pass died, as under tini after a restart, must not keep
-  // the pass "running" (and the hourly sweep standing down) for
-  // PENDING_MAX_AGE_MS. A mark without one (written before #2352, or where
-  // /proc cannot be read) is judged on its pid alone.
-  pending?: { pid: number; since: string; start?: string };
-  // The cache changed outside the pass and the sweep: these are last-known totals.
+  // Written by versions whose analysis pass saved stems (before #2661). One
+  // still here was never settled, so the totals are not trusted.
+  pending?: unknown;
+  // The cache changed in a way no writer could count: these are last-known totals.
   stale?: boolean;
   // Bytes in `bytes` the last over-budget sweep could not delete (folders this
   // user cannot open, sweep()). Only that sweep measures them; every writer
   // that keeps the totals keeps this with them, and a full walk, which does not
-  // probe, drops it. Absent = none known. pick-stems-policy.ts budgetVeto
-  // judges the rest, because the sweep leaves these out of its own budget check.
+  // probe, drops it. Absent = none known.
   // Set only through buildSnapshot, and read only through unevictableOf.
   unevictableBytes?: number;
   // The usage journal position these totals account for. Absent: a snapshot
@@ -475,7 +365,7 @@ export interface UsageSnapshot {
 declare const BUILT: unique symbol;
 type BuiltSnapshot = UsageSnapshot & { readonly [BUILT]: true };
 
-export type SnapshotVerdict = 'use' | 'walk' | 'pass-running';
+export type SnapshotVerdict = 'use' | 'walk';
 
 // Pure seam (scripts/stem-cache-snapshot.test.ts): may this snapshot stand in
 // for a walk, and why not? The reason is what a walk logs before it starts,
@@ -485,22 +375,13 @@ export function judgeSnapshot(opts: {
   snap: UsageSnapshot | null;
   root: string;
   nowMs: number;
-  pendingAlive: boolean;
 }): { verdict: SnapshotVerdict; reason: string } {
   const { snap } = opts;
   const walk = (reason: string) => ({ verdict: 'walk' as const, reason });
   if (!snap) return walk('no stored size');
   if (snap.version !== 1 || snap.root !== opts.root) return walk('the stored size is for another cache root');
   if (!Number.isFinite(snap.bytes) || !Number.isFinite(snap.dirs)) return walk('the stored size is malformed');
-  if (snap.pending) {
-    const since = Date.parse(snap.pending.since);
-    const fresh = Number.isFinite(since) && opts.nowMs - since < PENDING_MAX_AGE_MS;
-    // A live pass settles the budget itself when it ends; a dead one may have
-    // written dirs nobody counted.
-    return opts.pendingAlive && fresh
-      ? { verdict: 'pass-running', reason: 'a pass is writing stems' }
-      : walk('a pass that wrote stems did not settle');
-  }
+  if (snap.pending) return walk('a pass that wrote stems did not settle');
   if (snap.stale) return walk('the stored size was marked stale');
   const measured = Date.parse(snap.measuredAt);
   if (!Number.isFinite(measured)) return walk('the stored size is malformed');
@@ -622,12 +503,7 @@ async function readUsageState(): Promise<UsageState> {
     journal = await readJournal();
     snap = await readSnapshot();
   }
-  const judged = judgeSnapshot({
-    snap,
-    root: stemsRoot(),
-    nowMs: Date.now(),
-    pendingAlive: snap?.pending ? writerAlive(snap.pending.pid, snap.pending.start) : false,
-  });
+  const judged = judgeSnapshot({ snap, root: stemsRoot(), nowMs: Date.now() });
   let { verdict, reason } = judged;
   const ownVerdict = snapshotUntrusted && verdict === 'use' ? 'walk' : verdict;
   if (verdict === 'use' && !journalAccounts(snap?.journal, journal, { inFlight: snap?.inFlight, nowMs: Date.now(), alive: writerAlive })) {
@@ -746,12 +622,6 @@ export class StemDirWrites {
       // One the next read walks for anyway (none, stale, over a day old) is
       // left to that walk as it is.
       if (!snap || state.ownVerdict === 'walk') return 'untrusted';
-      // A pass writing settles onto its own base, and a dir it wrote could be
-      // among these: flagged stale, which makes its settle walk.
-      if (state.ownVerdict === 'pass-running') {
-        await markSnapshotStale();
-        return 'untrusted';
-      }
       const decision = settleDecision({
         mark: snap.journal,
         inFlight: snap.inFlight,
@@ -819,18 +689,6 @@ function writerAlive(pid: number, start: string | undefined): boolean {
   return actual !== null && actual === start;
 }
 
-// The pending mark this process writes, and whether a mark is this process's
-// own: its pid, and its start identity when the mark carries one, so a
-// restarted process with its predecessor's pid never takes that pass's mark
-// for its own.
-function ownPendingMark(): NonNullable<UsageSnapshot['pending']> {
-  return { pid: process.pid, since: new Date().toISOString(), ...(OWN_START !== null ? { start: OWN_START } : {}) };
-}
-
-function isOwnPending(p: UsageSnapshot['pending']): boolean {
-  return p?.pid === process.pid && (p.start === undefined || p.start === OWN_START);
-}
-
 function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (pid === process.pid) return true;
@@ -878,9 +736,6 @@ async function finishWalk(o: {
     return { bytes, dirs };
   };
   const now = await readUsageState();
-  // A live pass owns the additive baseline: a read must not count its writes
-  // into that baseline, including when the pass starts during this walk.
-  if (o.mode === 'read' && (o.before.verdict === 'pass-running' || now.verdict === 'pass-running')) return totals();
   const start = o.before.journal;
   let read = now.journal;
   let plan: WalkReconcile = { ok: false, reason: 'the cache kept changing while it was re-measured' };
@@ -942,24 +797,22 @@ async function walkUsage(): Promise<{ bytes: number; dirs: number }> {
 
 // One-scan usage summary. Callers needing more than one figure must use this
 // rather than the singles below, or they pay (and can race) a walk per figure.
-// Served from the snapshot when it can be trusted (see above); a running
-// pass's snapshot is not, since dirs are being added under it.
+// Served from the snapshot when it can be trusted (see above).
 // `unevictableBytes` is the part of `bytes` the last over-budget sweep could
-// not delete; 0 after a walk, which does not probe. `bytes` still counts it,
-// so the pass's headroom and the reported overage are unchanged.
-export async function usage(opts: { rootIdentity?: string } = {}): Promise<{ bytes: number; dirs: number; estTrackBytes: number; unevictableBytes: number }> {
+// not delete; 0 after a walk, which does not probe. `bytes` still counts it.
+export async function usage(opts: { rootIdentity?: string } = {}): Promise<{ bytes: number; dirs: number; unevictableBytes: number }> {
   const { snap, verdict } = await snapshotState();
   if (verdict === 'use' && snap && (!opts.rootIdentity || snap.rootIdentity === opts.rootIdentity)) {
-    return { bytes: snap.bytes, dirs: snap.dirs, estTrackBytes: estimateTrackBytes(snap.bytes - (snap.pickWindowBytes ?? 0), snap.dirs - (snap.pickWindowDirs ?? 0)), unevictableBytes: unevictableOf(snap) };
+    return { bytes: snap.bytes, dirs: snap.dirs, unevictableBytes: unevictableOf(snap) };
   }
   const { bytes, dirs } = await walkUsage();
-  return { bytes, dirs, estTrackBytes: estimateTrackBytes(bytes, dirs), unevictableBytes: 0 };
+  return { bytes, dirs, unevictableBytes: 0 };
 }
 
 // The STORED cache size, for a surface that must answer at once (the stem
 // budget field). Never walks: a walk of a large cache on a network share
 // takes minutes, and this is read whenever the Settings page opens. A
-// snapshot the sweep would not trust (older than a day, a pass writing) is
+// snapshot the sweep would not trust (older than a day) is
 // still reported, flagged, because an operator about to lower the budget is
 // better served by an old figure with its age than by none. Null when there
 // is no usable snapshot of THIS root.
@@ -968,14 +821,11 @@ export interface StoredUsage {
   dirs: number;
   pickWindowBytes?: number;
   pickWindowDirs?: number;
-  estTrackBytes: number;
   /** Last full walk. */
   measuredAt: string;
   updatedAt: string;
-  /** The sweep would use this figure as is (measured within a day, no pass writing). */
+  /** The sweep would use this figure as is (measured within a day). */
   fresh: boolean;
-  /** An analysis pass is adding stems right now; the figure is a floor. */
-  passRunning: boolean;
   /** The cache changed since this was measured by more than a writer could count; the sweep re-measures it. */
   stale: boolean;
 }
@@ -990,156 +840,11 @@ export async function storedUsage(opts: { rootIdentity?: string } = {}): Promise
     dirs: snap.dirs,
     pickWindowBytes: snap.pickWindowBytes || undefined,
     pickWindowDirs: snap.pickWindowDirs || undefined,
-    estTrackBytes: estimateTrackBytes(snap.bytes - (snap.pickWindowBytes ?? 0), snap.dirs - (snap.pickWindowDirs ?? 0)),
     measuredAt: snap.measuredAt,
     updatedAt: snap.updatedAt,
     fresh: verdict === 'use',
-    passRunning: verdict === 'pass-running',
     stale: snap.stale === true || !journalAccounts(snap.journal, journal, { inFlight: snap.inFlight, nowMs: Date.now(), alive: writerAlive }),
   };
-}
-
-// The pass that marked the snapshot in this process, or that was refused the
-// mark: its journal opening, closed when it settles.
-let passSession: string | null = null;
-
-// The analysis pass marks the snapshot while it may write stem dirs. Called
-// after its headroom read, so that read could still use the snapshot. The
-// journal records the pass either way (an opening of dirs it does not name),
-// so that no walk in the other process stores a trusted figure while it
-// writes: with the mark refused (the snapshot was not trusted already), there
-// is no pending mark to stop one, and a walk would store a partial figure.
-export async function markPassPending(): Promise<boolean> {
-  passSession = newSessionId();
-  const recorded = await appendLines([passOpenLine(passSession, Date.now(), process.pid, OWN_START)]);
-  return underUsageLock(async () => {
-    const { snap, verdict } = await readUsageState();
-    if (!recorded || verdict !== 'use' || !snap) {
-      snapshotUntrusted = true;
-      if (!recorded) await journalLost();
-      return false;
-    }
-    return writeSnapshot(buildSnapshot(
-      { ...snap, pending: ownPendingMark(), updatedAt: new Date().toISOString() },
-      unevictableOf(snap),
-    ));
-  });
-}
-
-// Bytes on disk under one track dir (one readdir + a stat per file).
-async function dirBytes(dir: string): Promise<number | null> {
-  try {
-    let bytes = 0;
-    for (const f of await readdir(dir)) {
-      try { bytes += (await stat(path.join(dir, f))).size; } catch { /* vanished */ }
-    }
-    return bytes;
-  } catch {
-    return null; // never written (failed separation, or offline)
-  }
-}
-
-// End of an analysis pass: add the NET-NEW dirs it allocated to the snapshot
-// (measuring just those), clear the pending mark, and say whether the cache is
-// still inside the budget. Existing dirs may gain a missing tail, so a pass
-// that rewrote one invalidates the snapshot and takes a full walk instead, as
-// does one a purge marked stale mid-pass, since its base no longer holds, or
-// one another writer changed the cache under (its close lies past the
-// snapshot's position: settleDecision refuses).
-// An untrusted settlement also invalidates old totals, even if its file remains.
-export async function settlePassWrites(
-  newTrackIds: Iterable<string>,
-  budget = budgetBytes(),
-  { rewroteExisting = false }: { rewroteExisting?: boolean } = {},
-): Promise<{ bytes: number; dirs: number; withinBudget: boolean } | null> {
-  const session = passSession;
-  passSession = null;
-  const closed = session ? await appendLines([closeLine(session, UNNAMED_DIRS)]) : true;
-  return underUsageLock(async () => {
-    if (!closed) await journalLost();
-    const snap = await readSnapshot();
-    const journal = await readJournal();
-    const mine = isOwnPending(snap?.pending);
-    const base = snapshotVerdict({ snap, root: stemsRoot(), nowMs: Date.now(), pendingAlive: true });
-    if (snapshotUntrusted || rewroteExisting || !snap || !mine || base !== 'pass-running' || snap.stale || !session || !closed) {
-      snapshotUntrusted = true;
-      return null;
-    }
-    // Past the pass's own opening and close, as a writer of no named dir.
-    const decision = settleDecision({ mark: snap.journal, inFlight: snap.inFlight, journal, session, dirs: [] });
-    if (decision.kind !== 'apply') {
-      snapshotUntrusted = true;
-      return null;
-    }
-    let bytes = snap.bytes;
-    let dirs = snap.dirs;
-    for (const id of newTrackIds) {
-      const b = await dirBytes(dirFor(id));
-      if (b === null) continue;
-      bytes += b;
-      dirs += 1;
-    }
-    // The pass adds dirs and deletes none outside its own sweep, so the stuck
-    // bytes the last sweep found are still part of the total.
-    const settled = buildSnapshot(
-      {
-        ...snap, pending: undefined, bytes, dirs, updatedAt: new Date().toISOString(),
-        journal: decision.mark, inFlight: decision.inFlight,
-      },
-      unevictableOf(snap),
-    );
-    if (!(await writeSnapshot(settled))) return null;
-    return { bytes, dirs, withinBudget: bytes <= budget };
-  });
-}
-
-// Bytes under one track's dir, null when it has none.
-export async function trackDirBytes(trackId: string): Promise<number | null> {
-  return dirBytes(dirFor(trackId));
-}
-
-// A pick-time separation's writes (broadcast/pick-stems.ts): opened before
-// the worker is asked, so a walk that lands during the separation knows the
-// dir is being written, and settled when it answers (settleTrackWrite), which
-// adds what the dir grew by against whatever the snapshot holds for it then.
-export async function beginTrackWrite(trackId: string): Promise<StemDirWrites> {
-  const writes = new StemDirWrites();
-  await writes.touch(path.basename(dirFor(trackId)));
-  return writes;
-}
-
-// After a pick-time separation: add what the track's dir grew by to the
-// snapshot, so the hourly sweep's budget check counts it without a walk.
-export async function settleTrackWrite(_trackId: string, writes: StemDirWrites): Promise<void> {
-  await writes.settle();
-}
-
-// A separation that timed out: the worker may still be writing, so nothing
-// measured now is its final. The snapshot is marked stale, as before.
-export async function abandonTrackWrite(writes: StemDirWrites): Promise<void> {
-  await writes.abandon();
-}
-
-// Track ids with a stem dir on disk: one readdir, no per-dir walk. The analysis
-// pass snapshots this to tell a rewrite from net-new growth (stemWriteDecision).
-export async function cachedTrackIdSet(): Promise<Set<string>> {
-  cacheWalks += 1;
-  try {
-    // Dot entries (the marker, the orphan quarantine) are not track ids.
-    return new Set((await readdir(stemsRoot())).filter(n => !n.startsWith('.') && !STEM_FEATURE_DIRS.has(n)));
-  } catch {
-    return new Set(); // no cache dir yet
-  }
-}
-
-// Approximately how many more tracks the budget holds. The stem backfill caps
-// its scope at this so it never separates tracks the sweep evicts minutes later
-// (#1257); 0 = full, and the backfill stands down. `budget` defaults to the
-// operator's setting; an explicit value mirrors sweep(budget).
-export async function headroomTracks(budget = budgetBytes()): Promise<number> {
-  const u = await usage();
-  const free = budget - u.bytes;
-  return free <= 0 ? 0 : Math.floor(free / u.estTrackBytes);
 }
 
 // Read already-loaded likes synchronously. Loading them in the tagger child could create a
@@ -1175,11 +880,10 @@ function withPriorities(
 }
 
 // Drop the stem dirs of tracks whose file was replaced at the same path
-// (library-db.clearTrackAudio cleared their stamps): the render is cache-hit-
-// only (hasWindow), so stems cut from the old audio would otherwise keep
-// playing under the new file. Never touches an offline root (an unmounted
-// share). Best-effort, like the sweep: a dir that refuses is counted, and its
-// cleared stamp has the backfill separate the track again either way.
+// (library-db.clearTrackAudio cleared their stamps): stems cut from the old
+// audio are no use to anything. Never touches an offline root (an unmounted
+// share). Best-effort, like the sweep: a dir that refuses is counted, and
+// the sweep or Delete old stems gets it later.
 export async function forgetStems(trackIds: readonly string[]): Promise<{ removed: number; failed: number; offline?: string }> {
   if (trackIds.length === 0) return { removed: 0, failed: 0 };
   const release = claimStemCacheGate();
@@ -1218,8 +922,8 @@ async function forgetStemsWithGate(trackIds: readonly string[]): ReturnType<type
       writes.unknown();
     }
   }
-  // The usage snapshot still counts those dirs' bytes, which would size the
-  // backfill too small (headroomTracks). They were measured before and after
+  // The usage snapshot still counts those dirs' bytes, which would keep
+  // the budget looking fuller than it is. They were measured before and after
   // the delete, so the totals move by exactly that, and the next read needs no
   // walk. What cannot be counted marks the snapshot stale in the file, not just
   // in this process: the walk that drops stems is the tagger's, and whichever
@@ -1239,12 +943,9 @@ async function canDeleteInside(dir: string): Promise<boolean> {
 // and overBudgetBytes so callers can expose deletion failures; retry failed deletions next
 // sweep. #1257. A folder that can't be deleted stays in the reported overage but leaves the
 // budget check: counting it would delete every folder that can go, and free nothing it holds.
-// `keepLast` names tracks still waiting to air, whose dirs go after every other
-// (stem-priority.ts evictQueuedLast). Only pick-time stems passes one
-// (pick-stems-policy.ts sweepKeepLast); without it the order is unchanged.
 export async function sweep(
   budget = budgetBytes(),
-  { force = false, keepLast }: { force?: boolean; keepLast?: ReadonlySet<string> } = {},
+  { force = false }: { force?: boolean } = {},
 ): Promise<{
   removed: number;
   freedBytes: number;
@@ -1254,13 +955,13 @@ export async function sweep(
   // unmounted share): the message says why.
   offline?: string;
   // Set when no walk was made: the snapshot showed the cache inside its budget
-  // ('snapshot'), or an analysis pass is writing and will settle it ('pass-running').
-  skipped?: 'snapshot' | 'pass-running' | 'cleanup-running';
+  // ('snapshot'), or a cleanup holds the cache ('cleanup-running').
+  skipped?: 'snapshot' | 'cleanup-running';
 }> {
   const release = claimStemCacheGate();
   if (!release) return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'cleanup-running' };
   try {
-    return await sweepWithGate(budget, { force, keepLast });
+    return await sweepWithGate(budget, { force });
   } finally {
     release();
   }
@@ -1268,7 +969,7 @@ export async function sweep(
 
 async function sweepWithGate(
   budget: number,
-  { force, keepLast }: { force: boolean; keepLast?: ReadonlySet<string> },
+  { force }: { force: boolean },
 ): ReturnType<typeof sweep> {
   const root = await stemsRootStatus({ readOnly: true });
   if (!root.online) {
@@ -1276,10 +977,6 @@ async function sweepWithGate(
   }
   await step('walk:start');
   const before = await snapshotState();
-  // The pass's own end-of-pass sweep is not "a pass running elsewhere".
-  if (before.verdict === 'pass-running' && !isOwnPending(before.snap?.pending)) {
-    return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'pass-running' };
-  }
   if (!force && before.verdict === 'use' && before.snap
     && before.snap.bytes - (before.snap.pickWindowBytes ?? 0) <= budget) {
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0, skipped: 'snapshot' };
@@ -1296,7 +993,7 @@ async function sweepWithGate(
     return { removed: 0, freedBytes: 0, failedDirs: 0, overBudgetBytes: 0 };
   }
 
-  const ordered = evictQueuedLast(stemEvictionOrder(withPriorities(legacyDirs)), keepLast, d => path.basename(d.dir));
+  const ordered = stemEvictionOrder(withPriorities(legacyDirs));
   const canGo = await mapPool(ordered, SCAN_CONCURRENCY, d => canDeleteInside(d.dir));
   const stuck = ordered.filter((_, i) => !canGo[i]);
   let removed = 0;
@@ -1329,8 +1026,7 @@ async function sweepWithGate(
       'and are left out of the budget check. Open them as their owner (docs/deployment.md).',
     );
   }
-  // The stuck bytes go in the snapshot beside the total, so pick-time stems
-  // (budgetVeto) can judge the part this sweep can evict, as it did above.
+  // The stuck bytes go in the snapshot beside the total.
   await underUsageLock(async () => {
     if (!recorded) await journalLost();
     await finishWalk({ before, byName: byName(dirs.filter(d => !evicted.has(d.dir))), rootIdentity, mode: 'sweep', unevictable });

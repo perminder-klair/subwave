@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { needsStemGridOptIn, optInToStemGrids } from '../components/admin/settings/stem-grid-opt-in';
+import { asksAboutGrids, stemNote } from '../components/admin/settings/StemMixesCard';
+import { optInToStemGrids } from '../components/admin/settings/stem-grid-opt-in';
 
-test('only New Style without the whole-track opt-in needs confirmation', () => {
-  assert.equal(needsStemGridOptIn('legacy', false), false);
-  assert.equal(needsStemGridOptIn('legacy', true), false);
-  assert.equal(needsStemGridOptIn('new-style', false), true);
-  assert.equal(needsStemGridOptIn('new-style', true), false);
+const saved = (stemMixes: boolean, grids: boolean, stemMixesNotice = false) =>
+  ({ transitions: { stemMixes, stemMixesNotice }, audio: { wholeTrackBeatGrids: grids } });
+
+test('switching stem mixes on asks first only when it turns beat grids on too', () => {
+  assert.equal(asksAboutGrids(undefined), true);
+  assert.equal(asksAboutGrids(saved(false, false)), true);
+  assert.equal(asksAboutGrids(saved(false, true)), false);
+});
+
+test('one note at a time: paused first, then the move from Legacy, and none while off', () => {
+  assert.equal(stemNote(undefined), null);
+  assert.equal(stemNote(saved(false, false, true)), null);
+  assert.equal(stemNote(saved(true, true)), null);
+  assert.equal(stemNote(saved(true, true, true)), 'moved');
+  assert.equal(stemNote(saved(true, false, true)), 'grids-off');
 });
 
 test('confirmation enables the existing grid setting', async () => {

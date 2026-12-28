@@ -48,7 +48,8 @@ import {
 
 // three.js + the bloom pipeline are client-only and heavy, so the galaxy is
 // split out and never server-rendered.
-const ConstellationGalaxy = dynamic(() => import('./ConstellationGalaxy'), {
+const loadGalaxy = () => import('./ConstellationGalaxy');
+const ConstellationGalaxy = dynamic(loadGalaxy, {
   ssr: false,
   loading: () => (
     <div className="cmap cmap-galaxy" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -230,7 +231,9 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
   const libQ = useAdminQuery<LibraryData>({
     key: observatoryKeys.library(maxNodes),
     adminFetch,
-    request: (f, signal) => fetchObservatory(f, maxNodes, signal),
+    request: (f, signal) =>
+      fetchObservatory(f, maxNodes, signal, qc.getQueryData<LibraryData>(observatoryKeys.library(maxNodes))),
+    structuralSharing: false,
     timeoutMs: BULK_READ_TIMEOUT_MS,
     staleTime: 60_000,
     refetchInterval: BULK_REFRESH_MS,
@@ -243,6 +246,10 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
   const loading = libQ.isFetching;
   const error = libQ.error ? actionError(libQ.error) : null;
   const reload = useCallback(() => void libQ.refetch(), [libQ]);
+
+  // Fetched beside the map, not once it lands: the galaxy only mounts with a
+  // library to draw. A failure is the mount's to report.
+  useEffect(() => void loadGalaxy().catch(() => {}), []);
 
   const [q, setQ] = useState(init.q);
   // `matched` scans every node, so debounce a burst of keys into one scan.
@@ -977,7 +984,7 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
               (proj.running ? (
                 <div className="rail-proj">
                   <span className="rail-proj-live t-caption">
-                    <span className="obs-live-dot" /> PROJECTING SOUND MAP…
+                    <span className="obs-live-dot busy" /> PROJECTING SOUND MAP…
                   </span>
                   {projLastLine && <span className="ad-muted t-caption rail-proj-log">{projLastLine}</span>}
                 </div>
@@ -1027,7 +1034,7 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
                 disabled={!onAirNode}
                 title={onAirNode ? 'Fly to the track on air' : 'The track on air is not on this map'}
               >
-                <span className="obs-live-dot" />
+                <span className="obs-live-dot" key={onAir.id} />
                 <span className="stage-onair-t">
                   <span className="t-caption ad-muted">ON AIR</span>
                   <span className="stage-onair-title">

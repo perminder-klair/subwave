@@ -1,3 +1,4 @@
+import type { TransitionEffect } from '../../../lib/schemas.generated';
 
 import type { EngineAvailability } from '../tts/engineMeta';
 export type { EngineAvailability };
@@ -120,6 +121,8 @@ export interface SettingsResponse {
   values?: {
     personas?: Array<Partial<Persona> & { avatar?: string }>;
     activePersonaId?: string;
+    // Read only to say which DJ-mode moves the station has switched off.
+    transitions?: { effects?: Partial<Record<TransitionEffect, boolean>> };
     djPrompt?: string;
     djPrompts?: Array<Partial<DjPromptPreset>>;
     activeDjPromptId?: string;

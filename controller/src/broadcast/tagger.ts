@@ -10,6 +10,7 @@ import * as blocklist from '../music/blocklist.js';
 import { clearPoolCache } from '../music/picker.js';
 import { clearPlaylistCache } from '../music/show-playlist.js';
 import { syncAllAfterTag } from '../music/playlist-sync.js';
+import { settleStationPlaylists } from '../music/playlists.js';
 import { applyPendingRotation } from '../music/id-rotation.js';
 import { afterMaintenanceRun, pendingSourceSwitch } from '../music/source-switch.js';
 import { followMovedHearts } from '../music/heart-follow.js';
@@ -645,6 +646,10 @@ function spawnChild(
           // A full tag run changes moods after its early rebuild, so it still
           // needs the normal final rebuild. Reconcile adds no later pool data.
           fallbackRefreshed: mode === 'reconcile' && fallbackRefreshed === true,
+          settlePlaylists: async () => {
+            const { relinked, missing } = await settleStationPlaylists(startedAt);
+            if (relinked || missing) queue.log('info', `station playlists: ${relinked} track(s) re-linked, ${missing} not in the library`);
+          },
           syncPlaylists: syncAllAfterTag,
           invalidatePools,
           refreshAutoPlaylist,

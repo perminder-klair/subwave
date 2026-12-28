@@ -22,6 +22,15 @@ const COLS: Record<number, string> = {
   6: 'grid-cols-3 sm:grid-cols-6',
 };
 
+// When the grid wraps, dividers must follow it: a left rule on every column but
+// the first, a top rule on every row but the first.
+const TWO_UP = 'border-ink max-sm:even:border-l sm:[&:not(:first-child)]:border-l max-sm:[&:nth-child(n+3)]:border-t';
+const RULES: Record<number, string> = {
+  4: TWO_UP,
+  5: TWO_UP,
+  6: 'border-ink max-sm:[&:not(:nth-child(3n+1))]:border-l sm:[&:not(:first-child)]:border-l max-sm:[&:nth-child(n+4)]:border-t',
+};
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
@@ -34,9 +43,6 @@ export function SectionTabs({
   onChange: (id: string) => void;
   label: string;
 }) {
-  // When the grid wraps, dividers must follow it: left rule on the right
-  // column, top rule on the second row.
-  const wraps = tabs.length >= 4;
   return (
     <nav
       className={cn('grid border-t border-ink', COLS[tabs.length] ?? 'grid-cols-2 sm:grid-cols-4')}
@@ -55,9 +61,7 @@ export function SectionTabs({
             onClick={() => onChange(t.id)}
             className={cn(
               'relative flex cursor-pointer items-center justify-center gap-2 px-2 py-[17px] transition-colors sm:gap-2.5 sm:px-3 sm:py-[19px]',
-              wraps
-                ? 'border-ink max-sm:even:border-l sm:[&:not(:first-child)]:border-l max-sm:[&:nth-child(n+3)]:border-t'
-                : 'border-ink [&:not(:first-child)]:border-l',
+              RULES[tabs.length] ?? 'border-ink [&:not(:first-child)]:border-l',
               active ? 'bg-ink text-bg' : 'text-ink hover:bg-[var(--ink-soft)]',
             )}
           >

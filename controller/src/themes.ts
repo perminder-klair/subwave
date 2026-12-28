@@ -5,7 +5,8 @@
 //
 // Adding a new themable token: add a descriptor in ./theme-tokens.ts *and*
 // declare a fallback for it in :root in web/app/globals.css. Themes that omit
-// the new key inherit the fallback. Themes that mention keys outside the
+// the new key inherit the fallback (an `optional` token's sits where it is used
+// instead). Themes that mention keys outside the
 // registry have those keys silently dropped, and per-token values are validated
 // by type — operators can't inject arbitrary CSS via a theme file.
 import { promises as fs, readdirSync, readFileSync } from 'node:fs';

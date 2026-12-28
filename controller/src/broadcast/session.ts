@@ -434,6 +434,16 @@ export function appendTurn({ role, kind, text, meta = {} }: { role: string; kind
   return turn;
 }
 
+// The operator stopped this spoken line `heardMs` in (#2759). The booth keeps its
+// words, marked as cut and with the length that aired; prompts lose it
+// (prompt-memory.ts withheldFromPrompts).
+export function cutSpokenTurn(turn: { meta?: TurnMeta }, heardMs: number | null) {
+  // Unmeasured, the length is left out: the clip's own would say it aired whole.
+  const { durationMs: _whole, ...meta } = turn.meta ?? {};
+  turn.meta = { ...meta, cut: true, ...(heardMs != null ? { durationMs: heardMs } : {}) };
+  schedulePersist();
+}
+
 // Start a fresh session for the current context.
 export function start(ctx: SessionContext, handoff: string | null = null): Session {
   _resumedQueuedHandoff = false;
@@ -960,11 +970,12 @@ export function windowMessages() {
     // from model history, including sessions written before this guard existed.
     const promptText = m.role === 'dj' && m.kind === 'pick'
       ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage, m.meta?.usedMusicalLeanings === true)
-      // Aired lines replay as the model's OWN turns: a date only the hourly
-      // check is handed goes (prompt-memory.ts promptMemoryText).
+      // Aired lines replay as the model's OWN turns: a date or a clock time
+      // only the hourly check is handed goes (prompt-memory.ts promptMemoryText).
       : m.role === 'segment' ? promptMemoryText(m.text) : m.text;
-    // A line whose every sentence stated the date strips to nothing: no turn,
-    // rather than an empty assistant message a provider may reject.
+    // A line whose every sentence stated the date or the time strips to
+    // nothing: no turn, rather than an empty assistant message a provider may
+    // reject.
     if (!promptText.trim()) continue;
     const text = m.meta?.promptSuffix ? `${promptText}${m.meta.promptSuffix}` : promptText;
     const content = (m.role === 'dj' && m.kind === 'pick')

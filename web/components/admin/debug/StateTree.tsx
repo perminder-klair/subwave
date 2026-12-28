@@ -134,9 +134,9 @@ export function StateTree() {
   const rootState = dirs[''];
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       <div className="flex items-center gap-3">
-        <span className="caption break-all">{root || 'state dir'}</span>
+        <span className="caption min-w-0 break-all">{root || 'state dir'}</span>
         <span className="ml-auto">
           <Btn sm onClick={refresh}>Refresh</Btn>
         </span>
@@ -192,7 +192,7 @@ function DirNodes({ dirs, path }: { dirs: Record<string, DirState>; path: string
             <FileTreeName>{e.name}</FileTreeName>
             <span className="ml-auto flex shrink-0 items-center gap-3 pl-3 text-muted">
               <span className="mono-num">{fmtSize(e.size)}</span>
-              <span className="mono-num w-[92px] text-right">{fmtWhen(e.mtime)}</span>
+              <span className="mono-num hidden w-[92px] text-right sm:inline">{fmtWhen(e.mtime)}</span>
             </span>
           </FileTreeFile>
         );

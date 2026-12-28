@@ -91,7 +91,36 @@ export interface ProviderCapabilities {
   // the tools, so this is within-pick reuse only. Absent → the pinned gate.
   // Read through declaresStableToolList, never directly.
   stableToolList?: (leg: { model: string; ollamaUrl: string; baseUrl: string }) => boolean;
+  // True when toolChoice 'none' reaches this leg's model as "call no tool"
+  // beside the tool list it already sends (#2795). An agent that opts in
+  // (djAgent answerOnLastStep) then closes the native pass's last step with
+  // it, so a model that would search again answers from what it found. Absent
+  // → the last step stays open, as before. Read through
+  // nativeLastStepToolChoice, never directly.
+  //
+  // Read in the installed SDK packages: @ai-sdk/openai (chat and Responses),
+  // @ai-sdk/deepseek, @openrouter/ai-sdk-provider and every createOpenAI
+  // `.chat()` leg send tool_choice "none" with the tools; @ai-sdk/google sends
+  // functionCallingConfig NONE with the declarations; @ai-sdk/anthropic sends
+  // NO tools and no tool_choice, which changes the cached prompt prefix and
+  // leaves tool_use blocks with no tools declared, so it gets none; and
+  // @ai-sdk/gateway posts the options unmapped, leaving the mapping to its
+  // server. ai@7 enforces only 'required' and 'tool', so a model that calls a
+  // tool anyway is run as before. Inferred, not read: what a server in front
+  // of a Claude model does with "none" (OpenRouter, the Vercel gateway, a
+  // multi-vendor gateway), so Claude ids there keep the open step; one proxy
+  // in front of Claude was probed honouring it, tools kept.
+  noneKeepsTools?: (modelId: string) => boolean;
 }
+
+const ALWAYS = (): boolean => true;
+// A gateway that routes a Claude id on to a server we cannot read. A routed
+// gateway may also name Claude as Bedrock does (`anthropic.claude-…`, with a
+// region prefix such as `us.anthropic.claude-…`), which claudeModelId does not
+// match. The Bedrock spelling is matched here only: claudeModelId's other
+// callers choose reasoning levels for ids a Claude proxy serves.
+const BEDROCK_CLAUDE_RE = /(?:^|[/.])anthropic\.claude-/i;
+const UNLESS_ROUTED_CLAUDE = (modelId: string): boolean => !claudeModelId(modelId) && !BEDROCK_CLAUDE_RE.test(modelId);
 
 // Floor is the historical global value and what every forced-tool provider keeps.
 // The ceiling exists because each step is a billable call against
@@ -189,6 +218,7 @@ function gatewayCapabilities(gw: OpenAICompatibleGateway): ProviderCapabilities 
     repeatPenaltyApplies: false,
     reasoningLevel: REASONING_RULES[gw.openaiCompatible.reasoning],
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: UNLESS_ROUTED_CLAUDE,
     ...(gw.embedding ? { embeddingEndpoint: 'vendor' as const } : {}),
     apiKeyEnv: gw.envVar,
   };
@@ -216,6 +246,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     repeatPenaltyApplies: false,
     reasoningLevel: REASONING_RULES.openaiModels,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: ALWAYS,
     embeddingEndpoint: 'vendor',
     baseUrlEnv: { name: 'OPENAI_BASE_URL', vendorHost: 'api.openai.com' },
   },
@@ -281,6 +312,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
       return reasoning ? onLevel(effort, undefined) : 'none';
     },
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: ALWAYS,
     embeddingEndpoint: 'vendor',
   },
   deepseek: {
@@ -293,6 +325,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     reasoningLevel: ({ reasoning, forceNoThink, effort }) =>
       (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'none'),
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: ALWAYS,
   },
   // OpenRouter reads `reasoning` only from model-construction settings (verified
   // on @openrouter/ai-sdk-provider v3.0.0), so the knob is wired in registry.ts
@@ -309,6 +342,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     reasoningLevel: NONE,
     reasoningConstructionOnly: true,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: UNLESS_ROUTED_CLAUDE,
     embeddingEndpoint: 'vendor',
     apiKeyEnv: 'OPENROUTER_API_KEY',
   },
@@ -318,6 +352,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     repeatPenaltyApplies: false,
     reasoningLevel: REASONING_RULES.vendorRouted,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    noneKeepsTools: UNLESS_ROUTED_CLAUDE,
   },
   // Requesty and every other fixed-endpoint OpenAI-compatible gateway.
   ...Object.fromEntries(OPENAI_COMPATIBLE_GATEWAYS.map((gw) => [gw.id, gatewayCapabilities(gw)])),
@@ -363,6 +398,10 @@ export function sentAwayFromVendor(provider: string | undefined): boolean {
 // (thinkingMandatoryGeminiModel).
 const HOSTED_COMPAT_CAPS: ProviderCapabilities = {
   ...DEFAULT_CAPS,
+  // The operator's own server, Claude included: the proxy probed for #2795
+  // honoured "none". One that ignores it costs the done-tool rescue, as
+  // before; one that refuses it falls through to the same rescue.
+  noneKeepsTools: ALWAYS,
   // Claude and Gemini ids (only ever served by their vendors or a proxy in
   // front of them, which is what makes a level safe) take the operator's level
   // as reasoning_effort; a proxy can't take a thinking budget.
@@ -548,6 +587,15 @@ export function forcedToolChoice(cfg: any): 'required' | 'auto' {
 export function nativeFirstStepToolChoice(cfg: any): 'required' | 'auto' {
   if (cfg?.provider === 'openai-compatible' && cfg?.compatibleMode === 'hosted') return 'auto';
   return forcedToolChoice(cfg);
+}
+
+// tool_choice for the LAST step of the native pass (#2795), or undefined to
+// leave it open as before: 'none' only where it keeps the tools declared
+// (noneKeepsTools). Pure in the leg's cfg, so primary and fallback decide
+// independently.
+export function nativeLastStepToolChoice(cfg: any): 'none' | undefined {
+  const rule = capabilitiesForCfg(cfg).noneKeepsTools;
+  return typeof rule === 'function' && rule(String(cfg?.model || '')) ? 'none' : undefined;
 }
 
 // Per-call safety thresholds for the native `google` provider, as ai-sdk

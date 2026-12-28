@@ -44,14 +44,9 @@ router.get('/stems/status', requireAdmin, async (_req, res) => {
   }
   const persona = settings.getEffectivePersona();
   const checks = stemChecks({
-    stemsEnabled: tr.stemsEnabled !== false,
-    style: tr.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
-    blends: tr.newStyleStemBlends === true,
-    beats: tr.newStyleStemBeats === true,
-    legacyBlends: tr.stemBlends === true,
+    stemMixes: tr.stemMixes === true,
     pairDrain: tr.pairDrain !== false,
     wholeTrackGrids: s.audio.wholeTrackBeatGrids === true,
-    stemCache: s.audio.stemCache === true,
     separator: analyzer.vocalActivityAvailable(),
     quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, s.audio),
     djMode: persona?.djMode === true,

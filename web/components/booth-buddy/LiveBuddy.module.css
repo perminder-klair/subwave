@@ -1,3 +1,7 @@
+/* Figure's resting CSS is its finished still frame. */
+svg.resting,
+svg.resting * { animation: none; }
+
 /* The playful figure's button: a bare hit area you can take hold of. Vertical
    drags still scroll the page on a touch screen. */
 .grab {

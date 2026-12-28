@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLibraryFile } from './test-utils/library-file.js';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { createStation, activateStation, listStations } from '../src/stations/manager.js';
@@ -128,6 +129,8 @@ test('duplicating a profile never imports its retained legacy mood library', asy
     writeFileSync(join(root, 'moods.json'), legacy);
     const duplicate = await createStation(root, { name: 'Copy', currentName: 'A', mode: 'duplicate', currentNavidrome: a });
     activateStation(root, duplicate.id);
+    // What the controller's first boot on the new station makes: an empty library.
+    createLibraryFile(join(root, 'stations', duplicate.id));
     boot(root, `
       const assert = await import('node:assert/strict');
       const db = await import('./src/music/library-db.ts');

@@ -147,7 +147,7 @@ export default memo(function DriftLyrics({ track, trackStartedAt, onPresenceChan
             <m.p
               key={`${songId}:${moment.current}`}
               {...fade(1, 0.8)}
-              className="m-0 line-clamp-3 leading-[1.12] font-semibold text-balance"
+              className="m-0 line-clamp-3 pb-[0.07em] leading-[1.12] font-semibold text-balance"
             >
               <Words text={line.text} lit={lit} />
             </m.p>

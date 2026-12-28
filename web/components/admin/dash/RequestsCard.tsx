@@ -58,6 +58,7 @@ export function RequestsCard({
   return (
     <Card
       title="Requests"
+      foldKey="dash-requests"
       sub={
         err
           ? 'unavailable'

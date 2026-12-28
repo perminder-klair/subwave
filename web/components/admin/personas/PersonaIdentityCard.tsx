@@ -179,7 +179,7 @@ export function PersonaIdentityCard({
               A private, soft tie-breaker for every picker. It never changes the voice,
               overrides show rules or goes on air. Write only what this presenter favours:
               anything it says to avoid is ignored, so keep exclusions in a show&apos;s filters
-              or a Library → Blocked rule.
+              or a Library → Tidy up → Blocked rule.
             </Hint>
             <Hint className="mt-1.5">
               With Agentic Tools, this adds a second LLM review to each pick: about 4 seconds

@@ -3,11 +3,10 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { cn } from '@/lib/cn';
 import Chapters from './Chapters';
 import CommunityMenu from './CommunityMenu';
 import Wordmark from './Wordmark';
-import { useOnAir } from './onAir';
+import { UNFOLDED, stepFold } from './headerFold';
 import styles from './landing.module.css';
 
 const LINKS = [
@@ -16,57 +15,40 @@ const LINKS = [
   { href: '/setup', label: 'Setup' },
 ] as const;
 
-// The chip at the end of the bar: what is on air on this station, and the way
-// in to it from any page. Before the first read, and when the station is off
-// air or unreachable, it is a plain Listen button.
-function OnAirChip() {
-  const onAir = useOnAir();
+// The button at the end of the bar: the way in to every station on the air, from
+// any page. It opens the directory's receiver (/stations), which plays them in
+// place, and not one station's own player. On a phone it
+// draws in to its play key while the bar is naming a section (the stylesheet's
+// `.chip`).
+function ListenChip({ current }: { current?: 'page' }) {
   return (
-    <Link
-      href="/listen"
-      className={styles.chip}
-      aria-label={onAir ? `On air now: ${onAir.title}${onAir.artist ? ` by ${onAir.artist}` : ''}. Listen` : 'Listen'}
-    >
+    <Link href="/stations" className={styles.chip} aria-current={current}>
       <span className={styles.dot} aria-hidden="true" />
-      <span className={styles.chipText}>
-        {onAir ? (
-          <>
-            {onAir.title}
-            {onAir.artist ? <span className={styles.chipArtist}> · {onAir.artist}</span> : null}
-          </>
-        ) : (
-          'Listen'
-        )}
-      </span>
+      Listen
       <span aria-hidden="true">▶</span>
     </Link>
   );
 }
 
-// The header's two scroll states. `scrolled` turns the flat bar into the inset
-// glass one once the page has left its top. `tucked` slides it away while the
-// reader scrolls down past the first screen and brings it back on any scroll
-// up; the stylesheet keeps it out while it holds focus or an open menu, so a
-// keyboard user or a hovering pointer never loses it. One read per frame.
+// `scrolled` lights the dial along the bar's lower edge once the page has left
+// its top. `folded` puts the sections away while the reader scrolls down
+// (headerFold.ts has the rule). One read per frame, and a render only when one
+// of the two flips.
 const SCROLLED_AT = 8;
-const TUCK_AFTER = 480;
-const TUCK_DELTA = 6;
 
 function useHeaderScroll() {
   const [scrolled, setScrolled] = useState(false);
-  const [tucked, setTucked] = useState(false);
+  const [folded, setFolded] = useState(false);
 
   useEffect(() => {
-    let last = window.scrollY;
+    let fold = { ...UNFOLDED, y: window.scrollY };
     let frame = 0;
     const read = () => {
       frame = 0;
       const y = window.scrollY;
+      fold = stepFold(fold, y, document.documentElement.scrollHeight - window.innerHeight);
       setScrolled(y > SCROLLED_AT);
-      if (y < TUCK_AFTER) setTucked(false);
-      else if (y - last > TUCK_DELTA) setTucked(true);
-      else if (last - y > TUCK_DELTA) setTucked(false);
-      if (Math.abs(y - last) > TUCK_DELTA || y < TUCK_AFTER) last = y;
+      setFolded(fold.folded);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(read);
@@ -79,15 +61,16 @@ function useHeaderScroll() {
     };
   }, []);
 
-  return { scrolled, tucked };
+  return { scrolled, folded };
 }
 
 // The site header, shared by every public page: the nameplate, the sections,
-// and the on-air chip. Server pages render it through Masthead.tsx, which
-// decides `cloud` from the runtime SITE_URL; a client caller (app/error.tsx)
-// imports this directly and gets no Cloud link, since SITE_URL never reaches
-// the browser bundle. `dock` is the landing page's: its hero carries the big
-// nameplate, so the small one fades in only once that has scrolled away.
+// and the Listen button. The nameplate and the button are always on screen; only
+// the sections fold. Server pages render it through Masthead.tsx, which decides
+// `cloud` from the runtime SITE_URL; a client caller (app/error.tsx) imports
+// this directly and gets no Cloud link, since SITE_URL never reaches the
+// browser bundle. `dock` is the landing page's: it has chapters to name, and
+// they take the sections' place while the page is being read.
 export default function MastheadView({
   cloud = false,
   dock = false,
@@ -98,15 +81,19 @@ export default function MastheadView({
   const pathname = usePathname() ?? '';
   const current = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`) ? 'page' : undefined;
-  const { scrolled, tucked } = useHeaderScroll();
+  const { scrolled, folded } = useHeaderScroll();
 
   return (
     <header
       className={styles.header}
       data-scrolled={scrolled ? 'true' : undefined}
-      data-tucked={tucked ? 'true' : undefined}
+      data-folded={folded ? 'true' : undefined}
     >
-      <Wordmark size="small" className={cn(dock && styles.dock)} />
+      {/* The bar's ground. A real element with a background-color of its own:
+          Safari reads the colour behind the clock and the battery from it. */}
+      <span className={styles.plate} aria-hidden="true" />
+
+      <Wordmark size="small" />
 
       <nav aria-label="Primary" className={styles.nav}>
         {LINKS.map((l) => (
@@ -133,9 +120,12 @@ export default function MastheadView({
         </a>
       </nav>
 
-      <OnAirChip />
-      <span className={styles.progress} aria-hidden="true" />
-      {dock && <Chapters />}
+      {dock && <Chapters folded={folded} />}
+      <ListenChip current={current('/stations')} />
+
+      <span className={styles.edge} aria-hidden="true">
+        <span className={styles.gauge} />
+      </span>
     </header>
   );
 }

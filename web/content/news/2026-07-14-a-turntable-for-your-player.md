@@ -14,7 +14,7 @@ Platter is a full-screen skin like the others, drawn on the same live stream. No
 
 It joins Classic, Spool, Drift, Subamp and TTY. Six faces now, one station.
 
-![The Platter skin: a black record on a cream deck, the tonearm resting in the groove and the label carrying the cover art, with the track title in serif italics, a Next on the Platter slip, the recently spun list and a Dear DJ request line down the right](/screenshots/gallery/platter-vinyl.webp)
+![The Platter skin: a black record on a cream deck, the tonearm resting in the groove and the label carrying the cover art, with the track title in serif italics, a Next on the Platter slip, the recently spun list and a Dear DJ request line down the right](/screenshots/news/platter-vinyl.webp)
 
 ## How to use it
 

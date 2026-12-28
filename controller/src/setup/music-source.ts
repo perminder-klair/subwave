@@ -26,6 +26,7 @@ import {
   musicSecretKeys,
   musicSelectionSchema,
   routerActivitySchema,
+  routerServingSchema,
   routerStatusSchema,
   routerTestResultSchema,
   type MusicPluginInfo,
@@ -33,6 +34,7 @@ import {
   type MusicSelection,
   type MusicSourceEntry,
   type RouterActivity,
+  type RouterServing,
   type RouterStatus,
   type RouterTestResult,
 } from '../schemas/music-source.js';
@@ -368,6 +370,11 @@ async function routerFetch(route: string, init: RequestInit = {}): Promise<unkno
 
 export async function routerStatus(): Promise<RouterStatus> {
   return routerStatusSchema.parse(await routerFetch('/status'));
+}
+
+/** What the router serves now, without the health probes `routerStatus` waits for. */
+export async function routerServing(): Promise<RouterServing> {
+  return routerServingSchema.parse(await routerFetch('/serving'));
 }
 
 /** Re-read config.json and rescan plugins now, rather than on the router's next poll. */

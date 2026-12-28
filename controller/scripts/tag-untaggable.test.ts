@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createLibraryFile } from './test-utils/library-file.js';
 
 const SILENT = Array.from({ length: 3 }, (_, i) => `silence-${i}`);
 const MODEL = 'mock:model';
@@ -80,6 +81,8 @@ if (process.argv[2] !== 'batch') {
   test('an empty answer is untaggable, never counted as tagged', async () => {
     const root = createTempDir(join(tmpdir(), 'subwave-untaggable-'));
     try {
+      // The library a station's controller made first: a child never creates it.
+      createLibraryFile(root);
       const out = spawnSync(process.execPath, [
         '--experimental-test-module-mocks', '--no-warnings', '--import', 'tsx', fileURLToPath(import.meta.url), 'batch',
       ], { env: { ...process.env, STATE_DIR: root }, encoding: 'utf8', timeout: 30_000 });

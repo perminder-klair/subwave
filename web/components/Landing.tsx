@@ -2,12 +2,14 @@ import Skyline from './art/Skyline';
 import Masthead from './landing/Masthead';
 import DialFooter from './landing/DialFooter';
 import Hero from './landing/Hero';
+import PageStage from './landing/PageStage';
 import {
   Console,
   Faces,
   Galaxy,
   LivePlayer,
   Requests,
+  SongChanges,
   Studio,
   TheBox,
   TheDJ,
@@ -34,6 +36,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <LivePlayer stations={stations} />
         <Faces />
         <TheDJ />
+        <SongChanges />
         <Galaxy />
         <YourStack />
         <Requests />
@@ -48,6 +51,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <TuneIn />
       </main>
       <DialFooter />
+      <PageStage rootId="landing-main" />
     </div>
   );
 }

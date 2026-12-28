@@ -42,9 +42,11 @@ export function AppsCard() {
   return (
     <Card
       title="Apps"
+      foldKey="dash-apps"
+      foldShut
       sub="run the station away from this page"
       right={
-        <button type="button" className="caption cursor-pointer text-muted underline" onClick={hide}>
+        <button type="button" className="caption cursor-pointer text-muted underline max-sm:min-h-9 max-sm:px-2" onClick={hide}>
           hide
         </button>
       }
@@ -97,7 +99,7 @@ export function AppsCard() {
               Make a pairing code
             </Link>
             <Link href={STUDIO_PATH} target="_blank" rel="noopener noreferrer" className={linkClass}>
-              See what the apps do ↗
+              See what the Studio does ↗
             </Link>
           </span>
         </div>

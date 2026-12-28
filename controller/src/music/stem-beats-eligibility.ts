@@ -1,4 +1,6 @@
-// Broad discovery hints, not proof of a driving beat or a usable transition.
+// Broad discovery hints, not proof of a driving beat or a usable transition:
+// they choose what the library pass prepares ahead and the admin lists. A song
+// on its way to air is judged by its measured grid alone (whole-beat-grid.ts).
 // Read the ingested multi-value genres; never infer eligibility from an artist,
 // a track title or beat data alone. Search remains an explicit manual override.
 import { genreRuns, normGenre } from './genre-fold.js';

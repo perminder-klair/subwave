@@ -305,6 +305,7 @@ test('every on-air write route carries the reset, and no read does', () => {
     'POST /dj/segment',
     'POST /dj/skill',
     'POST /dj/skip',
+    'POST /dj/speech/stop',
     'POST /jingles/:filename/play',
     'POST /library/sub-flow/:id/queue',
     'POST /schedule/override',

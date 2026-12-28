@@ -7,8 +7,11 @@
 // its files removed: the recheck rejects it, or the pair it was made for
 // breaks up while it runs.
 //
-// The render and the pair's plan are stubbed on the queue's own seams
-// (`_renderStemBeats`, `_planStemBeats`); what a render does is
+// Nothing renders in the background for a pair Stem Blend can mix: that one is
+// the drain's, with Stem Beats as the backup if it fails.
+//
+// The render, the pair's plan and Stem Blend's verdict are stubbed on the
+// queue's own seams (`_renderStemBeats`, `_planStemBeats`, `_stemBlendSuits`); what a render does is
 // broadcast/stem-beats.ts, and every decision here is
 // broadcast/stem-beats-prep-policy.ts (scripts/stem-beats-prep-policy.test.ts).
 //
@@ -39,7 +42,7 @@ await settings.load();
 await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   audio: { wholeTrackBeatGrids: true },
-  transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: false },
+  transitions: { pairDrain: true, stemMixes: true },
 });
 
 // Liquidsoap's poll: consume next.txt as it lands.
@@ -74,7 +77,8 @@ let renders: { out: string; in: string; settle: (value: Render | null) => void }
 let plan: Record<string, unknown> | null = readyPlan();
 let booth: string[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
+  await settings.update({ transitions: { stemMixFirst: 'blend' } });
   renders = [];
   plan = readyPlan();
   booth = [];
@@ -88,7 +92,7 @@ beforeEach(() => {
   });
   q._planStemBeats = () => plan ?? { outcome: 'missing-cues' };
   q._renderBlend = async () => null;
-  q._pickStems = () => new Promise(() => {});
+  q._stemBlendSuits = () => false;
   q.log = (kind: string, text: string, meta?: unknown) => { booth.push(`[${kind}] ${text}`); return log(kind, text, meta); };
 });
 
@@ -126,6 +130,66 @@ test('the pair renders once, as its successor is queued, and the drain arms that
   assert.equal(x.stemBlend?.clipPath, render.clipPath);
   assert.ok(booth.some(line => line.includes('Stem Beats armed: X')), booth.join('\n'));
   assert.ok(filesOf(render).every(existsSync), 'an armed render keeps its files');
+});
+
+test('a pair Stem Blend can mix renders no Stem Beats in the background', async () => {
+  q._stemBlendSuits = () => true;
+  const clip = { clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 };
+  q._renderBlend = async () => clip;
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(renders.length, 0);
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+});
+
+test('Stem Beats first: a pair both suit renders it in the background, and never a Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  let blends = 0;
+  q._renderBlend = async () => { blends++; return null; };
+  const x = await queuePair();
+  renders[0].settle(fakeRender());
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
+  assert.deepEqual([renders.length, blends], [1, 0]);
+});
+
+test('Stem Beats first: a render that fails leaves the pair its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  const x = await queuePair();
+  renders[0].settle(null);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 1);
+});
+
+test('Stem Beats first, without time for a whole render: the pair gets its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  q.current.startedAt = new Date(Date.now() - 250_000).toISOString(); // 150 s left
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 0);
+});
+
+test('Stem Beats is still tried when a pair left to Stem Blend fails to render', async () => {
+  q._stemBlendSuits = () => true;
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => renders.length === 1, 'the drain\'s Stem Beats render');
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
 });
 
 test('a render the recheck rejects is discarded with its files, and nothing renders again', async () => {
@@ -171,6 +235,17 @@ test('a skip that leaves too little time stops the wait: the pair is sent and th
   renders[0].settle(render);
   await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
   assert.equal(renders.length, 1);
+});
+
+test('a skip pressed early in a long track stops the wait too, though that track\'s own clock has minutes left', async () => {
+  const x = await queuePair();
+  const skip = queue.commitBeforeSkip();
+  await until(() => x.sent, 'X to be sent without the render');
+  assert.equal(x.stemBlend, undefined);
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
+  await skip; // no mixer here, so it waits out its grace
 });
 
 test('the next pair\'s render waits for an abandoned one to free the analyzer, instead of being refused', async () => {

@@ -9,6 +9,7 @@ import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from '../ui/select';
 import { Btn } from './ui';
+import FoldChips from './FoldChips';
 import RosterViewToggle from './RosterViewToggle';
 import type { RosterView } from '../../lib/adminView';
 
@@ -66,7 +67,7 @@ export function RosterToolbar<S extends string>({
         </div>
         {extraFilters}
         <Select value={sort} onValueChange={v => onSortChange(v as S)}>
-          <SelectTrigger className="min-w-0 flex-1 sm:w-[160px] sm:flex-none" aria-label={`Sort ${noun}`}>
+          <SelectTrigger className="min-w-[6.25rem] flex-1 sm:w-[160px] sm:flex-none" aria-label={`Sort ${noun}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -86,8 +87,12 @@ export function RosterToolbar<S extends string>({
         </div>
       </div>
       {tags.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1">
-          <span className="caption mr-1">tags</span>
+        <FoldChips
+          className="mt-2.5"
+          noun="tags"
+          lead={<span className="caption mr-1">tags</span>}
+          keep={i => selectedTags.includes(tags[i] ?? '')}
+        >
           {tags.map(t => {
             const on = selectedTags.includes(t);
             return (
@@ -105,7 +110,7 @@ export function RosterToolbar<S extends string>({
               </button>
             );
           })}
-        </div>
+        </FoldChips>
       )}
     </section>
   );

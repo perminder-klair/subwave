@@ -164,6 +164,14 @@ export function TrackRow({
                 NEVER-PLAY
               </span>
             )}
+            {t.missing && (
+              <span
+                title="Not in the music library now, so the station skips it. It keeps its place here and plays again if the track comes back."
+                className="flex-none border border-separator-strong px-1 py-px font-mono text-[9px] font-bold tracking-[0.08em] text-muted"
+              >
+                NOT IN LIBRARY
+              </span>
+            )}
           </div>
           <div className="mt-[3px] truncate font-mono text-[11px] text-muted">
             {t.artist}{t.album ? ` · ${t.album}` : ''}

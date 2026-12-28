@@ -53,6 +53,10 @@ test('the policy holds an unarmed break for one boundary, then falls back', () =
   assert.equal(unarmedBreakAtBoundary(0), 'hold');
   assert.equal(unarmedBreakAtBoundary(1), 'fallback');
   assert.equal(unarmedBreakAtBoundary(Number.NaN), 'hold', 'a nonsense count is a fresh hold, not a skipped break');
+  // #2756: a segment about the track that just ended can only air at this
+  // change, so it never holds; any other segment holds as before.
+  assert.equal(unarmedBreakAtBoundary(0, { aboutEndingTrack: true }), 'fallback');
+  assert.equal(unarmedBreakAtBoundary(0, { aboutEndingTrack: false }), 'hold');
 });
 
 // First, and on a short clip: airing a clip holds the voice chain for its

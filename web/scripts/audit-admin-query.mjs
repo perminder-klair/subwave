@@ -100,7 +100,7 @@ const defaultOwnershipRegistry = [
   },
   {
     file: 'debug/queries.ts', function: 'fetchDebug',
-    reads: [{ callee: 'adminJson', method: 'GET', path: '/debug', signal: 'signal' }],
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/debug?have=${}', signal: 'signal' }],
     consumers: [{ file: 'DebugPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {

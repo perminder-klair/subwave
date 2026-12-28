@@ -20,12 +20,11 @@ import {
 } from '@/components/ui/select';
 import {
   llmProbeSchema,
-  navidromeProbeSchema,
   TTS_ENGINES,
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
 } from '@/lib/schemas.generated';
-import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, type StepId, type WizardController, type WizardData } from './useWizard';
+import { DEFAULT_DATA, EMPTY_LIBRARY, STEP_LABELS, auditionLine, kokoroVoiceOf, sameLlm, sameTts, type StepId, type WizardController, type WizardData } from './useWizard';
 import { fetchPreviewSample } from '../admin/tts/previewApi';
 import { cn } from '@/lib/cn';
 import { ChoiceCards } from './ChoiceCards';
@@ -40,10 +39,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
-import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { ADVANCED, DIRECT_NAVIDROME, blankSource, missingFields, sentConfig, sourceOptions, storedSource, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { readingText, testSource } from '../admin/music/testSource';
 import { SourcePicker } from '../admin/music/SourcePicker';
-import { llmNext, nextStillApplies } from './llmGate';
-import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
+import { gateNext, nextStillApplies } from './nextGate';
+import { countedEmpty, hasMusic, hasOwnCard, musicUnchanged, noMusic, type WizardMusic } from './wizardMusic';
+import { useTestGate, type Probe } from './useTestGate';
+import { currentZone, zoneCity } from './zoneGuess';
+import type { MusicPluginInfo } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
@@ -106,9 +109,9 @@ function NextButton({ disabled, label = 'Next →' }: { disabled: boolean; label
   );
 }
 
-// Skipping Navidrome mid-wizard is a supported path (only the PROBE needs all
+// Skipping Navidrome mid-wizard is a supported path (only the test needs all
 // three fields), so this step's schema carries no format rules and Next stays
-// enabled. The stricter shared navidromeProbeSchema gates only the Test button.
+// enabled.
 const navidromeStepSchema = z.object({
   url: z.string(),
   user: z.string(),
@@ -120,18 +123,26 @@ const navidromeStepSchema = z.object({
 // are served by the SUB/WAVE music router. The demo library needs no setup, so
 // a newcomer without a server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
+  const { adminFetch } = w.auth;
   const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
   const [routerError, setRouterError] = useState<string | null>(null);
   // Follows the wizard's music mode, which opens on what the station plays
-  // from once that loads, until the operator picks a card.
+  // from, until the operator picks a card.
   const [chosen, setChosen] = useState<SourceChoice | null>(null);
-  const choice: SourceChoice = chosen ?? (w.data.music.mode === 'router' ? w.data.music.sources[0]?.plugin || DIRECT_NAVIDROME : DIRECT_NAVIDROME);
+  const music = w.data.music;
+  // With the router down no source has a form to show, so what plays now is
+  // offered to keep then too: the step is never a dead end.
+  const onAirNow = hasOwnCard(music.saved) || (routerError && music.saved?.mode === 'router') ? music.saved : null;
+  const choice: SourceChoice = chosen
+    ?? (music.mode !== 'router' ? DIRECT_NAVIDROME
+      : onAirNow && music.sources === onAirNow.sources ? ADVANCED
+        : music.sources[0]?.plugin || DIRECT_NAVIDROME);
 
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const r = await w.auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        const r = await adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
         const j = (await r.json().catch(() => ({}))) as { router?: { plugins: MusicPluginInfo[] } | null; routerError?: string | null };
         if (!live) return;
         if (j.router) setPlugins(j.router.plugins);
@@ -141,11 +152,22 @@ export function NavidromeStep({ w }: { w: WizardController }) {
       }
     })();
     return () => { live = false; };
-  }, [w.auth]);
+  }, [adminFetch]);
 
   const loading = !plugins && !routerError;
   const options = sourceOptions(plugins, routerError).map((o) => (loading && o.id !== DIRECT_NAVIDROME ? { ...o, disabled: 'checking the music router…' } : o));
   const plugin = plugins?.find((p) => p.name === choice);
+  if (onAirNow) options.unshift({ id: ADVANCED, label: 'As it plays now', blurb: `${onAirNow.label}. Set up in Admin → Music source.` });
+
+  // A form opened before this is known would be filled in over it.
+  if (!w.musicRead) return <p role="status" className="text-sm text-muted">Loading sources…</p>;
+
+  const keepOnAir = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!onAirNow) return;
+    w.patch({ music: { ...music, mode: 'router', merge: onAirNow.merge, sources: onAirNow.sources, label: onAirNow.label, secretKeys: [] }, musicTest: { ok: null } });
+    w.next();
+  };
 
   return (
     <div>
@@ -156,7 +178,12 @@ export function NavidromeStep({ w }: { w: WizardController }) {
       <div className="mb-6">
         <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
       </div>
-      {choice === DIRECT_NAVIDROME ? (
+      {choice === ADVANCED ? (
+        <form onSubmit={keepOnAir} noValidate>
+          <p className="text-sm text-muted">Nothing changes. Pick another source above to play from that one alone.</p>
+          <NextButton disabled={false} />
+        </form>
+      ) : choice === DIRECT_NAVIDROME ? (
         <NavidromeForm w={w} />
       ) : plugin ? (
         <RouterSourceForm key={plugin.name} w={w} plugin={plugin} />
@@ -186,39 +213,55 @@ function LicensingNote() {
   );
 }
 
+// Why Next held once on the music's test.
+function HeldNote({ empty }: { empty?: boolean }) {
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {empty
+        ? 'This login finds no music, so the station would have nothing to play. If the server is still scanning, or no library is shared with this user, sort that out and test again. Or continue: the station starts playing once there is music.'
+        : 'The station couldn\'t connect to this library, so it would have nothing to play. Fix it above, or continue and connect it later in Admin → Music source.'}
+    </p>
+  );
+}
+
 function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
-  const saved = w.data.music.sources[0];
-  const [source, setSource] = useState<DraftSource>(() => (saved?.plugin === plugin.name ? saved : blankSource(plugin)));
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
+  const { music } = w.data;
+  const [source, setSource] = useState<DraftSource>(() =>
+    music.sources.find((s) => s.plugin === plugin.name)
+    ?? (music.saved ? storedSource(music.saved, plugin.name) : undefined)
+    ?? blankSource(plugin));
+  const [reading, setReading] = useState<{ count: number | null } | null>(null);
+  const gate = useTestGate(JSON.stringify(source.config));
   const missing = missingFields(source, plugin);
   const demo = plugin.name === 'mock';
 
-  const onTest = async () => {
-    setTesting(true);
-    setTest({ ok: null });
+  const probe: Probe = async (applies) => {
     try {
-      const r = await w.auth.adminFetch('/settings/music-source/test', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ plugin: source.plugin, config: source.config }),
-        signal: AbortSignal.timeout(30000),
-      });
-      const j = (await r.json().catch(() => ({}))) as RouterTestResult;
-      setTest(j.ok
-        ? { ok: true, msg: j.stats ? `${j.stats.songs.toLocaleString()} songs, ${j.stats.albums.toLocaleString()} albums` : 'connected' }
-        : { ok: false, msg: j.error || j.state });
-    } catch (err: unknown) {
-      setTest({ ok: false, msg: err instanceof Error ? err.message : 'test failed' });
+      const r = await testSource(w.auth.adminFetch, source, plugin, (count) => setReading({ count }), applies);
+      if (r.ok && countedEmpty(r.stats)) return { ok: false, empty: true, msg: EMPTY_LIBRARY };
+      return r.ok
+        ? { ok: true, msg: r.stats ? `${r.stats.songs.toLocaleString()} songs, ${r.stats.albums.toLocaleString()} albums` : 'connected' }
+        : { ok: false, msg: r.error || r.state };
     } finally {
-      setTesting(false);
+      setReading(null);
     }
   };
 
-  const onNext = (ev: React.FormEvent) => {
+  // Text goes on trimmed, as the test sends it.
+  const chosen: WizardMusic = {
+    ...music, mode: 'router', merge: false, sources: [{ ...source, config: sentConfig(source, plugin) }], label: demo ? 'Demo library' : plugin.label,
+    secretKeys: plugin.config.filter((f) => f.type === 'secret').map((f) => f.key),
+  };
+  // The save refuses a new source that does not answer, so going on with one
+  // would only fail on the last step. The one on air is not sent again.
+  const strict = !musicUnchanged(chosen, w.data.navidrome, w.data.saved.navidrome);
+
+  const onNext = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (missing.length) return;
-    w.patch({ music: { ...w.data.music, mode: 'router', sources: [source], label: demo ? 'Demo library' : plugin.label } });
+    if (missing.length || gate.busy) return;
+    const answer = demo ? { ok: null } : await gate.next(probe, strict);
+    if (!answer) return;
+    w.patch({ music: chosen, musicTest: answer });
     w.next();
   };
 
@@ -235,58 +278,52 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
             plugin={plugin}
             source={source}
             idPrefix="wizard-src"
-            onChange={(config) => {
-              setSource({ ...source, config });
-              setTest({ ok: null });
-            }}
+            onChange={(config) => setSource({ ...source, config })}
           />
         )}
         {!demo && (
           <div>
-            <Button type="button" variant="solid" onClick={onTest} disabled={testing || missing.length > 0}>
-              {testing ? 'Testing…' : 'Test connection'}
+            <Button type="button" variant="solid" onClick={() => void gate.run(probe)} disabled={gate.busy || missing.length > 0}>
+              {gate.busy ? 'Testing…' : 'Test connection'}
             </Button>
-            <TestPill result={test} />
+            <TestPill result={gate.answer ?? { ok: null }} />
+            {gate.busy && reading && <p role="status" className="mt-2 text-sm text-muted">{readingText(reading.count)} Nothing is wrong.</p>}
           </div>
         )}
         {!demo && <LicensingNote />}
-        <NextButton disabled={missing.length > 0} />
+        {gate.held && <HeldNote empty={gate.answer?.empty} />}
+        {strict && gate.answer?.ok === false && !gate.answer.empty && (
+          <p role="alert" className="text-sm text-destructive">
+            The station only plays from a library that answers. Fix it above, or pick another source to go on and connect this one later in Admin → Music source.
+          </p>
+        )}
+        <NextButton
+          disabled={gate.busy || missing.length > 0}
+          label={gate.busy ? 'Testing…' : gate.held ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
 }
 
 function NavidromeForm({ w }: { w: WizardController }) {
-  const [busy, setBusy] = useState(false);
+  const { music, saved } = w.data;
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
-  const navParsed = navidromeProbeSchema.safeParse(values);
-  // Track what was actually tested and hide the pill once the live values drift
-  // from it, or a stale "connection ok" survives an edit until the next Next.
-  const testedRef = useRef<string | null>(null);
-  const stale = testedRef.current !== JSON.stringify(values);
+  const gate = useTestGate(JSON.stringify(values));
+  const direct: WizardMusic = { ...music, mode: 'navidrome', label: '', secretKeys: [] };
+  const complete = hasMusic(direct, values, saved.navidrome);
 
-  const onTest = async () => {
-    if (!navParsed.success) return;
-    setBusy(true);
-    testedRef.current = JSON.stringify(values);
-    try {
-      await w.testNavidrome(navParsed.data);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onNext = form.handleSubmit(vals => {
-    // patch() merges with the existing data; the callback returns only the keys
-    // to overwrite, never the whole object.
-    w.patch({
-      navidrome: vals,
-      music: { ...w.data.music, mode: 'navidrome', label: '' },
-      // Commit clears the pill only when the committed values differ from what
-      // was last tested.
-      ...(testedRef.current !== JSON.stringify(vals) ? { navidromeTest: { ok: null } } : {}),
-    });
+  const onNext = form.handleSubmit(async (vals) => {
+    if (gate.busy) return;
+    // Nothing filled in is a choice: music comes later. A login already on file
+    // is tested too, because one that failed can have been saved.
+    const blank = !(vals.url.trim() || vals.user.trim() || vals.pass);
+    const answer = blank
+      ? { ok: null }
+      : await gate.next(async () => (complete ? w.testNavidrome(vals) : { ok: false, msg: 'Navidrome needs its URL, username and password' }));
+    if (!answer) return;
+    w.patch({ navidrome: vals, music: direct, musicTest: answer });
     w.next();
   });
 
@@ -313,20 +350,25 @@ function NavidromeForm({ w }: { w: WizardController }) {
           label="Password"
           type="password"
           autoComplete="current-password"
+          description={w.data.saved.navidrome ? 'blank keeps the password on file' : undefined}
         />
         <div>
           <Button
             type="button"
             variant="solid"
-            onClick={onTest}
-            disabled={busy || !navParsed.success}
+            onClick={() => void gate.run(() => w.testNavidrome(values))}
+            disabled={gate.busy || !complete}
           >
-            {busy ? 'Testing…' : 'Test connection'}
+            {gate.busy ? 'Testing…' : 'Test connection'}
           </Button>
-          <TestPill result={stale ? { ok: null } : w.data.navidromeTest} />
+          <TestPill result={gate.answer ?? { ok: null }} />
         </div>
         <LicensingNote />
-        <NextButton disabled={!form.formState.isValid} />
+        {gate.held && <HeldNote empty={gate.answer?.empty} />}
+        <NextButton
+          disabled={gate.busy || !form.formState.isValid}
+          label={gate.busy ? 'Testing…' : gate.held ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
@@ -402,12 +444,12 @@ export function LlmStep({ w }: { w: WizardController }) {
   const liveValues = form.watch();
   const liveKey = JSON.stringify(liveValues);
   const stale = testedRef.current !== liveKey;
-  // Next holds on these values once (llmGate.ts).
+  // Next holds on these values once (nextGate.ts).
   const held = heldFor === liveKey;
 
   // Next awaits a check (the LLM test, or the DJ Brain check) that can take
   // up to 45 s, while Back and the fields stay live: it acts on the answer only
-  // if the step is still here, on the same values (llmGate.ts nextStillApplies).
+  // if the step is still here, on the same values (nextGate.ts nextStillApplies).
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -452,8 +494,16 @@ export function LlmStep({ w }: { w: WizardController }) {
 
   const onNext = form.handleSubmit(async vals => {
     const v = vals as unknown as WizardData['llm'];
+    // The brain the station runs on already, its key on file: nothing to
+    // check, and a test here would run without that key.
+    if (sameLlm(v, w.data.saved.llm)) {
+      w.patch(d => ({ llm: v, djBrainVoice: d.saved.brainVoice && sameTts(d.tts, d.saved.tts), djBrainPlanVoice: null }));
+      w.next();
+      return;
+    }
     const startedOn = JSON.stringify(form.getValues());
     let djBrainVoice = false;
+    let djBrainPlanVoice: boolean | null = null;
     if (v.provider === 'openai-compatible' && isDjBrainUrl(v.baseUrl)) {
       // The brain can't work without a key it accepts, so a refusal stays here.
       setBusy(true);
@@ -463,12 +513,13 @@ export function LlmStep({ w }: { w: WizardController }) {
       setBrainCheck({ ok: c.ok, msg: c.message });
       if (!c.ok) return;
       djBrainVoice = c.voice;
+      djBrainPlanVoice = c.voice;
     } else {
       // Untested values are tested here; a failure holds the step once
-      // (llmGate.ts).
+      // (nextGate.ts).
       const key = liveKey;
       let ok = testedRef.current === key ? w.data.llmTest.ok : null;
-      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'test') {
+      if (gateNext(key, testedRef.current, ok, heldFor).kind === 'test') {
         setBusy(true);
         testedRef.current = key;
         try {
@@ -480,7 +531,7 @@ export function LlmStep({ w }: { w: WizardController }) {
         // step no longer shows, so Next neither holds nor goes on.
         if (!stillApplies(startedOn)) return;
       }
-      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
+      if (gateNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
         setHeldFor(key);
         return;
       }
@@ -488,6 +539,7 @@ export function LlmStep({ w }: { w: WizardController }) {
     w.patch({
       llm: v,
       djBrainVoice,
+      djBrainPlanVoice,
       ...(testedRef.current !== liveKey ? { llmTest: { ok: null } } : {}),
     });
     w.next();
@@ -758,6 +810,14 @@ export function TtsStep({ w }: { w: WizardController }) {
   const engine = form.watch('defaultEngine');
   const heavyEnabled = form.watch('heavyEnabled');
   const cloudEnabled = form.watch('cloud.enabled');
+  const cloudProvider = form.watch('cloud.provider');
+  // A speech server of the operator's own has no form here, so it is offered
+  // only to a station that has one, to keep.
+  const savedCloud = w.data.saved.tts?.cloud;
+  const ownSpeechServer = cloudProvider === 'openai-compatible';
+  const cloudProviders = savedCloud?.provider === 'openai-compatible'
+    ? [...TTS_CLOUD_PROVIDER_OPTIONS, { value: 'openai-compatible', label: 'Your speech server (set in Admin)' }]
+    : TTS_CLOUD_PROVIDER_OPTIONS;
   const heavyPicked = engine === 'chatterbox' || engine === 'pocket-tts';
   const builtIn = engine === 'piper' || engine === 'kokoro';
   // The engines past the two built in, and the cloud fallback: shown once
@@ -840,7 +900,7 @@ export function TtsStep({ w }: { w: WizardController }) {
         blurb="Two voices come with the station. Press one to hear it say the line below, then keep the one you like. You can change it, and give each persona a voice of its own, later in Admin."
       />
       <div className="grid gap-3">
-        {brainLlm && (
+        {brainLlm && w.data.djBrainPlanVoice === false && (
           <V3Alert title="Your DJ Brain plan is brain only">
             The DJ speaks with this station&apos;s own voice. Pick one below; Piper works out of
             the box. Brain Studio adds the studio voice from the same key.
@@ -871,6 +931,9 @@ export function TtsStep({ w }: { w: WizardController }) {
         {more && (
           <>
             <ChoiceCards label="More voices" value={engine as WizardEngine} onChange={pickEngine} options={OTHER_ENGINES} />
+            {engine === 'gemini' && (
+              <p className="text-xs text-muted">The station speaks with Gemini, set in Admin → Settings → TTS voice. Next keeps it.</p>
+            )}
             {!builtIn && (
               <p className="text-xs text-muted">
                 This voice can be auditioned once setup is saved, in Admin → Settings → TTS voice.
@@ -939,7 +1002,7 @@ export function TtsStep({ w }: { w: WizardController }) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {TTS_CLOUD_PROVIDER_OPTIONS.map(o => (
+                    {cloudProviders.map(o => (
                       <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
                     ))}
                   </SelectGroup>
@@ -947,14 +1010,17 @@ export function TtsStep({ w }: { w: WizardController }) {
               </Select>
               <FieldError {...cloudProviderAria.errorProps} errors={cloudProviderField.fieldState.error ? [cloudProviderField.fieldState.error] : undefined} />
             </Field>
-            <TextField
-              control={form.control}
-              name="cloud.apiKey"
-              label="API key"
-              type="password"
-              autoComplete="off"
-            />
-            {form.watch('cloud.provider') === 'fish-audio' && (
+            {!ownSpeechServer && (
+              <TextField
+                control={form.control}
+                name="cloud.apiKey"
+                label="API key"
+                type="password"
+                autoComplete="off"
+                description={savedCloud?.enabled && savedCloud.provider === cloudProvider ? 'blank keeps the key on file' : undefined}
+              />
+            )}
+            {cloudProvider === 'fish-audio' && (
               <>
                 <TextField
                   control={form.control}
@@ -1000,50 +1066,31 @@ interface RosterPersona {
   tagline: string;
 }
 
-/** The city a time zone is named for: "Europe/London" → "London". Empty for
- * a zone with no city in it (UTC, Etc/GMT+1). */
-function zoneCity(zone: string): string {
-  if (!zone.includes('/') || zone.startsWith('Etc/')) return '';
-  return (zone.split('/').pop() ?? '').replace(/_/g, ' ');
-}
-
 export function DjStep({ w }: { w: WizardController }) {
-  const seed = () => ({
+  const { adminFetch } = w.auth;
+  const form = useZodForm(djStepSchema, {
     stationName: w.data.dj.stationName,
     locationName: w.data.dj.locationName,
     lat: w.data.dj.lat,
     lng: w.data.dj.lng,
     timezone: w.data.dj.timezone,
   });
-  const form = useZodForm(djStepSchema, seed());
   const stationName = form.watch('stationName');
   const locationName = form.watch('locationName');
   const lat = form.watch('lat');
   const lng = form.watch('lng');
   const timezone = form.watch('timezone');
-  const dirty = form.formState.isDirty;
 
   const [roster, setRoster] = useState<RosterPersona[]>([]);
   const [personaId, setPersonaId] = useState(w.data.dj.personaId);
   const [guessed, setGuessed] = useState('');
-
-  // This is the first step, so it can mount before the saved station is read.
-  // When that lands, an untouched form takes it; a typed one is left alone.
-  const seededRef = useRef(w.stationRead);
-  useEffect(() => {
-    if (!w.stationRead || seededRef.current) return;
-    seededRef.current = true;
-    if (!dirty) form.reset(seed());
-    setPersonaId((p) => p || w.data.dj.personaId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the saved station arrives
-  }, [w.stationRead]);
 
   // Who can be on the mic: the station's own roster.
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const r = await w.auth.adminFetch('/personas', { signal: AbortSignal.timeout(15000) });
+        const r = await adminFetch('/personas', { signal: AbortSignal.timeout(15000) });
         if (!r.ok) return;
         const j = (await r.json()) as { personas?: RosterPersona[]; activePersonaId?: string };
         if (!live) return;
@@ -1055,7 +1102,7 @@ export function DjStep({ w }: { w: WizardController }) {
       }
     })();
     return () => { live = false; };
-  }, [w.auth]);
+  }, [adminFetch]);
 
   // A new station opens on a place, not on the wizard's default: the city the
   // browser's time zone is named for, when the geocoder knows a city of that
@@ -1068,7 +1115,7 @@ export function DjStep({ w }: { w: WizardController }) {
     const untouched = () => form.getValues('lat') === DEFAULT_DATA.dj.lat && form.getValues('lng') === DEFAULT_DATA.dj.lng;
     let zone = '';
     try {
-      zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      zone = currentZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
     } catch {
       return;
     }
@@ -1185,13 +1232,15 @@ export function ReviewStep({
     setErr(null);
     const r = await w.save();
     if (r.ok) {
+      w.forgetDraft();
       onDone();
     } else {
       setErr(r.error || 'save failed');
       setBusy(false);
     }
   };
-  const skipped = w.data.music.mode !== 'router' && !w.data.navidrome.url;
+  const silent = noMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome, w.data.musicTest);
+  const silentNote = silent === 'failed' ? ' · not connected' : silent === 'empty' ? ' · no music yet' : '';
   const rows: Array<[StepId, string]> = [
     ['dj', [
       w.data.dj.stationName,
@@ -1199,8 +1248,8 @@ export function ReviewStep({
       w.data.dj.personaName && `${w.data.dj.personaName} on the mic`,
     ].filter(Boolean).join(' · ')],
     ['navidrome', w.data.music.mode === 'router'
-      ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—')
-      : skipped ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}`],
+      ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—') + silentNote
+      : silent === 'none' ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}${silentNote}`],
     ...(w.hosted
       ? []
       : [
@@ -1238,9 +1287,18 @@ export function ReviewStep({
           </div>
         )}
       </dl>
-      {skipped && (
+      {silent === 'empty' && (
         <div className="mt-4">
-          <V3Alert title="No music connected">
+          <V3Alert title="No music in the library yet">
+            The connection works, but there is nothing to play. Go on anyway and the station starts once there is music, or{' '}
+            <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
+          </V3Alert>
+        </div>
+      )}
+      {(silent === 'none' || silent === 'failed') && (
+        <div className="mt-4">
+          <V3Alert title={silent === 'failed' ? "The library didn't connect" : 'No music connected'}>
+            {silent === 'failed' && w.data.musicTest.msg && <>Its test said: {w.data.musicTest.msg.replace(/\.$/, '')}. </>}
             The station can&apos;t play until it has a library. Go on anyway and connect one in Admin → Music source, or{' '}
             <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
           </V3Alert>

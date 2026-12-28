@@ -42,6 +42,7 @@ import { publicOrigin } from './public.js';
 import { advertisedMounts, capStreamBitrates } from '../setup/hosted.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { BadStatePathError, listStateDir } from '../util/state-tree.js';
+import { tailLines } from '../util/file-tail.js';
 import { buildPickerTools, PICKER_TOOLS } from '../llm/tools.js';
 import { livePickerScope, selectionContextForPick, shouldExplore, runActive } from '../broadcast/dj-agent.js';
 import { nearestId } from '../llm/sdk.js';
@@ -51,6 +52,7 @@ import { prepareShortlistSearches } from '../broadcast/shortlist-search-preparat
 import { predecessorContext } from '../broadcast/dj-agent/pick-context.js';
 import { djPick } from '../broadcast/dj-agent/shortlist-pick.js';
 import { SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
+import { debugBody, parseHave, sealSections, type SealedSection } from './debug-delta.js';
 import { icecastDebugSnapshot, type IcecastSource, type IcecastStats } from './debug-icecast.js';
 import { createSessionArchiveReader } from '../util/session-archives.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -76,7 +78,7 @@ function discoveryBenchDisabled(res: express.Response): boolean {
 }
 
 async function discoveryBench() {
-  const { scope } = await livePickerScope(queue, { context: await getFullContext() });
+  const { scope } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
   const { tools } = buildPickerTools(scope);
   return { scope, tools };
 }
@@ -127,7 +129,7 @@ router.post('/debug/discovery/tool/:tool', requireAdmin, async (req, res) => {
 router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
   if (discoveryBenchDisabled(res)) return;
   try {
-    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext() });
+    const { scope, activeShow, playlistTracks, episodeSource, context: pickContext } = await livePickerScope(queue, { context: await getFullContext(), pickAnchor: queue.current?.track ?? null });
     const current = queue.current?.track ?? null;
     const agentStarted = performance.now();
     // The live pick's messages, steer included, so the dry run sees what a pick would.
@@ -147,7 +149,7 @@ router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
       eras: activeShow?.eras,
       dominantMood: pickContext?.dominantMood,
       searches, explore,
-      transitionTarget: current ? library.bpmKeyFor(current) : null,
+      transitionTarget: current ? library.bpmKeyFor(current, 'tail') : null,
     });
     const shortlistSelection = shortlist.candidates.length
       ? await djPick({
@@ -206,24 +208,30 @@ router.get('/requests', requireAdmin, (req, res) => {
 // The snapshot is expensive (mood library, Icecast + weather fetches, whole DJ
 // session) and the admin panel polls it every ~2s, so concurrent and rapid hits
 // coalesce behind this single-flight cache; without it several open tabs starve
-// the other /api/* routes.
+// the other /api/* routes. What is cached is the sections already serialised, so a
+// poll that holds most of them (`?have=`, debug-delta.ts) costs almost nothing.
 const DEBUG_CACHE_TTL_MS = 1000;
-let debugCache: { at: number; payload: any } | null = null;
-let debugInflight: Promise<any> | null = null;
+let debugCache: { at: number; sections: SealedSection[] } | null = null;
+let debugInflight: Promise<SealedSection[]> | null = null;
 
 router.get('/debug', requireAdmin, async (req, res) => {
   try {
+    const have = parseHave(req.query.have);
     const now = Date.now();
     if (debugCache && now - debugCache.at < DEBUG_CACHE_TTL_MS) {
-      res.json(debugCache.payload);
+      res.type('json').send(debugBody(debugCache.sections, have));
       return;
     }
     if (!debugInflight) {
       debugInflight = buildDebugSnapshot(req)
-        .then((payload) => { debugCache = { at: Date.now(), payload }; return payload; })
+        .then((snapshot) => {
+          const sections = sealSections(snapshot);
+          debugCache = { at: Date.now(), sections };
+          return sections;
+        })
         .finally(() => { debugInflight = null; });
     }
-    res.json(await debugInflight);
+    res.type('json').send(debugBody(await debugInflight, have));
   } catch (err: any) {
     res.status(500).json({ error: err?.message || String(err) });
   }
@@ -354,9 +362,8 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
   // fallback covers the window after a multi-station conversion, where the mount
   // still follows the moved inode until the broadcast container is recreated.
   try {
-    const log = await readFile(`${config.stateRoot}/logs/radio.log`, 'utf8')
-      .catch(() => readFile(`${config.stateDir}/logs/radio.log`, 'utf8'));
-    out.liquidsoapLog = log.split('\n').slice(-100).join('\n');
+    out.liquidsoapLog = await tailLines(`${config.stateRoot}/logs/radio.log`, 100)
+      .catch(() => tailLines(`${config.stateDir}/logs/radio.log`, 100));
   } catch (err) {
     out.liquidsoapLog = `error: ${err.message}`;
   }

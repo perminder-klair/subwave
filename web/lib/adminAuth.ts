@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AdminReadTimeoutError, runAdminRead } from './admin-read';
-import { adminLockedUntil } from './admin-lock';
+import { LOCK_WINDOW_MS, adminLockedUntil, attemptsLeft, wrongPasswordCopy } from './admin-lock';
+import { basicToken } from './admin-credentials';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
 const STORAGE_KEY = 'subwave_admin_auth';
@@ -10,6 +11,8 @@ const STORAGE_KEY = 'subwave_admin_auth';
 export interface SignInResult {
   ok: boolean;
   error?: string;
+  /** The controller refused these credentials, rather than failing to answer. */
+  rejected?: boolean;
 }
 
 export interface AdminAuth {
@@ -122,9 +125,7 @@ export function useAdminAuth(): AdminAuth {
   // Verify against the controller BEFORE caching: cached-but-wrong creds look
   // like a successful login and then 401 every later call.
   const signIn = useCallback(async (user: string, pass: string): Promise<SignInResult> => {
-    const encode = (s: string) =>
-      typeof window !== 'undefined' ? window.btoa(s) : Buffer.from(s).toString('base64');
-    const token = encode(`${user}:${pass}`);
+    const token = basicToken(user, pass);
     let r: Response;
     try {
       r = await runAdminRead({
@@ -139,13 +140,22 @@ export function useAdminAuth(): AdminAuth {
         ? error.message
         : 'Could not reach the controller. Check the station address and your connection, then retry.' };
     }
-    if (r.status === 401) return { ok: false, error: 'wrong username or password' };
+    if (r.status === 401) {
+      const left = attemptsLeft(r);
+      // This guess spent the last try, so the lock is already on. Say so now
+      // rather than on the next press.
+      if (left === 0) {
+        holdForLock(Date.now() + LOCK_WINDOW_MS);
+        return { ok: false, error: '', rejected: true };
+      }
+      return { ok: false, error: wrongPasswordCopy(left), rejected: true };
+    }
     const lockedUntil = await adminLockedUntil(r);
     if (lockedUntil) {
       holdForLock(lockedUntil);
       return { ok: false, error: '' };
     }
-    if (!r.ok) return { ok: false, error: `controller error (${r.status})` };
+    if (!r.ok) return { ok: false, error: `The controller answered with an error (${r.status}). Try again in a moment.` };
     try {
       localStorage.setItem(STORAGE_KEY, token);
       authSnapshotPersisted = localStorage.getItem(STORAGE_KEY) === token;
