@@ -158,9 +158,9 @@ section uses MLX. Expect lower speeds on a smaller chip.
 
 ### 1. Install the server
 
-You need an Apple Silicon Mac and [uv](https://docs.astral.sh/uv/). The model is
-a 2.8 GB download, fetched for the first line it speaks, and the server uses
-about 3 GB of memory.
+You need an Apple Silicon Mac on macOS 14 or later and
+[uv](https://docs.astral.sh/uv/). The model is a 2.8 GB download, fetched for the
+first line it speaks, and the server uses about 3 GB of memory.
 
 ```bash
 mkdir -p ~/subwave-chatterbox && cd ~/subwave-chatterbox
@@ -181,6 +181,7 @@ cat > ~/Library/LaunchAgents/subwave.chatterbox.plist <<EOF
     <string>-m</string><string>mlx_audio.server</string>
     <string>--host</string><string>127.0.0.1</string>
     <string>--port</string><string>8391</string>
+    <string>--allowed-origins</string><string>http://127.0.0.1:8391</string>
   </array>
   <key>WorkingDirectory</key><string>$HOME/subwave-chatterbox</string>
   <key>RunAtLoad</key><true/>
@@ -192,14 +193,20 @@ EOF
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/subwave.chatterbox.plist
 ```
 
+`--allowed-origins` matters even on `127.0.0.1`: without it the server answers any
+website open in a browser on the Mac. SUB/WAVE's own requests don't need an
+allowed origin.
+
 Give it a few seconds to start, then ask it for one line. The first request also
 downloads and loads the model, so do this before the station needs it:
 
 ```bash
-curl -o test.wav -H 'content-type: application/json' \
+curl --fail-with-body -o test.wav -H 'content-type: application/json' \
   -d '{"model":"mlx-community/chatterbox-turbo-fp16","input":"This is the station you are listening to.","response_format":"wav"}' \
   http://127.0.0.1:8391/v1/audio/speech && afplay test.wav
 ```
+
+If curl reports an error, `cat test.wav` shows the server's message.
 
 To stop it and remove it from login, run
 `launchctl bootout gui/$(id -u)/subwave.chatterbox` and delete the plist.
@@ -208,6 +215,14 @@ To stop it and remove it from login, run
 > and use the Mac's LAN or Tailscale address in the next step. The server has no
 > password, and a request can name any audio file on the Mac as its reference
 > clip, so never expose it to the internet. The Mac also has to stay awake.
+>
+> A login service reads its plist only when it is loaded, so reload it after any
+> change:
+>
+> ```bash
+> launchctl bootout gui/$(id -u)/subwave.chatterbox
+> launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/subwave.chatterbox.plist
+> ```
 
 ### 3. Point SUB/WAVE at it
 
@@ -219,9 +234,9 @@ In the admin console under **Admin → TTS voice**, choose the **Cloud** engine:
 - **Model** → `mlx-community/chatterbox-turbo-fp16`
 - **Extra generation parameters** → `response_format` = `wav`
 
-Don't leave out the last one, even with `ffmpeg` installed. The server answers in
-MP3 by default, which needs `ffmpeg`, and a login service doesn't look in the
-folders Homebrew and other installers use. Every line then fails with
+Then save. Don't leave out `response_format`, even with `ffmpeg` installed. The
+server answers in MP3 by default, which needs `ffmpeg`, and a login service
+doesn't look in the folders Homebrew and other installers use. Every line then fails with
 `Failed to read response as array buffer`.
 
 ### 4. Confirm it uses the GPU
@@ -242,8 +257,10 @@ GPU History** should also show a spike.
   different clone per persona, use a server with named voices (above), or the
   sidecar on the CPU. The first cloned line after a start takes several seconds
   longer than the rest.
-- **A wrong `ref_audio` path fails every line** with `Bad Request`, so play a
-  sample after changing it.
+- **A wrong `ref_audio` path fails every line** with `Bad Request`, so save and
+  then play a sample after changing it. The sample uses the saved parameters.
+- **English only.** Chatterbox Turbo speaks no other language, and this server
+  ignores **Send each DJ's language**.
 - **The DJ isn't told about `[laugh]` or `[sigh]`.** SUB/WAVE offers those cues
   only when the engine is Chatterbox itself, and here it is Cloud.
 
