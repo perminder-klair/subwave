@@ -26,7 +26,8 @@ tabs:
   from Assist, see [Request a song from Home Assistant](./homeassistant/README.md).
 - **Webhooks** — the push direction: register outbound HTTP POSTs that fire on
   station events (track changes, likes, requests, on-air segments), with every payload
-  shape documented.
+  shape documented. Each payload names the `station` that sent it, so one receiver
+  can serve several.
 
 ## Building a public station page
 
