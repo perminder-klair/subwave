@@ -283,7 +283,7 @@ export async function recheckAllFlows({ confirmLegacy = false }: { confirmLegacy
             if (state === 'ok') fingerprints = measured;
           }
         }
-      } catch (error) {
+      } catch {
         state = 'retry';
         message = 'The music server or audio check was unavailable. The next daily check will retry.';
       }
