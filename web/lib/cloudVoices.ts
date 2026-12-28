@@ -15,16 +15,18 @@ export const CLOUD_VOICES: Record<CloudProvider, CloudVoice[]> = {
     { id: 'sage',    label: 'Sage' },
     { id: 'shimmer', label: 'Shimmer' },
   ],
+  // From ElevenLabs' replacements for its Default voices, which expire on
+  // December 31, 2026. Voice Library voices need a paid plan over the API.
   elevenlabs: [
-    { id: '21m00Tcm4TlvDq8ikWAM', label: 'Rachel' },
-    { id: 'AZnzlk1XvdvUeBnXmlld', label: 'Domi' },
-    { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah' },
-    { id: 'ErXwobaYiN019PkySvjV', label: 'Antoni' },
-    { id: 'MF3mGyEYCl7XYWbV9V6O', label: 'Elli' },
-    { id: 'TxGEqnHWrfWFTfGW9XjX', label: 'Josh' },
-    { id: 'VR6AewLTigWG4xSOukaG', label: 'Arnold' },
-    { id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam' },
-    { id: 'yoZ06aMxZJJ28mfd3POQ', label: 'Sam' },
+    { id: 'OZ0L6eISlOejga3XjDFt', label: 'Talia' },
+    { id: '6WwXjDDEMyNmFG95zycZ', label: 'Eldrin' },
+    { id: '8dEUmyPMdDdK91vboYih', label: 'Sawyer' },
+    { id: 'g7LVvkPWALzPxOQbF6OE', label: 'Jade' },
+    { id: 'gOupLcAkjEnguROwi4oS', label: 'Darian' },
+    { id: 'QtY3JBOUKEB5xzrRfOKc', label: 'Maisie' },
+    { id: 'fnYMz3F5gMEDGMWcH1ex', label: 'Finley' },
+    { id: 'dvbL7qkNGZY1IqPGZAjM', label: 'Elowen' },
+    { id: '22N9cF8z0o7y23njdyaY', label: 'Florence' },
   ],
   // Discovered from GET /model?self=true. Keep the static catalogue empty so
   // manual public/custom reference IDs remain valid.
