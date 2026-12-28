@@ -197,12 +197,17 @@ test('standDownReason only fires for a grounded skill', () => {
 });
 
 test('weather may be written from the reading in the prompt, and only then', () => {
-  const weather = dataCap({ kind: 'weather' });
+  const weather = dataCap({ kind: 'weather', contextFields: ['clock', 'weather'] });
   const reading = { weather: { condition: 'rain' } };
   assert.equal(groundingWatch(reading).standDown(weather), null);
   assert.equal(typeof groundingWatch({ weather: null }).standDown(weather), 'string');
   assert.equal(typeof groundingWatch({ weather: { condition: 'unknown' } }).standDown(weather), 'string');
   assert.equal(typeof groundingWatch(reading).standDown(dataCap()), 'string', 'no other skill has its facts there');
+  // Without `weather` on its context line the prompt never held the reading.
+  for (const contextFields of [undefined, ['clock', 'show']]) {
+    assert.equal(typeof groundingWatch(reading).standDown(dataCap({ kind: 'weather', contextFields })), 'string');
+  }
+  assert.equal(groundingWatch(reading).standDown(dataCap({ kind: 'weather', contextFields: 'all' })), null);
   // The tool saying it has nothing outranks the reading.
   const refused = groundingWatch(reading);
   refused.onResult('weather', { available: false });

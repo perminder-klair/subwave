@@ -35,6 +35,9 @@ export function declaredBool(value: unknown): boolean | undefined {
 interface GroundedCap {
   kind?: string;
   toolFn?: unknown;
+  // The skill's `context:` line; absent means the default profile, which leaves
+  // weather out (_agent.ts effectiveContextFields).
+  contextFields?: unknown;
   // tool.mjs `export const requiresData = true|false` — the skill author's
   // declaration, for custom skills that don't want the kind default.
   requiresData?: unknown;
@@ -81,14 +84,18 @@ export function standDownReason(cap: GroundedCap | null | undefined, data: Skill
   return unusableDataReason(data);
 }
 
-// Weather's reading is in the prompt whenever the station has one, so a model
-// that wrote from it without calling the tool invented nothing. Every other
-// data skill's facts exist only in its tool's result.
-function factsInPrompt(cap: GroundedCap, ctx: PromptContext): boolean {
+// Weather's reading is in the prompt when the station has one and the skill's
+// `context:` line asks for it, so a model that wrote from it without calling
+// the tool invented nothing. Every other data skill's facts exist only in its
+// tool's result.
+function factsInPrompt(cap: GroundedCap, ctx: StationContext): boolean {
+  if (cap.kind !== 'weather') return false;
+  const fields = String(cap.contextFields ?? '').toLowerCase().split(',').map((f) => f.trim());
+  if (!fields.some((f) => f === 'weather' || f === 'all' || f === '*')) return false;
   const condition = ctx?.weather?.condition;
-  return cap.kind === 'weather' && Boolean(condition) && condition !== 'unknown';
+  return Boolean(condition) && condition !== 'unknown';
 }
-type PromptContext = { weather?: { condition?: unknown } | null } | null | undefined;
+type StationContext = { weather?: { condition?: unknown } | null } | null | undefined;
 
 // The same decision for a run where the MODEL calls the tools (the autonomous
 // director, the forced run, the co-hosted discussion), judged on what the tools
@@ -100,7 +107,7 @@ type PromptContext = { weather?: { condition?: unknown } | null } | null | undef
 // empty second search is no reason to discard a good first one. A tool that was
 // never called counts as no data. Kept per kind, because the director offers
 // several skills at once and another skill's result grounds nothing.
-export function groundingWatch(ctx: PromptContext) {
+export function groundingWatch(ctx: StationContext) {
   const usable = new Set<string>();
   const failed = new Map<string, string>();
   return {

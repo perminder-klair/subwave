@@ -1100,7 +1100,6 @@ export async function runCapability(
     // Agent mode: the agent calls the tool itself, so the check runs on what
     // the tool reported (onData). Enforced in code, not only in the prompt — a
     // model handed nothing and speaking anyway is the whole bug.
-    //
     const grounding = groundingWatch(ctx);
     ({ object } = await (mayAbstain ? groundedDirectorAgent : forcedDirectorAgent).run({
       messages: [{ role: 'user', content: situation }],
