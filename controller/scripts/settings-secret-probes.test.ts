@@ -505,3 +505,15 @@ test('Context.dev: test only matching keys, never echo a refused response', asyn
   assert.match(result.message, /402/);
   assert.doesNotMatch(result.message, /sensitive response|fixture/);
 });
+
+test('Context.dev: the key probe never reflects a transport error', async (t) => {
+  const value = 'ctxt_secret_fixture';
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (String(url).startsWith(base)) return realFetch(url, init);
+    throw new TypeError('Invalid header: ' + new Headers(init?.headers).get('authorization'));
+  });
+  const result = await testKey({ key: 'SEARCH_API_KEY', provider: 'context', value });
+  assert.equal(result.ok, false);
+  assert.equal(result.message.includes(value), false);
+});

@@ -12,7 +12,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway } from '../../schem
 import { applyCustomHeadersPatch } from '../../settings/vocab.js';
 import type { EmbeddingCfg } from '../../llm/provider.js';
 import { listenbrainzApiBase } from '../../broadcast/scrobble.js';
-import { buildContextRequest, buildOutcrawlRequest, buildSpecStreamRequest, contextStatusMessage, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
+import { buildContextRequest, buildOutcrawlRequest, buildSpecStreamRequest, contextRequestFailed, contextStatusMessage, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
 import { searchKeyMismatch } from '../../skills/search-key-policy.js';
 import { generateText, createGateway } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -245,7 +245,7 @@ async function probeKey(
         if (refusal) return refusal;
         // A one-result search, the cheapest call that proves the key.
         const { url, init } = buildContextRequest({ query: 'test', apiKey: value, probe: true });
-        const r = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
+        const r = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) }).catch(contextRequestFailed);
         if (!r.ok) return { ok: false, message: contextStatusMessage(r.status) };
         return { ok: true, message: '✓ Context.dev key valid' };
       }

@@ -316,3 +316,24 @@ test('Context.dev: saved selection survives reload, filters by date and sends on
   }
   assert.equal(calls, 1);
 });
+
+test('Context.dev: a malformed body or transport error cannot expose the key through searchWeb', async (t) => {
+  const original = structuredClone(settings.get().search);
+  t.after(async () => { await settings.update({ search: original }); });
+  const apiKey = 'ctxt_secret_fixture';
+  await settings.update({ search: { provider: 'context', apiKey } });
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 1) return new Response(apiKey);
+    throw new TypeError('Invalid header: Bearer ' + apiKey);
+  });
+  for (const reason of ['malformed', 'unavailable']) {
+    await assert.rejects(searchWeb('failure ' + reason), (err: Error & { reason?: string }) => {
+      assert.equal(err.reason, reason);
+      assert.equal(err.message.includes(apiKey), false);
+      assert.equal(err.cause, undefined);
+      return true;
+    });
+  }
+  assert.equal(calls, 2);
+});

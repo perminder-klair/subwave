@@ -738,10 +738,22 @@ export async function contextSearch(
   const refusal = keyOnFileRefusal('context', apiKey);
   if (refusal) throw new Error(refusal);
   const { url, init } = buildContextRequest({ query, apiKey, recency });
-  const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true });
+  const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true })
+    .catch(contextRequestFailed);
   if (!res.ok) throw new Error(contextStatusMessage(res.status));
-  const data = await res.json();
+  const data = await res.json().catch(contextRequestFailed);
   return parseContextResponse(data);
+}
+
+// Transport and JSON errors can include headers or response text. Keep the category without the cause.
+export function contextRequestFailed(error: unknown): never {
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    throw new WebSearchProviderError('context', 'timeout', 'Context.dev search timed out');
+  }
+  if (error instanceof SyntaxError) {
+    throw new WebSearchProviderError('context', 'malformed', 'Context.dev returned malformed JSON');
+  }
+  throw new WebSearchProviderError('context', 'unavailable', 'Context.dev search unavailable');
 }
 
 // What a refused search means, shared with the admin "Test key" probe.
