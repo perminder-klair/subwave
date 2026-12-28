@@ -144,7 +144,7 @@ test('announceLine refuses to compose a non-Latin artist name', () => {
   assert.equal(announceLine('ウルフルズ', null), '');
   assert.equal(announceLine('周杰倫', null), '');
   assert.equal(announceLine('방탄소년단', null), '');
-  for (const name of ['Кино', 'Μίκης Θεοδωράκης', 'فيروز', 'אריק איינשטיין', 'ሙላቱ አስታጥቄ', 'คาราบาว', 'ⵜⵉⵏⴰⵔⵉⵡⵉⵏ', 'ｱｲｳ', 'Teodros Makonnen [ቴዎድሮስ መኰንን]']) {
+  for (const name of ['Кино', 'Μίκης Θεοδωράκης', 'فيروز', 'אריק איינשטיין', 'ሙላቱ አስታጥቄ', 'คาราบาว', 'ⵜⵉⵏⴰⵔⵉⵡⵉⵏ', 'ｱｲｳ', 'm・flo', 'Teodros Makonnen [ቴዎድሮስ መኰንን]']) {
     assert.equal(announceLine(name, null), '', name);
   }
   // A Latin name is fine, whatever its accents.
