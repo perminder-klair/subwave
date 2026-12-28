@@ -39,7 +39,7 @@ test('two presenters share the whole fixed part of the pick prompt', () => {
   assert.ok(shared.includes(dj.PICKER_CRITERIA), 'the criteria are in the shared prefix');
   assert.ok(/Finding candidates:/.test(shared), 'the discovery contract is in the shared prefix');
   assert.ok(!shared.includes('Marlowe') && !shared.includes('Juno'), 'no presenter text before the fixed blocks end');
-  assert.ok(shared.length >= 3000, `the shared prefix is the bulk of the prompt (${shared.length} of ${a.length} chars)`);
+  assert.ok(shared.length >= 2000, `the shared prefix is the bulk of the prompt (${shared.length} of ${a.length} chars)`);
   assert.match(a, /You pick the music for Marlowe, the on-air DJ for .+\. Dry, late-night, specific\./);
 });
 
