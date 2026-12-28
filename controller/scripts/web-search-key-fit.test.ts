@@ -292,7 +292,7 @@ test('Context.dev: saved selection survives reload, filters by date and sends on
     assert.doesNotMatch(String(init?.body), /private objective/);
     return Response.json({ results: [
       null,
-      { title: 'Tour   news', url: 'https://example.org/tour', highlights: ['<b>Dates</b> &amp; tickets'], description: 'ignored' },
+      { title: 'Tour   news', url: 'https://example.org/tour', highlights: ['[Tour news &gt; Dates] <b>Dates</b> &amp; tickets'], description: 'ignored' },
       { title: 'Venue', description: 'New show' },
     ] });
   });

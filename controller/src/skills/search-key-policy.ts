@@ -46,7 +46,6 @@ function prefixOwner(key: string): string | null {
 export function searchKeyFits(provider: string, key: string): boolean {
   const k = key.trim();
   if (!k) return false;
-  if (provider === 'context') return /^ctxt_secret_[A-Za-z0-9_-]+$/.test(k);
   if (PREFIX_REQUIRED.has(provider)) return k.startsWith(KEY_PREFIX[provider]);
   const owner = prefixOwner(k);
   return owner === null || owner === provider;
