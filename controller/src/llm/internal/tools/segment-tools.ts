@@ -11,15 +11,10 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
-import { get as getSettings, spokenContext } from '../../../settings.js';
+import { spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
 import { servicesForSkill } from '../../../skills/song-lookup.js';
 import { fullDateText, skillWantsFullDate, stationYear, withPublishedAgo, withYearsAgo } from '../../../broadcast/date-policy.js';
-
-// The station services, with the dig's song lookup where it applies.
-function skillServices(cap: any) {
-  return servicesForSkill(cap.kind, buildStationServices(), () => getSettings().search?.provider || 'duckduckgo');
-}
 
 // `onResult(kind, data)` reports what each tool handed back, including the
 // `{ error }` degradation. Every agent path needs it because the AGENT calls
@@ -38,7 +33,7 @@ export function buildSegmentTools(
 
   for (const cap of caps as any[]) {
     if (typeof cap.toolFn !== 'function' || !cap.toolName) continue;
-    const services = skillServices(cap);
+    const services = servicesForSkill(cap.kind, buildStationServices());
     // A skill's optional `inputs` export ({ name: description }) becomes
     // agent-steerable string parameters — nullable (required-but-null, the
     // same convention as the segment schema's sfx field, which small models
@@ -108,7 +103,7 @@ export function withSkillDate(cap: any, ctx: any, data: any): any {
 // defaults ({} — the agent-steerable `inputs` params are a tool-loop nicety).
 export async function fetchSegmentData(cap: any, ctx: any, state: any): Promise<any> {
   if (typeof cap?.toolFn !== 'function') return null;
-  const services = skillServices(cap);
+  const services = servicesForSkill(cap.kind, buildStationServices());
   try {
     const p = Promise.resolve(cap.toolFn(spokenContext(ctx), state, services, cap.config, {}));
     return withSkillDate(cap, ctx, repairLegacySkillData(cap, await withTimeout(p, 8000)));

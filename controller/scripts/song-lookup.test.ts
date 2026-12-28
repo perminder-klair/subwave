@@ -78,6 +78,17 @@ test('a title that names something else falls through to the song, or to nothing
   assert.deepEqual(await fetchSegmentData(cap(), {}, {}), { available: false });
 });
 
+test('a song change while the search is out never pairs one song with another\'s facts', async () => {
+  play('Massive Attack', 'Teardrop');
+  reply = (query) => {
+    // The mixer moves on while the dig's own search is still waiting.
+    if (asked.length === 1) play('Gorillaz', 'Clint Eastwood');
+    return REPLIES[query] ?? EMPTY;
+  };
+  assert.deepEqual(await fetchSegmentData(cap(), {}, {}), { available: false });
+  assert.deepEqual(asked.slice(1), ['Teardrop (Massive Attack song)', 'Teardrop (song)', 'Teardrop']);
+});
+
 test('a search that found something is kept, and no lookup is made', async () => {
   play('Portishead', 'Glory Box');
   reply = () => ({ Heading: 'x', AbstractText: 'Portishead sampled Isaac Hayes.', RelatedTopics: [] });
@@ -130,6 +141,17 @@ test('an answer has to be a recording, by the artist, with the title', () => {
   assert.equal(identifiesSong('"Halo" is a song by American rock band Machine Head.', song), false);
   assert.equal(identifiesSong('"Irreplaceable" is a song by Beyoncé.', song), false);
   assert.equal(identifiesSong('', song), false);
+  // A title track's album is not the song, however its article goes on.
+  const track = { artist: 'Massive Attack', title: 'Blue Lines' };
+  for (const [opening, want] of [
+    ['is the debut studio album by Massive Attack. It was preceded by the single "Unfinished Sympathy".', false],
+    ['is an instrumental hip hop album by Massive Attack.', false],
+    ['is a single album by Massive Attack.', false],
+    ['is an EP by Massive Attack.', false],
+    ['is a song by Massive Attack from the album of the same name.', true],
+    ['is an album track by Massive Attack.', true],
+    ['is an instrumental by Massive Attack from their first album.', true],
+  ] as const) assert.equal(identifiesSong(`"Blue Lines" ${opening}`, track), want, opening);
   // A name made only of symbols can't be checked, so it never matches.
   assert.equal(identifiesSong('"Halo" is a song by !!!.', { artist: '!!!', title: 'Halo' }), false);
 });

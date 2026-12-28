@@ -11,16 +11,25 @@
 //
 // A bare title often names something else ("Kerala", "Archangel"), and the dig
 // passes an `answer` on unchecked, so an answer counts only when its opening
-// says it is a recording, by this artist, with this title.
+// says it is a recording, by this artist, with this title. The album a title
+// track is named after is not the song, so its entry doesn't count either.
 
 import { stripTitleNoise } from '../music/musicbrainz.js';
-import type { StationServices } from '../llm/internal/tools/station-services.js';
+import { get as getSettings } from '../settings.js';
 import type { SearchResponse } from './search-snippet.js';
+import type { searchWeb } from './web-search.js';
 
 // How much of an answer has to identify the song: an encyclopedia opening says
 // what its subject is and who made it in the first sentence or two.
 const OPENING_CHARS = 300;
-const IS_A_RECORDING = /\b(?:is|was|are)\b[^.]{0,120}\b(?:song|single|track|album|EP|instrumental|composition|ballad|recording|medley)\b/iu;
+// The first of these nouns after "is" says what the subject is. "Instrumental"
+// is one only on its own: "an instrumental hip hop album" is an album.
+const SUBJECT = /\b(?:is|was|are)\b[^.]{0,120}?\b(?:(album(?!\s+track)|EP)|(?:song|single|track|composition|ballad|recording|medley)(?!\s+(?:album|EP)\b)|instrumental(?=\s+(?:by|from|on|written|composed|recorded|piece|tune)\b))\b/iu;
+
+function isARecording(opening: string): boolean {
+  const subject = SUBJECT.exec(opening);
+  return subject !== null && subject[1] === undefined;
+}
 
 // Case, accents and punctuation differ between a file's tags and an article.
 function fold(text: string): string {
@@ -46,7 +55,7 @@ export function songNames(artist: string, title: string): { artist: string; titl
 
 export function identifiesSong(answer: string, song: { artist: string; title: string }): boolean {
   const opening = answer.slice(0, OPENING_CHARS);
-  return IS_A_RECORDING.test(opening) && names(opening, song.artist) && names(opening, song.title);
+  return isARecording(opening) && names(opening, song.artist) && names(opening, song.title);
 }
 
 const isEmpty = (found: SearchResponse) => !found.answer.trim() && found.results.length === 0;
@@ -73,17 +82,27 @@ export async function lookupSong(track: { artist: string; title: string }, searc
   return { answer: '', results: [] };
 }
 
+// The two station services this reads. Declared here because the full type lives
+// inside llm/internal, which only the llm barrels may import.
+interface DigServices {
+  searchWeb: typeof searchWeb;
+  nowPlaying: () => { artist?: string; title?: string } | null;
+}
+
 // The services a skill's tool gets. Every skill but the dig, and the dig on any
 // other provider, gets them untouched.
-export function servicesForSkill(kind: unknown, services: StationServices, provider: () => string): StationServices {
+export function servicesForSkill<S extends DigServices>(kind: unknown, services: S): S {
   if (kind !== 'now-playing-dig') return services;
   return {
     ...services,
     searchWeb: async (query, opts) => {
-      const found = await services.searchWeb(query, opts);
+      // Read before the search, as the dig reads it: the song can change while
+      // the search is out, and the dig would pair its song with the next one's facts.
       const track = services.nowPlaying();
-      if (provider() !== 'duckduckgo' || !isEmpty(found) || !track?.artist || !track?.title) return found;
-      return lookupSong(track, (name) => services.searchWeb(name));
+      const provider = getSettings().search?.provider || 'duckduckgo';
+      const found = await services.searchWeb(query, opts);
+      if (provider !== 'duckduckgo' || !isEmpty(found) || !track?.artist || !track?.title) return found;
+      return lookupSong({ artist: track.artist, title: track.title }, (name) => services.searchWeb(name));
     },
   };
 }
