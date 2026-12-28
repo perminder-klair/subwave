@@ -69,6 +69,7 @@ class StemBeatsCueTests(unittest.TestCase):
                 self.assertEqual(ready["status"], "ok", ready)
                 self.assertTrue(ready["data"]["stem_beats_cues"]["incoming"])
                 self.assertTrue(ready["data"]["stem_beats_cues"]["outgoing"])
+                self.assertIn("outgoingEvidence", ready["data"]["stem_beats_cues"])
                 grid["source"] = dict(source, sha256="0" * 64)
                 self.assertEqual(analyze()["status"], "failed")
                 grid["source"] = source

@@ -193,7 +193,7 @@ def fit_closing_span(beats, endpoint, period, width):
     return dict(endpoint=float(endpoint), period=float(period), support=support, p95=p95)
 
 
-def natural_finish_grid_cues(y, sr, beats, downbeats, grid=None):
+def natural_finish_grid_cues(y, sr, beats, downbeats, grid=None, *, evidence_sink=None):
     """Offer locally fitted closing starts when fade/phrase checks cannot decide.
 
     The cue remains on the learned bar grid; each candidate's handover is the
@@ -296,6 +296,9 @@ def natural_finish_grid_cues(y, sr, beats, downbeats, grid=None):
                for previous in unique):
             unique.append(cue)
     evidence = [cue['_fit'] for cue in unique[:8]]
+    if evidence_sink is not None:
+        for cue in unique[:8]:
+            evidence_sink(cue, cue['_fit']['endpoint'])
     for cue in unique:
         cue.pop('_width')
         cue.pop('_fit')
@@ -653,7 +656,7 @@ def independent_rhythm_incoming(y, sr, beats, downbeats, duration):
     return candidates or []
 
 
-def cues_from_whole_grid(grid, source, audio, sr):
+def cues_from_whole_grid(grid, source, audio, sr, *, with_evidence=False):
     """Use the library grid as evidence for this exact recording."""
     from beat_this_grid import grid_model_readable, preprocessing_readable, validate_grid
     import numpy as np
@@ -680,6 +683,7 @@ def cues_from_whole_grid(grid, source, audio, sr):
     beats, bars = beats[beats < duration], bars[bars < duration]
     if len(beats) < 64 or len(bars) < 8:
         return {"incoming": [], "outgoing": []}
+    natural_endings = {}
     fitted = fitted_passages(audio, sr, beats, bars)
     incoming = fitted['incoming'][:8]
     if not incoming:
@@ -691,9 +695,15 @@ def cues_from_whole_grid(grid, source, audio, sr):
                 and duration - cue["phraseEndSeconds"] <= 16.1]
     # Keep supported closing phrases ahead of recovery candidates. A stable
     # grid at EOF does not prove it is the intended musical handover.
+    used_natural = not outgoing
     if not outgoing:
         fitted_candidates = len(fitted['outgoing'])
-        terminal, ending_diagnostics = natural_finish_grid_cues(audio, sr, beats, bars, fitted["grid"])
+        if with_evidence:
+            terminal, ending_diagnostics = natural_finish_grid_cues(
+                audio, sr, beats, bars, fitted["grid"],
+                evidence_sink=lambda cue, endpoint: natural_endings.__setitem__(id(cue), endpoint))
+        else:
+            terminal, ending_diagnostics = natural_finish_grid_cues(audio, sr, beats, bars, fitted["grid"])
         outgoing.extend(cue for cue in terminal
                         if duration * .5 <= cue["sourceSeconds"] < duration
                         and cue["phraseEndSeconds"] == duration
@@ -702,6 +712,23 @@ def cues_from_whole_grid(grid, source, audio, sr):
     else:
         fitted_candidates, ending_diagnostics = 0, None
     result = {"incoming": incoming[:8], "outgoing": outgoing[:8]}
+    if with_evidence and result['outgoing']:
+        # Evidence is optional. A measurement failure must never discard timing.
+        try:
+            from stem_beats_evidence import outgoing_evidence
+            entries = [
+                dict(index=i, timing=dict(cue), origin='natural' if id(cue) in natural_endings else 'ordinary',
+                     F=natural_endings.get(id(cue)))
+                for i, cue in enumerate(result['outgoing'])
+            ]
+            # A natural candidate without its original fit cannot be labelled ordinary.
+            if used_natural and any(e['origin'] != 'natural' for e in entries):
+                raise ValueError('unbound natural candidate')
+            result['outgoingEvidence'] = outgoing_evidence(
+                grid, source, audio, sr, entries)
+        except Exception:
+            # Never log source details or make successful cue timing unavailable.
+            pass
     if not outgoing:
         result['endingDiagnostics'] = {
             'fittedEnding': fitted['ending'], 'fittedCandidates': fitted_candidates,

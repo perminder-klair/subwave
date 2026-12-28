@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 
 const SUITES = [
+  'stem_beats_evidence_test.py', // synthetic K-weighted evidence; skips without analyzer level dependencies
   'analyzer_sidecar_contract_test.py', // typed missing-path response for URL fallback (#1331)
   'analyzer_embedding_test.py', // batched CLAP + embedding-only backfills (#1426)
   'analyzer_decode_test.py', // incomplete FLAC prefix recovery (#1670)
