@@ -16,17 +16,18 @@ export const CLOUD_VOICES: Record<CloudProvider, CloudVoice[]> = {
     { id: 'shimmer', label: 'Shimmer' },
   ],
   // From ElevenLabs' replacements for its Default voices, which expire on
-  // December 31, 2026. Voice Library voices need a paid plan over the API.
+  // December 31, 2026, with its own descriptions. Voice Library voices need a
+  // paid plan over the API (ELEVENLABS_PRESET_NOTE).
   elevenlabs: [
-    { id: 'OZ0L6eISlOejga3XjDFt', label: 'Talia' },
-    { id: '6WwXjDDEMyNmFG95zycZ', label: 'Eldrin' },
-    { id: '8dEUmyPMdDdK91vboYih', label: 'Sawyer' },
-    { id: 'g7LVvkPWALzPxOQbF6OE', label: 'Jade' },
-    { id: 'gOupLcAkjEnguROwi4oS', label: 'Darian' },
-    { id: 'QtY3JBOUKEB5xzrRfOKc', label: 'Maisie' },
-    { id: 'fnYMz3F5gMEDGMWcH1ex', label: 'Finley' },
-    { id: 'dvbL7qkNGZY1IqPGZAjM', label: 'Elowen' },
-    { id: '22N9cF8z0o7y23njdyaY', label: 'Florence' },
+    { id: 'OZ0L6eISlOejga3XjDFt', label: 'Talia — Warm Soft Guide' },
+    { id: '6WwXjDDEMyNmFG95zycZ', label: 'Eldrin — Crisp British Baritone' },
+    { id: '8dEUmyPMdDdK91vboYih', label: 'Sawyer — Midnight Storyteller' },
+    { id: 'g7LVvkPWALzPxOQbF6OE', label: 'Jade — Upbeat and Natural' },
+    { id: 'gOupLcAkjEnguROwi4oS', label: 'Darian — Warm Grounded Storyteller' },
+    { id: 'QtY3JBOUKEB5xzrRfOKc', label: 'Maisie — Friendly Casual Neighbor' },
+    { id: 'fnYMz3F5gMEDGMWcH1ex', label: 'Finley — Articulate Anchor' },
+    { id: 'dvbL7qkNGZY1IqPGZAjM', label: 'Elowen — Upbeat Modern Narrator' },
+    { id: '22N9cF8z0o7y23njdyaY', label: 'Florence — Atmospheric Storyteller' },
   ],
   // Discovered from GET /model?self=true. Keep the static catalogue empty so
   // manual public/custom reference IDs remain valid.
@@ -35,6 +36,10 @@ export const CLOUD_VOICES: Record<CloudProvider, CloudVoice[]> = {
   // curated list. The UI falls back to free text when this array is empty.
   'openai-compatible': [],
 };
+
+/** Shown under the voice picker: on a free key every preset is refused, and the
+ *  station falls back to a local voice. */
+export const ELEVENLABS_PRESET_NOTE = 'ElevenLabs’ preset voices need a paid ElevenLabs plan.';
 
 // The Model field is free text, but this drives the default when an operator
 // switches provider: a model id is provider-specific, so an OpenAI id like
