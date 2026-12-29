@@ -12,6 +12,7 @@ import {
   type QueueState,
   type RequestEntry,
 } from './types';
+import type { Schedule } from '../schedule/lib';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
 import type { QueueEditAnswer } from './queue-edit';
@@ -207,9 +208,14 @@ export interface TakeoverShow {
   name: string;
 }
 
+/** GET /schedule: the pin in force, and the week it is pinned over. */
 export interface TakeoverData {
   shows: TakeoverShow[];
   override: ScheduleOverride | null;
+  /** The grid in station hours (schedule/lib.ts); null until it has been read. */
+  week: Schedule | null;
+  /** Who presents each show, by show id. */
+  hosts: Record<string, string>;
 }
 
 /**
@@ -238,7 +244,8 @@ export function writeTakeoverOverride(
   override: ScheduleOverride | null,
 ): void {
   client.setQueryData<TakeoverData>(dashKeys.takeover(), current => ({
-    shows: current?.shows ?? [],
+    shows: [], week: null, hosts: {},
+    ...current,
     override,
   }));
   client.setQueryData<ScheduleLiveData>(scheduleKeys.override(), { override });
@@ -261,14 +268,23 @@ export function writeTakeoverShows(
 
 export async function fetchTakeover(fetcher: AdminFetch, signal: AbortSignal): Promise<TakeoverData> {
   const body = await adminJson<{
-    shows?: TakeoverShow[];
+    shows?: (TakeoverShow & { personaId?: string })[];
+    personas?: { id: string; name: string }[];
+    schedule?: Schedule;
     override?: ScheduleOverride | null;
   }>(fetcher, '/schedule', undefined, signal);
+  const shows = Array.isArray(body.shows)
+    ? body.shows.filter(show => show && typeof show.id === 'string' && show.id)
+    : [];
+  const names = new Map((body.personas ?? []).map(p => [p.id, p.name]));
   return {
-    shows: Array.isArray(body.shows)
-      ? body.shows.filter(show => show && typeof show.id === 'string' && show.id)
-      : [],
+    shows,
     override: body.override ?? null,
+    week: body.schedule ?? null,
+    hosts: Object.fromEntries(shows.flatMap(show => {
+      const host = show.personaId && names.get(show.personaId);
+      return host ? [[show.id, host]] : [];
+    })),
   };
 }
 

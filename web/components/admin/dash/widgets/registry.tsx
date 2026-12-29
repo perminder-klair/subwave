@@ -12,10 +12,14 @@ import { useDashLayout } from '../DashLayout';
 import { SteerCard } from '../SteerCard';
 import { TakeoverCard } from '../TakeoverCard';
 import { BroadcastWidget } from './BroadcastWidget';
+import { DoctorWidget } from './DoctorWidget';
+import { LibraryCoverageWidget } from './LibraryCoverageWidget';
 import { ListenersWidget } from './ListenersWidget';
 import { MixingDeskWidget } from './MixingDeskWidget';
 import { RequestsWidget } from './RequestsWidget';
+import { ScheduleTodayWidget } from './ScheduleTodayWidget';
 import { SegmentsWidget } from './SegmentsWidget';
+import { SkylineWidget } from './SkylineWidget';
 import { TalkDeskWidget } from './TalkDeskWidget';
 import type { DashWidgetId } from './catalog';
 
@@ -50,5 +54,9 @@ export const DASH_COMPONENTS: Record<DashWidgetId, ComponentType> = {
   broadcast: BroadcastWidget,
   listeners: ListenersWidget,
   requests: RequestsWidget,
+  doctor: DoctorWidget,
+  'library-coverage': LibraryCoverageWidget,
+  'schedule-today': ScheduleTodayWidget,
+  skyline: SkylineWidget,
   apps: AppsWidget,
 };

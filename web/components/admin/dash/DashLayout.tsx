@@ -14,7 +14,7 @@ import {
   addWidget, DEFAULT_LAYOUT, moveWidget, placed, removeWidget, resizeWidget, sameLayout, type Side,
 } from './layout';
 import { dashKeys, fetchDashLayout, type DashLayoutRead } from './queries';
-import { DASH_WIDGETS, dashWidget, type DashWidget } from './widgets/catalog';
+import { DASH_WIDGETS, dashWidget } from './widgets/catalog';
 
 /** How much width the page has: `phone` is one column (globals.css folds the
  *  cards at the same width), `tight` has no room for thirds. */
@@ -57,7 +57,7 @@ export interface DashLayoutControls {
   /** The widgets to draw, in order; null until the station has answered. */
   widgets: DashPlacement[] | null;
   /** The widgets not on the page. */
-  available: DashWidget[];
+  available: (typeof DASH_WIDGETS)[number][];
   /** The station can keep a layout, and its own has been read. */
   canEdit: boolean;
   editing: boolean;

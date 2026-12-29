@@ -1,7 +1,7 @@
 // Run: npm test -- library-counts-share.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { share } from './LibraryCounts';
+import { share } from './share';
 
 test('a share rounds down, so 100.0 % means every one', () => {
   // The station's own case: 74,628 can air, a few dozen not yet DJ-ready.

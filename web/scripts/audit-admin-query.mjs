@@ -63,6 +63,8 @@ const defaultOwnershipRegistry = [
     consumers: [
       { file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
       { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/ScheduleTodayWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/SkylineWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {

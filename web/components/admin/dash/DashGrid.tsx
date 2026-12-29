@@ -20,9 +20,7 @@ import { ArrowDown, ArrowUp, GripVertical, LayoutDashboard, Plus, X } from 'luci
 import { useAdminQuery } from '../../../lib/admin-query';
 import { cn } from '../../../lib/cn';
 import type { DashPlacement, DashWidgetSize } from '../../../lib/schemas.generated';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from '../../ui/dropdown-menu';
+import { Modal } from '../../ui/modal';
 import { Btn, Seg } from '../ui';
 import { useDash } from './DashContext';
 import { useDashLayout } from './DashLayout';
@@ -30,6 +28,7 @@ import { rowSlots, type Side, type Slot } from './layout';
 import { dashKeys, fetchSteer, fetchTakeover, type SteerData, type TakeoverData } from './queries';
 import { dashWidget, type DashWidget, type DashWidgetId } from './widgets/catalog';
 import { DASH_COMPONENTS } from './widgets/registry';
+import { WidgetSketch } from './widgets/sketches';
 
 const SIZE_NAME: Record<DashWidgetSize, string> = {
   small: 'Small: a third of the row',
@@ -313,6 +312,7 @@ function EditorBar() {
   const {
     width, editing, busy, canEdit, available, ownPhoneOrder, edit, save, cancel, reset, add, followWide,
   } = useDashLayout();
+  const [gallery, setGallery] = useState(false);
 
   if (!editing) {
     return canEdit && (
@@ -341,22 +341,35 @@ function EditorBar() {
             : `Drag a widget by its name, or use its arrows.${ownPhoneOrder ? ' Phones keep their own order.' : ''}`}
         </span>
       </span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Btn sm disabled={busy || available.length === 0} title={available.length ? undefined : 'Every widget is on the page'}>
-            <Plus size={13} aria-hidden />
-            Add widget
-          </Btn>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72 rounded-none border-ink">
+      <Btn
+        sm
+        aria-haspopup="dialog"
+        onClick={() => setGallery(true)}
+        disabled={busy || available.length === 0}
+        title={available.length ? undefined : 'Every widget is on the page'}
+      >
+        <Plus size={13} aria-hidden />
+        Add widget
+      </Btn>
+      <Modal open={gallery} onOpenChange={setGallery} title="Add a widget" sub="goes at the end">
+        <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-3">
           {available.map(w => (
-            <DropdownMenuItem key={w.id} className="grid gap-0 rounded-none" onSelect={() => { add(w.id); showWidget(w.id); }}>
-              <span className="text-[13px] font-bold">{w.title}</span>
-              <span className="text-[11px] text-muted">{w.about}</span>
-            </DropdownMenuItem>
+            <li key={w.id} className="grid">
+              <button
+                type="button"
+                onClick={() => { add(w.id); setGallery(false); showWidget(w.id); }}
+                className="v3-focus grid cursor-pointer content-start gap-2 border border-separator-strong bg-transparent p-2.5 text-left text-ink transition-colors hover:border-ink hover:bg-[var(--ink-soft)]"
+              >
+                <WidgetSketch id={w.id} />
+                <span className="grid gap-0.5">
+                  <span className="text-[14px] font-bold">{w.title}</span>
+                  <span className="text-[12px] text-muted">{w.about}</span>
+                </span>
+              </button>
+            </li>
           ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </ul>
+      </Modal>
       {ownPhoneOrder && phone && <Btn sm onClick={followWide} disabled={busy}>Same order as desktop</Btn>}
       <Btn sm onClick={reset} disabled={busy}>Reset</Btn>
       <Btn sm onClick={cancel} disabled={busy}>Cancel</Btn>
