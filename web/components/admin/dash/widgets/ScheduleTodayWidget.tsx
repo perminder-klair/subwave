@@ -9,14 +9,14 @@ import { useAdminQuery } from '../../../../lib/admin-query';
 import { cn } from '../../../../lib/cn';
 import { fmtClockMinute, zonedDayHour } from '../../../../lib/format';
 import { errorMessage } from '../../../../lib/notify';
-import { shownHour, stationHourInstant } from '../../../../lib/scheduleClock';
+import { shownHour } from '../../../../lib/scheduleClock';
 import { SCHEDULE_HOURS, takeoverShowId } from '../../../../lib/schemas.generated';
 import { ColorChip } from '../../schedule/bits';
 import { dayBlocks, dayName, showColorAt } from '../../schedule/lib';
 import { Card, Pill } from '../../ui';
 import { useDash } from '../DashContext';
 import { dashKeys, fetchTakeover, type TakeoverData } from '../queries';
-import { hoursInto, programmeFrom } from '../today';
+import { programmeFrom, stationHour } from '../today';
 import { useNow } from '../useNow';
 
 export function ScheduleTodayWidget() {
@@ -67,7 +67,7 @@ export function ScheduleTodayWidget() {
                   opacity={colorOf(b.showId) ? 1 : 0.1}
                 />
               ))}
-              <rect x={hoursInto(now, stationHourInstant(now, zone, 0, 0)) * 10 - 0.6} y="0" width="1.2" height="26" className="fill-vermilion" />
+              <rect x={stationHour(now, zone) * 10 - 0.6} y="0" width="1.2" height="26" className="fill-vermilion" />
             </svg>
             <div aria-hidden className="mt-1 flex justify-between font-mono text-[9px] text-muted">
               {[0, 6, 12, 18, SCHEDULE_HOURS].map(h => <span key={h}>{String(h).padStart(2, '0')}</span>)}

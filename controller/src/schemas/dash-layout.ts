@@ -36,7 +36,12 @@ export const dashLayoutSchema = z.object({
 });
 export type DashLayout = z.infer<typeof dashLayoutSchema>;
 
-/** PUT /dash/layout, and what GET answers. Null is a station that never changed
- *  its Dash, which keeps following the console's default. */
-export const dashLayoutBodySchema = z.object({ layout: dashLayoutSchema.nullable() });
+/** PUT /dash/layout. Null is a station that never changed its Dash, which keeps
+ *  following the console's default. `base` is the layout the edit started from:
+ *  a save is refused when the station's has changed since. Without it the save
+ *  lands whatever is stored. */
+export const dashLayoutBodySchema = z.object({
+  layout: dashLayoutSchema.nullable(),
+  base: dashLayoutSchema.nullable().optional(),
+});
 export type DashLayoutBody = z.infer<typeof dashLayoutBodySchema>;

@@ -9,7 +9,7 @@ import { blockAt } from '../../schedule/lib';
 import { useDash } from '../DashContext';
 import { dashKeys, fetchTakeover, type TakeoverData } from '../queries';
 import { SkylineCard, type Billboard } from '../SkylineCard';
-import { hoursInto } from '../today';
+import { stationHour } from '../today';
 import { useNow } from '../useNow';
 
 export function SkylineWidget() {
@@ -43,7 +43,7 @@ export function SkylineWidget() {
 
   return (
     <SkylineCard
-      hour={hoursInto(now, stationHourInstant(now, zone, 0, 0)) % 24}
+      hour={stationHour(now, zone)}
       listeners={!status ? null : typeof count === 'number' ? count : count?.current ?? 0}
       onAir={onAir}
       talking={onAir && talking}

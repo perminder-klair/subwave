@@ -66,8 +66,9 @@ function SizeGlyph({ size }: { size: DashWidgetSize }) {
 }
 
 /** A steer or a takeover that is running, whose card is not on the page. It is
- *  changing what airs, so its card is drawn anyway until it ends. */
-function useRunningOffPage(): DashWidgetId[] {
+ *  changing what airs, so its card is drawn anyway until it ends. `asking` names
+ *  the ones the station has not answered for yet. */
+export function useRunningOffPage(): { running: DashWidgetId[]; asking: DashWidgetId[] } {
   const { adminFetch, ready } = useDash();
   const { widgets } = useDashLayout();
   const off = (id: DashWidgetId) => ready && !!widgets && !widgets.some(w => w.id === id);
@@ -81,10 +82,16 @@ function useRunningOffPage(): DashWidgetId[] {
     refetchInterval: () => 30_000,
     request: fetchTakeover,
   });
-  return [
-    ...(off('steer') && steerQuery.data?.steer ? ['steer' as const] : []),
-    ...(off('takeover') && takeoverQuery.data?.override ? ['takeover' as const] : []),
-  ];
+  return {
+    running: [
+      ...(off('steer') && steerQuery.data?.steer ? ['steer' as const] : []),
+      ...(off('takeover') && takeoverQuery.data?.override ? ['takeover' as const] : []),
+    ],
+    asking: [
+      ...(off('steer') && steerQuery.isPending ? ['steer' as const] : []),
+      ...(off('takeover') && takeoverQuery.isPending ? ['takeover' as const] : []),
+    ],
+  };
 }
 
 /** Brings a widget that was just put on the page into view. */
@@ -117,7 +124,7 @@ function dropOf(collisions: Collision[] | null, dragged: string): Drop | null {
 export function DashGrid() {
   const layout = useDashLayout();
   const { width, widgets, editing, move } = layout;
-  const running = useRunningOffPage();
+  const { running } = useRunningOffPage();
   const [dragged, setDragged] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
   // Moving a box in the document drops the focus inside it, so the button that

@@ -37,13 +37,20 @@ async function readStored(): Promise<Stored> {
 // One write at a time, so two consoles saving together land in turn.
 let writes: Promise<unknown> = Promise.resolve();
 
-function store(layout: DashLayout | null): Promise<void> {
+/** Null once stored, or the station's own layout when it is no longer `base`.
+ *  Compared in the write's own turn, so of two saves from one base one lands. */
+function store({ layout, base }: DashLayoutBody): Promise<{ changed: DashLayout | null } | null> {
   const next = writes.then(async () => {
-    // A file nobody could read is kept beside the new one, never written over.
     const now = await readStored();
+    // A broken file was answered as no layout, so that is what an edit started from.
+    const held = 'broken' in now ? null : now.layout;
+    // Both sides went through the schema, so their keys are in one order.
+    if (base !== undefined && JSON.stringify(base) !== JSON.stringify(held)) return { changed: held };
+    // A file nobody could read is kept beside the new one, never written over.
     if ('broken' in now) await setAsideUnreadable(FILE, '[dash-layout]', now.broken);
     if (layout) await writeFileAtomic(FILE, `${JSON.stringify(layout, null, 2)}\n`);
     else await rm(FILE, { force: true });
+    return null;
   });
   writes = next.catch(() => {});
   return next;
@@ -60,10 +67,14 @@ router.get('/dash/layout', requireAdmin, async (_req, res) => {
 });
 
 router.put('/dash/layout', requireAdmin, validateBody(dashLayoutBodySchema), async (req, res) => {
-  const { layout } = req.body as DashLayoutBody;
+  const body = req.body as DashLayoutBody;
   try {
-    await store(layout);
-    res.json({ layout });
+    const refused = await store(body);
+    if (refused) {
+      res.status(409).json({ error: 'the dashboard was changed somewhere else', layout: refused.changed });
+      return;
+    }
+    res.json({ layout: body.layout });
   } catch (err) {
     res.status(500).json({ error: `the layout was not saved: ${(err as Error).message}` });
   }

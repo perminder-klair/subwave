@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyWeek, type Schedule } from '../schedule/lib';
-import { programmeFrom } from './today';
+import { programmeFrom, stationHour } from './today';
 
 const week = (...runs: [day: number, from: number, to: number, show: string][]): Schedule => {
   const w = emptyWeek();
@@ -31,4 +31,12 @@ test('an empty week, or one show all week, is one row', () => {
   const all = emptyWeek();
   for (const d of Object.keys(all)) all[Number(d)]!.fill('only');
   assert.equal(read(all, 1, 12).length, 1);
+});
+
+test('the hour is the one on the station clock, on the days the clocks change too', () => {
+  const at = (iso: string) => stationHour(new Date(iso), 'Europe/London');
+  assert.equal(at('2026-12-29T14:30:00Z'), 14.5);
+  assert.equal(at('2026-03-29T13:30:00Z'), 14.5);
+  assert.equal(at('2026-10-25T14:30:00Z'), 14.5);
+  assert.equal(at('2026-10-25T23:30:00Z'), 23.5);
 });

@@ -5,8 +5,9 @@
 // station until Save. The two one-press changes made outside the editor (Hide on
 // the Apps card, putting back a card a link asked for) save at once.
 
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useAdminMutation, useAdminQuery } from '../../../lib/admin-query';
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { AdminResponseError, useAdminMutation, useAdminQuery } from '../../../lib/admin-query';
 import { notify, errorMessage } from '../../../lib/notify';
 import type { DashLayout, DashPlacement, DashWidgetSize } from '../../../lib/schemas.generated';
 import { useDash } from './DashContext';
@@ -35,7 +36,8 @@ function readWidth(): DashWidth {
 }
 
 // Before layouts, Hide on the Apps card was kept in the browser. It still holds
-// here until this station has a layout, which then says for itself.
+// here until this browser sees the station have a layout, which then says for
+// itself, and still does once it is reset to the default.
 const APPS_HIDDEN_KEY = 'subwave.admin.appsCardHidden';
 
 function appsHiddenHere(): boolean {
@@ -79,6 +81,13 @@ export interface DashLayoutControls {
   addNow: (id: string) => Promise<boolean>;
 }
 
+/** A layout, and the station's own that it was made from: what a save names, so
+ *  it never lands over a change made somewhere else meanwhile. */
+interface Draft {
+  layout: DashLayout;
+  base: DashLayout | null;
+}
+
 const LayoutContext = createContext<DashLayoutControls | null>(null);
 
 export function useDashLayout(): DashLayoutControls {
@@ -91,7 +100,8 @@ export function DashLayoutProvider({ children }: { children: ReactNode }) {
   const { adminFetch, ready } = useDash();
   const width = useSyncExternalStore<DashWidth>(watchWidth, readWidth, () => 'wide');
   const phone = width === 'phone';
-  const [draft, setDraft] = useState<DashLayout | null>(null);
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [opening, setOpening] = useState(false);
 
   // Polled, so a Dash left open follows a change made on another device.
@@ -101,38 +111,59 @@ export function DashLayoutProvider({ children }: { children: ReactNode }) {
     request: fetchDashLayout,
   });
 
+  const stationHasLayout = !!layoutQuery.data?.layout;
+  useEffect(() => {
+    if (stationHasLayout) forgetAppsHidden();
+  }, [stationHasLayout]);
+
   /** What a station's answer draws. */
   const effective = (saved: DashLayout | null | undefined): DashLayout => (
     saved ?? (appsHiddenHere() ? removeWidget(DEFAULT_LAYOUT, 'apps') : DEFAULT_LAYOUT)
   );
 
-  const saveMutation = useAdminMutation<{ layout: DashLayout | null }, DashLayout>({
+  /** Takes the layout a save was answered with as the station's. */
+  const adopt = async (layout: DashLayout | null) => {
+    // A poll already out must not land over the answer with the old layout.
+    await client.cancelQueries({ queryKey: dashKeys.layout(), exact: true }, { silent: true });
+    client.setQueryData<DashLayoutRead>(dashKeys.layout(), { layout, canSave: true });
+  };
+
+  const saveMutation = useAdminMutation<{ layout: DashLayout | null }, Draft>({
     adminFetch,
     toastOnError: false,
-    request: async (layout, fetcher) => {
+    request: async ({ layout, base }, fetcher) => {
       const response = await fetcher('/dash/layout', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         // The default is saved as no layout, so the page goes on following it.
-        body: JSON.stringify({ layout: sameLayout(layout, DEFAULT_LAYOUT) ? null : layout }),
+        body: JSON.stringify({ layout: sameLayout(layout, DEFAULT_LAYOUT) ? null : layout, base }),
       });
       const body = await response.json().catch(() => ({})) as { layout?: DashLayout | null; error?: string };
-      if (!response.ok) throw new Error(body.error || `failed (${response.status})`);
+      if (!response.ok) throw new AdminResponseError(body.error || `failed (${response.status})`, response.status, body);
       return { layout: body.layout ?? null };
     },
-    onDone: async ({ layout }, _vars, client) => {
+    onDone: async ({ layout }) => {
       forgetAppsHidden();
-      // A poll already out must not land over the answer with the old layout.
-      await client.cancelQueries({ queryKey: dashKeys.layout(), exact: true }, { silent: true });
-      client.setQueryData<DashLayoutRead>(dashKeys.layout(), { layout, canSave: true });
+      await adopt(layout);
     },
   });
 
-  const saveLayout = async (layout: DashLayout): Promise<boolean> => {
+  const saveLayout = async (next: Draft): Promise<boolean> => {
     try {
-      await saveMutation.mutateAsync(layout);
+      await saveMutation.mutateAsync(next);
       return true;
     } catch (e) {
+      if (e instanceof AdminResponseError && e.status === 409) {
+        // The draft is kept, now over the layout it would replace, so saving
+        // again is a choice and Cancel shows the other one.
+        const base = (e.body as { layout?: DashLayout | null }).layout ?? null;
+        await adopt(base);
+        setDraft(d => d && { ...d, base });
+        notify.err(draft
+          ? 'The dashboard was changed somewhere else while you were editing. Save again to replace it, or Cancel to see it.'
+          : 'The dashboard was changed somewhere else just now. Try again.');
+        return false;
+      }
       notify.err(`dashboard layout: ${errorMessage(e)}`);
       return false;
     }
@@ -140,20 +171,20 @@ export function DashLayoutProvider({ children }: { children: ReactNode }) {
 
   /** The station's layout as it is now, never the last poll's: an edit starts
    *  from it and replaces it whole. Null when it could not be read. */
-  const readNow = async (): Promise<DashLayout | null> => {
+  const readNow = async (): Promise<Draft | null> => {
     const read = await layoutQuery.refetch();
     if (read.isError || !read.data) {
       notify.err(`dashboard layout: ${read.error ? errorMessage(read.error) : 'not read'}`);
       return null;
     }
-    return effective(read.data.layout);
+    return { layout: effective(read.data.layout), base: read.data.layout };
   };
 
   // A layout that can't be read must not cost the operator the page.
   const settled = layoutQuery.isSuccess || layoutQuery.isError;
-  const current = draft ?? (settled ? effective(layoutQuery.data?.layout) : null);
+  const current = draft?.layout ?? (settled ? effective(layoutQuery.data?.layout) : null);
   const onPage = current?.widgets.map(w => w.id) ?? [];
-  const change = (fn: (layout: DashLayout) => DashLayout) => setDraft(d => d && fn(d));
+  const change = (fn: (layout: DashLayout) => DashLayout) => setDraft(d => d && { ...d, layout: fn(d.layout) });
 
   return (
     <LayoutContext.Provider
@@ -175,7 +206,7 @@ export function DashLayoutProvider({ children }: { children: ReactNode }) {
           if (draft && await saveLayout(draft)) setDraft(null);
         },
         cancel: () => setDraft(null),
-        reset: () => setDraft(DEFAULT_LAYOUT),
+        reset: () => change(() => DEFAULT_LAYOUT),
         move: (id, target, side) => change(l => moveWidget(l, id, target, side, phone)),
         resize: (id, size) => change(l => resizeWidget(l, id, size)),
         add: id => {
@@ -186,14 +217,14 @@ export function DashLayoutProvider({ children }: { children: ReactNode }) {
         followWide: () => change(l => ({ ...l, phone: null })),
         removeNow: async id => {
           const now = await readNow();
-          if (now && await saveLayout(removeWidget(now, id))) {
+          if (now && await saveLayout({ ...now, layout: removeWidget(now.layout, id) })) {
             notify.ok(`${dashWidget(id)?.title ?? 'Card'} is off the dashboard. Edit dashboard puts it back.`);
           }
         },
         addNow: async id => {
           const widget = dashWidget(id);
           const now = widget && await readNow();
-          return !!now && saveLayout(addWidget(now, widget));
+          return !!now && saveLayout({ ...now, layout: addWidget(now.layout, widget) });
         },
       }}
     >

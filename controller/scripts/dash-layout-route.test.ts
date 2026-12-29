@@ -61,6 +61,27 @@ test('saves sent together land in turn, the last one kept', async () => {
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), layout);
 });
 
+test('a save from a layout that has changed since is refused with the one there now', async () => {
+  const send = (body: unknown) => fetch(url, {
+    method: 'PUT', headers: { Authorization, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const one = { widgets: [{ id: 'one', size: 'full' }], phone: null };
+  const two = { widgets: [{ id: 'two', size: 'full' }], phone: null };
+  await save(null);
+  // Two editors opened on the same page: one save lands, whichever is first.
+  const both = await Promise.all([send({ layout: one, base: null }), send({ layout: two, base: null })]);
+  assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+  const { layout: held } = await read() as { layout: unknown };
+  const refused = await both.find(r => r.status === 409)!.json() as { layout: unknown };
+  assert.deepEqual(refused.layout, held);
+  // From the layout it was told of, whatever order its keys come in, it lands.
+  const { widgets, phone } = held as typeof one;
+  const reordered = { phone, widgets: widgets.map(({ id, size }) => ({ size, id })) };
+  assert.equal((await send({ layout: LAYOUT, base: reordered })).status, 200);
+  assert.equal((await send({ layout: null, base: null })).status, 409);
+  assert.deepEqual(await read(), { layout: LAYOUT });
+});
+
 test('a reset goes back to no file', async () => {
   assert.equal((await save(null)).status, 200);
   assert.deepEqual(await read(), { layout: null });

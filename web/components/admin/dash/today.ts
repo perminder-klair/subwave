@@ -1,6 +1,7 @@
 // The day's programme from a station moment, for the Schedule today widget.
 // Hours are station hours; a run that goes on past midnight is one entry.
 
+import { zonedMinuteOfDay } from '../../../lib/scheduleClock';
 import { SCHEDULE_DAYS, SCHEDULE_HOURS } from '../../../lib/schemas.generated';
 import { blockAhead, blockAt, type Schedule } from '../schedule/lib';
 
@@ -39,7 +40,9 @@ export function programmeFrom(week: Schedule, day: number, hour: number, least =
   return rows;
 }
 
-/** Hours into the station's day, with the minutes. */
-export function hoursInto(now: Date, midnight: Date): number {
-  return Math.min(SCHEDULE_HOURS, Math.max(0, (now.getTime() - midnight.getTime()) / 3_600_000));
+/** The station's hour, with its minutes: 18.5 is half past six. Read off its wall
+ *  clock, which the grid is in, never counted from midnight: on the days the
+ *  clocks change those are an hour apart. */
+export function stationHour(now: Date, tz: string | null): number {
+  return zonedMinuteOfDay(now, tz) / 60;
 }

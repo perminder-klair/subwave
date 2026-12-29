@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ErrorState } from '@/components/ui/error-state';
 import { useCardHashJump } from '../../hooks/useCardHashJump';
 import { DashProvider, useDash } from './dash/DashContext';
-import { DashGrid, showWidget } from './dash/DashGrid';
+import { DashGrid, showWidget, useRunningOffPage } from './dash/DashGrid';
 import { DashHeader } from './dash/DashHeader';
 import { DashLayoutProvider, useDashLayout } from './dash/DashLayout';
 import { DASH_WIDGETS } from './dash/widgets/catalog';
@@ -39,12 +39,15 @@ function DashPage() {
 }
 
 /** A link came for a card that is not on this dashboard: say so, and offer it,
- *  where the jump would otherwise do nothing. */
+ *  where the jump would otherwise do nothing. A running steer or takeover is
+ *  drawn although its card was removed, so there the jump lands. */
 function LinkedWidgetMissing() {
   const { available, canEdit, editing, busy, addNow } = useDashLayout();
+  const { running, asking } = useRunningOffPage();
   const [anchor, setAnchor] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash.slice(1)));
   const widget = DASH_WIDGETS.find(w => w.anchor === anchor);
   if (!widget || !canEdit || editing || !available.some(w => w.id === widget.id)) return null;
+  if ([...running, ...asking].some(id => id === widget.id)) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 border border-dashed border-ink/50 px-3 py-2 text-[13px]">
       <span className="mr-auto">The {widget.title} card is not on your dashboard.</span>
