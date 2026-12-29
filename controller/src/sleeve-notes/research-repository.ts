@@ -87,8 +87,20 @@ export function admitLocalEncounterInDatabase(db: Database.Database, input: Loca
     const alreadyKnown = !!db.prepare('SELECT 1 FROM sleeve_local_attachments WHERE local_track_id = ?')
       .get(input.localTrackId);
     if (input.autopilot && !input.listenerPresent && !alreadyKnown && hasActiveResearchJobsInDatabase(db)) return;
+    // Queue events often omit the tag. Prefer the source-scoped catalogue
+    // identity when its metadata still describes this encounter.
+    const catalogue = db.prepare(`SELECT title,artist,album,musicbrainz_recording_id AS mbid
+      FROM sleeve_connection_library_tracks WHERE local_track_id=?`).get(input.localTrackId) as
+      { title: string; artist: string | null; album: string | null; mbid: string | null } | undefined;
+    const same = (a: string | null | undefined, b: string | null | undefined) =>
+      (a ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
+      === (b ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+    const catalogueMbid = catalogue && same(catalogue.title, input.title)
+      && (!input.artist || same(catalogue.artist, input.artist))
+      && (!input.releaseTitle || same(catalogue.album, input.releaseTitle)) ? catalogue.mbid : null;
+    const encounterMbid = input.musicbrainzRecordingId ?? catalogueMbid;
     invalidateChangedLocalIdentity(db,input.localTrackId,{
-      title:input.title,artist:input.artist,album:input.releaseTitle,mbid:input.musicbrainzRecordingId,
+      title:input.title,artist:input.artist,album:input.releaseTitle,mbid:encounterMbid,
     });
     db.prepare(`INSERT INTO sleeve_local_attachments (
       local_track_id, recording_id, title, artist, release_title,
@@ -103,7 +115,7 @@ export function admitLocalEncounterInDatabase(db: Database.Database, input: Loca
       last_encountered_at = excluded.last_encountered_at,
       updated_at = excluded.updated_at`)
       .run(input.localTrackId, input.title, input.artist, input.releaseTitle,
-        input.musicbrainzRecordingId, now, now, now);
+        encounterMbid, now, now, now);
     db.prepare(`INSERT INTO sleeve_encounters (id, local_track_id, source, encountered_at, host_id, host_name)
       VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), input.localTrackId, input.source, now,
         input.source === 'played' ? input.host?.id ?? null : null,
@@ -258,9 +270,13 @@ export interface LocalAttachmentForMatch {
 }
 
 export function localAttachmentForMatch(localTrackId: string): LocalAttachmentForMatch | null {
-  const row = open().prepare(`SELECT local_track_id AS localTrackId, title, artist,
-      musicbrainz_recording_id AS musicbrainzRecordingId
-    FROM sleeve_local_attachments WHERE local_track_id = ?`).get(localTrackId) as LocalAttachmentForMatch | undefined;
+  const row = open().prepare(`SELECT local.local_track_id AS localTrackId, local.title, local.artist,
+      COALESCE(catalogue.musicbrainz_recording_id, local.musicbrainz_recording_id) AS musicbrainzRecordingId
+    FROM sleeve_local_attachments local
+    LEFT JOIN sleeve_connection_library_tracks catalogue ON catalogue.local_track_id = local.local_track_id
+      AND catalogue.title = local.title AND (local.artist IS NULL OR catalogue.artist = local.artist)
+      AND (local.release_title IS NULL OR catalogue.album = local.release_title)
+    WHERE local.local_track_id = ?`).get(localTrackId) as LocalAttachmentForMatch | undefined;
   return row ?? null;
 }
 
@@ -1509,9 +1525,14 @@ export function retainCanonicalMusicBrainzMatchInDatabase(db: Database.Database,
       VALUES (?, ?, ?, ?, 'matched', ?, ?) ON CONFLICT(musicbrainz_id) DO UPDATE SET
         title = excluded.title, artist_id = excluded.artist_id, match_state = 'matched', updated_at = excluded.updated_at`)
       .run(recordingId, result.title, artistId, result.id, now, now);
-    db.prepare(`UPDATE sleeve_local_attachments SET recording_id = ?, musicbrainz_recording_id = ?,
+    // Preserve the original tagged ID even when MusicBrainz redirects it
+    // to a canonical recording ID. The canonical ID lives on sleeve_recordings.
+    db.prepare(`UPDATE sleeve_local_attachments SET recording_id = ?,
+      musicbrainz_recording_id = COALESCE(
+        (SELECT musicbrainz_recording_id FROM sleeve_connection_library_tracks WHERE local_track_id = ?),
+        musicbrainz_recording_id, ?),
       match_state = 'matched', updated_at = ? WHERE local_track_id = ?`)
-      .run(recordingId, result.id, now, localTrackId);
+      .run(recordingId, localTrackId, result.id, now, localTrackId);
 
     const official = result.releases
       .filter((release) => release.status === 'Official' && !release.isCompilation && !!release.date)

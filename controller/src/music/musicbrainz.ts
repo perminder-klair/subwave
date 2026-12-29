@@ -278,13 +278,15 @@ async function recordingDetail(id: string): Promise<CanonicalMusicBrainzRecordin
 function exactRecordingId(recordings: MbRecording[], title: string, artist: string): string | null {
   const wantedTitle = norm(title);
   const wantedArtist = norm(artist);
+  const ids = new Set<string>();
   for (const recording of recordings) {
     if (!recording.id || (recording.score ?? 0) < MIN_SCORE) continue;
     if (norm(recording.title) !== wantedTitle) continue;
     const names = creditNames(recording).map(norm);
-    if (!wantedArtist || names.some((name) => name === wantedArtist)) return recording.id;
+    if (!wantedArtist || names.some((name) => name === wantedArtist)) ids.add(recording.id);
   }
-  return null;
+  // Search scores do not distinguish edits, live versions or remixes.
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 /**

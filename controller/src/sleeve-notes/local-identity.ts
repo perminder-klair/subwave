@@ -16,9 +16,15 @@ export function invalidateChangedLocalIdentity(db: Database.Database, id: string
     UNION ALL SELECT title,artist,album,musicbrainz_recording_id AS mbid
     FROM sleeve_connection_library_tracks WHERE local_track_id=? LIMIT 1`).get(id,id) as typeof incoming | undefined;
   if (!previous) return false;
+  // A previous name search may have attached a different recording even
+  // though the catalogue tag itself has not changed since the last scan.
+  const attachment = authoritative && incoming.mbid
+    ? db.prepare('SELECT musicbrainz_recording_id AS mbid FROM sleeve_local_attachments WHERE local_track_id=?')
+      .get(id) as { mbid: string | null } | undefined : undefined;
   // A catalogue row records actual tags; attachment MBIDs can also come from
   // automatic matching. Only a previous catalogue tag proves tag removal.
-  const changed = key(previous.title) !== key(incoming.title)
+  const changed = (!!attachment && key(attachment.mbid) !== key(incoming.mbid))
+    || key(previous.title) !== key(incoming.title)
     || ((authoritative || incoming.artist != null) && key(previous.artist) !== key(incoming.artist))
     || ((cached !== undefined || incoming.album != null && previous.album != null) && key(previous.album) !== key(incoming.album))
     || ((cached !== undefined || incoming.mbid != null) && key(previous.mbid) !== key(incoming.mbid));
