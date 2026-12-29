@@ -129,3 +129,17 @@ test('a deferred exchange batches only when the mixer writes voice markers', asy
     assert.deepEqual(calls, expected, `marker file ${marker ? 'present' : 'absent'}`);
   }
 });
+
+test('a deferred programme exchange survives a long track inside the pending lifetime', async () => {
+  const calls = await stubDelivery(true);
+  assert.equal(
+    await withTalkAir('next-track', () =>
+      queue.announceExchange(exchange, 'programme-feature')),
+    true,
+  );
+  assert.ok(queue._pendingVoice);
+  queue._pendingVoice.t = Date.now() - 6 * 60_000;
+  await queue.airPendingVoice(null);
+  assert.equal(queue._pendingVoice, null, 'the programme feature took the next music boundary');
+  assert.deepEqual(calls, { batch: 1, perLine: 0 });
+});

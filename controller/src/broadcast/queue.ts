@@ -4159,12 +4159,12 @@ class Queue {
       this.dropPendingVoice('waited too long for a track boundary');
       return;
     }
-    // Banter and programme-feature reference the track that was playing at
-    // generation time; airing them >5 min later sounds noticeably out of sync.
-    if ((p.kind === 'banter' || p.kind === 'programme-feature') && (Date.now() - p.t > 5 * 60_000)) {
-      this.dropPendingVoice('waited too long — track context expired');
-      return;
-    }
+    // Between-tracks speech may take longer to render than the outgoing track's
+    // remaining time. Its prompts explicitly treat track references as past
+    // tense, so the next true music boundary remains the correct placement;
+    // only the shared 20-minute pending lifetime bounds that wait. A separate
+    // five-minute cutoff expired normal 6–10 minute tracks before they reached
+    // this boundary, even though no newer track context had superseded them.
     // A daypart offered at generation can cross its boundary while the WAV
     // waits here (for example, an ident written at 17:45 airing after 18:00).
     // The rendered words cannot be corrected, so apply the same fail-silent
