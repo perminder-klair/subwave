@@ -69,7 +69,7 @@ export function cohostedSkillSystem({ capability, host, guests, grounded = false
     ? `\n${episodeBriefPrompt(episodeBrief)}\n${midshowDialogueRules()}`
     : '';
   const contributionRule = episodeBrief
-    ? 'Build 4–8 conversational turns with at least two speakers; a speaker may return, and the host need not close every turn.'
+    ? 'Build 4–6 conversational turns with at least two speakers. Alternate speakers, and link each turn to the immediately preceding one.'
     : `Return exactly one contribution for every cast member, in the cast order above. Use each immutable persona id exactly once; never invent a speaker.`;
   return `You write one co-hosted between-track discussion for a personal internet radio station.
 

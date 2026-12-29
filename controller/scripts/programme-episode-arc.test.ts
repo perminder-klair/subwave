@@ -64,7 +64,7 @@ try {
       guests: [{ id: 'guest', name: 'Марта', language: 'Russian', soul: 'живой контраст' }],
       episodeBrief: brief,
     });
-    assert.match(banter, /4 to 8 turns|4–8/);
+    assert.match(banter, /4 to 6 turns|4–6/);
     assert.doesNotMatch(banter, /evidenceRef|turnKind|EpisodeBrief|openingHook|closingCallback/i);
     assert.doesNotMatch(banter, /бэк-анонс → середина часа/i);
     const handoff = handoffGreetingPrompt({

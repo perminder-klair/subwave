@@ -36,7 +36,14 @@ interface CohostedResult {
 type CohostedObject = {
   reason?: unknown;
   air?: unknown;
-  lines?: Array<{ speaker?: unknown; text?: unknown; turnKind?: unknown; evidenceRef?: unknown }>;
+  lines?: Array<{
+    speaker?: unknown;
+    text?: unknown;
+    turnKind?: unknown;
+    intent?: unknown;
+    replyTo?: unknown;
+    evidenceRef?: unknown;
+  }>;
 } | undefined;
 
 type AgentRunner = (args: Record<string, unknown>) => Promise<{ object?: unknown; steps?: number; toolCalls?: unknown[] }>;
@@ -97,7 +104,7 @@ export async function runCohostedCapability({
       system: cohostedSkillSystem({ capability, host, guests, grounded, episodeBrief }),
       schema: cohostedSkillSchema(cast, { programmeDialogue, evidenceRefs }),
       ask: programmeDialogue
-        ? `Write the complete 4–8-turn programme discussion now. Use the episode question, ask/answer/react/disagree gently, and finish with a callback. Every fact turn must cite one supplied evidenceRef: ${evidenceRefs.join(', ') || '(none)'}.`
+        ? `Write the complete 4–6-turn programme discussion now. Use the episode question, ask/answer/react/disagree gently, and finish with a callback. Every fact turn must cite one supplied evidenceRef: ${evidenceRefs.join(', ') || '(none)'}.`
         : isRu
         ? `Write the complete co-hosted discussion now. CRITICAL: when air is true, lines MUST contain EXACTLY ${cast.length} items in exact order [${cast.map((p) => p.id).join(', ')}] — one turn per host, never ${cast.length + 1} items.`
         : 'Write the complete co-hosted discussion now.',
@@ -206,11 +213,16 @@ export async function runCohostedCapability({
   const byId = new Map(cast.map((persona) => [persona.id, persona]));
   const mapCohostLines = (raw: CohostedObject) => (raw?.lines || []).map((line) => ({
     persona: byId.get(String(line.speaker || '')),
+    speaker: String(line.speaker || ''),
     text: isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim(),
+    turnKind: line.turnKind,
+    intent: line.intent,
+    replyTo: line.replyTo,
+    evidenceRef: line.evidenceRef,
   }));
   let lines = mapCohostLines(out);
   const usableLineCount = (items: typeof lines) => programmeDialogue
-    ? items.length >= 4 && items.length <= 8 && new Set(items.map(line => line.persona?.id).filter(Boolean)).size >= 2
+    ? items.length >= 4 && items.length <= 6 && new Set(items.map(line => line.persona?.id).filter(Boolean)).size >= 2
     : items.length === cast.length;
   if (!usableLineCount(lines) || lines.some((line) => !line.persona || !line.text)) {
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
@@ -255,9 +267,13 @@ export async function runCohostedCapability({
   // with nothing left is a stand-down the callers already back off on, not a
   // failed render, and that holds for a forced run too.
   const spoken = withoutStandIns(lines, cast.map((persona) => persona.name || ''));
-  if (programmeDialogue && (spoken.length < 4 || new Set(spoken.map(line => line.persona?.id).filter(Boolean)).size < 2)) {
+  if (programmeDialogue && !contract?.schema.safeParse({
+    reason: String(out?.reason || '').trim() || 'programme discussion',
+    air: true,
+    lines: spoken,
+  }).success) {
     return {
-      aired: false, lines: null, reason: 'the programme dialogue lost its minimum 4-turn/two-speaker shape after speech guards',
+      aired: false, lines: null, reason: 'the programme dialogue lost its linked 4–6-turn shape after speech guards',
       standIn: true, outcome: 'model_standdown', evidence, sourceIssue,
     };
   }
@@ -269,7 +285,7 @@ export async function runCohostedCapability({
   }
   return {
     aired: true,
-    lines: spoken as Array<{ persona: Persona; text: string }>,
+    lines: spoken.map(({ persona, text }) => ({ persona: persona!, text })) as Array<{ persona: Persona; text: string }>,
     reason: String(out?.reason || '').trim() || null,
     evidence,
     sourceIssue,

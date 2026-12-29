@@ -53,7 +53,7 @@ test('the schema accepts exactly one ordered contribution per real persona', () 
   assert.equal(schema.safeParse({ reason: 'No source.', air: false, lines: [] }).success, true, 'stand-down is representable');
 });
 
-test('a programme source rubric switches to a 4–8 turn evidence-labelled dialogue schema', () => {
+test('a programme source rubric switches to a 4–6 turn linked dialogue schema', () => {
   const schema = cohostedSkillSchema(cast, {
     programmeDialogue: true,
     evidenceRefs: ['tracks.current', 'show.topic'],
@@ -62,10 +62,10 @@ test('a programme source rubric switches to a 4–8 turn evidence-labelled dialo
     reason: 'Есть локальные данные.',
     air: true,
     lines: [
-      { speaker: host.id, turnKind: 'fact', evidenceRef: 'tracks.current', text: 'Карточка называет 2001 год.' },
-      { speaker: guests[0].id, turnKind: 'impression', text: 'Меня зацепило это возвращение к вопросу.' },
-      { speaker: host.id, turnKind: 'transition', text: 'Что именно мы можем подтвердить дальше?' },
-      { speaker: guests[1].id, turnKind: 'impression', text: 'Для меня спор держится на этой детали.' },
+      { speaker: host.id, turnKind: 'fact', intent: 'reaction', replyTo: null, evidenceRef: 'tracks.current', text: 'Карточка называет 2001 год.' },
+      { speaker: guests[0].id, turnKind: 'impression', intent: 'question', replyTo: 1, text: 'Меня зацепило это возвращение: что мы можем подтвердить?' },
+      { speaker: host.id, turnKind: 'fact', intent: 'answer', replyTo: 2, evidenceRef: 'show.topic', text: 'Тема выпуска подтверждает этот контекст.' },
+      { speaker: guests[1].id, turnKind: 'impression', intent: 'callback', replyTo: 3, text: 'Для меня спор возвращается к этой детали.' },
     ],
   };
   assert.equal(schema.safeParse(dialogue).success, true);
@@ -76,7 +76,7 @@ test('a programme source rubric switches to a 4–8 turn evidence-labelled dialo
   }).success, false);
 });
 
-test('a programme source rubric maps 4–8 turns from the active cast without changing ordinary skills', async () => {
+test('a programme source rubric maps 4–6 turns from the active cast without changing ordinary skills', async () => {
   const programmeEvidence = {
     mode: 'local-programme-evidence',
     tracks: { current: { title: 'Track' }, previous: null, next: null },
@@ -99,10 +99,10 @@ test('a programme source rubric maps 4–8 turns from the active cast without ch
     reason: 'Локальный контекст достаточен.',
     air: true,
     lines: [
-      { speaker: host.id, turnKind: 'fact', evidenceRef: 'webAnswer', text: 'Источник называет запись.' },
-      { speaker: guests[0].id, turnKind: 'impression', text: 'Меня зацепил этот вопрос.' },
-      { speaker: host.id, turnKind: 'transition', text: 'Что можно проверить дальше?' },
-      { speaker: guests[1].id, turnKind: 'impression', text: 'Для меня именно здесь возникает спор.' },
+      { speaker: host.id, turnKind: 'fact', intent: 'reaction', replyTo: null, evidenceRef: 'webAnswer', text: 'Источник называет запись.' },
+      { speaker: guests[0].id, turnKind: 'impression', intent: 'question', replyTo: 1, text: 'Меня зацепило в этом вопросе: что можно проверить дальше?' },
+      { speaker: host.id, turnKind: 'fact', intent: 'answer', replyTo: 2, evidenceRef: 'webAnswer', text: 'Источник подтверждает предмет записи.' },
+      { speaker: guests[1].id, turnKind: 'impression', intent: 'callback', replyTo: 3, text: 'Для меня именно здесь спор возвращается к выпуску.' },
     ],
   };
   let objectArgs: any = null;

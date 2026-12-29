@@ -49,7 +49,7 @@ export function banterSystem({ host, guests, show = null, episodeBrief = null }:
     ? `\n${episodeBriefPrompt(episodeBrief)}${programmeFormatPrompt(show)}\n${midshowDialogueRules()}`
     : '';
   const lineRule = episodeBrief
-    ? `${MIDSHOW_MIN_LINES} to ${MIDSHOW_MAX_LINES} turns, at least two speakers, with genuine question/answer/reaction/callback.`
+    ? `${MIDSHOW_MIN_LINES} to ${MIDSHOW_MAX_LINES} alternating turns, linked by intent, with genuine question/answer/reaction/callback.`
     : `${MIN_LINES} to ${MAX_LINES} lines total, at least two different speakers. Let the turn-taking breathe — it doesn't have to alternate mechanically, but nobody monologues.`;
   return `You write short on-air exchanges between the hosts${showClause} on a personal internet radio station, mid-show. This is people who know each other talking in one studio: quick, warm, a little loose — real speech, not sketch comedy or a scripted bit.
 
@@ -156,7 +156,15 @@ export async function generateBanter({
   const byId = new Map(cast.map((p: any) => [p.id, p]));
   const mapLines = (rawOut: any) => {
     const mapped = (rawOut?.lines || [])
-      .map((l: any) => ({ persona: byId.get(l.speaker), text: String(l.text || '').trim() }))
+      .map((l: any) => ({
+        persona: byId.get(l.speaker),
+        speaker: l.speaker,
+        text: String(l.text || '').trim(),
+        turnKind: l.turnKind,
+        intent: l.intent,
+        replyTo: l.replyTo,
+        evidenceRef: l.evidenceRef,
+      }))
       .filter((l: any) => l.persona && l.text);
     return isRu ? normalizeRuExchangeLines(mapped) : mapped;
   };
@@ -201,6 +209,7 @@ export async function generateBanter({
   }
   const speakers = new Set(lines.map((l: any) => l.persona.id));
   if (authoredDialogue && (lines.length < MIDSHOW_MIN_LINES || lines.length > MIDSHOW_MAX_LINES)) return null;
+  if (authoredDialogue && !schema.safeParse({ lines }).success) return null;
   if (lines.length < 2 || speakers.size < 2) return null;
-  return lines;
+  return lines.map(({ persona, text }: any) => ({ persona, text }));
 }
