@@ -10,7 +10,11 @@ import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, type GroundingIssue } from './abstain-policy.js';
 import type { ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
 import { episodeBriefEvidenceRefs } from '../broadcast/episode-brief.js';
-import { populatedEvidenceRefs } from '../llm/internal/prompts/dialogue.js';
+import {
+  MIDSHOW_MAX_TURN_CHARS,
+  MIDSHOW_MAX_TURN_SENTENCES,
+  populatedEvidenceRefs,
+} from '../llm/internal/prompts/dialogue.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
 interface Persona {
@@ -71,7 +75,7 @@ async function deadlinedObject(runObject: ObjectRunner, args: Record<string, unk
 
 export async function runCohostedCapability({
   capability, host, guests, context, situation, segmentState, forced = false, onData,
-  programmeEvidence = null, sourcePreflightError = null,
+  programmeEvidence = null, sourcePreflightError = null, recap = null,
   runAgent = djAgent as unknown as AgentRunner,
   runObject = djObject as unknown as ObjectRunner,
 }: {
@@ -84,6 +88,7 @@ export async function runCohostedCapability({
   forced?: boolean;
   programmeEvidence?: ProgrammeFeatureEvidence | null;
   sourcePreflightError?: string | null;
+  recap?: string | null;
   // Sees every result the skill's tool returns, on both paths (the weather
   // segment records what its tool handed over). Never fatal.
   onData?: (kind: string, data: unknown) => void;
@@ -95,6 +100,11 @@ export async function runCohostedCapability({
   const episodeBrief = programmeEvidence?.episode.brief ?? null;
   const programmeDialogue = Boolean(isSourceRubric(capability) && episodeBrief);
   const isRu = isRussianPersona(host);
+  const dialoguePriorText = [
+    recap,
+    episodeBrief && 'topic' in episodeBrief ? episodeBrief.topic : null,
+    episodeBrief && 'mainQuestion' in episodeBrief ? episodeBrief.mainQuestion : null,
+  ].filter((value): value is string => Boolean(String(value || '').trim()));
   const dialogueContract = (sourceData: unknown) => {
     const evidenceRefs = [...new Set([
       ...populatedEvidenceRefs(sourceData),
@@ -102,7 +112,11 @@ export async function runCohostedCapability({
     ])];
     return {
       system: cohostedSkillSystem({ capability, host, guests, grounded, episodeBrief }),
-      schema: cohostedSkillSchema(cast, { programmeDialogue, evidenceRefs }),
+      schema: cohostedSkillSchema(cast, {
+        programmeDialogue,
+        evidenceRefs,
+        priorText: programmeDialogue ? dialoguePriorText : null,
+      }),
       ask: programmeDialogue
         ? `Write the complete 4–6-turn programme discussion now. Use the episode question, ask/answer/react/disagree gently, and finish with a callback. Every fact turn must cite one supplied evidenceRef: ${evidenceRefs.join(', ') || '(none)'}.`
         : isRu
@@ -224,10 +238,20 @@ export async function runCohostedCapability({
   const usableLineCount = (items: typeof lines) => programmeDialogue
     ? items.length >= 4 && items.length <= 6 && new Set(items.map(line => line.persona?.id).filter(Boolean)).size >= 2
     : items.length === cast.length;
-  if (!usableLineCount(lines) || lines.some((line) => !line.persona || !line.text)) {
+  if (!programmeDialogue && (!usableLineCount(lines) || lines.some((line) => !line.persona || !line.text))) {
     throw new Error(`skill "${capability.skill || capability.kind}" produced no co-hosted discussion`);
   }
-  if (isRu) {
+  const programmeIssues = (raw: CohostedObject, mapped: typeof lines) => {
+    if (!programmeDialogue || !contract) return [];
+    const parsed = contract.schema.safeParse({
+      reason: String(raw?.reason || '').trim() || 'programme discussion',
+      air: true,
+      lines: mapped,
+    });
+    return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+  };
+  const validationIssues = programmeIssues(out, lines);
+  if (isRu || validationIssues.length) {
     const npArtist = cleanRuArtistName(context?.nowPlaying?.artist);
     const npTitle = cleanRuTrackTitle(context?.nowPlaying?.title, npArtist);
     const ignoreNames = [context?.activeShow?.name, context?.nowPlaying?.title, context?.nowPlaying?.artist, npArtist, npTitle].filter(Boolean).map(String);
@@ -236,13 +260,17 @@ export async function runCohostedCapability({
       if (countRuChatMentions(ls) > 0) v.push('упоминание чата в рубрике середины часа');
       return v;
     };
-    const violations = evalCohost(lines);
-    if (violations.length) {
+    const violations = isRu ? evalCohost(lines) : [];
+    if (violations.length || validationIssues.length) {
       const draftText = lines.map((l) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
         const retryData = promptSourceData ?? capturedToolData;
         const retryContract = contract!;
-        const retryPrompt = `${situation}${retryData && !(retryData as any).error ? dataBlock(retryData) : ''}\n\n${retryContract.ask}${ruSpeechRetryNote(violations, draftText)}`;
+        const structureNote = validationIssues.length
+          ? `\n\nREWRITE THE INVALID DIALOGUE. Keep the evidence and linked conversation, but make every turn at most ${MIDSHOW_MAX_TURN_SENTENCES} short sentences and ${MIDSHOW_MAX_TURN_CHARS} characters, vary each turn's meaning, and do not restate the already-given opening topic. Validation failures: ${validationIssues.join('; ')}.`
+          : '';
+        const ruNote = violations.length ? ruSpeechRetryNote(violations, draftText) : '';
+        const retryPrompt = `${situation}${retryData && !(retryData as any).error ? dataBlock(retryData) : ''}\n\n${retryContract.ask}${structureNote}${ruNote}`;
         const retryOut = await deadlinedObject(runObject, {
           system: retryContract.system,
           prompt: retryPrompt,
@@ -250,17 +278,30 @@ export async function runCohostedCapability({
           temperature: 0.85,
           kind: 'generateCohostedSkill',
         }) as CohostedObject;
-        if (retryOut?.air !== false) {
+        if (retryOut?.air !== false && retryOut?.air !== undefined) {
           const retryLines = mapCohostLines(retryOut);
           if (usableLineCount(retryLines) && retryLines.every((l) => l.persona && l.text)) {
             const retryViolations = evalCohost(retryLines);
-            if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
+            const retryProgrammeIssues = programmeIssues(retryOut, retryLines);
+            if (
+              !retryProgrammeIssues.length
+              && (!violations.length || shouldAcceptRuRetry(violations, retryViolations))
+            ) {
+              out = retryOut;
+              lines = retryLines;
+            }
           }
         }
       } catch {
-        // Keep sanitized first co-hosted output on retry failure.
+        // A failed rewrite cannot make invalid programme dialogue safe to air.
       }
     }
+  }
+  if (programmeIssues(out, lines).length) {
+    return {
+      aired: false, lines: null, reason: 'the programme dialogue did not satisfy its spoken bounds after one rewrite',
+      standIn: true, outcome: 'model_standdown', evidence, sourceIssue,
+    };
   }
   // The gate drops a stand-in before TTS (queue.speakable), so `lines` leaves
   // it out: callers report and record these lines as what aired. A discussion

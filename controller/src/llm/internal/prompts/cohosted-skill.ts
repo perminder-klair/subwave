@@ -16,9 +16,17 @@ interface CastPersona {
   language?: string;
 }
 
-export function cohostedSkillSchema(cast: CastPersona[], options: { programmeDialogue?: boolean; evidenceRefs?: string[] } = {}) {
+export function cohostedSkillSchema(cast: CastPersona[], options: {
+  programmeDialogue?: boolean;
+  evidenceRefs?: string[];
+  priorText?: string | readonly string[] | null;
+} = {}) {
   if (options.programmeDialogue) {
-    return midshowSkillDialogueSchema(cast.map(persona => persona.id), options.evidenceRefs || []);
+    return midshowSkillDialogueSchema(
+      cast.map(persona => persona.id),
+      options.evidenceRefs || [],
+      { priorText: options.priorText },
+    );
   }
   const ids = cast.map((p) => p.id) as [string, ...string[]];
   const line = z.object({

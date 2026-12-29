@@ -101,7 +101,7 @@ test('a programme source rubric maps 4–6 turns from the active cast without ch
     lines: [
       { speaker: host.id, turnKind: 'fact', intent: 'reaction', replyTo: null, evidenceRef: 'webAnswer', text: 'Источник называет запись.' },
       { speaker: guests[0].id, turnKind: 'impression', intent: 'question', replyTo: 1, text: 'Меня зацепило в этом вопросе: что можно проверить дальше?' },
-      { speaker: host.id, turnKind: 'fact', intent: 'answer', replyTo: 2, evidenceRef: 'webAnswer', text: 'Источник подтверждает предмет записи.' },
+      { speaker: host.id, turnKind: 'fact', intent: 'answer', replyTo: 2, evidenceRef: 'webAnswer', text: 'На этот вопрос отвечает карточка: 2001 год.' },
       { speaker: guests[1].id, turnKind: 'impression', intent: 'callback', replyTo: 3, text: 'Для меня именно здесь спор возвращается к выпуску.' },
     ],
   };
@@ -129,6 +129,69 @@ test('a programme source rubric maps 4–6 turns from the active cast without ch
       ? { ...line, evidenceRef: 'tracks.previous.title' }
       : line),
   }).success, false, 'a missing track cannot become an evidence reference');
+});
+
+test('invalid programme dialogue is rewritten once, then stands down rather than airing fallback text', async () => {
+  const programmeEvidence = {
+    mode: 'local-programme-evidence',
+    tracks: { current: { title: 'Track' }, previous: null, next: null },
+    queue: { depth: 0, nextOrigin: null },
+    picker: null,
+    episode: {
+      show: { id: 'show', name: 'Программа', topic: 'Музыка и память' },
+      featureTopic: 'Форма записи',
+      angle: 'Контраст деталей',
+      preparationSubject: null,
+      editorial: null,
+      brief: {
+        topic: 'Музыка и память',
+        mainQuestion: 'Как конкретная деталь меняет память о записи?',
+        facts: ['Программа заранее называет тему выпуска.'],
+      },
+    },
+  } as never;
+  const capability = {
+    kind: 'pervy-signal-notes', requiresData: false, config: { requiresData: 'false' },
+    toolFn: async () => ({ found: true, webAnswer: 'Проверенная запись.', webSources: [{ title: 'Источник' }] }),
+  };
+  const valid = {
+    reason: 'Контекст достаточен.',
+    air: true,
+    lines: [
+      { speaker: host.id, turnKind: 'fact', intent: 'reaction', replyTo: null, evidenceRef: 'webAnswer', text: 'Источник называет запись 2001 года.' },
+      { speaker: guests[0].id, turnKind: 'impression', intent: 'reaction', replyTo: 1, text: 'Сухой тембр неожиданно приближает её к слушателю.' },
+      { speaker: host.id, turnKind: 'fact', intent: 'challenge', replyTo: 2, evidenceRef: 'webAnswer', text: 'В данных эта версия связана с тем же периодом.' },
+      { speaker: guests[1].id, turnKind: 'impression', intent: 'callback', replyTo: 3, text: 'Возвращаемся к этому контрасту уже без общих слов.' },
+    ],
+  };
+  const invalid = {
+    ...valid,
+    lines: valid.lines.map((line, index) => index === 0
+      ? { ...line, text: 'Первый факт. Второе предложение. Третье делает реплику слишком длинной.' }
+      : line),
+  };
+  let calls = 0;
+  const rewritten = await runCohostedCapability({
+    capability, host, guests, context: {}, situation: 'Programme feature.', segmentState: {},
+    forced: true, programmeEvidence, recap: 'Вступление: музыка и память.',
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async () => (++calls === 1 ? invalid : valid),
+  });
+  assert.equal(calls, 2);
+  assert.equal(rewritten.aired, true);
+  assert.deepEqual(rewritten.lines?.map(line => line.text), valid.lines.map(line => line.text));
+
+  calls = 0;
+  const refused = await runCohostedCapability({
+    capability, host, guests, context: {}, situation: 'Programme feature.', segmentState: {},
+    forced: true, programmeEvidence, recap: 'Вступление: музыка и память.',
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async () => { calls += 1; return invalid; },
+  });
+  assert.equal(calls, 2);
+  assert.equal(refused.aired, false);
+  assert.equal(refused.lines, null);
+  assert.match(String(refused.reason), /spoken bounds|after one rewrite/i);
 });
 
 test('a successful run maps immutable speaker ids back to the full persona objects', async () => {

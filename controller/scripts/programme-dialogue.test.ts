@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {
   impressionGroundingRule,
   MIDSHOW_MAX_LINES,
+  MIDSHOW_MAX_TURN_CHARS,
+  MIDSHOW_MAX_TURN_SENTENCES,
   MIDSHOW_MIN_LINES,
   midshowDialogueRules,
   midshowDialogueSchema,
@@ -39,8 +41,25 @@ const turn = (
   speaker: string,
   intent: 'question' | 'answer' | 'reaction' | 'challenge' | 'callback' | 'cta',
   replyTo: number | null,
-  text = 'Продолжаем одну мысль.',
-) => ({ speaker, turnKind: 'transition' as const, intent, replyTo, text });
+  text?: string,
+) => {
+  const varied = [
+    'В записи появляется новый оттенок.',
+    'Этот сдвиг становится слышим в ритме.',
+    'Контекст делает деталь конкретнее.',
+    'Здесь возникает другой взгляд слушателя.',
+    'Теперь контраст читается яснее.',
+    'Возвращаемся к первому музыкальному наблюдению.',
+    'Последняя деталь меняет общий ракурс.',
+  ];
+  return {
+    speaker,
+    turnKind: 'transition' as const,
+    intent,
+    replyTo,
+    text: text ?? varied[Math.max(0, replyTo ?? 0) % varied.length],
+  };
+};
 
 const rejects = (lines: unknown[]) => assert.equal(schema.safeParse({ lines }).success, false);
 
@@ -137,6 +156,68 @@ assert.equal(schema.safeParse({
   ],
 }).success, true, 'an impression can sound natural without a forced marker');
 
+assert.equal(schema.safeParse({
+  lines: [
+    turn('host', 'reaction', null, 'Открываем одну деталь. Второе предложение уточняет её.'),
+    turn('guest', 'challenge', 1),
+    turn('host', 'reaction', 2),
+    turn('guest', 'callback', 3),
+  ],
+}).success, true, 'two short sentences are allowed in one turn');
+rejects([
+  turn('host', 'reaction', null, 'Первое предложение. Второе добавляет деталь. Третье тянет речь дальше.'),
+  turn('guest', 'challenge', 1),
+  turn('host', 'reaction', 2),
+  turn('guest', 'callback', 3),
+]);
+rejects([
+  turn('host', 'reaction', null, `Короткий текст. ${'а'.repeat(MIDSHOW_MAX_TURN_CHARS)}`),
+  turn('guest', 'challenge', 1),
+  turn('host', 'reaction', 2),
+  turn('guest', 'callback', 3),
+]);
+
+rejects([
+  turn('host', 'reaction', null, 'Здесь проходит граница между музыкой и жизнью.'),
+  turn('guest', 'reaction', 1, 'Этот рубеж снова меняет наше слушание.'),
+  turn('host', 'reaction', 2),
+  turn('guest', 'callback', 3),
+]);
+rejects([
+  turn('host', 'reaction', null, 'Замысел записи становится слышимым.'),
+  turn('guest', 'reaction', 1, 'Та же задумка возвращается во второй половине.'),
+  turn('host', 'reaction', 2),
+  turn('guest', 'callback', 3),
+]);
+rejects([
+  turn('host', 'reaction', null, 'Случайность дала записи неожиданный поворот.'),
+  turn('guest', 'reaction', 1, 'Стечение обстоятельств повторило тот же поворот.'),
+  turn('host', 'reaction', 2),
+  turn('guest', 'callback', 3),
+]);
+
+const introBoundSchema = midshowDialogueSchema(
+  ['host', 'guest'],
+  ['preparation.subject', 'tracks.current'],
+  { priorText: 'Граница между замыслом и случайностью в новой записи' },
+);
+assert.equal(introBoundSchema.safeParse({
+  lines: [
+    turn('host', 'reaction', null, 'Граница между замыслом и случайностью в новой записи уже поставлена.'),
+    turn('guest', 'reaction', 1, 'В басе слышно, как меняется пространство трека.'),
+    turn('host', 'reaction', 2, 'Этот переход делает паузу особенно заметной.'),
+    turn('guest', 'callback', 3, 'Возвращаемся к этой паузе как к ручной работе.'),
+  ],
+}).success, false, 'the feature may not repeat the intro topic');
+assert.equal(introBoundSchema.safeParse({
+  lines: [
+    turn('host', 'reaction', null, 'В басе слышно, как меняется пространство трека.'),
+    turn('guest', 'reaction', 1, 'Пауза после куплета становится почти отдельным голосом.'),
+    turn('host', 'challenge', 2, 'А может быть, тишина здесь важнее самого повторения.'),
+    turn('guest', 'callback', 3, 'Именно эта ручная работа держит наше внимание.'),
+  ],
+}).success, true, 'concise variation develops the topic without restating the intro');
+
 const rules = midshowDialogueRules({
   host: { id: 'p_jimmy', name: 'Джимми' },
   guests: [{ id: 'p_marta', name: 'Марта' }],
@@ -157,6 +238,10 @@ assert.match(rules, /Never invent biography/);
 assert.match(rules, /question, answer, reaction, challenge, or callback/);
 assert.match(rules, /CTA is not a valid turn/);
 assert.match(rules, /replyTo/);
+assert.match(rules, new RegExp(`${MIDSHOW_MAX_TURN_CHARS}`));
+assert.match(rules, new RegExp(`${MIDSHOW_MAX_TURN_SENTENCES} sentences`));
+assert.match(rules, /Do not restate the same meaning twice/);
+assert.match(rules, /boundary, intention\/design, or chance\/randomness/);
 assert.doesNotMatch(rules, /evidenceRef|turnKind/i);
 assert.equal(brief.formatKind, 'pervy-signal-notes');
 

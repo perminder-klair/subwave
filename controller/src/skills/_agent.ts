@@ -544,7 +544,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData,
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx,
       situation: buildCohostedSituation(ctx, cap),
-      segmentState, forced: false, onData,
+      segmentState, forced: false, onData, recap: queue.getDjRecap(),
     });
     if (result.aired) lastUnavailable.delete(cap.kind);
     else lastUnavailable.set(cap.kind, Date.now());
@@ -659,7 +659,7 @@ export async function agenticTick(ctx) {
           const result = await runCohostedCapability({
             capability: selected, host, guests, context: ctx,
             situation: buildCohostedSituation(ctx, selected),
-            segmentState, forced: false, onData: weather.onData,
+            segmentState, forced: false, onData: weather.onData, recap: queue.getDjRecap(),
           });
           exchange = result.aired ? { kind: selected.kind, lines: result.lines || [], castNames: [host, ...guests].map(p => p.name) } : null;
           if (result.aired) lastUnavailable.delete(selected.kind);
@@ -913,7 +913,7 @@ export async function runCapability(
     const situation = buildCohostedSituation(ctx, cap, { forced: true, brief });
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx, situation, segmentState, forced: true,
-      onData: weather.onData, programmeEvidence, sourcePreflightError,
+      onData: weather.onData, programmeEvidence, sourcePreflightError, recap: queue.getDjRecap(),
     });
     if (!result.aired || !result.lines) {
       // The same backoff as a solo forced run that wrote a stand-in, below.

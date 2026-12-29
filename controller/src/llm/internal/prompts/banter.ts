@@ -149,7 +149,13 @@ export async function generateBanter({
     })).min(isRu ? 2 : MIN_LINES).max(isRu ? 3 : MAX_LINES).describe('the exchange, in air order'),
   });
   const schema = authoredDialogue
-    ? midshowDialogueSchema(ids, evidenceRefs)
+    ? midshowDialogueSchema(ids, evidenceRefs, {
+      priorText: [
+        recap,
+        episodeBrief && 'topic' in episodeBrief ? episodeBrief.topic : null,
+        episodeBrief && 'mainQuestion' in episodeBrief ? episodeBrief.mainQuestion : null,
+      ].filter((value): value is string => Boolean(String(value || '').trim())),
+    })
     : ordinarySchema;
   const system = banterSystem({ host, guests, show, episodeBrief: authoredDialogue ? episodeBrief : null });
 
@@ -178,20 +184,30 @@ export async function generateBanter({
   });
 
   let lines = mapLines(out);
-  if (isRu && lines.length >= 2) {
+  if (lines.length >= 2) {
     const ignoreNames = [cleanTitle, cleanArtist, show?.name].filter(Boolean);
     const evalBanter = (ls: any[]) => {
+      if (!isRu) return [];
       const v = findRuSpeechViolations(ls.map((l: any) => l.text).join('\n'), { recap, ignoreNames });
       if (countRuChatMentions(ls) > 0) v.push('упоминание чата/заявок в середине часа');
       return v;
     };
+    const dialogueIssues = (ls: any[]) => {
+      if (!authoredDialogue) return [];
+      const parsed = schema.safeParse({ lines: ls });
+      return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+    };
     const violations = evalBanter(lines);
-    if (violations.length) {
+    const validationIssues = dialogueIssues(lines);
+    if (violations.length || validationIssues.length) {
       const draftText = lines.map((l: any) => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n');
       try {
+        const structureNote = validationIssues.length
+          ? `\n\nREWRITE THE INVALID DIALOGUE. Keep the evidence and linked conversation, but vary each turn's meaning, stay within the schema's two-sentence and length bounds, and do not repeat the opening topic. Validation failures: ${validationIssues.join('; ')}.`
+          : '';
         const retried = await djObject({
           system,
-          prompt: `${prompt}${ruSpeechRetryNote(violations, draftText)}`,
+          prompt: `${prompt}${structureNote}${violations.length ? ruSpeechRetryNote(violations, draftText) : ''}`,
           schema,
           temperature: 0.85,
           kind: 'generateBanter',
@@ -200,10 +216,14 @@ export async function generateBanter({
         const retrySpeakers = new Set(retryLines.map((l: any) => l.persona.id));
         if (retryLines.length >= 2 && retrySpeakers.size >= 2) {
           const retryViolations = evalBanter(retryLines);
-          if (shouldAcceptRuRetry(violations, retryViolations)) lines = retryLines;
+          const retryIssues = dialogueIssues(retryLines);
+          if (
+            !retryIssues.length
+            && (!violations.length || shouldAcceptRuRetry(violations, retryViolations))
+          ) lines = retryLines;
         }
       } catch {
-        // Keep sanitized first exchange on retry failure.
+        // A failed rewrite cannot make invalid programme dialogue safe to air.
       }
     }
   }

@@ -346,6 +346,13 @@ detail and may challenge gently. Impressions use natural speech without a
 required marker: at most one light hedge is permitted for genuine uncertainty,
 and audit or policy language never belongs in the spoken turn. Questions,
 reactions, soft disagreement and callback are allowed.
+Each turn is a radio-sized unit: at most two sentences and 240 characters. The
+same schema rejects semantic restatement between turns (including
+boundary/граница, intention/замысел and chance/случайность) and a restatement of
+the opening topic drawn from the recent recap or episode brief. Both source-rubric
+features and authored banter revalidate after speech normalisation; one rewrite
+is allowed, and a result that remains invalid stands down rather than falling
+back to unsafe dialogue.
 Biography, credits, quotes, meetings, concerts, personal experience, release
 promises, guest presence and playout cues remain forbidden unless the supplied
 evidence actually establishes them. Normalisation must leave at least four
