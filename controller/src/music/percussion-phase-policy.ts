@@ -33,7 +33,7 @@
 // last 16 bars: in a blind test of 10 mixes the stored alignment won all 7 that
 // read the windows above and lost 2 of the 3 that read that one.
 
-import type { BeatOffset } from './percussion-phase.js';
+import type { BeatOffset, PhaseVerdict } from './percussion-phase.js';
 import type { GridSegment } from './grid-side.js';
 import { barStartMs, type StructurePoints } from './structure-policy.js';
 
@@ -43,10 +43,13 @@ export const SUB_ON_BEAT_SEC = 0.06;
 export const OUTLIER_SEC = 0.01;
 export const MIN_KEPT = 2;
 export const SPREAD_MAX_SEC = 0.008;
+export const STORED_MIN_SEC = 0.005;
+export const STORED_MAX_SEC = 0.045;
 const ENTRY_BARS = 16;
 const EXIT_BEFORE_BARS = 16;
 const EXIT_AFTER_BARS = 16;
 const EDGE_BARS = 16;
+const IN_USE_SHARE = 0.5;
 // A beat belongs to a bar from this much before its line (the bar line and its
 // first beat are the same instant on two roundings).
 const BAR_EDGE_SEC = 0.05;
@@ -162,4 +165,53 @@ export function parseStoredPhase(json: string | null | undefined): StoredPhase |
   } catch {
     return null;
   }
+}
+
+// ── The seam ────────────────────────────────────────────────────────────────
+
+// One side's stored offset for the beats a seam plays it through: of that
+// end's measured windows (A's tail, B's head) holding at least IN_USE_SHARE
+// of them, the one holding most. Null when none does.
+export function storedOffsetFor(phase: StoredPhase | null | undefined, end: 'head' | 'tail', beats: readonly number[]):
+  { offsetSec: number; window: WindowName } | null {
+  let best: { offsetSec: number; window: WindowName; cover: number } | null = null;
+  for (const k of end === 'head' ? HEAD_WINDOWS : TAIL_WINDOWS) {
+    const w = phase?.[k];
+    if (!w || !('offsetMs' in w) || !beats.length) continue;
+    const cover = beats.filter((b) => b >= w.fromSec - BAR_EDGE_SEC && b < w.toSec + BAR_EDGE_SEC).length / beats.length;
+    if (cover >= IN_USE_SHARE && (!best || cover > best.cover)) best = { offsetSec: w.offsetMs / 1000, window: k, cover };
+  }
+  return best && { offsetSec: best.offsetSec, window: best.window };
+}
+
+export type SeamPhase =
+  | { source: 'live'; driftSec: number; cueShiftSec: number }
+  | { source: 'stored'; driftSec: number; cueShiftSec: number; windows: [WindowName, WindowName] }
+  | { source: 'none'; reason: string | null };
+
+export interface SeamPhaseInput {
+  live: PhaseVerdict | null;      // the live check's verdict, null when it did not run
+  a: StoredPhase | null;          // A's stored phase (its tail is read), null when none
+  b: StoredPhase | null;          // B's (its head)
+  aBeats: readonly number[];
+  bBeats: readonly number[];
+  r: number;                      // B's and A's tempo factors through the overlap,
+  q?: number;                     // as percussion-phase.ts
+}
+
+// The header's choice. `none` leaves the live check's own outcome standing;
+// `reason` says why stored values that exist were refused.
+export function seamPhaseOf(input: SeamPhaseInput): SeamPhase {
+  const { live, r, q = 1 } = input;
+  if (live?.ok) return { source: 'live', driftSec: live.driftSec, cueShiftSec: live.cueShiftSec };
+  const a = storedOffsetFor(input.a, 'tail', input.aBeats);
+  const b = storedOffsetFor(input.b, 'head', input.bBeats);
+  if (!a || !b) return { source: 'none', reason: null };
+  // In whole microseconds, so a value on a bound reads the same every time.
+  const drift = Math.round((b.offsetSec / r - a.offsetSec / q) * 1e6) / 1e6;
+  if (Math.abs(drift) > STORED_MAX_SEC) {
+    return { source: 'none', reason: `stored drift ${Math.round(drift * 1000)} ms, past the ${STORED_MAX_SEC * 1000} ms cap` };
+  }
+  const cueShiftSec = Math.abs(drift) < STORED_MIN_SEC ? 0 : Math.round(drift * r * 1e6) / 1e6;
+  return { source: 'stored', driftSec: drift, cueShiftSec, windows: [a.window, b.window] };
 }

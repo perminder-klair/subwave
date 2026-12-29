@@ -12,7 +12,7 @@ export default definePickerTool({
       try {
         const list = await subsonic.getTopSongs(artist, { count: candidateLimit(15) });
         // Single-artist by design — opt out of collect()'s per-artist cap.
-        const out = collect(list, 8, { maxPerArtist: Infinity });
+        const out = await collect(list, 8, { maxPerArtist: Infinity });
         return out.length ? out : emptyResult(list.length, 'no top-songs data for that artist — choose from your other tool results this round');
       }
       catch (err) { return { error: (err as Error).message }; }

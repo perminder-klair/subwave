@@ -14,7 +14,7 @@ import {
   analyzeFacets, barStructureAvailable, tailWindowFor, requestBarStructure, requestHalfBarDrop, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice,
 } from './analyzer.js';
 import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
-import { fitStoredGrid } from './fitted-grid.js';
+import { fitStoredGrid, type StoredGridRow } from './fitted-grid.js';
 import { kickEvidenceDue } from './fitted-grid-policy.js';
 import { barStructureDue, percussionPhaseDue, storeBarStructure, type BarStructureOutcome, type TrustedBarLine } from './bar-structure.js';
 import { gridSideOf } from './grid-side.js';
@@ -33,7 +33,7 @@ import {
 } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid, parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { barStructuresReady, getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
+import { barStructuresReady, getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, statementFor, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
@@ -132,6 +132,7 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
   return cachedWholeBeatGridEvidence(trackId)?.grid ?? null;
 }
 
+// Exactly these fields: hybrid-shadow.ts keys a saved preview on all of them.
 export function cachedWholeBeatGridEvidence(trackId: string | null | undefined): { grid: WholeTrackBeatGrid; revision: string | null; filePath?: string | null } | null {
   if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
@@ -141,6 +142,36 @@ export function cachedWholeBeatGridEvidence(trackId: string | null | undefined):
   } catch {
     return null;
   }
+}
+
+// What the evidence is read from: the grid as stored and the two sizes it is
+// checked against.
+export type GridEvidenceRow = Pick<TrackSnapshot, 'revision' | 'gridJson' | 'gridBlob' | 'encodingVersion' | 'bytes' | 'sourceBytes'>;
+
+// The evidence of one row, by the rule cachedWholeBeatGridEvidence reads: a
+// ready grid of this very recording. Null otherwise. Throws on an unreadable
+// row. `stored` is the row as stored (fitted-grid.ts fittedGridForRow memoises
+// its fit on it, bytes included), null without a revision.
+export type GridEvidence = { grid: WholeTrackBeatGrid; revision: string | null; stored: StoredGridRow | null };
+export function gridEvidenceOf(trackId: string, row: GridEvidenceRow | undefined): GridEvidence | null {
+  const grid = savedGridFor(row);
+  if (grid?.status !== 'ready' || !row) return null;
+  const stored: StoredGridRow | null = row.revision
+    ? { trackId, revision: row.revision, gridJson: row.gridJson, gridBlob: row.gridBlob, encodingVersion: row.encodingVersion }
+    : null;
+  return { grid, revision: row.revision ?? null, stored };
+}
+
+// One track's evidence row without the cue scan, or undefined for a track
+// outside the library: the read behind track-bars.ts and hot-mix-grid.ts, made
+// per candidate. Undefined while the switch is off or the library is not open.
+export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined {
+  if (!wholeBeatGridEnabled() || !getDb()) return undefined;
+  return statementFor(`
+    SELECT t.file_size AS bytes, g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
+           g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes
+    FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
+  `).get(trackId) as GridEvidenceRow | undefined;
 }
 
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;

@@ -57,7 +57,7 @@ export async function seedCandidatesOutside(
     const kept = found.rows.filter(usable);
     for (let i = 0; i < kept.length && ctx.seen.size < SEED_OFFER; i += k) {
       const near = kept.slice(i, i + k).filter(song => !ruledOut(song.id as string));
-      ctx.collect(near, SEED_OFFER - ctx.seen.size, {
+      await ctx.collect(near, SEED_OFFER - ctx.seen.size, {
         artistCounts,
         similarity: { kind: found.kind, reference: 'pick anchor' },
       });

@@ -4,9 +4,8 @@
 // downbeat times whole_track_beat_grids already holds, a few milliseconds a
 // track, so every grid ever measured has a fit with no analyzer change, no
 // schema step and no migration, and a change to the fit reaches every grid at
-// once. Storing it is a later step, once something on air reads it. Today
-// nothing does: the only reader is the read-only report
-// (scripts/grid-report.ts); the trust rules are fitted-grid-policy.ts.
+// once. Storing it is a later step. The trust rules are fitted-grid-policy.ts;
+// on air only a DJ Hot Mix show reads it (track-bars.ts, hot-mix-grid.ts).
 //
 // The memo. A fit belongs to one stored grid: the row's `revision` changes
 // whenever the grid is measured again, so (track id, revision) is the key, and
@@ -31,8 +30,9 @@ export type FittedGridResult =
 export const MEMO_MAX = 2000;
 const memo = new Map<string, { bytes: string; result: FittedGridResult }>();
 
-// What the row stores, as a digest: its encoding and payload.
-function storedBytes(row: StoredGridRow): string {
+// What the row stores, as a digest: its encoding and payload. Also part of the
+// key hot-mix-grid.ts remembers a track's facts on.
+export function storedBytes(row: Pick<StoredGridRow, 'encodingVersion' | 'gridJson' | 'gridBlob'>): string {
   const h = createHash('sha256');
   h.update(String(row.encodingVersion ?? '')).update('\u0000').update(row.gridJson ?? '').update('\u0000');
   if (row.gridBlob) h.update(row.gridBlob);

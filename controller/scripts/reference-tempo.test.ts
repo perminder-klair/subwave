@@ -4,7 +4,7 @@
 // from, and a grid refused for covering too little of its track would pass.
 //
 // Pinned here, through the real save and undo of a Hybrid tempo and every reader
-// (the shared bars): the verdict on one low-coverage grid is the same
+// (the shared bars, the picks): the verdict on one low-coverage grid is the same
 // before, after and after the undo; without a Librosa opening tempo there is no
 // reference, which never turns a refusal into a pass; and an accepted BPM review
 // is judged on what its row says of where the tempo came from.
@@ -22,7 +22,8 @@ const settings = await import('../src/settings.js');
 const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 const { headBpmOf } = await import('../src/music/whole-beat-grid.js');
-const { trackBarsFor } = await import('../src/music/track-bars.js');
+const { gridSideFor, trackBarsFor } = await import('../src/music/track-bars.js');
+const { hotMixPickFactsFor } = await import('../src/music/hot-mix-grid.js');
 const { commitHybridChoice, undoHybridIncreases } = await import('../src/music/hybrid-upgrade.js');
 const { HYBRID_POLICY, saveHybridObservation } = await import('../src/music/library-db/hybrid-observations.js');
 const { referenceTempoOf } = await import('../src/music/library-db/reference-tempo.js');
@@ -75,13 +76,14 @@ function saveHybrid(id: string, control: number) {
 const undoHybrid = (id: string) => assert.equal(sql.transaction(() => undoHybridIncreases({ id })).immediate(), 1);
 
 // What every reader makes of the track's grid now.
-const verdict = (id: string) => ({ side: trackBarsFor(id).side });
+const verdict = (id: string) => ({ side: gridSideFor(id), bars: trackBarsFor(id).side, pick: hotMixPickFactsFor(id), mix: library.mixTempoFor({ id }) });
 
 test('a grid at odds with the Librosa tempo stays refused when that grid\'s own tempo is saved', () => {
   add('odd', 99.38, 99.38);
   const before = verdict('odd');
   assert.equal(before.side.ok, false);
   assert.match((before.side as { reason: string }).reason, /coverage 0\.\d+, grid 125 vs head 99\.38/);
+  assert.equal(before.mix, null);
   saveHybrid('odd', 99.38);
   assert.equal(headBpmOf('odd'), 99.38, 'the opening tempo, not the 125 the grid wrote');
   assert.deepEqual(verdict('odd'), before);
@@ -93,6 +95,7 @@ test('a grid that refines the Librosa tempo stays accepted through the same save
   add('refined', 123.05, 123.05);
   const before = verdict('refined');
   assert.equal(before.side.ok, true, JSON.stringify(before.side));
+  assert.equal(before.mix, GRID_BPM);
   saveHybrid('refined', 123.05);
   assert.deepEqual(verdict('refined'), before);
   undoHybrid('refined');
