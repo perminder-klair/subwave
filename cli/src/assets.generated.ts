@@ -46,7 +46,7 @@ services:
       # (publish-images.yml builds separately).
       provenance: false
       sbom: false
-    container_name: sub-wave-caddy
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-caddy
     restart: unless-stopped
     logging: *default-logging
     depends_on:
@@ -84,7 +84,7 @@ services:
       dockerfile: docker/Dockerfile.broadcast
       provenance: false
       sbom: false
-    container_name: sub-wave-broadcast
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-broadcast
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -138,7 +138,7 @@ services:
       args:
         # Version reported by the controller; unset → controller/package.json.
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
-    container_name: sub-wave-controller
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-controller
     restart: unless-stopped
     # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
     # \`docker exec … tsx\` helper) that Node would leave as zombies.
@@ -217,7 +217,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.router
-    container_name: sub-wave-router
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-router
     restart: unless-stopped
     logging: *default-logging
     # Plugins are third-party code: unprivileged, no capabilities, no way to
@@ -256,7 +256,7 @@ services:
   # the controller's DOCKER_HOST + depends_on entry) to drop the Stats panel.
   docker-socket-proxy:
     image: ghcr.io/tecnativa/docker-socket-proxy:0.3.0
-    container_name: sub-wave-docker-proxy
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-docker-proxy
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -281,7 +281,7 @@ services:
         - NEXT_PUBLIC_GA_ID=\${NEXT_PUBLIC_GA_ID:-}
         # Admin footer version; unset → web/package.json (web/next.config.js).
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
-    container_name: sub-wave-web
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-web
     restart: unless-stopped
     # tini as PID 1, as on the controller: reaps orphaned children.
     init: true
@@ -332,7 +332,7 @@ services:
         CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
     # amd64-only image; pinned so it runs under emulation on arm64 hosts.
     platform: linux/amd64
-    container_name: sub-wave-tts-heavy
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-tts-heavy
     restart: unless-stopped
     logging: *default-logging
     # OOM containment: a runaway model load dies here instead of triggering the
@@ -408,7 +408,7 @@ services:
         # Local build mirrors the pulled image: lean unless ANALYZER_HEAVY set.
         WITH_CLAP: \${ANALYZER_HEAVY:+1}
         WITH_DEMUCS: \${ANALYZER_HEAVY:+1}
-    container_name: sub-wave-analyzer
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-analyzer
     # 0 = don't create this container at all (see the off switch above).
     # 0 and 1 are the ONLY valid values: container_name is fixed above, and
     # compose refuses a fixed name for >1 replica, so 2 fails every command.
@@ -472,15 +472,16 @@ services:
 # first address, outside that range: left to docker it is the range's first
 # address, and the host would be trusted. Outside docker's default pools
 # (172.17-31.x, 192.168.x). If it clashes with a network of yours, set all
-# three in .env, then \`docker network rm sub-wave-tunnel-net\` with the stack
-# down and the tunnel stopped. \`docker compose down\` leaves the network while
+# three in .env, then \`docker network rm sub-wave-tunnel-net\` (with
+# SUBWAVE_NAME_PREFIX, \`<prefix>-tunnel-net\`) with the stack down and the
+# tunnel stopped. \`docker compose down\` leaves the network while
 # the tunnel runs ("Resource is still in use"). IPv4 only, whatever the
 # daemon's default network options say: the listener trusts the peers by their
 # IPv4 range, so a tunnel reaching Caddy over IPv6 would have every listener's
 # CF-Connecting-IP dropped and share one address.
 networks:
   tunnel:
-    name: sub-wave-tunnel-net
+    name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-tunnel-net
     enable_ipv6: false
     ipam:
       config:
@@ -565,7 +566,7 @@ services:
       # (publish-images.yml builds separately).
       provenance: false
       sbom: false
-    container_name: sub-wave-broadcast
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-broadcast
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -613,7 +614,7 @@ services:
       args:
         # Version reported by the controller; unset → controller/package.json.
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
-    container_name: sub-wave-controller
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-controller
     restart: unless-stopped
     # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
     # \`docker exec … tsx\` helper) that Node would leave as zombies.
@@ -687,7 +688,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.router
-    container_name: sub-wave-router
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-router
     restart: unless-stopped
     logging: *default-logging
     # Plugins are third-party code: unprivileged, no capabilities, no way to
@@ -726,7 +727,7 @@ services:
   # depends_on entry) to drop the Stats panel.
   docker-socket-proxy:
     image: ghcr.io/tecnativa/docker-socket-proxy:0.3.0
-    container_name: sub-wave-docker-proxy
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-docker-proxy
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -749,7 +750,7 @@ services:
         - NEXT_PUBLIC_GA_ID=\${NEXT_PUBLIC_GA_ID:-}
         # Admin footer version; unset → web/package.json (web/next.config.js).
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
-    container_name: sub-wave-web
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-web
     restart: unless-stopped
     # tini as PID 1, as on the controller: reaps orphaned children.
     init: true
@@ -797,7 +798,7 @@ services:
         CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
     # amd64-only image; pinned so it runs under emulation on arm64 hosts.
     platform: linux/amd64
-    container_name: sub-wave-tts-heavy
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-tts-heavy
     restart: unless-stopped
     logging: *default-logging
     # OOM containment: a runaway model load dies here, not via the host
@@ -859,7 +860,7 @@ services:
         # Local build mirrors the pulled image: lean unless ANALYZER_HEAVY set.
         WITH_CLAP: \${ANALYZER_HEAVY:+1}
         WITH_DEMUCS: \${ANALYZER_HEAVY:+1}
-    container_name: sub-wave-analyzer
+    container_name: \${SUBWAVE_NAME_PREFIX:-sub-wave}-analyzer
     # 0 = don't create this container at all (see the off switch above).
     # 0 and 1 are the ONLY valid values: container_name is fixed above, and
     # compose refuses a fixed name for >1 replica, so 2 fails every command.
@@ -1177,6 +1178,12 @@ SITE_URL=
 # proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
+
+# Prefix for this install's container names and tunnel network, so a second
+# install can run on the same Docker host without an override file. Pair it
+# with a different COMPOSE_PROJECT_NAME, CADDY_PORT and the tunnel addresses
+# below.
+# SUBWAVE_NAME_PREFIX=sub-wave
 
 # The network \`subwave tunnel\` shares with Caddy (docker-compose.yml, prod
 # only). Change these only if the default clashes with a network of yours, and

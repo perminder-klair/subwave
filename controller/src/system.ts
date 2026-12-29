@@ -215,19 +215,24 @@ function hostUsage(): HostUsage {
   };
 }
 
+function containerNamePrefix(): string {
+  return `${process.env.SUBWAVE_NAME_PREFIX?.trim() || 'sub-wave'}-`;
+}
+
 // Running containers belonging to the controller's own Compose project (falling
-// back to the sub-wave-* naming convention).
+// back to the naming convention with the install's SUBWAVE_NAME_PREFIX).
 async function subwaveContainers(): Promise<DockerContainer[]> {
   const all = await dockerGetJson<DockerContainer[]>('/containers/json');
+  const prefix = containerNamePrefix();
   const selfHost = os.hostname(); // short container id unless `hostname:` is set
   const self = all.find(
-    c => (c.Id || '').startsWith(selfHost) || (c.Names || []).includes('/sub-wave-controller'),
+    c => (c.Id || '').startsWith(selfHost) || (c.Names || []).includes(`/${prefix}controller`),
   );
   const project = self?.Labels?.['com.docker.compose.project'];
   return all.filter(c =>
     project
       ? c.Labels?.['com.docker.compose.project'] === project
-      : (c.Names || []).some(n => n.startsWith('/sub-wave-')),
+      : (c.Names || []).some(n => n.startsWith(`/${prefix}`)),
   );
 }
 
@@ -248,7 +253,8 @@ export async function summary(): Promise<SystemSummary> {
         try {
           const s = await dockerStats(c.Id);
           const name = (c.Names?.[0] || c.Id).replace(/^\//, '');
-          const service = c.Labels?.['com.docker.compose.service'] || name.replace(/^sub-wave-/, '');
+          const prefix = containerNamePrefix();
+          const service = c.Labels?.['com.docker.compose.service'] || (name.startsWith(prefix) ? name.slice(prefix.length) : name);
           const used = memUsed(s);
           const limit = s.memory_stats?.limit || 0;
           return {

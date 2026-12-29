@@ -33,7 +33,7 @@ import {
   repairTunnel,
   tunnelLinkAdvice,
   ENV_TUNNEL_TOKEN,
-  TUNNEL_CONTAINER,
+  tunnelNames,
   type TunnelStatus,
 } from '../tunnel.ts';
 
@@ -179,7 +179,7 @@ async function startQuick(): Promise<boolean> {
   const { value: url, died } = await waitForTunnel(findQuickTunnelUrl, 45_000);
   if (!url) {
     err(died ? 'cloudflared exited before it got an address.' : 'no address after 45 s.');
-    muted(`\`docker logs ${TUNNEL_CONTAINER}\` has the reason; \`subwave tunnel stop\` clears it.`);
+    muted(`\`docker logs ${tunnelNames().container}\` has the reason; \`subwave tunnel stop\` clears it.`);
     return false;
   }
   readTunnelStatus(); // remembers the address for later status calls
@@ -240,7 +240,7 @@ async function checkIngress(): Promise<void> {
     muted(`The tunnel's public hostname must point at ${upstream} in the Cloudflare dashboard.`);
     return;
   }
-  const wrong = services.filter((sv) => !reachesTunnelEdge(sv));
+  const wrong = services.filter((sv) => !reachesTunnelEdge(sv, tunnelNames().caddy));
   if (services.length > 0 && wrong.length === 0) return;
   warn(services.length === 0
     ? 'the tunnel has no public hostname yet, so the address answers nothing.'

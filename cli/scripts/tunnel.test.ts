@@ -8,9 +8,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
   CADDY_CONTAINER,
+  TUNNEL_CONTAINER,
   TUNNEL_NETWORK,
   reachesTunnelEdge,
   remakeAfterFailedStart,
@@ -20,6 +24,8 @@ import {
   tunnelLinkAdvice,
   tunnelNetworkAddress,
   tunnelRunArgs,
+  namePrefix,
+  tunnelNames,
   tunnelUpstream,
   type ContainerFacts,
   type TunnelStatus,
@@ -56,6 +62,41 @@ test('the tunnel joins the tunnel network and dials Caddy by name', () => {
   // repairTunnel's one way back into Caddy's namespace, for a #2462 tunnel.
   const rejoin = tunnelRunArgs('named', tunnelUpstream(), null, `container:${CADDY_CONTAINER}`);
   assert.equal(rejoin[rejoin.indexOf('--network') + 1], 'container:sub-wave-caddy');
+});
+
+test('a name prefix gives the tunnel, Caddy and the tunnel network their own names', () => {
+  const names = tunnelNames('station-b');
+  assert.deepEqual(names, { container: 'station-b-tunnel', caddy: 'station-b-caddy', network: 'station-b-tunnel-net' });
+  const args = tunnelRunArgs('named', tunnelUpstream(), 'https://radio.example.com', names.network, names.container);
+  assert.equal(args[args.indexOf('--name') + 1], 'station-b-tunnel');
+  assert.equal(args[args.indexOf('--network') + 1], 'station-b-tunnel-net');
+  assert.equal(tunnelLink(names.network, { running: true, startedAt: null }, CADDY, names.network), 'attached');
+  assert.equal(tunnelNetworkAddress({ [names.network]: { IPAddress: '10.217.250.4' } }, names.network), '10.217.250.4');
+  assert.equal(reachesTunnelEdge('http://station-b-caddy:8080', names.caddy), true);
+  assert.equal(reachesTunnelEdge('http://caddy:8080', names.caddy), true);
+  assert.equal(reachesTunnelEdge('http://sub-wave-caddy:8080', names.caddy), false);
+  // The default prefix keeps the names existing installs already have.
+  assert.equal(tunnelNames('sub-wave').container, TUNNEL_CONTAINER);
+  assert.equal(tunnelNames('sub-wave').network, TUNNEL_NETWORK);
+  // The shell's prefix wins over .env, and the install's .env wins over the default.
+  const before = { prefix: process.env.SUBWAVE_NAME_PREFIX, home: process.env.SUBWAVE_HOME };
+  const home = mkdtempSync(join(tmpdir(), 'subwave-prefix-'));
+  try {
+    writeFileSync(join(home, '.env'), 'SUBWAVE_NAME_PREFIX=from-env\n');
+    delete process.env.SUBWAVE_NAME_PREFIX;
+    process.env.SUBWAVE_HOME = home;
+    assert.equal(namePrefix(), 'from-env');
+    assert.equal(tunnelNames().network, 'from-env-tunnel-net');
+    process.env.SUBWAVE_NAME_PREFIX = 'station-b';
+    assert.equal(namePrefix(), 'station-b');
+    assert.equal(tunnelNames().container, 'station-b-tunnel');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    if (before.prefix === undefined) delete process.env.SUBWAVE_NAME_PREFIX;
+    else process.env.SUBWAVE_NAME_PREFIX = before.prefix;
+    if (before.home === undefined) delete process.env.SUBWAVE_HOME;
+    else process.env.SUBWAVE_HOME = before.home;
+  }
 });
 
 test('a tunnel on the tunnel network is attached, whatever Caddy is doing', () => {

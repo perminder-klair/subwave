@@ -186,11 +186,11 @@ test('the tunnel port is not published, and the CLI dials the one declared here'
   const cli = readFileSync(root + 'cli/src/tunnel.ts', 'utf8');
   assert.match(cli, new RegExp(`export const TUNNEL_EDGE_PORT = ${PORT};`));
   // The network the CLI joins is compose's, and the name it dials is Caddy's
-  // service there; the container name is the one a #2462 tunnel joined.
-  const network = cli.match(/export const TUNNEL_NETWORK = '([^']+)'/)?.[1];
-  assert.ok(network && new RegExp(`^ {4}name:\\s*${network}\\s*$`, 'm').test(tunnelNetwork()), `${network} is the tunnel network's name`);
+  // service there; the container name is the one a #2462 tunnel joined. Both
+  // carry SUBWAVE_NAME_PREFIX, so a second install on one host gets its own.
+  const network = cli.match(/export const DEFAULT_NAME_PREFIX = '([^']+)'/)?.[1];
+  assert.ok(network && new RegExp(`^ {4}name: \\$\\{SUBWAVE_NAME_PREFIX:-${network}\\}-tunnel-net\\s*$`, 'm').test(tunnelNetwork()), 'the tunnel network carries the name prefix');
   assert.match(cli, /export const TUNNEL_EDGE_HOST = 'caddy';/);
   assert.match(compose, /^ {2}caddy:\s*$/m, 'caddy is the edge\'s service name');
-  const name = cli.match(/export const CADDY_CONTAINER = '([^']+)'/)?.[1];
-  assert.ok(name && new RegExp(`container_name:\\s*${name}\\b`).test(compose), `${name} is the caddy service's container_name`);
+  assert.ok(new RegExp(`container_name:\\s*\\$\\{SUBWAVE_NAME_PREFIX:-${network}\\}-caddy\\b`).test(compose), 'the caddy container carries the name prefix');
 });

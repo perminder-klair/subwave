@@ -82,7 +82,7 @@ for (const file of COMPOSES) {
 
     // 3. Only 0 and 1 are valid because the container name is fixed. If this
     // ever goes, the documented "0 or 1 only" caveat needs to go with it.
-    assert.match(block, /^\s*container_name: sub-wave-analyzer$/m, 'container_name is what limits the switch to 0/1');
+    assert.match(block, /^\s*container_name: \$\{SUBWAVE_NAME_PREFIX:-sub-wave\}-analyzer$/m, 'container_name is what limits the switch to 0/1');
 
     // 4. Keep the base `deploy` to replicas alone so the GPU overlay's
     // `deploy.resources` merges in rather than colliding.
