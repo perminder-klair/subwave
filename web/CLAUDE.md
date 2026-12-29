@@ -85,7 +85,9 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 
 ## Landing page and site header
 
-- The header's bar (nameplate, Listen button and the ground behind them) never leaves the screen; only the sections fold, by `components/landing/headerFold.ts`, and only by transform, so the page under it never moves. Its ground is a real element with its own opaque `background-color` on touch screens and runs up past the top edge: iOS shows the page above a sticky bar, behind the clock, and a `backdrop-filter` there is re-blurred on every frame of a scroll.
+- The header's bar (nameplate, Listen button and the ground behind them) never leaves the screen; only the sections fold, by `components/landing/headerFold.ts`, and only by transform, opacity and clip-path, so the page under it never moves. Its ground is one glass sheet under both rows, on touch screens too: iOS shows the page above a sticky bar, behind the clock, and a solid bar under that strip looked like a stray block. A `backdrop-filter` is re-blurred on every frame of a scroll, so a phone's blur is shorter and nothing else in the header adds one. A folded row fades, since it can't hide behind glass, and the sheet is trimmed by `clip-path`, never slid off the top, where Chromium drops its blur.
+- The name in the middle of the bar is `landing/BarIndex.tsx`, on the landing page (`Chapters.tsx`) and, where the docs have no sidebar, in the manual and the setup guide (`docs/DocIndex.tsx`). It is the name alone, with no count beside it.
+- Nothing that opens out of the header's sections row is drawn inside it on a phone: the row scrolls sideways, and iOS Safari clips even a fixed panel to it (`landing/CommunityMenu.tsx` `phoneHost`). Chromium's phone emulation shows none of this.
 - A loop on the landing page animates transform or opacity only, and `PageStage.tsx` pauses it while its section is off screen (`data-offstage`). A scroll-driven animation has to be exempted there by name, because a paused one comes back out of step.
 - The sound map (`observatory/ObservatoryEmbed.tsx`) is the heaviest thing on the page, so it is built only once the reader is within a couple of screens of it, in a still moment, never on a timer from load.
 - The paper grain is laid on without its blend mode on any page with the site header; the blend was over half the GPU cost of a scroll.
@@ -121,3 +123,11 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useMediaQuery } from 'usehooks-ts';
 import {
   NavigationMenu,
   NavigationMenuContent,
@@ -102,8 +104,63 @@ const PRESETS = [
   },
 ] as const;
 
+// The width at which the header becomes two rows (landing.module.css).
+const PHONE = '(max-width: 700px)';
+
 // `triggerClassName` lets the site header set the trigger in its own type.
-export default function CommunityMenu({ triggerClassName }: { triggerClassName?: string }) {
+// `phoneHost` is where the panel is drawn on a phone: the header itself. The
+// sections row scrolls sideways there, and iOS Safari clips everything inside a
+// scrolling box to it, a fixed panel included, so a panel left in the row opened
+// unseen. Chromium's phone emulation shows none of this.
+export default function CommunityMenu({
+  triggerClassName,
+  phoneHost,
+}: {
+  triggerClassName?: string;
+  phoneHost?: HTMLElement | null;
+}) {
+  const phone = useMediaQuery(PHONE, { initializeWithValue: false });
+
+  const panel = (
+    <NavigationMenuContent className={styles.cmPanel}>
+      <NavigationMenuLink asChild>
+        <Link href="/community" className={styles.cmCommons}>
+          <span className={styles.cmTag}>The Commons</span>
+          <span className={styles.cmCommonsTitle}>Everything</span>
+          <span className={styles.cmCommonsBlurb}>All of it, and who made it.</span>
+          <span className={styles.cmCommonsGo} aria-hidden="true">
+            Browse it all →
+          </span>
+        </Link>
+      </NavigationMenuLink>
+
+      <div className={styles.cmDial} aria-hidden="true">
+        <span className={styles.cmScale} />
+        <span className={styles.cmNeedle} />
+      </div>
+
+      <ul className={styles.cmPresets}>
+        {PRESETS.map((p) => (
+          <li key={p.href}>
+            <NavigationMenuLink asChild>
+              <Link href={p.href} className={styles.cmPreset}>
+                <span className={styles.cmTop}>
+                  {p.glyph}
+                  <span className={styles.cmFreq} aria-hidden="true">
+                    {p.freq}
+                  </span>
+                </span>
+                <span className={styles.cmTag}>{p.tag}</span>
+                <span className={styles.cmTitle}>{p.title}</span>
+                <span className={styles.cmBlurb}>{p.blurb}</span>
+              </Link>
+            </NavigationMenuLink>
+          </li>
+        ))}
+      </ul>
+    </NavigationMenuContent>
+  );
+
   return (
     <NavigationMenu className="bs-masthead-menu">
       <NavigationMenuList>
@@ -115,43 +172,7 @@ export default function CommunityMenu({ triggerClassName }: { triggerClassName?:
             </span>
           </NavigationMenuTrigger>
 
-          <NavigationMenuContent className={styles.cmPanel}>
-            <NavigationMenuLink asChild>
-              <Link href="/community" className={styles.cmCommons}>
-                <span className={styles.cmTag}>The Commons</span>
-                <span className={styles.cmCommonsTitle}>Everything</span>
-                <span className={styles.cmCommonsBlurb}>All of it, and who made it.</span>
-                <span className={styles.cmCommonsGo} aria-hidden="true">
-                  Browse it all →
-                </span>
-              </Link>
-            </NavigationMenuLink>
-
-            <div className={styles.cmDial} aria-hidden="true">
-              <span className={styles.cmScale} />
-              <span className={styles.cmNeedle} />
-            </div>
-
-            <ul className={styles.cmPresets}>
-              {PRESETS.map((p) => (
-                <li key={p.href}>
-                  <NavigationMenuLink asChild>
-                    <Link href={p.href} className={styles.cmPreset}>
-                      <span className={styles.cmTop}>
-                        {p.glyph}
-                        <span className={styles.cmFreq} aria-hidden="true">
-                          {p.freq}
-                        </span>
-                      </span>
-                      <span className={styles.cmTag}>{p.tag}</span>
-                      <span className={styles.cmTitle}>{p.title}</span>
-                      <span className={styles.cmBlurb}>{p.blurb}</span>
-                    </Link>
-                  </NavigationMenuLink>
-                </li>
-              ))}
-            </ul>
-          </NavigationMenuContent>
+          {phoneHost && phone ? createPortal(panel, phoneHost) : panel}
         </NavigationMenuItem>
       </NavigationMenuList>
     </NavigationMenu>

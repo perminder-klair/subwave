@@ -20,7 +20,7 @@ import styles from './landing.module.css';
 // over ordinary links: without a mouse, and on a narrow screen, they are three
 // plain rows and the needle, scale and readout are gone.
 //
-// The press kit, the shop, the supplement and the one advertisement show only on the
+// The press kit, the supplement and the one advertisement show only on the
 // project's own site (`official`): every install serves these pages, and
 // they have no business on another operator's domain. The ad is a plain link,
 // labelled, with rel="sponsored". Server pages render this through
@@ -31,7 +31,7 @@ import styles from './landing.module.css';
 interface FootLink {
   href: string;
   label: string;
-  /** Set on a link that leaves the site; `sponsored` marks a paid one. */
+  /** Set on a link that leaves the site. */
   rel?: string;
   /** Set on a link that shows only on the project's own site. */
   official?: boolean;
@@ -72,11 +72,14 @@ const BANDS: { tag: string; name: string; links: FootLink[] }[] = [
       { href: 'https://www.reddit.com/r/getsubwave/', label: 'Reddit', rel: 'noreferrer' },
       { href: 'https://x.com/getsubwave', label: 'X', rel: 'noreferrer' },
       { href: 'https://ko-fi.com/pklair', label: 'Buy me a coffee', rel: 'noreferrer' },
-      { href: 'https://shop.getsubwave.com/', label: 'Shop', rel: 'sponsored noopener', official: true },
       { href: 'https://gta.getsubwave.com/', label: 'Steal the Radio', rel: 'noopener', official: true },
     ],
   },
 ];
+
+// The arrow on a link that leaves. The headline face has no such glyph, and iOS
+// falls back to its emoji for it unless the text form is asked for (U+FE0E).
+const OUT = '↗\uFE0E';
 
 const SCALE = [88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108];
 const LOW = 88;
@@ -184,7 +187,7 @@ export default function DialFooterView({ official = false }: { official?: boolea
                 {band.links.filter((l) => official || !l.official).map((l) =>
                   l.rel ? (
                     <a key={l.href} href={l.href} target="_blank" rel={l.rel} {...linkProps(l.label)}>
-                      {l.label} <span aria-hidden="true">↗</span>
+                      {l.label} <span aria-hidden="true">{OUT}</span>
                     </a>
                   ) : (
                     <Link key={l.href} href={l.href} {...linkProps(l.label)}>

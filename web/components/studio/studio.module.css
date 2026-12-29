@@ -199,6 +199,8 @@
   font-size: 16px;
   font-weight: 800;
   cursor: pointer;
+  /* The ring is an outline, which takes no room of its own: the margin is it. */
+  margin: 12px;
   outline: 6px solid var(--ink);
   outline-offset: 6px;
 }
@@ -262,6 +264,25 @@
 .lampOn span {
   border-color: var(--accent);
   background: var(--accent);
+}
+
+/* In one column the switch stands in the middle, under tabs as wide as the steps
+   below it. */
+@media (max-width: 900px) {
+  .ownLeft {
+    align-items: center;
+  }
+  .ways {
+    align-self: stretch;
+  }
+  .way {
+    flex: 1 1 auto;
+    padding: 0 12px;
+  }
+  .ownLeft .small {
+    text-align: center;
+    text-wrap: balance;
+  }
 }
 
 /* ── The story: chapters, and the walk-throughs ──────────────────────────── */
