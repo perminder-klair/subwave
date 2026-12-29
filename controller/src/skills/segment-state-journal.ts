@@ -148,3 +148,26 @@ export function journaledState<S extends object>(state: S): StateLeg<S> {
     },
   };
 }
+
+// The args one leg of a skill run builds its tools from, and the undo that ends
+// the leg before the next one builds (defineAgent `legToolState`). What the
+// tools report is per leg like the state they write: the next leg's prompt
+// holds none of this one's results, so they must not ground its line (#2895).
+// The undo empties `grounding` (abstain-policy.ts groundingWatch) and drops
+// whatever a tool call still running reports afterwards.
+export function segmentLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
+  const state = journaledState(args.segmentState);
+  let over = false;
+  return {
+    args: {
+      ...args,
+      segmentState: state.view,
+      onData: (kind: string, data: unknown) => { if (!over) args.onData?.(kind, data); },
+    },
+    undo: () => {
+      over = true;
+      state.undo();
+      args.grounding?.reset();
+    },
+  };
+}

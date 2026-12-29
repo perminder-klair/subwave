@@ -106,7 +106,9 @@ type StationContext = { weather?: { condition?: unknown } | null } | null | unde
 // Judged across all of a skill's calls: one usable result clears it, since an
 // empty second search is no reason to discard a good first one. A tool that was
 // never called counts as no data. Kept per kind, because the director offers
-// several skills at once and another skill's result grounds nothing.
+// several skills at once and another skill's result grounds nothing. Emptied
+// between failover legs (segment-state-journal.ts segmentLeg): a backup writes
+// from its own fetches, never from what the primary found before it failed.
 export function groundingWatch(ctx: StationContext) {
   const usable = new Set<string>();
   const failed = new Map<string, string>();
@@ -115,6 +117,10 @@ export function groundingWatch(ctx: StationContext) {
       const why = unusableDataReason(data as SkillData);
       if (why) failed.set(kind, why);
       else usable.add(kind);
+    },
+    reset(): void {
+      usable.clear();
+      failed.clear();
     },
     // Why this skill's line must not air, or null when it may.
     standDown(cap: GroundedCap | null | undefined): string | null {
