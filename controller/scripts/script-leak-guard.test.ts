@@ -451,11 +451,13 @@ test('a styled line naming what its instruction named airs: the gate exempts the
   assert.equal(stray.reason, 'script-leak');
 });
 
-test('a retried line that still leaks is dropped: the retry\'s note never exempts its own letters', async () => {
+test('a retried line that still leaks is rejected before the queue sees it', async () => {
   replies = ['Καλησπέρα 自身 σταθμός μας απόψε.', 'Καλησπέρα 自身 σταθμός μας απόψε.'];
   const line = await generateStationId({ persona: GREEK, context: {} });
+  assert.equal(line, '');
   const out = await queue.announce(line, 'station-id', { persona: GREEK as never });
-  assert.equal(out.reason, 'script-leak');
+  assert.equal(out.accepted, false);
+  assert.equal(out.reason, undefined, 'there is no rejected writer output for the queue to classify');
 });
 
 test('a skill segment passes what its tools returned, and a name from that data airs', async () => {

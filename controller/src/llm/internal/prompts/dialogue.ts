@@ -4,12 +4,12 @@ export const MIDSHOW_MIN_LINES = 4;
 export const MIDSHOW_MAX_LINES = 8;
 
 export const OPINION_MARKERS = ['мне кажется', 'меня зацепило', 'для меня'] as const;
-export const MARKED_OPINION_RULE = 'Любое впечатление или субъективное мнение явно маркируй одной из форм «мне кажется», «меня зацепило», «для меня»; факты держи отдельно и только из supplied evidence.';
+export const MARKED_OPINION_RULE = 'Любое впечатление или субъективное мнение явно маркируй одной из форм «мне кажется», «меня зацепило», «для меня»; не утверждай ничего сверх выданных сведений.';
 
 export function markedOpinionRule(language?: string): string {
   return /^ru/i.test(String(language || ''))
     ? MARKED_OPINION_RULE
-    : 'Explicitly mark any subjective opinion or impression as such (for example, “it seems to me” or “for me”); keep facts separate and use only supplied evidence.';
+    : 'Explicitly mark any subjective opinion or impression as such (for example, “it seems to me” or “for me”); make no claim without supplied evidence.';
 }
 
 export function isMarkedImpression(text: unknown): boolean {
@@ -107,6 +107,6 @@ export function midshowDialogueRules(): string {
   return `Dialogue contract:
 - Return ${MIDSHOW_MIN_LINES}–${MIDSHOW_MAX_LINES} short turns with at least two different live speakers. A speaker may answer twice; nobody delivers a two-paragraph monologue.
 - Build a real conversation: ask a question, answer it, react, allow mild disagreement, and call back to the episode's main question.
-- Each line declares turnKind. A fact must cite one exact supplied evidenceRef and repeat no fact outside its source. A transition carries the conversational turn. ${MARKED_OPINION_RULE}
+- The structured output keeps each turn's role and source separate from its spoken text. A factual statement uses exactly one supplied source; never read the source label aloud. A conversational turn does not need a source. ${MARKED_OPINION_RULE}
 - Never invent biography, credit, quote, meeting, concert, personal experience, release, guest presence, listener message, future playout, or physical studio event. Never infer them from a show title or persona name.`;
 }

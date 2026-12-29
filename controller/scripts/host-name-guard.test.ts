@@ -349,8 +349,10 @@ test('what the writer was handed never exempts a presenter: the recap that carri
   const line = await generateStationId({ persona: LAMBROS, context: {}, recap: 'Το σκυλάκι αυτό του Τομ Πέλαγο μας άφησε ωραία μουσική.' });
   assert.equal(prompts.length, 2);
   assert.match(prompts[0], /Τομ Πέλαγο μας άφησε/, 'the recap reached the writer');
+  assert.equal(line, '', 'a retry that preserves the wrong presenter is rejected by the writer');
   const out = await queue.announce(line, 'station-id', { persona: LAMBROS as never });
-  assert.equal(out.reason, 'wrong-host');
+  assert.equal(out.accepted, false);
+  assert.equal(out.reason, undefined, 'there is no unsafe writer output for the queue to classify');
   assert.deepEqual(spoken, []);
 });
 

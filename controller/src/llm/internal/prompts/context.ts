@@ -256,7 +256,7 @@ export function buildContextLines(
     // getFullContext) keeps mid-show links and segments on today's line, not
     // just the standing brief.
     // RADIO-39: Russian shows rely on real track cards and show briefs rather than invented producer episode angles.
-    const angle = context.activeShow.episodeAngle && !isRussianShowName(context.activeShow.name) ? ` Today's episode angle: ${context.activeShow.episodeAngle}.` : '';
+    const angle = context.activeShow.episodeAngle && !isRussianShowName(context.activeShow.name) ? ` Today's focus: ${context.activeShow.episodeAngle}.` : '';
     // The pinned moods already steer the pick pool via dominantMood, but the
     // talk prompts never saw them — say them here so the delivery follows the
     // show's brief, not the hour's default.

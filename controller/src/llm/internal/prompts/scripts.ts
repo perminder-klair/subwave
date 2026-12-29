@@ -342,10 +342,10 @@ export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, ep
   // Before the episode's preparation has settled there is no angle, only the
   // subject its skill chose (show-preparation.ts preparationOpening): name it,
   // and add nothing about it or the music, because nothing verified backs it.
-  const angleClause = showIn && episodeAngle ? ` Today's episode angle: ${episodeAngle} — set it up as you open.`
+  const angleClause = showIn && episodeAngle ? ` Today's focus: ${episodeAngle} — set it up as you open.`
     : showIn && episodeSubject ? ` ${namedSubjectLine(String(episodeSubject))}` : '';
   const briefClause = showIn && episodeBrief
-    ? `\n${episodeBriefPrompt(episodeBrief)}\nPromise the main question and openingHook, not a genre/CTA rundown. ${markedOpinionRule(personaIn?.language)}`
+    ? `\n${episodeBriefPrompt(episodeBrief)}\nIntroduce the episode's question naturally, not a genre/CTA rundown. ${markedOpinionRule(personaIn?.language)}`
     : '';
   const showClause = showIn ? ` You're kicking off "${showIn}".${angleClause}` : '';
   const handoffTask = sameHost

@@ -143,8 +143,8 @@ test("the co-host intro's producer note rides with the angle, as the solo intro'
   assert.doesNotMatch(exchangeContextLines({ beat: 'intro', show, plan: withheld }).join('\n'), /invented artist/,
     'a withheld angle takes its intro note with it');
   const current = { ...withheld, angle: 'Current angle', introNote: 'Open warm' };
-  assert.match(exchangeContextLines({ beat: 'intro', show, plan: current }).join('\n'), /Producer's note for this beat: Open warm/);
-  assert.match(exchangeContextLines({ beat: 'outro', show, plan: withheld }).join('\n'), /Producer's note for this beat: Close on it/,
+  assert.match(exchangeContextLines({ beat: 'intro', show, plan: current }).join('\n'), /For this moment: Open warm/);
+  assert.match(exchangeContextLines({ beat: 'outro', show, plan: withheld }).join('\n'), /For this moment: Close on it/,
     'the outro keeps its note as before');
 });
 

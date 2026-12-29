@@ -27,6 +27,7 @@ import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
 import { buildProgrammeFeatureEvidence } from './programme-feature-context.js';
 import { resolveProgrammeFormat } from './programme-format.js';
 import { buildEpisodeBrief, episodeBriefIsCurrent, episodeBriefPrompt, type EpisodeBrief } from './episode-brief.js';
+import { isSourceRubric } from '../skills/abstain-policy.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -511,15 +512,13 @@ function programmeFeatureOutcome(
     reason,
     detail = null,
     evidence = 'none',
-    recovered = false,
   }: {
     show: { id?: unknown; name?: unknown };
     hourIndex: number;
     capability: string | null;
     reason: ProgrammeFeatureOutcome;
     detail?: string | null;
-    evidence?: 'web' | 'local' | 'none';
-    recovered?: boolean;
+    evidence?: 'web' | 'none';
   },
 ) {
   const meta = {
@@ -529,12 +528,11 @@ function programmeFeatureOutcome(
     capability,
     reason,
     evidence,
-    recovered,
     detail: detail ? detail.slice(0, 500) : null,
   };
   queue.log(
     'scheduler',
-    `[programme] ${meta.beat} ${reason} — capability=${capability || 'talk'} evidence=${evidence}${recovered ? ' (local fallback recovered)' : ''}${detail ? ` — ${detail}` : ''}`,
+    `[programme] ${meta.beat} ${reason} — capability=${capability || 'talk'} evidence=${evidence}${detail ? ` — ${detail}` : ''}`,
     meta,
   );
   logEvent('programme.feature.outcome', meta);
@@ -542,9 +540,8 @@ function programmeFeatureOutcome(
 
 // Gate-free feature core. Resolution order: the show's pinned segmentSkill,
 // else the plan's kind for this hour, both through the forced segment director
-// with the feature topic as the brief. Non-pinned misses fall to the
-// straight-talk floor; a Russian pinned miss remains silent rather than
-// replacing source grounding with an ungrounded monologue.
+// with the feature topic as the brief. A source rubric that cannot stand up its
+// external grounding stays silent; unrelated misses may use straight talk.
 export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourIndex = null, now = new Date(), automaticHostSpeech = false }: { hourIndex?: number | null; now?: Date; automaticHostSpeech?: boolean } = {}): Promise<string | null> {
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
@@ -599,7 +596,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
         if (run.sourceIssue === 'source_failure') {
           programmeFeatureOutcome(queue, {
             show, hourIndex: idx, capability: kind, reason: 'source_failure',
-            detail: run.reason, evidence: run.evidence || 'local', recovered: run.queued,
+            detail: run.reason, evidence: run.evidence || 'none',
           });
         }
         if (run.queued && run.text) {
@@ -621,6 +618,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           detail: run.reason, evidence: run.evidence || 'none',
         });
         if (run.outcome === 'placement_refused') return null;
+        if (isSourceRubric({ kind })) return null;
         // Skill stood down for want of usable data (#1412). The beat is still
         // mandatory, so fall through to the straight-talk floor.
         queue.log(
@@ -644,6 +642,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           show, hourIndex: idx, capability: kind, reason: 'model_standdown',
           detail: (err as Error).message, evidence: 'none',
         });
+        if (isSourceRubric({ kind })) return null;
       }
     }
     // A press placed before a queued track that its row refused as the

@@ -78,6 +78,7 @@ import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
 import { markerFilePresent } from './queue/voice-marker.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
+import { speechBoundaryDrop, speechBoundaryReason } from './speech-boundary-policy.js';
 import { foldLabels, scriptLeakVerdict } from '../util/script-leak-policy.js';
 import { writerSources } from '../util/script-leak-sources.js';
 import { judgeHostNames, setHostNameScene, type PromptHandover } from './host-name-guard.js';
@@ -460,8 +461,9 @@ export interface ExchangeOutcome {
  *  stand-in (stand-in-policy); 'script-leak' = it carried a word from a
  *  writing system its speaker's languages do not use (script-leak-policy);
  *  'wrong-host' = it named a station presenter who is not on the air
- *  (host-name-policy). */
-export type SpeechDrop = 'stand-in' | 'script-leak' | 'wrong-host';
+ *  (host-name-policy); 'prompt-leak' = it exposed internal prompt/editorial
+ *  language (speech-boundary-policy). */
+export type SpeechDrop = 'stand-in' | 'script-leak' | 'wrong-host' | 'prompt-leak';
 
 export interface AnnounceOutcome {
   accepted: boolean;
@@ -3082,6 +3084,12 @@ class Queue {
     const token = verbatim ? null : standInToken(text);
     if (!token) {
       const shown = normalizeForDisplay(text);
+      if (!verbatim && speechBoundaryDrop(shown)) {
+        const reason = speechBoundaryReason(shown);
+        this.log('scheduler', `${kind}: dropped a line carrying ${reason || 'internal prompt language'} instead of airing it`);
+        logEvent('speech.promptLeakDropped', { kind, reason });
+        return { text: '', dropped: 'prompt-leak' };
+      }
       if (verbatim || scriptChecked) return { text: shown, dropped: null };
       const kept = this.withoutScriptLeak(shown, kind, { persona, names });
       if (!kept) return { text: kept, dropped: shown.trim() ? 'script-leak' : null };

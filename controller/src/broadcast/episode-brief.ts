@@ -37,6 +37,12 @@ export type EpisodeBriefDraft = z.infer<typeof episodeBriefDraftSchema>;
 export type EpisodeBrief = z.infer<typeof episodeBriefSchema>;
 export type EpisodeBriefFact = z.infer<typeof factSchema>;
 
+export interface EpisodeBriefPromptView {
+  topic: string;
+  mainQuestion: string;
+  facts: string[];
+}
+
 function clip(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   return value.replace(/\s+/g, ' ').trim().slice(0, max);
@@ -76,8 +82,8 @@ export function verifiedEpisodeFacts({
   const facts: EpisodeBriefFact[] = [];
   const name = clip(show.name, TEXT_MAX);
   const subject = clip(preparationSubject, TEXT_MAX);
-  if (name) facts.push({ ref: 'show.name', text: `Название программы: ${name}` });
-  if (subject) facts.push({ ref: 'preparation.subject', text: `Подтверждённый предмет выпуска: ${subject}` });
+  if (name) facts.push({ ref: 'show.name', text: `Программа: ${name}` });
+  if (subject) facts.push({ ref: 'preparation.subject', text: `Тема разговора: ${subject}` });
   return facts;
 }
 
@@ -144,20 +150,28 @@ export function episodeBriefIsCurrent(
     && brief.preparationStamp === (preparationStamp || null);
 }
 
-export function episodeBriefPrompt(brief: EpisodeBrief): string {
-  const facts = brief.facts.length
-    ? brief.facts.map(fact => `- [${fact.ref}] ${fact.text}`).join('\n')
-    : '- Нет подтверждённых фактов сверх рамки программы.';
-  const uncertainties = brief.uncertainties.length
-    ? brief.uncertainties.join('; ')
-    : 'Нет отдельно отмеченных неопределённостей.';
-  return `EpisodeBrief (единый замысел этого выпуска):
-- Тема: ${brief.topic}
-- Главный вопрос: ${brief.mainQuestion}
-- Три блока: ${brief.blocks.map((block, index) => `${index + 1}) ${block}`).join('; ')}
-- Подтверждённые facts:
+export function episodeBriefForPrompt(brief: EpisodeBrief): EpisodeBriefPromptView {
+  return {
+    topic: brief.topic,
+    mainQuestion: brief.mainQuestion,
+    facts: brief.facts.map(fact => fact.text),
+  };
+}
+
+export function episodeBriefEvidenceRefs(brief: EpisodeBrief | EpisodeBriefPromptView | null | undefined): string[] {
+  if (!brief || !Array.isArray(brief.facts)) return [];
+  return brief.facts.map((fact) => typeof fact === 'string' ? fact : fact.text).filter(Boolean);
+}
+
+export function episodeBriefPrompt(brief: EpisodeBrief | EpisodeBriefPromptView): string {
+  const view = 'version' in brief ? episodeBriefForPrompt(brief) : brief;
+  const facts = view.facts.length
+    ? view.facts.map(fact => `- ${fact}`).join('\n')
+    : '- Сегодня можно говорить только о теме и музыке программы.';
+  return `Материал этого выпуска:
+Тема: ${view.topic}
+Вопрос для разговора: ${view.mainQuestion}
+Известные детали:
 ${facts}
-- Uncertainties: ${uncertainties}
-- Hook открытия: ${brief.openingHook}
-- Callback закрытия: ${brief.closingCallback}`;
+Говори об этом обычными словами слушателя, не называй редакционные поля, метки источников или способы проверки.`;
 }

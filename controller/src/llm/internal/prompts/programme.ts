@@ -215,7 +215,7 @@ export function narrowPlanKinds<T extends { features?: { kind?: string | null }[
 
 function planClause(plan: any, note: string | null) {
   if (!plan?.angle) return '';
-  return `\nToday's episode angle: ${plan.angle}${note ? `\nProducer's note for this beat: ${note}` : ''}`;
+  return `\nToday's focus: ${plan.angle}${note ? `\nFor this moment: ${note}` : ''}`;
 }
 
 // The three solo beats' task lines are exported pure builders so the grounding
@@ -228,7 +228,7 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}${arc}\n` +
-    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Promise the episode's main question and openingHook, not a genre list, CTA, studio breakdown or case study. ${markedOpinionRule(speaker?.language)} NEVER read internal producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
+    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Set up the episode's question naturally, not a genre list, CTA, studio breakdown or case study. ${markedOpinionRule(speaker?.language)} NEVER read producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
@@ -254,7 +254,7 @@ export function outroTask({ show, plan = null, speaker = null, nextShowName = nu
     : ' The broadcast pauses after this show until the next programme — simply say a brief, natural goodbye. Never say that music keeps playing or moves to another room or hall.';
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: your show "${show.name}" is wrapping up in the next few minutes — sign the episode off.${planClause(plan, plan?.outroNote)}${arc}\n` +
-    `Wrap the hour briefly and naturally — return to the main question and closingCallback using only observations that this episode actually carried. ${markedOpinionRule(speaker?.language)} Do not repeat opening metaphors or generic clichés.${afterClause} ${lengthPhrase('link', speaker)}. ${PROGRAMME_GROUNDING_RULE}`;
+    `Wrap the hour briefly and naturally — return to the episode's question using only observations that this episode actually carried. ${markedOpinionRule(speaker?.language)} Do not repeat opening metaphors or generic clichés.${afterClause} ${lengthPhrase('link', speaker)}. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeOutro({ show, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null, nextShowName = null }: any) {
@@ -285,8 +285,8 @@ export async function generateProgrammeOutro({ show, plan = null, episodeBrief =
 // covering the on-air framing that clause never spoke to.
 export function featureTask({ show, topic, plan = null, speaker = null, episodeBrief = null }: any): string {
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
-  return `Task: the feature segment of your show "${show.name}". Today's feature: ${topic}.${plan?.angle ? ` The episode's angle: ${plan.angle}.` : ''}${arc}\n` +
-    `Develop the relevant semantic block and main question in character — concrete and specific, something a listener leaves knowing or feeling. ${lengthPhrase('segment', speaker)}. Only what you actually know: no invented dates, quotes, statistics; no invented biography, credits, meetings, concerts, listener messages, personal experience, guest presence, or events. ${markedOpinionRule(speaker?.language)} ${PROGRAMME_GROUNDING_RULE}`;
+  return `Task: the feature segment of your show "${show.name}". Today's feature: ${topic}.${plan?.angle ? ` Today's focus: ${plan.angle}.` : ''}${arc}\n` +
+    `Develop the relevant part of the discussion and its question in character — concrete and specific, something a listener leaves knowing or feeling. ${lengthPhrase('segment', speaker)}. Only what you actually know: no invented dates, quotes, statistics; no invented biography, credits, meetings, concerts, listener messages, personal experience, guest presence, or events. ${markedOpinionRule(speaker?.language)} ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeFeature({ show, topic, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null }: any) {
@@ -367,13 +367,13 @@ export function exchangeContextLines({
       ? `Внутренняя справка о программе (только ориентир по музыке часа, НЕ пересказывай и НЕ зачитывай список жанров вслух): ${show.topic}`
       : `The show's brief: ${show.topic}`);
   }
-  if (plan?.angle) ctxLines.push(`Today's episode angle: ${plan.angle}`);
+  if (plan?.angle) ctxLines.push(`Today's focus: ${plan.angle}`);
   else if (beat !== 'outro' && episodeSubject) ctxLines.push(namedSubjectLine(String(episodeSubject)));
   // The intro's producer note rides with the angle, as in the solo intro's
   // planClause: an opening that withheld the angle (preparationOpening) gets no
   // note written alongside it either.
   const note = beat === 'outro' ? plan?.outroNote : plan?.angle ? plan?.introNote : null;
-  if (note) ctxLines.push(`Producer's note for this beat: ${note}`);
+  if (note) ctxLines.push(`For this moment: ${note}`);
   if (episodeBrief) ctxLines.push(episodeBriefPrompt(episodeBrief));
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);
@@ -404,8 +404,8 @@ export async function generateProgrammeExchange({
   const isRu = isRussianPersona(host);
   const beatTask = isRu
     ? (beat === 'outro'
-      ? `Финал программы «${show.name}»: 2–5 коротких живых реплик. Вернитесь к главному вопросу и closingCallback EpisodeBrief; отличайте проверенное наблюдение от впечатления. Не выдумывайте итог, гостей, встречи, цитаты или события.${nextShowName ? ` Коротко назовите следующую программу «${nextShowName}».` : ''} Прощается один последний спикер; не упоминайте чат и не обещайте дальнейший эфир.`
-      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу, поставьте тему и главный вопрос из EpisodeBrief и дайте openingHook, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Не упоминайте чат и заявки. Без приветствий по времени суток.`)
+      ? `Финал программы «${show.name}»: 2–5 коротких живых реплик. Вернитесь к вопросу выпуска естественным выводом; отличайте свою оценку от того, что действительно известно. Не выдумывайте итог, гостей, встречи, цитаты или события.${nextShowName ? ` Коротко назовите следующую программу «${nextShowName}».` : ''} Прощается один последний спикер; не упоминайте чат и не обещайте дальнейший эфир.`
+      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу и естественно поставьте вопрос выпуска, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Не упоминайте чат и заявки. Без приветствий по времени суток.`)
     : (beat === 'outro'
       ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
       : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`);

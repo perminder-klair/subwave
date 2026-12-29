@@ -1,6 +1,5 @@
-// Pins the programme-only local evidence adapter: it may carry observed local
-// facts, never arbitrary web/source payloads or a placed feature's stale
-// now-playing track.
+// Pins the programme-only prompt packet: it carries an allowlisted station view,
+// never a full episode brief or a placed feature's stale now-playing track.
 
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
@@ -11,11 +10,7 @@ import { removeTempDir } from './test-utils/temp-dir.js';
 
 const root = await mkdtemp(join(tmpdir(), 'subwave-programme-feature-context-'));
 process.env.STATE_DIR = root;
-const {
-  buildProgrammeFeatureEvidence,
-  hasProgrammeFeatureEvidence,
-  programmeFeatureSourceData,
-} = await import('../src/broadcast/programme-feature-context.js');
+const { buildProgrammeFeatureEvidence } = await import('../src/broadcast/programme-feature-context.js');
 const { newPlacement, withPlacement } = await import('../src/broadcast/placed-line.js');
 after(() => removeTempDir(root));
 
@@ -53,7 +48,6 @@ test('the programme packet carries current/previous/next and an allowlisted shap
   assert.equal(packet.tracks.next?.id, 'next');
   assert.equal(packet.queue.nextOrigin, 'ai');
   assert.equal('secret' in (packet.tracks.current || {}), false);
-  assert.equal(hasProgrammeFeatureEvidence(packet), true);
 });
 
 test('a placed feature withholds the live track and names its queued target as next', async () => {
@@ -65,27 +59,27 @@ test('a placed feature withholds the live track and names its queued target as n
   });
 });
 
-test('skill-local metadata is bounded and raw web payload is not copied', () => {
-  const base = buildProgrammeFeatureEvidence(fakeQueue(), {} as never, args);
-  const packet = programmeFeatureSourceData(base, {
-    found: false,
-    clubMeta: { year: 2000, nested: { note: 'local'.repeat(200) } },
-    webAnswer: 'must not become local evidence',
-    webSources: [{ title: 'must not become local evidence' }],
-  });
-  assert.ok(packet?.skillLocal?.clubMeta);
-  assert.equal(JSON.stringify(packet).includes('must not become local evidence'), false);
-  assert.ok(String((packet!.skillLocal!.clubMeta as any).nested.note).length <= 600);
-});
-
-test('show metadata alone does not claim that usable local evidence exists', () => {
+test('the empty packet is bounded and still carries no untrusted web payload', () => {
   const queue = { current: null, history: [], upcoming: [], qidOf: () => '' } as never;
   const packet = buildProgrammeFeatureEvidence(queue, {} as never, args);
-  assert.equal(hasProgrammeFeatureEvidence(packet), false);
-  assert.equal(programmeFeatureSourceData(packet, { found: false }), null);
-  assert.equal(
-    programmeFeatureSourceData(packet, { found: false, metadata: { fetchedSnippet: 'external text' } }),
-    null,
-    'a generic web response metadata field is never treated as station-local evidence',
-  );
+  assert.equal(packet.tracks.current, null);
+  assert.equal(packet.tracks.previous, null);
+  assert.equal(packet.tracks.next, null);
+  assert.equal(JSON.stringify(packet).includes('uncertainties'), false);
+});
+
+test('the programme packet contains only the speakable episode view', () => {
+  const packet = buildProgrammeFeatureEvidence(fakeQueue(), {} as never, {
+    ...args,
+    episodeBrief: {
+      version: 1, formatKind: 'bez-granits-dossier', topic: 'A topic',
+      mainQuestion: 'A question?', blocks: ['one', 'two', 'three'],
+      uncertainties: ['secret uncertainty'], openingHook: 'secret hook',
+      closingCallback: 'secret callback', facts: [{ ref: 'show.name', text: 'Show name is safe' }],
+      occurrenceId: null, preparationStamp: null,
+    } as never,
+  });
+  const rendered = JSON.stringify(packet);
+  assert.match(rendered, /Show name is safe/);
+  assert.doesNotMatch(rendered, /show\.name|secret uncertainty|secret hook|secret callback|openingHook|uncertainties/i);
 });

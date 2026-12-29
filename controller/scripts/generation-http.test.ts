@@ -124,6 +124,40 @@ test('object timeout skips semantic recovery, while fallback and pinned requests
   assert.deepEqual(f.counts(), [5, 3]);
 });
 
+test('a rejected Russian writer retry is never replaced with the unsafe original', async (t) => {
+  resetFailoverStickyForTest();
+  let calls = 0;
+  const baseUrl = await listen(createServer(async (req, res) => {
+    if (req.method === 'GET') { res.end('{"models":[]}'); return; }
+    calls += 1;
+    for await (const _chunk of req) { /* consume request */ }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      id: 'retry-guard', object: 'chat.completion', created: 0, model: 'test',
+      choices: [{ index: 0, finish_reason: 'stop', message: {
+        role: 'assistant', content: 'Ну что, слушатели, продолжаем эфир.',
+      } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }));
+  }), t);
+  writeFileSync(path.join(process.env.STATE_DIR!, 'settings.json'), JSON.stringify({
+    llm: {
+      provider: 'openai-compatible', model: 'test', baseUrl: `${baseUrl}/v1`,
+      fallback: { enabled: false }, requestTimeoutMs: 5000,
+    },
+  }));
+  setCache(null);
+  await settings.load();
+  const line = await djText({
+    system: 'Говори по-русски.',
+    prompt: 'Сделай короткую реплику.',
+    speaker: { id: 'ru-host', name: 'Марта', language: 'Russian' },
+    kind: 'retry-guard-test',
+  });
+  assert.equal(line, '');
+  assert.equal(calls, 2, 'the guard retries once and rejects an unchanged retry');
+});
+
 for (const [label, stallAt] of [['no-tools', 1], ['main', 1], ['recovery', 2], ['terminal', 3]] as const) {
   test(`agent ${label} provider timeout exits recovery and tries fallback once`, async (t) => {
     const f = await fixture(t, stallAt);

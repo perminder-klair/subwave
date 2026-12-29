@@ -32,7 +32,7 @@ import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.
 import { skillEligible } from './eligibility.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, standDownReason, type GroundingIssue } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
-import { programmeFeatureSourceData, type ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
+import type { ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
@@ -841,7 +841,7 @@ export interface CapabilityRun {
   text: string | null;
   reason: string | null;
   outcome?: 'queued' | 'no_data' | 'source_failure' | 'model_standdown' | 'placement_refused';
-  evidence?: 'web' | 'local' | 'none';
+  evidence?: 'web' | 'none';
   sourceIssue?: GroundingIssue | null;
   completion?: Promise<boolean>;
 }
@@ -987,7 +987,7 @@ export async function runCapability(
   const mayAbstain = requiresGrounding(cap);
   // Logged here rather than at each caller, so the booth log carries one
   // wording whichever forced caller fired the skill.
-  let evidence: 'web' | 'local' | 'none' = 'none';
+  let evidence: 'web' | 'none' = 'none';
   let sourceIssue: GroundingIssue | null = null;
   const standDown = (
     reason: string,
@@ -1001,18 +1001,17 @@ export async function runCapability(
   if (settings.get().llm?.segmentRuntime === 'direct' || isSourceRubric(cap)) {
     // Pool mode: fetch the data directly, one structured call. A skill that
     // writes from the moment survives a failed fetch (it writes from the brief
-    // and the moment alone); a GROUNDED skill gets no model call unless a
-    // programme caller supplied separate local evidence.
+    // and the moment alone); a GROUNDED skill gets no model call without
+    // usable source data.
     const data = sourcePreflightError
       ? { error: sourcePreflightError }
       : await fetchSegmentData(cap, ctx, segmentState);
     weather.onData(cap.kind, data);
-    const localData = programmeFeatureSourceData(programmeEvidence, data);
-    const grounding = groundingDecision(cap, data, { programmeFallback: Boolean(localData) });
+    const grounding = groundingDecision(cap, data);
     evidence = grounding.evidence;
     sourceIssue = grounding.issue;
     if (grounding.reason) return standDown(grounding.reason, grounding.issue || 'no_data');
-    const promptData = grounding.evidence === 'local' ? localData : data;
+    const promptData = data;
     sources.add(promptData);
     object = await deadlinedSegmentObject({
       system: forcedSystem(speaker, cap, sfxCatalog, { mayAbstain }),

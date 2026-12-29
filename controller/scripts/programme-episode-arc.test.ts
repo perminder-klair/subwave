@@ -49,13 +49,14 @@ try {
       exchangeContextLines({ beat: 'outro', show, plan: { angle: 'Угол' }, episodeBrief: brief }).join('\n'),
     ]) {
       assert.match(prompt, /Что именно меняет это наблюдение\?/);
-      assert.match(prompt, /EpisodeBrief/);
+      assert.match(prompt, /Материал этого выпуска/);
+      assert.doesNotMatch(prompt, /EpisodeBrief|openingHook|closingCallback|show\.name|preparation\.subject|uncertainties|facts\b/i);
     }
 
     const intro = introTask({ show, plan: null, episodeBrief: brief });
-    assert.match(intro, /not a genre list|не перечисляй жанры|Promise the episode's main question/i);
+    assert.match(intro, /not a genre list|не перечисляй жанры|Set up the episode's question/i);
     assert.doesNotMatch(intro, /чат лобби|заявки можно оставить/i);
-    assert.match(outroTask({ show, episodeBrief: brief }), /closingCallback/);
+    assert.match(outroTask({ show, episodeBrief: brief }), /return to the episode's question/i);
     assert.match(programmePlanSystem('Russian', show), new RegExp(format!.showName));
     const banter = banterSystem({
       show,
@@ -64,7 +65,7 @@ try {
       episodeBrief: brief,
     });
     assert.match(banter, /4 to 8 turns|4–8/);
-    assert.match(banter, /evidenceRef/);
+    assert.doesNotMatch(banter, /evidenceRef|turnKind|EpisodeBrief|openingHook|closingCallback/i);
     assert.doesNotMatch(banter, /бэк-анонс → середина часа/i);
     const handoff = handoffGreetingPrompt({
       personaIn: { name: 'Анна' },
@@ -73,7 +74,7 @@ try {
       episodeBrief: brief,
     });
     assert.match(handoff, /Что именно меняет это наблюдение\?/);
-    assert.match(handoff, /Promise the main question and openingHook/);
+    assert.match(handoff, /Introduce the episode's question naturally/i);
   }
   console.log('programme-episode-arc: OK');
 } finally {

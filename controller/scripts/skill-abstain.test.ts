@@ -83,14 +83,14 @@ test('a programme-only local fallback never weakens ordinary sourced runs', () =
     const cap = dataCap({ kind });
     const empty = { found: false, webAnswer: null, webSources: [], clubMeta: { year: 2000 } };
     assert.equal(groundingDecision(cap, empty).issue, 'no_data');
-    const local = groundingDecision(cap, empty, { programmeFallback: true });
-    assert.equal(local.reason, null);
-    assert.equal(local.evidence, 'local');
-    assert.equal(local.issue, null);
-    const failed = groundingDecision(cap, { error: 'search offline' }, { programmeFallback: true });
-    assert.equal(failed.reason, null);
-    assert.equal(failed.evidence, 'local');
+    const local = groundingDecision(cap, empty);
+    assert.equal(local.issue, 'no_data');
+    assert.equal(local.evidence, 'none');
+    assert.match(String(local.reason), /no external artist source data/);
+    const failed = groundingDecision(cap, { error: 'search offline' });
     assert.equal(failed.issue, 'source_failure');
+    assert.equal(failed.evidence, 'none');
+    assert.match(String(failed.reason), /no external artist source data/);
     assert.equal(groundingDecision(cap, { error: 'search offline' }).issue, 'source_failure');
   }
 });

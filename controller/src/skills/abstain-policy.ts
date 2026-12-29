@@ -12,7 +12,7 @@ export type GroundingIssue = 'no_data' | 'source_failure';
 export interface GroundingDecision {
   reason: string | null;
   issue: GroundingIssue | null;
-  evidence: 'web' | 'local' | 'none';
+  evidence: 'web' | 'none';
 }
 
 function hasWebEvidence(data: SkillData): boolean {
@@ -101,20 +101,12 @@ export function unusableDataReason(data: SkillData): string | null {
 export function groundingDecision(
   cap: GroundedCap | null | undefined,
   data: SkillData,
-  { programmeFallback = false }: { programmeFallback?: boolean } = {},
 ): GroundingDecision {
   if (isSourceRubric(cap)) {
     if (!cap || typeof cap.toolFn !== 'function') {
       return { reason: 'the skill has no source tool', issue: 'source_failure', evidence: 'none' };
     }
     if (hasWebEvidence(data)) return { reason: null, issue: null, evidence: 'web' };
-    if (programmeFallback) {
-      return {
-        reason: null,
-        issue: data?.error ? 'source_failure' : null,
-        evidence: 'local',
-      };
-    }
     return {
       reason: 'no external artist source data',
       issue: data?.error ? 'source_failure' : 'no_data',

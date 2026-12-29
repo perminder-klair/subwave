@@ -8,7 +8,8 @@ import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, type GroundingIssue } from './abstain-policy.js';
-import { programmeFeatureSourceData, type ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
+import type { ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
+import { episodeBriefEvidenceRefs } from '../broadcast/episode-brief.js';
 import { populatedEvidenceRefs } from '../llm/internal/prompts/dialogue.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, ruSpeechRetryNote, sanitizeRuSpokenLine, shouldAcceptRuRetry } from '../llm/internal/prompts/ru-speech-guard.js';
 
@@ -26,7 +27,7 @@ interface CohostedResult {
   lines: Array<{ persona: Persona; text: string }> | null;
   reason: string | null;
   outcome?: 'no_data' | 'source_failure' | 'model_standdown';
-  evidence?: 'web' | 'local' | 'none';
+  evidence?: 'web' | 'none';
   sourceIssue?: GroundingIssue | null;
   /** Nothing aired because every line was a stand-in (stand-in-policy). */
   standIn?: boolean;
@@ -90,7 +91,7 @@ export async function runCohostedCapability({
   const dialogueContract = (sourceData: unknown) => {
     const evidenceRefs = [...new Set([
       ...populatedEvidenceRefs(sourceData),
-      ...(episodeBrief?.facts || []).map(fact => fact.ref),
+      ...episodeBriefEvidenceRefs(episodeBrief),
     ])];
     return {
       system: cohostedSkillSystem({ capability, host, guests, grounded, episodeBrief }),
@@ -107,7 +108,7 @@ export async function runCohostedCapability({
   let capturedToolData: unknown = null;
   let promptSourceData: unknown = null;
   let contract: ReturnType<typeof dialogueContract> | null = null;
-  let evidence: 'web' | 'local' | 'none' = 'none';
+  let evidence: 'web' | 'none' = 'none';
   let sourceIssue: GroundingIssue | null = null;
   const hasZeroInputTool = typeof capability?.toolFn === 'function' && !Object.keys(capability?.toolInputs || {}).length;
 
@@ -115,15 +116,14 @@ export async function runCohostedCapability({
     // Pool mode: fetch in code, decide in code, one structured call. A skill
     // that writes from the moment survives a failed fetch (it writes from its
     // brief, as it always could); a GROUNDED one gets no model call unless a
-    // programme caller supplied separate local evidence. Same rule and wording
-    // as the solo pool path in runCapability.
+    // programme source rubric fails closed without external evidence, using
+    // the same rule and wording as the solo pool path in runCapability.
     const data = sourcePreflightError
       ? { error: sourcePreflightError }
       : await fetchSegmentData(capability, context, segmentState);
     capturedToolData = data;
     try { onData?.(capability.kind, data); } catch { /* observation is never fatal */ }
-    const localData = programmeFeatureSourceData(programmeEvidence, data);
-    const grounding = groundingDecision(capability, data, { programmeFallback: Boolean(localData) });
+    const grounding = groundingDecision(capability, data);
     evidence = grounding.evidence;
     sourceIssue = grounding.issue;
     if (grounding.reason) {
@@ -132,7 +132,7 @@ export async function runCohostedCapability({
         outcome: grounding.issue || 'no_data', evidence, sourceIssue,
       };
     }
-    promptSourceData = grounding.evidence === 'local' ? localData : data;
+    promptSourceData = data;
     contract = dialogueContract(promptSourceData);
     const { system, schema, ask } = contract;
     out = await deadlinedObject(runObject, {

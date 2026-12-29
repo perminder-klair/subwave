@@ -53,7 +53,13 @@ const brief = buildEpisodeBrief({
 assert.equal(episodeBriefSchema.safeParse(brief).success, true);
 assert.equal(brief.blocks.length, 3);
 assert.deepEqual(brief.facts.map(fact => fact.ref), ['show.name', 'preparation.subject']);
-assert.match(episodeBriefPrompt(brief), /Где заканчивается документ/);
+const prompt = episodeBriefPrompt(brief);
+assert.match(prompt, /Где заканчивается документ/);
+assert.match(prompt, /Программа: Без границ/);
+assert.doesNotMatch(prompt, /EpisodeBrief|show\.name|preparation\.subject|openingHook|closingCallback|facts\b|uncertainties\b/i);
+assert.doesNotMatch(prompt, /Происхождение одной детали не подтверждено/);
+assert.doesNotMatch(prompt, /Начнём с одного документа/);
+assert.doesNotMatch(prompt, /опорный контекст записи/);
 assert.deepEqual(normalizeEpisodeBrief(brief), brief);
 assert.equal(episodeBriefIsCurrent(brief, { occurrenceId: 'occurrence-1', preparationStamp: 'stamp-1' }), true);
 assert.equal(episodeBriefIsCurrent(brief, { occurrenceId: 'later-occurrence', preparationStamp: 'stamp-1' }), false);

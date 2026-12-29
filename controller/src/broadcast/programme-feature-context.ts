@@ -1,16 +1,13 @@
-// The programme feature's bounded local grounding packet. This is deliberately
-// separate from general skill data: a source-rubric may use these facts only
-// while building a programme beat, never for an ordinary autonomous/manual run.
+// Internal programme context. Only its sanitized `episode.brief` view crosses
+// into a model prompt; queue and picker observations are never source evidence.
 
 import type { QueueApi, QueueItem, Track } from './queue.js';
 import type { SessionContext } from './session.js';
 import * as session from './session.js';
 import { currentPlacement } from './placed-line.js';
-import type { EpisodeBrief } from './episode-brief.js';
+import { episodeBriefForPrompt, type EpisodeBrief, type EpisodeBriefPromptView } from './episode-brief.js';
 
 const TEXT_MAX = 600;
-const ARRAY_MAX = 12;
-const DEPTH_MAX = 3;
 
 export interface ProgrammeFeatureEvidence {
   mode: 'local-programme-evidence';
@@ -36,9 +33,8 @@ export interface ProgrammeFeatureEvidence {
     angle: string | null;
     preparationSubject: string | null;
     editorial: string | null;
-    brief?: EpisodeBrief | null;
+    brief?: EpisodeBriefPromptView | null;
   };
-  skillLocal?: Record<string, unknown>;
 }
 
 function text(value: unknown): string | null {
@@ -49,27 +45,6 @@ function text(value: unknown): string | null {
 
 function number(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function safeValue(value: unknown, depth = 0): unknown {
-  if (value == null || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX);
-  if (depth >= DEPTH_MAX) return null;
-  if (Array.isArray(value)) {
-    return value.slice(0, ARRAY_MAX).map(item => safeValue(item, depth + 1))
-      .filter(item => item !== null && item !== undefined);
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value).slice(0, ARRAY_MAX)) {
-      if (!/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key)) continue;
-      const safe = safeValue(item, depth + 1);
-      if (safe !== null && safe !== undefined) out[key] = safe;
-    }
-    return out;
-  }
-  return null;
 }
 
 function trackFacts(track: Track | null | undefined) {
@@ -152,38 +127,8 @@ export function buildProgrammeFeatureEvidence(
       angle: text(angle),
       preparationSubject: text(programme?.preparationSubject),
       editorial: text(ctx.episodeEditorial),
-      brief: episodeBrief,
+      brief: episodeBrief ? episodeBriefForPrompt(episodeBrief) : null,
     },
   };
 }
 
-export function hasProgrammeFeatureEvidence(evidence: ProgrammeFeatureEvidence | null | undefined): boolean {
-  if (!evidence) return false;
-  return Object.values(evidence.tracks).some(Boolean)
-    || Boolean(evidence.picker?.rationale)
-    || Boolean(evidence.episode.preparationSubject)
-    || Boolean(evidence.episode.editorial)
-    || Boolean(evidence.skillLocal && Object.keys(evidence.skillLocal).length);
-}
-
-function skillLocalMetadata(data: unknown): Record<string, unknown> | null {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const source = data as Record<string, unknown>;
-  const local: Record<string, unknown> = {};
-  for (const key of ['clubMeta', 'localMetadata', 'localMeta']) {
-    if (!(key in source)) continue;
-    const safe = safeValue(source[key]);
-    if (safe != null && (typeof safe !== 'object' || Object.keys(safe as object).length > 0)) local[key] = safe;
-  }
-  return Object.keys(local).length ? local : null;
-}
-
-export function programmeFeatureSourceData(
-  evidence: ProgrammeFeatureEvidence | null | undefined,
-  toolData: unknown,
-): ProgrammeFeatureEvidence | null {
-  if (!evidence) return null;
-  const skillLocal = skillLocalMetadata(toolData);
-  const packet = skillLocal ? { ...evidence, skillLocal } : evidence;
-  return hasProgrammeFeatureEvidence(packet) ? packet : null;
-}

@@ -12,6 +12,7 @@ import * as library from '../../../music/library.js';
 import { lookupClubTrackMeta } from './sleeve-notes.js';
 import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRuPlaceholderAlbum, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
 import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
+import { episodeBriefEvidenceRefs } from '../../../broadcast/episode-brief.js';
 import { programmeFormatPrompt, resolveProgrammeFormat } from '../../../broadcast/programme-format.js';
 import { MIDSHOW_MAX_LINES, MIDSHOW_MIN_LINES, midshowDialogueRules, midshowDialogueSchema, populatedEvidenceRefs } from './dialogue.js';
 
@@ -132,11 +133,11 @@ export async function generateBanter({
   }
   const evidenceRefs = [...new Set([
     ...populatedEvidenceRefs(dialogueEvidence),
-    ...(episodeBrief?.facts || []).map((fact: { ref: string }) => fact.ref),
+    ...episodeBriefEvidenceRefs(episodeBrief),
   ])];
   if (isRu && authoredDialogue) {
-    ctxLines.push('Это тематический диалог выпуска, а не фиксация середины часа. Используйте проверенную карточку отзвучавшего трека как источник fact-turns; отсутствие поля — uncertainty, а не приглашение помнить факт.');
-    ctxLines.push(`Доступные evidenceRef: ${evidenceRefs.join(', ')}.`);
+    ctxLines.push('Это тематический диалог выпуска, а не фиксация середины часа. Используйте только детали из карточки отзвучавшего трека; отсутствующее поле нельзя дополнять по памяти.');
+    ctxLines.push(`Доступные сведения: ${evidenceRefs.join(', ')}.`);
   }
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);

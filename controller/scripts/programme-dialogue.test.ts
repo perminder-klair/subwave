@@ -71,7 +71,8 @@ for (const raw of [
 const rules = midshowDialogueRules();
 for (const marker of ['мне кажется', 'меня зацепило', 'для меня']) assert.match(rules, new RegExp(marker));
 assert.match(rules, /Never invent biography/);
-assert.match(rules, /evidenceRef/);
+assert.match(rules, /structured output/i);
+assert.doesNotMatch(rules, /evidenceRef|turnKind/i);
 assert.equal(brief.formatKind, 'pervy-signal-notes');
 
 console.log('programme-dialogue: OK');

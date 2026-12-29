@@ -6,7 +6,7 @@ import { z } from 'zod';
 import * as settings from '../../../settings.js';
 import { soulBrief } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
-import { episodeBriefPrompt, type EpisodeBrief } from '../../../broadcast/episode-brief.js';
+import { episodeBriefPrompt, type EpisodeBrief, type EpisodeBriefPromptView } from '../../../broadcast/episode-brief.js';
 import { midshowDialogueRules, midshowSkillDialogueSchema } from './dialogue.js';
 
 interface CastPersona {
@@ -59,7 +59,7 @@ export function cohostedSkillSystem({ capability, host, guests, grounded = false
   host: CastPersona;
   guests: CastPersona[];
   grounded?: boolean;
-  episodeBrief?: EpisodeBrief | null;
+  episodeBrief?: EpisodeBrief | EpisodeBriefPromptView | null;
 }): string {
   const lang = String(host.language || '').trim() || 'English';
   const grounding = grounded

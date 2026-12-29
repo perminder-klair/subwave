@@ -89,12 +89,9 @@ test('a programme source rubric maps 4–8 turns from the active cast without ch
       preparationSubject: null,
       editorial: null,
       brief: {
-        version: 1, formatKind: 'pervy-signal-notes', topic: 'Вопрос',
+        topic: 'Вопрос',
         mainQuestion: 'Что подтверждает карточка?',
-        blocks: ['наблюдение', 'контраст', 'возврат'],
-        facts: [{ ref: 'preparation.subject', text: 'Проверенный предмет' }], uncertainties: [],
-        openingHook: 'Начнём с вопроса.', closingCallback: 'Вернёмся к вопросу.',
-        occurrenceId: 'occ', preparationStamp: 'stamp',
+        facts: ['Проверенный предмет'],
       },
     },
   } as never;
@@ -102,7 +99,7 @@ test('a programme source rubric maps 4–8 turns from the active cast without ch
     reason: 'Локальный контекст достаточен.',
     air: true,
     lines: [
-      { speaker: host.id, turnKind: 'fact', evidenceRef: 'tracks.current.title', text: 'Карточка называет запись.' },
+      { speaker: host.id, turnKind: 'fact', evidenceRef: 'webAnswer', text: 'Источник называет запись.' },
       { speaker: guests[0].id, turnKind: 'impression', text: 'Меня зацепил этот вопрос.' },
       { speaker: host.id, turnKind: 'transition', text: 'Что можно проверить дальше?' },
       { speaker: guests[1].id, turnKind: 'impression', text: 'Для меня именно здесь возникает спор.' },
@@ -112,7 +109,7 @@ test('a programme source rubric maps 4–8 turns from the active cast without ch
   const result = await runCohostedCapability({
     capability: {
       kind: 'pervy-signal-notes', requiresData: false, config: { requiresData: 'false' },
-      toolFn: async () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }),
+      toolFn: async () => ({ found: true, webAnswer: 'Проверенная запись.', webSources: [{ title: 'Источник' }] }),
     },
     host, guests, context: {}, situation: 'Programme feature.', segmentState: {},
     forced: true, programmeEvidence,
@@ -263,7 +260,7 @@ test('show rubric stands down before either model path when its source is empty'
   assert.equal(result.lines, null);
 });
 
-test('all Russian pinned show rubrics may recover from local programme evidence', async () => {
+test('all Russian pinned show rubrics still stand down on missing web evidence', async () => {
   const ruHost = { id: 'p_ru_host', name: 'Ведущий', language: 'Russian', tts: { engine: 'piper' } };
   const ruGuest = { id: 'p_ru_guest', name: 'Гость', language: 'Russian', tts: { engine: 'piper' } };
   const evidence = {
@@ -283,17 +280,8 @@ test('all Russian pinned show rubrics may recover from local programme evidence'
       editorial: null,
     },
   } as never;
-  const object = {
-    reason: 'Есть локальные данные.',
-    air: true,
-    lines: [
-      { speaker: ruHost.id, text: 'Вы только что услышали «Ночь» — эта запись пришла после мягкой концовки предыдущего трека.' },
-      { speaker: ruGuest.id, text: 'Именно такая смена тембра продолжает музыкальный разговор без лишних обещаний.' },
-    ],
-  };
   for (const kind of ['pervy-signal-notes', 'blyuz-stoyka-vinyl', 'bez-granits-dossier',
     'jimmy-club-session', 'podval-underground-dig', 'posledniy-seans-archive']) {
-    let prompt = '';
     const result = await runCohostedCapability({
       capability: {
         kind, requiresData: false, config: { requiresData: 'false' },
@@ -302,13 +290,11 @@ test('all Russian pinned show rubrics may recover from local programme evidence'
       host: ruHost, guests: [ruGuest], context: {}, situation: 'Программа сейчас.', segmentState: {},
       forced: true, programmeEvidence: evidence,
       runAgent: async () => { throw new Error('show rubrics must not use the tool-loop path'); },
-      runObject: async (args: any) => { prompt = String(args.prompt); return object; },
+      runObject: async () => { throw new Error('missing source evidence must never reach the model'); },
     });
-    assert.equal(result.aired, true, kind);
-    assert.equal(result.evidence, 'local');
-    assert.match(prompt, /local-programme-evidence/);
-    assert.match(prompt, /clubMeta/);
-    assert.match(prompt, /перемена тембра/);
+    assert.equal(result.aired, false, kind);
+    assert.equal(result.evidence, 'none');
+    assert.equal(result.outcome, 'no_data');
   }
 });
 

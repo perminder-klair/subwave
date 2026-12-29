@@ -178,6 +178,12 @@ test('announce drops a stand-in before TTS and reports it not accepted, as a sta
   assert.equal(empty.reason, undefined, 'no line is not a stand-in');
 });
 
+test('prompt leakage is dropped at the common speech gate but verbatim operator text remains exempt', () => {
+  const line = 'Карточка молчит, а track.title пуст.';
+  assert.equal(queue.speakableLine(line, 'programme-feature', { persona: HOST as never }).dropped, 'prompt-leak');
+  assert.equal(queue.speakableLine(line, 'raw-operator', { verbatim: true, persona: HOST as never }).text, line);
+});
+
 test('announce still airs real speech', async () => {
   const line = 'Storms over Crete tonight, the ferries are docked in Chania.';
   const out = await queue.announce(line, 'programme-feature', { persona: HOST as never });

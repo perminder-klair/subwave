@@ -1,6 +1,6 @@
-// Programme source-rubrics may use a bounded station-local packet only for the
-// programme feature. Delivery acceptance claims the beat; model/data/placement
-// refusal leaves it pending. The post-air queue path owns the aired/duration event.
+// Programme source-rubrics fail closed without external evidence. Delivery
+// acceptance claims the beat; model/data/placement refusal leaves it pending.
+// The post-air queue path owns the aired/duration event.
 
 import assert from 'node:assert/strict';
 import test, { after, beforeEach, type TestContext } from 'node:test';
@@ -140,7 +140,7 @@ beforeEach(async () => {
 after(() => removeTempDir(root));
 
 for (const kind of kinds) {
-  test(`${kind} uses local programme evidence when web is absent`, async t => {
+  test(`${kind} stands down when web evidence is absent`, async t => {
     await configure(kind);
     capability(kind, () => ({
       found: false,
@@ -149,14 +149,12 @@ for (const kind of kinds) {
       webSources: [],
     }));
     localQueue();
-    let prompt = '';
     const calls = stubModel(t, {
-      reason: 'Локальный контекст достаточен.',
+      reason: 'Недопустимая локальная замена.',
       air: true,
       text: 'Этот трек продолжает смену тембра, которую уже слышно в очереди.',
       sfx: null,
-    }, value => { prompt = value; });
-    acceptedSpeech(t);
+    });
     const ctx = await startEpisode();
     session.appendTurn({
       role: 'dj', kind: 'pick',
@@ -166,37 +164,31 @@ for (const kind of kinds) {
 
     await programme.featureTick(queue, ctx);
 
-    assert.ok(calls() > 0);
-    assert.match(prompt, /local-programme-evidence/);
-    assert.match(prompt, /clubMeta/);
-    assert.match(prompt, /Трек current/);
-    assert.match(prompt, /более сухого тембра/);
-    assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
-    const queued = queue.djLog.find(entry => entry.meta?.reason === 'queued');
-    assert.equal(queued?.meta?.evidence, 'local');
+    assert.equal(calls(), 0);
+    assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+    assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'no_data'));
   });
 }
 
-test('a source failure can recover from queue evidence and is still observable', async t => {
+test('a source failure stands down and is still observable', async t => {
   const kind = kinds[0];
   await configure(kind);
   capability(kind, () => { throw new Error('search provider offline'); });
   localQueue();
-  stubModel(t, {
+  const calls = stubModel(t, {
     reason: 'Только локальные факты.', air: true,
     text: 'По очереди слышно, как следующий шаг меняет тембр.', sfx: null,
   });
-  acceptedSpeech(t);
   const ctx = await startEpisode();
 
   await programme.featureTick(queue, ctx);
 
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
-  assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure' && entry.meta?.recovered === true));
-  assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'queued' && entry.meta?.evidence === 'local'));
+  assert.equal(calls(), 0);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure'));
 });
 
-test('a not-ready web source recovers locally without calling its tool', async t => {
+test('a not-ready web source stands down without calling its tool', async t => {
   const kind = kinds[0];
   await configure(kind);
   let toolCalls = 0;
@@ -205,15 +197,15 @@ test('a not-ready web source recovers locally without calling its tool', async t
     return { found: false };
   }, { ready: () => false, requiresKey: 'SEARCH_API_KEY' });
   localQueue();
-  stubModel(t, { reason: 'Локальная замена ключу.', air: true, text: 'Очередь даёт проверяемый локальный контекст.', sfx: null });
-  acceptedSpeech(t);
+  const calls = stubModel(t, { reason: 'Локальная замена ключу.', air: true, text: 'Очередь даёт проверяемый локальный контекст.', sfx: null });
   const ctx = await startEpisode();
 
   await programme.featureTick(queue, ctx);
 
   assert.equal(toolCalls, 0);
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
-  assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure' && entry.meta?.recovered === true));
+  assert.equal(calls(), 0);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure'));
 });
 
 test('no local data keeps the programme beat pending', async t => {
@@ -233,7 +225,7 @@ test('no local data keeps the programme beat pending', async t => {
 test('a model standdown keeps the programme beat pending', async t => {
   const kind = kinds[0];
   await configure(kind);
-  capability(kind, () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }));
+  capability(kind, () => ({ found: true, webAnswer: 'Проверенный факт.', webSources: ['Источник'] }));
   localQueue();
   stubModel(t, { reason: 'Недостаточно материала.', air: false, text: '', sfx: null });
   const ctx = await startEpisode();
@@ -247,7 +239,7 @@ test('a model standdown keeps the programme beat pending', async t => {
 test('a queue refusal is placement_refused and does not consume the beat', async t => {
   const kind = kinds[0];
   await configure(kind);
-  capability(kind, () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }));
+  capability(kind, () => ({ found: true, webAnswer: 'Проверенный факт.', webSources: ['Источник'] }));
   localQueue();
   stubModel(t, { reason: 'Текст готов.', air: true, text: 'Локальный текст.', sfx: null });
   t.mock.method(queue, 'announce', async () => ({
@@ -264,7 +256,7 @@ test('a queue refusal is placement_refused and does not consume the beat', async
 test('concurrent feature ticks share an in-flight claim without persisting a false beat', async t => {
   const kind = kinds[0];
   await configure(kind);
-  capability(kind, () => ({ found: false, clubMeta: { year: 2001 }, webAnswer: null, webSources: [] }));
+  capability(kind, () => ({ found: true, webAnswer: 'Проверенный факт.', webSources: ['Источник'] }));
   localQueue();
   stubModel(t, { reason: 'Готово.', air: true, text: 'Локальный текст.', sfx: null });
   let announceCalls = 0;
