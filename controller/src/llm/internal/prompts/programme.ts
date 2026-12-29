@@ -14,7 +14,7 @@ import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording
 import { countRuChatMentions, findRuSpeechViolations, hasRuDoubleSignoff, isRussianPersona, isRussianShowName, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
 import { clipEpisodeBriefDraft, episodeBriefDraftSchema, episodeBriefPrompt, type EpisodeBrief } from '../../../broadcast/episode-brief.js';
 import { programmeFormatPrompt } from '../../../broadcast/programme-format.js';
-import { markedOpinionRule } from './dialogue.js';
+import { impressionGroundingRule } from './dialogue.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
@@ -228,7 +228,7 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}${arc}\n` +
-    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Set up the episode's question naturally, not a genre list, CTA, studio breakdown or case study. ${markedOpinionRule(speaker?.language)} NEVER read producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
+    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Set up the episode's question naturally, not a genre list, CTA, studio breakdown or case study. ${impressionGroundingRule(speaker?.language)} NEVER read producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
@@ -254,7 +254,7 @@ export function outroTask({ show, plan = null, speaker = null, nextShowName = nu
     : ' The broadcast pauses after this show until the next programme — simply say a brief, natural goodbye. Never say that music keeps playing or moves to another room or hall.';
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: your show "${show.name}" is wrapping up in the next few minutes — sign the episode off.${planClause(plan, plan?.outroNote)}${arc}\n` +
-    `Wrap the hour briefly and naturally — return to the episode's question using only observations that this episode actually carried. ${markedOpinionRule(speaker?.language)} Do not repeat opening metaphors or generic clichés.${afterClause} ${lengthPhrase('link', speaker)}. ${PROGRAMME_GROUNDING_RULE}`;
+    `Wrap the hour briefly and naturally — return to the episode's question using only observations that this episode actually carried. ${impressionGroundingRule(speaker?.language)} Do not repeat opening metaphors or generic clichés.${afterClause} ${lengthPhrase('link', speaker)}. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeOutro({ show, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null, nextShowName = null }: any) {
@@ -286,7 +286,7 @@ export async function generateProgrammeOutro({ show, plan = null, episodeBrief =
 export function featureTask({ show, topic, plan = null, speaker = null, episodeBrief = null }: any): string {
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: the feature segment of your show "${show.name}". Today's feature: ${topic}.${plan?.angle ? ` Today's focus: ${plan.angle}.` : ''}${arc}\n` +
-    `Develop the relevant part of the discussion and its question in character — concrete and specific, something a listener leaves knowing or feeling. ${lengthPhrase('segment', speaker)}. Only what you actually know: no invented dates, quotes, statistics; no invented biography, credits, meetings, concerts, listener messages, personal experience, guest presence, or events. ${markedOpinionRule(speaker?.language)} ${PROGRAMME_GROUNDING_RULE}`;
+    `Develop the relevant part of the discussion and its question in character — concrete and specific, something a listener leaves knowing or feeling. ${lengthPhrase('segment', speaker)}. Only what you actually know: no invented dates, quotes, statistics; no invented biography, credits, meetings, concerts, listener messages, personal experience, guest presence, or events. ${impressionGroundingRule(speaker?.language)} ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeFeature({ show, topic, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null }: any) {
@@ -339,7 +339,7 @@ Rules:
 - ${beatTask}
 - Plain spoken words only: no stage directions, no asterisks, no emoji. No invented listener messages, callers, or events.
 - ${onAirLocationGrounding()}
-- ${markedOpinionRule(host?.language)}
+- ${impressionGroundingRule(host?.language)}
 - ${PROGRAMME_GROUNDING_RULE}${langClause}${settings.castHouseRulesBlock()}`;
 }
 

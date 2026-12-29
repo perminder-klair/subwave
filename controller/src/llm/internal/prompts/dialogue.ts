@@ -6,19 +6,10 @@ export const MIDSHOW_MAX_LINES = 6;
 export const MIDSHOW_TURN_INTENTS = ['question', 'answer', 'reaction', 'challenge', 'callback', 'cta'] as const;
 const CTA_CUE = /(?:\b(?:subscribe|follow us|leave a comment|send us|share this|sign up|call in|request a song|link in bio|visit our)\b|(?:^|[^\p{L}])(?:подпишитесь|подписывайтесь|напишите|пишите нам|оставьте заявку|оставляйте комментарии|закажите|заказывайте|делитесь|переходите по ссылке)(?=$|[^\p{L}]))/iu;
 
-export const OPINION_MARKERS = ['мне кажется', 'меня зацепило', 'для меня'] as const;
-export const MARKED_OPINION_RULE = 'Любое впечатление или субъективное мнение явно маркируй одной из форм «мне кажется», «меня зацепило», «для меня»; не утверждай ничего сверх выданных сведений.';
-
-export function markedOpinionRule(language?: string): string {
+export function impressionGroundingRule(language?: string): string {
   return /^ru/i.test(String(language || ''))
-    ? MARKED_OPINION_RULE
-    : 'Explicitly mark any subjective opinion or impression as such (for example, “it seems to me” or “for me”); make no claim without supplied evidence.';
-}
-
-export function isMarkedImpression(text: unknown): boolean {
-  if (typeof text !== 'string') return false;
-  const normalized = text.trim().toLocaleLowerCase('ru');
-  return OPINION_MARKERS.some(marker => normalized.includes(marker));
+    ? 'Выражай впечатления естественно и в характере, без обязательной формулы. Личное впечатление не становится фактом и не добавляет сведений к проверенным данным. Допускай не больше одной лёгкой оговорки за весь выпускной кусок, и только там, где есть реальная неопределённость; не комментируй правила, проверку источников или способ генерации.'
+    : 'Express impressions naturally and in character, without a mandatory label. A personal impression never becomes a fact or adds to the supplied evidence. Use at most one light hedge for the whole exchange, and only where genuine uncertainty requires it; do not narrate rules, source checks, policy, or the generation process.';
 }
 
 const EVIDENCE_CONTROL_KEYS = new Set(['mode', 'groundingRules', 'available', 'found', 'error']);
@@ -126,9 +117,6 @@ function refineLines(
     if (line.turnKind === 'fact' && (!line.evidenceRef || !refs.includes(line.evidenceRef))) {
       ctx.addIssue({ code: 'custom', path: [...path, 'lines', index, 'evidenceRef'], message: 'a fact turn must name a supplied evidence reference' });
     }
-    if (line.turnKind === 'impression' && !isMarkedImpression(line.text)) {
-      ctx.addIssue({ code: 'custom', path: [...path, 'lines', index, 'text'], message: 'an impression must contain an explicit opinion marker' });
-    }
   });
   if (questionCount > 1) {
     ctx.addIssue({ code: 'custom', path: [...path, 'lines'], message: 'a dialogue may contain at most one question' });
@@ -167,13 +155,33 @@ export function midshowSkillDialogueSchema(castIds: string[], evidenceRefs: stri
   });
 }
 
-export function midshowDialogueRules(): string {
+interface DialoguePersona {
+  id: string;
+  name?: string;
+}
+
+function castRole(persona: DialoguePersona | null | undefined, fallback: string): string {
+  if (!persona) return fallback;
+  const name = String(persona.name || '').trim();
+  return name ? `${name} (${persona.id})` : persona.id;
+}
+
+export function midshowDialogueRules(
+  cast: { host?: DialoguePersona | null; guests?: DialoguePersona[] } = {},
+): string {
+  const host = castRole(cast.host, 'the host');
+  const guests = cast.guests?.length
+    ? cast.guests.map(guest => castRole(guest, 'guest co-host')).join(', ')
+    : 'the guest co-hosts';
+  const roleGuidance = `- The HOST, ${host}, opens with a concise human reaction. They may ask the exchange's one question, react to the answer, and steer the conversation back to the music.
+- The GUEST CO-HOSTS, ${guests}, answer and make the idea concrete first. Notice one musical detail supported by verified evidence, may gently challenge the host, and speak like a listener in the room — never recite audit, policy, schema, source-checking, or other meta language.`;
   return `Dialogue contract:
 - Return ${MIDSHOW_MIN_LINES}–${MIDSHOW_MAX_LINES} short turns with at least two different live speakers. Alternate speakers on every turn.
+${roleGuidance}
 - Give each line an intent: question, answer, reaction, challenge, or callback. Mark the opening turn with replyTo: null, then set replyTo to the immediately preceding turn's one-based index.
 - Ask at most one direct question. If a question appears, the next turn must be an answer from the other speaker, linked to that question. Mark any line ending in a question as question intent. Do not end on a question, insert a CTA between a question and its answer, or use an orphan answer. Never use a standalone rhetorical question or an unrelated next turn.
 - A CTA is not a valid turn and must not be written for this placement. There is no deterministic CTA instruction or call-to-action insertion here.
 - Build a real conversation: react, allow mild disagreement, and call back to the episode's main question. Each turn responds to the one before it.
-- The structured output keeps each turn's role and source separate from its spoken text. A factual statement uses exactly one supplied source; never read the source label aloud. A conversational turn does not need a source. ${MARKED_OPINION_RULE}
+- The structured output keeps each turn's role and source separate from its spoken text. A factual statement uses exactly one supplied source; never read the source label aloud. A conversational turn does not need a source. ${impressionGroundingRule('English')}
 - Never invent biography, credit, quote, meeting, concert, personal experience, release, guest presence, listener message, future playout, or physical studio event. Never infer them from a show title or persona name.`;
 }

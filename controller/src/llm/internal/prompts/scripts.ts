@@ -24,7 +24,7 @@ import { briefClubMetaSummary, contextSleeveNotesFor, releaseYearMentionEligible
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
-import { markedOpinionRule } from './dialogue.js';
+import { impressionGroundingRule } from './dialogue.js';
 
 // The feel note appended to a track line (track-feel.ts) is a STEER, not copy.
 // Without this the model reads the label out — "high-energy" spoken flat is
@@ -345,7 +345,7 @@ export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, ep
   const angleClause = showIn && episodeAngle ? ` Today's focus: ${episodeAngle} — set it up as you open.`
     : showIn && episodeSubject ? ` ${namedSubjectLine(String(episodeSubject))}` : '';
   const briefClause = showIn && episodeBrief
-    ? `\n${episodeBriefPrompt(episodeBrief)}\nIntroduce the episode's question naturally, not a genre/CTA rundown. ${markedOpinionRule(personaIn?.language)}`
+    ? `\n${episodeBriefPrompt(episodeBrief)}\nIntroduce the episode's question naturally, not a genre/CTA rundown. ${impressionGroundingRule(personaIn?.language)}`
     : '';
   const showClause = showIn ? ` You're kicking off "${showIn}".${angleClause}` : '';
   const handoffTask = sameHost

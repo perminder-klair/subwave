@@ -239,11 +239,12 @@ Skills**: deployments do not overwrite existing operator-owned skill files or
 settings.
 
 On a programme feature these six rubrics may use the occurrence's persisted
-`EpisodeBrief` to form a 4–8-turn live conversation: question, answer, reaction,
+`EpisodeBrief` to form a 4–6-turn live conversation: question, answer, reaction,
 soft disagreement and callback are allowed, but every factual turn names a
-supplied evidence reference and every impression uses an explicit opinion
-marker. This is a programme-only dialogue mode; ordinary cron/manual runs of
-co-hosted skills keep their one contribution per live cast member.
+supplied evidence reference. Impressions remain natural speech without a
+required marker; at most one light hedge is allowed for genuine uncertainty.
+This is a programme-only dialogue mode; ordinary cron/manual runs of co-hosted
+skills keep their one contribution per live cast member.
 
 Set it in the admin editor with **Co-hosted discussion**, or in frontmatter:
 

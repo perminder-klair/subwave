@@ -335,13 +335,17 @@ precedence; a continuous cap keeps the owned programme object. Delayed producer
 completion may attach only while that object is still owned by the live session
 or its boundary record.
 
-Programme-local midshow co-hosted discussion is a guarded 4–8-turn exchange, not
+Programme-local midshow co-hosted discussion is a guarded 4–6-turn exchange, not
 the old fixed back-announce/mid-hour pair. Source-rubric and automatic banter
 prompts receive the same brief, but generic co-hosted skills retain their
 one-contribution-per-cast-member contract. Every live turn names its active
 speaker, its kind (`fact`, `impression`, or `transition`) and, for facts, one
-finite evidence reference. Impressions must say `мне кажется`, `меня зацепило`
-or `для меня`; questions, reactions, soft disagreement and callback are allowed.
+finite evidence reference. The host opens with a concise reaction and returns
+the thread to the music; a guest answers, concretizes one verified musical
+detail and may challenge gently. Impressions use natural speech without a
+required marker: at most one light hedge is permitted for genuine uncertainty,
+and audit or policy language never belongs in the spoken turn. Questions,
+reactions, soft disagreement and callback are allowed.
 Biography, credits, quotes, meetings, concerts, personal experience, release
 promises, guest presence and playout cues remain forbidden unless the supplied
 evidence actually establishes them. Normalisation must leave at least four

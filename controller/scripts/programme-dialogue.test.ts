@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  impressionGroundingRule,
   MIDSHOW_MAX_LINES,
   MIDSHOW_MIN_LINES,
   midshowDialogueRules,
@@ -127,15 +128,31 @@ rejects([
   turn('host', 'reaction', 2),
   turn('guest', 'callback', 3),
 ]);
-rejects([
-  { speaker: 'host', turnKind: 'impression', intent: 'reaction', replyTo: null, text: 'Этот концерт звучал прекрасно.' },
-  turn('guest', 'reaction', 1),
-  turn('host', 'reaction', 2),
-  turn('guest', 'callback', 3),
-]);
+assert.equal(schema.safeParse({
+  lines: [
+    { speaker: 'host', turnKind: 'impression', intent: 'reaction', replyTo: null, text: 'Этот рифф звучал прекрасно.' },
+    turn('guest', 'reaction', 1),
+    turn('host', 'reaction', 2),
+    turn('guest', 'callback', 3),
+  ],
+}).success, true, 'an impression can sound natural without a forced marker');
 
-const rules = midshowDialogueRules();
-for (const marker of ['мне кажется', 'меня зацепило', 'для меня']) assert.match(rules, new RegExp(marker));
+const rules = midshowDialogueRules({
+  host: { id: 'p_jimmy', name: 'Джимми' },
+  guests: [{ id: 'p_marta', name: 'Марта' }],
+});
+assert.match(rules, /HOST, Джимми \(p_jimmy\), opens with a concise human reaction/);
+assert.match(rules, /react to the answer/);
+assert.match(rules, /steer the conversation back to the music/);
+assert.match(rules, /GUEST CO-HOSTS, Марта \(p_marta\), answer and make the idea concrete first/);
+assert.match(rules, /one musical detail supported by verified evidence/);
+assert.match(rules, /gently challenge the host/);
+assert.match(rules, /at most one light hedge/);
+assert.doesNotMatch(rules, /мне кажется|для меня|согласен|может быть|это наблюдение, а не факт|explicit opinion marker/i);
+assert.match(rules, /never recite audit, policy, schema, source-checking, or other meta language/i);
+const russianImpressionRule = impressionGroundingRule('Russian');
+assert.match(russianImpressionRule, /не больше одной лёгкой оговорки/);
+assert.doesNotMatch(russianImpressionRule, /мне кажется|для меня|согласен|может быть|это наблюдение, а не факт/i);
 assert.match(rules, /Never invent biography/);
 assert.match(rules, /question, answer, reaction, challenge, or callback/);
 assert.match(rules, /CTA is not a valid turn/);

@@ -60,11 +60,14 @@ try {
     assert.match(programmePlanSystem('Russian', show), new RegExp(format!.showName));
     const banter = banterSystem({
       show,
-      host: { id: 'host', name: 'Анна', language: 'Russian', soul: 'точная' },
+      host: { id: 'host', name: 'Джимми', language: 'Russian', soul: 'точный и живой' },
       guests: [{ id: 'guest', name: 'Марта', language: 'Russian', soul: 'живой контраст' }],
       episodeBrief: brief,
     });
     assert.match(banter, /4 to 6 turns|4–6/);
+    assert.match(banter, /HOST, Джимми \(host\), opens with a concise human reaction/);
+    assert.match(banter, /GUEST CO-HOSTS, Марта \(guest\), answer and make the idea concrete first/);
+    assert.doesNotMatch(banter, /мне кажется|для меня|это наблюдение, а не факт|явно маркир/i);
     assert.doesNotMatch(banter, /evidenceRef|turnKind|EpisodeBrief|openingHook|closingCallback/i);
     assert.doesNotMatch(banter, /бэк-анонс → середина часа/i);
     const handoff = handoffGreetingPrompt({

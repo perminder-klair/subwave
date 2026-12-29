@@ -73,7 +73,7 @@ test('a programme source rubric switches to a 4–6 turn linked dialogue schema'
   assert.equal(schema.safeParse({
     ...dialogue,
     lines: dialogue.lines.map((line, index) => index === 1 ? { ...line, text: 'Звучит прекрасно.' } : line),
-  }).success, false);
+  }).success, true, 'a subjective turn does not need a marker vocabulary');
 });
 
 test('a programme source rubric maps 4–6 turns from the active cast without changing ordinary skills', async () => {

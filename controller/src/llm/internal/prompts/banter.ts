@@ -46,7 +46,7 @@ export function banterSystem({ host, guests, show = null, episodeBrief = null }:
   // and scrubbed as the GUEST, who may not share the host's second script.
   const langClause = ` Everyone speaks ${lang} on air. ${settings.spokenProperNounDirective({ language: lang })}`;
   const programmeArc = episodeBrief
-    ? `\n${episodeBriefPrompt(episodeBrief)}${programmeFormatPrompt(show)}\n${midshowDialogueRules()}`
+    ? `\n${episodeBriefPrompt(episodeBrief)}${programmeFormatPrompt(show)}\n${midshowDialogueRules({ host, guests })}`
     : '';
   const lineRule = episodeBrief
     ? `${MIDSHOW_MIN_LINES} to ${MIDSHOW_MAX_LINES} alternating turns, linked by intent, with genuine question/answer/reaction/callback.`
