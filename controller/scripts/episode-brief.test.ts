@@ -77,4 +77,19 @@ assert.equal(legacy.mainQuestion.includes('Говор') || legacy.mainQuestion.i
 assert.equal(legacy.blocks.length, 3);
 assert.ok(legacy.uncertainties.length > 0);
 
+const longStandingBrief = buildEpisodeBrief({
+  show: {
+    name: 'Блюз за стойкой',
+    topic: 'Очень длинная рамка выпуска '.repeat(40),
+    segmentSkill: 'blyuz-stoyka-vinyl',
+  },
+  format: resolveProgrammeFormat({ segmentSkill: 'blyuz-stoyka-vinyl' }),
+  occurrenceId: 'long-topic',
+  preparationStamp: null,
+});
+assert.equal(episodeBriefSchema.safeParse(longStandingBrief).success, true);
+assert.ok(longStandingBrief.mainQuestion.length <= 240);
+assert.ok(longStandingBrief.openingHook.length <= 320);
+assert.ok(longStandingBrief.closingCallback.length <= 320);
+
 console.log('episode-brief: OK');

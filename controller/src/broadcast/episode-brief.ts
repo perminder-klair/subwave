@@ -106,7 +106,7 @@ export function buildEpisodeBrief({
     || clip(show.topic, TEXT_MAX)
     || `Авторская музыкальная тема «${showName}»`;
   const mainQuestion = supplied?.mainQuestion
-    || `Как в музыке этого выпуска раскрывается тема «${topic}»?`;
+    || clip(`Как в музыке этого выпуска раскрывается тема «${topic}»?`, QUESTION_MAX);
   const featureTopics = (plan?.features || []).map(item => clip(item?.topic, TEXT_MAX)).filter(Boolean);
   const blocks: [string, string, string] = supplied?.blocks || [
     featureTopics[0] || format?.blockLenses[0] || 'сформулировать исходное наблюдение',
@@ -125,8 +125,12 @@ export function buildEpisodeBrief({
     blocks,
     facts,
     uncertainties,
-    openingHook: supplied?.openingHook || clip(plan?.introNote, TEXT_MAX) || mainQuestion,
-    closingCallback: supplied?.closingCallback || clip(plan?.outroNote, TEXT_MAX) || `Вернуться к вопросу: ${mainQuestion}`,
+    openingHook: supplied?.openingHook
+      || clip(plan?.introNote, TEXT_MAX)
+      || clip(mainQuestion, TEXT_MAX),
+    closingCallback: supplied?.closingCallback
+      || clip(plan?.outroNote, TEXT_MAX)
+      || clip(`Вернуться к вопросу: ${mainQuestion}`, TEXT_MAX),
     occurrenceId: occurrenceId || null,
     preparationStamp: preparationStamp || null,
   });
