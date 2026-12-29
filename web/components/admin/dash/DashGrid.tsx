@@ -24,6 +24,7 @@ import { Modal } from '../../ui/modal';
 import { Btn, Seg } from '../ui';
 import { useDash } from './DashContext';
 import { useDashLayout } from './DashLayout';
+import { Glide, movesStill } from './Glide';
 import { rowSlots, type Side, type Slot } from './layout';
 import { dashKeys, fetchSteer, fetchTakeover, type SteerData, type TakeoverData } from './queries';
 import { dashWidget, type DashWidget, type DashWidgetId } from './widgets/catalog';
@@ -97,9 +98,13 @@ export function useRunningOffPage(): { running: DashWidgetId[]; asking: DashWidg
 /** Brings a widget that was just put on the page into view. */
 export function showWidget(id: string): void {
   window.requestAnimationFrame(() => {
-    document.querySelector(`[data-widget="${id}"]`)?.scrollIntoView({ block: 'center' });
+    document.querySelector(`[data-widget="${id}"]`)?.scrollIntoView({ block: 'center', behavior: movesStill() ? 'auto' : 'smooth' });
   });
 }
+
+// How long after a step the page follows the widget: past the next press of a
+// quick run, and soon enough to join its glide.
+const FOLLOW_MS = 100;
 
 // Which side of the widget under the pointer a drop lands on. One that fills its
 // row is split across, any other down the middle.
@@ -127,6 +132,8 @@ export function DashGrid() {
   const { running } = useRunningOffPage();
   const [dragged, setDragged] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
+  // The widget last moved, which glides over the ones it passes.
+  const [lead, setLead] = useState<string | null>(null);
   // Moving a box in the document drops the focus inside it, so the button that
   // moved it is focused again once it is in its new place.
   const [refocus, setRefocus] = useState<{ id: string; way: 'up' | 'down' } | null>(null);
@@ -142,7 +149,14 @@ export function DashGrid() {
     if (!refocus) return;
     const box = gridRef.current?.querySelector(`[data-widget="${refocus.id}"]`);
     const button = (way: string) => box?.querySelector<HTMLButtonElement>(`[data-step="${way}"]:not(:disabled)`);
-    (button(refocus.way) ?? button(refocus.way === 'up' ? 'down' : 'up'))?.focus();
+    (button(refocus.way) ?? button(refocus.way === 'up' ? 'down' : 'up'))?.focus({ preventScroll: true });
+    // The page follows it, only as far as it has to, and not in the same breath:
+    // a focus ends a smooth scroll under way, preventScroll or not, so in a run of
+    // quick presses each would cut short the scroll of the one before.
+    const id = window.setTimeout(() => {
+      box?.scrollIntoView({ block: 'nearest', behavior: movesStill() ? 'auto' : 'smooth' });
+    }, FOLLOW_MS);
+    return () => window.clearTimeout(id);
   }, [refocus]);
 
   if (!widgets) return null;
@@ -157,6 +171,7 @@ export function DashGrid() {
     const widget = widgets[i];
     if (!target || !widget) return;
     move(widget.id, target.id, way === 'up' ? 'before' : 'after');
+    setLead(widget.id);
     setRefocus({ id: widget.id, way });
     setSaid(`${dashWidget(widget.id)?.title}: place ${i + (way === 'up' ? 0 : 2)} of ${widgets.length}`);
   };
@@ -177,28 +192,37 @@ export function DashGrid() {
         })}
         onDragEnd={({ active, collisions }) => {
           const to = dropOf(collisions, String(active.id));
-          if (to) move(String(active.id), to.target, to.side);
+          if (to) {
+            move(String(active.id), to.target, to.side);
+            setLead(String(active.id));
+          }
           setDragged(null);
           setDrop(null);
         }}
         onDragCancel={() => { setDragged(null); setDrop(null); }}
       >
-        <div ref={gridRef} className="flex flex-wrap gap-4">
-          {drawn.map(({ id, size }, i) => {
-            const widget = dashWidget(id);
-            return widget && (
-              <WidgetSlot
-                key={id}
-                widget={widget}
-                size={size}
-                slot={slots[i]!}
-                dragged={dragged === id}
-                drop={drop?.target === id ? drop.side : null}
-                onUp={i > 0 ? () => step(i, 'up') : undefined}
-                onDown={i < drawn.length - 1 ? () => step(i, 'down') : undefined}
-              />
-            );
-          })}
+        <div ref={gridRef}>
+          <Glide
+            className="flex flex-wrap gap-4"
+            arrangement={[editing, ...drawn.map(w => `${w.id}:${w.size}`)].join()}
+            lead={lead}
+          >
+            {drawn.map(({ id, size }, i) => {
+              const widget = dashWidget(id);
+              return widget && (
+                <WidgetSlot
+                  key={id}
+                  widget={widget}
+                  size={size}
+                  slot={slots[i]!}
+                  dragged={dragged === id}
+                  drop={drop?.target === id ? drop.side : null}
+                  onUp={i > 0 ? () => step(i, 'up') : undefined}
+                  onDown={i < drawn.length - 1 ? () => step(i, 'down') : undefined}
+                />
+              );
+            })}
+          </Glide>
         </div>
         <DragOverlay dropAnimation={null}>
           {dragged && (
@@ -236,48 +260,53 @@ function WidgetSlot({ widget, size, slot, dragged, drop, onUp, onDown }: {
     <div
       ref={dropRef}
       data-widget={widget.id}
-      className={cn('relative grid min-w-0', editing && 'grid-rows-[auto_1fr] border border-ink bg-[var(--card-bg)]', dragged && 'opacity-40')}
+      // The margin clears the top bar and the editor's own, for a step's scroll.
+      className={cn('relative grid min-w-0 scroll-mt-52 scroll-mb-4 transition-opacity sm:scroll-mt-32', dragged && 'opacity-40')}
       // A pixel under its width, which `grow` gives back: rounding up by a hair
       // would wrap the row's last widget.
       // eslint-disable-next-line react/forbid-dom-props -- the width is worked out per row in layout.ts
       style={{ flex: slot.grow ? `${slot.grow} 0 calc(${slot.width} - 1px)` : `0 0 ${slot.width}` }}
     >
-      {editing && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-ink bg-bar py-1.5 pr-1.5 pl-1">
-          <div
-            ref={dragRef}
-            {...listeners}
-            className="flex min-h-9 min-w-0 flex-[1_1_7rem] cursor-grab touch-manipulation items-center gap-1.5 text-[11px] font-bold tracking-[0.16em] uppercase select-none sm:min-h-7"
-          >
-            <GripVertical size={14} className="shrink-0 text-muted" aria-hidden />
-            <span className="truncate">{widget.title}</span>
+      <div data-glide={widget.id} className={cn('grid min-w-0 grid-cols-1', editing && 'grid-rows-[auto_1fr] border border-ink bg-[var(--card-bg)]')}>
+        {editing && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-ink bg-bar py-1.5 pr-1.5 pl-1">
+            <div
+              ref={dragRef}
+              {...listeners}
+              className="flex min-h-9 min-w-0 flex-[1_1_7rem] cursor-grab touch-manipulation items-center gap-1.5 text-[11px] font-bold tracking-[0.16em] uppercase select-none sm:min-h-7"
+            >
+              <GripVertical size={14} className="shrink-0 text-muted" aria-hidden />
+              <span className="truncate">{widget.title}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              {width !== 'phone' && widget.sizes.length > 1 && (
+                <Seg
+                  aria-label={`${widget.title} width`}
+                  value={size}
+                  options={widget.sizes.map(s => ({ id: s, label: <SizeGlyph size={s} />, title: SIZE_NAME[s] }))}
+                  onChange={s => resize(widget.id, s as DashWidgetSize)}
+                />
+              )}
+              <span className="flex">
+                <SlotButton label={`Move ${widget.title} earlier`} step="up" onClick={onUp}><ArrowUp size={14} aria-hidden /></SlotButton>
+                <SlotButton label={`Move ${widget.title} later`} step="down" onClick={onDown}><ArrowDown size={14} aria-hidden /></SlotButton>
+                <SlotButton label={`Remove ${widget.title}`} onClick={() => remove(widget.id)}><X size={14} aria-hidden /></SlotButton>
+              </span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            {width !== 'phone' && widget.sizes.length > 1 && (
-              <Seg
-                aria-label={`${widget.title} width`}
-                value={size}
-                options={widget.sizes.map(s => ({ id: s, label: <SizeGlyph size={s} />, title: SIZE_NAME[s] }))}
-                onChange={s => resize(widget.id, s as DashWidgetSize)}
-              />
-            )}
-            <span className="flex">
-              <SlotButton label={`Move ${widget.title} earlier`} step="up" onClick={onUp}><ArrowUp size={14} aria-hidden /></SlotButton>
-              <SlotButton label={`Move ${widget.title} later`} step="down" onClick={onDown}><ArrowDown size={14} aria-hidden /></SlotButton>
-              <SlotButton label={`Remove ${widget.title}`} onClick={() => remove(widget.id)}><X size={14} aria-hidden /></SlotButton>
-            </span>
-          </div>
-        </div>
-      )}
-      <div
-        key="body"
-        inert={editing}
-        className={cn(
-          'grid min-w-0 grid-cols-1',
-          editing && 'h-[132px] overflow-hidden [mask-image:linear-gradient(black_55%,transparent)] opacity-60 select-none',
         )}
-      >
-        <Widget />
+        <div
+          key="body"
+          inert={editing}
+          className={cn(
+            'grid min-w-0 grid-cols-1 transition-opacity duration-300',
+            // Sized by the strip, not by the card in it, so it follows the frame
+            // while that glides.
+            editing && 'min-h-[132px] overflow-hidden [mask-image:linear-gradient(black_55%,transparent)] opacity-60 [contain:size] select-none',
+          )}
+        >
+          <Widget />
+        </div>
       </div>
       {drop && (
         <span
