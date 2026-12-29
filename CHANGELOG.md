@@ -12,6 +12,39 @@
   independent. Operators who already reconfigured profiles under #1777 must
   mark those profiles before upgrading. See [upgrade and recovery steps](docs/multi-station.md#upgrading-existing-profiles).
 
+## [1.41.0](https://github.com/perminder-klair/subwave/compare/v1.40.0...v1.41.0) (2026-12-29)
+
+
+### Features
+
+* **webhooks:** say which station sent a payload ([#2810](https://github.com/perminder-klair/subwave/issues/2810)) ([24545d2](https://github.com/perminder-klair/subwave/commit/24545d2cd9e77a3ad5f3f7caec69d52c33ad0d9f))
+
+
+### Bug Fixes
+
+* **admin:** refresh Mixing Desk beat markers after grid preparation ([#2885](https://github.com/perminder-klair/subwave/issues/2885)) ([382cdc0](https://github.com/perminder-klair/subwave/commit/382cdc0f340b73d02f031119b446d595c2fa25b9))
+* **analyzer:** map beats in a file with a tag after its last frame, and say why one fails ([#2567](https://github.com/perminder-klair/subwave/issues/2567)) ([#2891](https://github.com/perminder-klair/subwave/issues/2891)) ([17f5731](https://github.com/perminder-klair/subwave/commit/17f5731f0433d572a884f5b10e8db9697d7e82f5))
+* **dj:** send artist names in every non-Latin script to the writer on announce links ([#2893](https://github.com/perminder-klair/subwave/issues/2893)) ([5b32873](https://github.com/perminder-klair/subwave/commit/5b328730e623e0b4b3732c29eb84b737ece005cf))
+* **picker:** look past the nearest sound-alikes for a way out of a genre run ([#2892](https://github.com/perminder-klair/subwave/issues/2892)) ([1633f90](https://github.com/perminder-klair/subwave/commit/1633f90d2bf73640a5f9549c7ded59f641546623))
+* **skills:** a now-playing dig on DuckDuckGo asks for the song by name ([#2757](https://github.com/perminder-klair/subwave/issues/2757)) ([#2896](https://github.com/perminder-klair/subwave/issues/2896)) ([8d00b6c](https://github.com/perminder-klair/subwave/commit/8d00b6c8d1d5996613b97b5eaba50412de46809e))
+* **skills:** a skill with nothing fetched airs nothing ([#2757](https://github.com/perminder-klair/subwave/issues/2757)) ([#2890](https://github.com/perminder-klair/subwave/issues/2890)) ([aa882e1](https://github.com/perminder-klair/subwave/commit/aa882e1d983c0049796ec218cbb696cd20853215))
+* **tts:** replace ElevenLabs preset voices that are expiring or renamed ([#2888](https://github.com/perminder-klair/subwave/issues/2888)) ([f2189b3](https://github.com/perminder-klair/subwave/commit/f2189b35c379eabb14a6ade84ba905c24f07f6b9))
+
+
+### Performance
+
+* **web:** draw the stem dial flat, so it keeps up on low-end phones ([#2887](https://github.com/perminder-klair/subwave/issues/2887)) ([a8738a1](https://github.com/perminder-klair/subwave/commit/a8738a11f547f4eaf971ffd4669056cc95422902))
+
+
+### Documentation
+
+* **tts:** run Chatterbox on an Apple Silicon Mac's GPU ([#2813](https://github.com/perminder-klair/subwave/issues/2813)) ([952980f](https://github.com/perminder-klair/subwave/commit/952980fee6c50a9b3f32d21b800ca262dab4ac98)), closes [#2409](https://github.com/perminder-klair/subwave/issues/2409)
+
+
+### Build
+
+* **broadcast:** apply Debian updates to the runtime image ([#2687](https://github.com/perminder-klair/subwave/issues/2687)) ([192af42](https://github.com/perminder-klair/subwave/commit/192af421e28357e3f3086c51d0ce78692e18dba1))
+
 ## [1.40.0](https://github.com/perminder-klair/subwave/compare/v1.39.0...v1.40.0) (2026-12-27)
 
 
