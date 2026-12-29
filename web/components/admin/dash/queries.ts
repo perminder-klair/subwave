@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
+import type { DashLayout, ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -19,6 +19,7 @@ import type { QueueEditAnswer } from './queue-edit';
 export const dashKeys = {
   all: ['dash'] as const,
   status: () => ['dash', 'status'] as const,
+  layout: () => ['dash', 'layout'] as const,
   connections: () => ['dash', 'connections'] as const,
   stats: () => ['dash', 'stats'] as const,
   requests: () => ['dash', 'requests'] as const,
@@ -76,6 +77,23 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
     degradedJson(fetchBooth(fetcher, signal)),
   ]);
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
+}
+
+export interface DashLayoutRead {
+  /** Null: this station never changed its Dash. */
+  layout: DashLayout | null;
+  /** False on a station from before layouts, which can't keep one. */
+  canSave: boolean;
+}
+
+export async function fetchDashLayout(fetcher: AdminFetch, signal: AbortSignal): Promise<DashLayoutRead> {
+  try {
+    const { layout } = await adminJson<{ layout: DashLayout | null }>(fetcher, '/dash/layout', undefined, signal);
+    return { layout, canSave: true };
+  } catch (error) {
+    if (error instanceof AdminResponseError && error.status === 404) return { layout: null, canSave: false };
+    throw error;
+  }
 }
 
 /** The seam read, or null on a station from before it (404), which then

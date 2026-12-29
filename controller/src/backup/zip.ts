@@ -36,7 +36,7 @@ export const BACKUP_VERSION = 1;
 
 // Top-level state files copied verbatim (settings.json + library.db are handled
 // specially; manifest.json is generated).
-export const INCLUDE_FILES = ['jingles.json', 'jingles.m3u', 'sfx.json', 'blocklist.json'] as const;
+export const INCLUDE_FILES = ['jingles.json', 'jingles.m3u', 'sfx.json', 'blocklist.json', 'dash-layout.json'] as const;
 /** The station's own playlists (state/playlists.db), written as a document. */
 export const PLAYLISTS_MEMBER = 'playlists.json';
 // Top-level state directories copied whole.

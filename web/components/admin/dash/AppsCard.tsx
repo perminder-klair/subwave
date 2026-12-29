@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Apple, KeyRound, Monitor, Smartphone } from 'lucide-react';
 import { APP_STORE_URL, DESKTOP_DOWNLOAD_PATH, GOOGLE_PLAY_URL, STUDIO_PATH } from '../../../lib/appLinks';
@@ -8,50 +7,26 @@ import { Card } from '../ui';
 
 // The dashboard's pointer to the apps: what each one is for, where to get it,
 // and where a pairing code comes from. Operators who have read it can put it
-// away; that is kept in this browser only, so it comes back on a new one. What
-// the apps do is told in full on /studio; keep this card in step with it.
-
-const HIDE_KEY = 'subwave.admin.appsCardHidden';
+// away with Hide, which takes the widget off the Dash. What the apps do is told
+// in full on /studio; keep this card in step with it.
 
 const linkClass = 'inline-flex items-center gap-1.5 font-bold text-ink underline underline-offset-2';
 
-export function AppsCard() {
-  // Hidden until the stored choice is read, so a dismissed card never flashes.
-  const [hidden, setHidden] = useState(true);
-  useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(HIDE_KEY);
-    } catch {
-      // Storage refused (private mode): show the card.
-    }
-    setHidden(stored === '1');
-  }, []);
-
-  if (hidden) return null;
-
-  const hide = () => {
-    setHidden(true);
-    try {
-      window.localStorage.setItem(HIDE_KEY, '1');
-    } catch {
-      // Not kept; the card returns on the next visit.
-    }
-  };
-
+export function AppsCard({ onHide }: { onHide: () => void }) {
   return (
     <Card
       title="Apps"
       foldKey="dash-apps"
       foldShut
+      bodyClass="@container"
       sub="run the station away from this page"
       right={
-        <button type="button" className="caption cursor-pointer text-muted underline max-sm:min-h-9 max-sm:px-2" onClick={hide}>
+        <button type="button" className="caption cursor-pointer text-muted underline max-sm:min-h-9 max-sm:px-2" onClick={onHide}>
           hide
         </button>
       }
     >
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 @min-[600px]:grid-cols-3">
         <div className="grid content-start gap-1.5">
           <div className="flex items-center gap-2 font-extrabold text-ink">
             <Monitor size={15} strokeWidth={2} aria-hidden="true" />

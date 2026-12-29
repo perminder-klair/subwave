@@ -28,6 +28,11 @@ const defaultOwnershipRegistry = [
     consumers: [{ file: 'dash/DashContext.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
+    file: 'dash/queries.ts', function: 'fetchDashLayout',
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/dash/layout', signal: 'signal' }],
+    consumers: [{ file: 'dash/DashLayout.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+  },
+  {
     file: 'dash/queries.ts', function: 'fetchConnections',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/listeners/connections', signal: 'signal' }],
     consumers: [{ file: 'dash/widgets/ListenersWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
@@ -55,7 +60,10 @@ const defaultOwnershipRegistry = [
   {
     file: 'dash/queries.ts', function: 'fetchTakeover',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/schedule', signal: 'signal' }],
-    consumers: [{ file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [
+      { file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+    ],
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeoverWindow',
@@ -81,6 +89,7 @@ const defaultOwnershipRegistry = [
     consumers: [
       { file: 'dash/SteerCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
       { file: 'dash/widgets/MixingDeskWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {
