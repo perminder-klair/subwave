@@ -40,7 +40,7 @@ import { searchKeyProblem } from './web-search.js';
 import { searchKeyRequired } from './search-key-policy.js';
 import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
-import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { groundingWatch, requiresGrounding, standDownReason } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
@@ -714,9 +714,11 @@ export async function agenticTick(ctx) {
 
   const weather = weatherRun();
   const sources = runSources();
+  const grounding = groundingWatch(ctx);
   const onData = (kind: string, data: unknown) => {
     weather.onData(kind, data);
     sources.onData(kind, data);
+    grounding.onResult(kind, data);
   };
   tickBusy = true;
   try {
@@ -799,6 +801,16 @@ export async function agenticTick(ctx) {
     const cap = caps.find(c => c.kind === seg.kind);
     if (!cap) {
       queue.log('error', `Segment agent returned unoffered kind "${seg.kind}" — dropping`);
+      return;
+    }
+
+    // Enforced here and not only in the prompt: a small model handed an empty
+    // search writes the line anyway, from memory (#2757). Backs off like the
+    // direct path's unusable fetch.
+    const ungrounded = grounding.standDown(cap);
+    if (ungrounded) {
+      lastUnavailable.set(cap.kind, Date.now());
+      queue.log('scheduler', `[segment] ${cap.kind} → unavailable → line dropped — ${ungrounded}`);
       return;
     }
 
@@ -934,7 +946,7 @@ function defineForcedAgent(mayAbstain: boolean) {
 export const forcedDirectorAgent = defineForcedAgent(false);
 // Grounded variant: same run, plus the option to stand down when the skill's own
 // data tool came back with nothing usable (#1412).
-const groundedDirectorAgent = defineForcedAgent(true);
+export const groundedDirectorAgent = defineForcedAgent(true);
 
 // The outcome of a forced run. A held segment is `queued: true`, `aired: false`
 // until its boundary; a grounded stand-down is false for both. This lets an
@@ -1088,12 +1100,7 @@ export async function runCapability(
     // Agent mode: the agent calls the tool itself, so the check runs on what
     // the tool reported (onData). Enforced in code, not only in the prompt — a
     // model handed nothing and speaking anyway is the whole bug.
-    //
-    // Judged across ALL of the tool's calls: the agent may search twice, and one
-    // empty result after a good one is no reason to discard the good one. A
-    // single usable result clears the run; the reason kept is the last failure.
-    let usableSeen = false;
-    let blocked: string | null = null;
+    const grounding = groundingWatch(ctx);
     ({ object } = await (mayAbstain ? groundedDirectorAgent : forcedDirectorAgent).run({
       messages: [{ role: 'user', content: situation }],
       persona: speaker, cap, sfxCatalog,
@@ -1101,11 +1108,11 @@ export async function runCapability(
       onData: (kind: string, data: unknown) => {
         weather.onData(kind, data);
         sources.add(data);
-        const why = standDownReason(cap, data as never);
-        if (why) blocked = why; else usableSeen = true;
+        grounding.onResult(kind, data);
       },
     }));
-    if (!usableSeen && blocked) return standDown(blocked);
+    const ungrounded = grounding.standDown(cap);
+    if (ungrounded) return standDown(ungrounded);
   }
 
   // An explicit decline, reachable only when the schema offered `air` at all.

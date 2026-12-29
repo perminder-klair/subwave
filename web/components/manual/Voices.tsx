@@ -264,6 +264,13 @@ def speak():
         </div>
 
         <p>
+          <strong>On an Apple Silicon Mac,</strong> Docker can't reach the GPU, so take the
+          easy route with a small native server.{' '}
+          <code className="bs-code-inline">docs/gpu-tts.md</code> in the repo has the setup,
+          including starting it at login and how cloning works there.
+        </p>
+
+        <p>
           <strong>The native route: GPU-enable the bundled sidecar.</strong>{' '}
           The default <code className="bs-code-inline">tts-heavy</code> image installs
           CPU-only PyTorch wheels, so setting{' '}

@@ -30,11 +30,11 @@ after(async () => {
 });
 
 test('every desk route requires admin authentication', async () => {
-  for (const route of [...routes, 'queue-status']) assert.equal((await get(route, false)).status, 401, route);
+  for (const route of [...routes, 'queue-status', 'beat-grid?id=a']) assert.equal((await get(route, false)).status, 401, route);
 });
 
 test('absent tracks and unprepared pairs cannot expose audio', async () => {
-  for (const route of routes) assert.equal((await get(route)).status, 404, route);
+  for (const route of [...routes, 'beat-grid?id=a']) assert.equal((await get(route)).status, 404, route);
   for (const route of routes.slice(3)) {
     assert.equal((await get(route.replace('role=outgoing', 'role=invalid'))).status, 400);
   }
@@ -178,5 +178,48 @@ test('waveforms use the stored curve and report missing measurements', async () 
   } finally {
     queue.current = current;
     queue.upcoming = upcoming;
+  }
+});
+
+test('desk grid reads follow late preparation and subsequent revisions', async () => {
+  const settings = await import('../src/settings.js');
+  const { beatThisModelSha256 } = await import('../src/schemas/beat-grid.js');
+  const wasEnabled = settings.get().audio.wholeTrackBeatGrids;
+  const current = queue.current;
+  const sql = db.requireDb();
+  const id = 'desk-late-grid';
+  db.upsertTrackMeta(id, { title: id });
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true } });
+    queue.current = { track: { id } } as typeof queue.current;
+    assert.deepEqual(await (await get(`beat-grid?id=${id}`)).json(),
+      { revision: null, beatsMs: [], downbeatsMs: [] });
+    const grid = {
+      status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+      modelSha256: beatThisModelSha256.small0[0], preprocessingVersion: 1,
+      durationMs: 2000, beatsMs: [0, 500, 1000, 1500], downbeatsMs: [0, 1000],
+      source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
+    };
+    sql.prepare(`INSERT INTO whole_track_beat_grids
+      (track_id, revision, grid_json, encoding_version, status, source_bytes, model, model_sha256)
+      VALUES (?, ?, ?, 0, 'ready', 123, 'small0', ?)`)
+      .run(id, 'first', JSON.stringify(grid), grid.modelSha256);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}`)).json(),
+      { revision: 'first', beatsMs: grid.beatsMs, downbeatsMs: grid.downbeatsMs });
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=first`)).json(),
+      { revision: 'first', unchanged: true });
+    sql.prepare('UPDATE whole_track_beat_grids SET revision = ?, grid_json = ? WHERE track_id = ?')
+      .run('second', JSON.stringify({ ...grid, beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] }), id);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=first`)).json(),
+      { revision: 'second', beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] });
+    // The row's columns still name revision 'second', but the grid no longer reads.
+    sql.prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?')
+      .run(JSON.stringify({ ...grid, beatsMs: [1000, 0] }), id);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=second`)).json(),
+      { revision: null, beatsMs: [], downbeatsMs: [] });
+  } finally {
+    queue.current = current;
+    sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    await settings.update({ audio: { wholeTrackBeatGrids: wasEnabled } });
   }
 });

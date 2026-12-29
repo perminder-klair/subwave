@@ -152,7 +152,7 @@ test('a listener like fires track.like once, with track.play fields, via and cou
   await until('the delivery', () => h.mine().length >= 1);
   await assertFired(h, song, 1);
   const subject = h.mine().filter((x) => x.body.sourceTrackId === song);
-  const { t, ...rest } = subject[0].body;
+  const { t, station: _station, ...rest } = subject[0].body;
   assert.ok(!Number.isNaN(Date.parse(t)));
   assert.deepEqual(rest, {
     event: 'track.like',
@@ -210,7 +210,7 @@ test('an operator like fires with via operator; a repeat fires nothing', async (
   const r = await opLike(song);
   assert.equal(((await r.json()) as any).added, true);
   await until('the delivery', () => h.mine().length >= 1);
-  const { t: _t, ...rest } = h.mine()[0].body;
+  const { t: _t, station: _station, ...rest } = h.mine()[0].body;
   assert.deepEqual(rest, {
     event: 'track.like',
     title: 'Angel',
@@ -332,5 +332,5 @@ test('nothing in the body identifies the listener', async () => {
   const hit = h.mine()[0];
   assert.ok(!hit.raw.includes(ip), 'the IP leaked');
   assert.deepEqual(Object.keys(hit.body).sort(),
-    ['album', 'artist', 'count', 'event', 'sourceTrackId', 't', 'title', 'via']);
+    ['album', 'artist', 'count', 'event', 'sourceTrackId', 'station', 't', 'title', 'via']);
 });

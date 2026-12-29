@@ -52,7 +52,7 @@ export default async () => {
 `);
 writeSkill('own-material', 'export const requiresData = false;\nexport default async () => ({ available: false });\n');
 
-const { requiresGrounding, unusableDataReason, standDownReason, declaredBool, repairLegacySkillData, mentionsArtist } =
+const { requiresGrounding, unusableDataReason, standDownReason, groundingWatch, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
 const { agenticTick, forcedSchema, forcedSystem, runCapability } = await import('../src/skills/_agent.js');
 const { buildSegmentTools } = await import('../src/llm/segment-tools.js');
@@ -194,6 +194,24 @@ test('standDownReason only fires for a grounded skill', () => {
   assert.equal(standDownReason(dataCap({ kind: 'curiosity' }), empty), null);
   const data: Record<string, unknown> = { answer: 'something real' };
   assert.equal(standDownReason(dataCap(), data), null);
+});
+
+test('weather may be written from the reading in the prompt, and only then', () => {
+  const weather = dataCap({ kind: 'weather', contextFields: ['clock', 'weather'] });
+  const reading = { weather: { condition: 'rain' } };
+  assert.equal(groundingWatch(reading).standDown(weather), null);
+  assert.equal(typeof groundingWatch({ weather: null }).standDown(weather), 'string');
+  assert.equal(typeof groundingWatch({ weather: { condition: 'unknown' } }).standDown(weather), 'string');
+  assert.equal(typeof groundingWatch(reading).standDown(dataCap()), 'string', 'no other skill has its facts there');
+  // Without `weather` on its context line the prompt never held the reading.
+  for (const contextFields of [undefined, ['clock', 'show']]) {
+    assert.equal(typeof groundingWatch(reading).standDown(dataCap({ kind: 'weather', contextFields })), 'string');
+  }
+  assert.equal(groundingWatch(reading).standDown(dataCap({ kind: 'weather', contextFields: 'all' })), null);
+  // The tool saying it has nothing outranks the reading.
+  const refused = groundingWatch(reading);
+  refused.onResult('weather', { available: false });
+  assert.equal(typeof refused.standDown(weather), 'string');
 });
 
 // --- 3. the schema and the prompt ------------------------------------------

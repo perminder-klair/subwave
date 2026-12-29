@@ -4,6 +4,8 @@
 
 .dial {
   --dial: 288px;
+  --edge-steel: #4b4946;
+  --edge-bluesteel: #15183f;
   position: relative;
   width: var(--dial);
   height: var(--dial);
@@ -15,7 +17,7 @@
 .deck,
 .ring,
 .face,
-.edge,
+.metal,
 .under,
 .glow,
 .glint,
@@ -28,6 +30,11 @@
 }
 .deck {
   transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  /* A press is found from where it is on the dial, never from what it hit. */
+  pointer-events: none;
+}
+.dial[data-solid] .deck,
+.dial[data-solid] .ring {
   transform-style: preserve-3d;
 }
 .dial[data-tilted] {
@@ -43,42 +50,63 @@
   cursor: grabbing;
 }
 /* The platter, seen through the gaps between the rings. */
-.deck::before {
-  content: '';
+.platter {
+  --rim: var(--rim-from);
+  --shade: 0 calc(var(--dial) * 0.035) calc(var(--dial) * 0.07) calc(var(--dial) * -0.02) rgb(0 0 0 / 0.45);
   position: absolute;
   inset: 1.5%;
   border-radius: 50%;
   background: #0f0d0c;
-  box-shadow: 0 calc(var(--dial) * 0.035) calc(var(--dial) * 0.07) calc(var(--dial) * -0.02) rgb(0 0 0 / 0.45);
+  box-shadow: var(--shade);
 }
+/* Leaning back it stands on the outer ring's thickness (StemDial.tsx RIM). */
+.dial[data-tilted]:not([data-solid]) .platter {
+  box-shadow: var(--rim-slices), var(--shade);
+}
+/* As big as its ring (--span, of the whole dial), with SPARE round it. Not
+   `will-change: opacity`, which flattens the solid slices in Chromium. */
 .ring {
-  transform-style: preserve-3d;
-  will-change: transform, opacity;
+  inset: 0;
+  width: calc(100% * var(--span));
+  height: calc(100% * var(--span));
+  margin: auto;
+  will-change: transform;
 }
 /* Until the first draw it is the first song's whole record. */
 .ring[data-side='to'] {
-  visibility: hidden;
+  opacity: 0;
+}
+.hub {
+  --span: 0.14423;
 }
 .under {
   background: var(--metal);
   opacity: 0;
 }
-.face,
-.edge {
+.metal {
+  background: var(--metal);
   -webkit-mask: radial-gradient(closest-side, #0000 var(--inner), #000 calc(var(--inner) + 0.35%), #000 calc(var(--outer) - 0.35%), #0000 var(--outer));
   mask: radial-gradient(closest-side, #0000 var(--inner), #000 calc(var(--inner) + 0.35%), #000 calc(var(--outer) - 0.35%), #0000 var(--outer));
 }
-.face {
-  background: var(--metal);
+/* A lifted ring's thickness, leaning back. */
+.dial .wall {
+  overflow: visible;
+  opacity: 0;
+  fill: none;
+  stroke: var(--edge);
+  will-change: opacity;
 }
-/* Four slices under each face give a leaning ring its thickness. */
+/* While it is solid, four slices under a face give the ring its thickness from
+   any side. Borders and not masks, which would be drawn again on every frame. */
 .edge {
   display: none;
-  background: var(--edge);
+  position: absolute;
+  inset: calc(var(--dial) * var(--spare));
+  box-sizing: border-box;
+  border: calc(var(--dial) * var(--wall)) solid var(--edge);
+  border-radius: 50%;
 }
-.dial[data-tilted] .edge,
-.dial[data-held] .edge,
-.dial[data-over] .edge {
+.dial[data-solid] .edge {
   display: block;
 }
 /* The ring under the mouse comes up out of the others. */
@@ -142,16 +170,34 @@
   font-weight: 700;
 }
 .glow {
-  background: radial-gradient(closest-side, #0000 17%, #fff9 24%, #0000 31%);
-  mix-blend-mode: soft-light;
+  /* No blend mode: it would redraw the ring under it whenever the voice moves. */
+  opacity: var(--voice, 0);
+  background-image: radial-gradient(closest-side, #0000 17%, #fff3 24%, #0000 31%);
+  will-change: opacity;
 }
 .glint {
-  background: conic-gradient(from 300deg, #fff0, #ffffffd9 5%, #ffffffd9 13%, #fff0 18%, #fff0 52%, #ffffff66 57%, #ffffff66 62%, #fff0 67%);
+  background-image: conic-gradient(from 300deg, #fff0, #ffffffd9 5%, #ffffffd9 13%, #fff0 18%, #fff0 52%, #ffffff66 57%, #ffffff66 62%, #fff0 67%);
   -webkit-mask: radial-gradient(closest-side, #0000 26.6%, #000 27.4%, #000 29.4%, #0000 30.4%);
   mask: radial-gradient(closest-side, #0000 26.6%, #000 27.4%, #000 29.4%, #0000 30.4%);
 }
 
+/* The gradients are measured on the whole dial, so they are laid out on it. */
+.metal,
+.glint,
+.glow {
+  background-position: center;
+  background-size: calc(100% / var(--span)) calc(100% / var(--span));
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: calc(100% / var(--span)) calc(100% / var(--span));
+  mask-size: calc(100% / var(--span)) calc(100% / var(--span));
+}
+
 /* ── The next song's share of each part ──────────────────────────────────── */
+/* Apart from the platter, or each step of a line repaints its shadow. */
+.dial .meters {
+  will-change: transform;
+}
 .meters circle {
   fill: none;
 }
@@ -183,12 +229,18 @@
 .ghost[data-on] {
   opacity: 0.6;
 }
+.ring[data-muted] .glow {
+  visibility: hidden;
+}
 /* Picking one out dims the rest. */
 .dial[data-hot='vocals'] .ring[data-stem]:not([data-stem='vocals'], [data-muted]) .face,
 .dial[data-hot='bass'] .ring[data-stem]:not([data-stem='bass'], [data-muted]) .face,
 .dial[data-hot='other'] .ring[data-stem]:not([data-stem='other'], [data-muted]) .face,
 .dial[data-hot='drums'] .ring[data-stem]:not([data-stem='drums'], [data-muted]) .face {
   opacity: 0.45;
+}
+.dial[data-hot]:not([data-hot='vocals']) .glow {
+  opacity: calc(var(--voice, 0) * 0.45);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -214,13 +266,13 @@
 
 /* ── Materials ───────────────────────────────────────────────────────────── */
 .steel {
-  --edge: #4b4946;
+  --edge: var(--edge-steel);
   --name: #161412;
   --cut: rgb(0 0 0 / .16);
   --metal: conic-gradient(from 200deg, #8d8b87, #f6f4ef 7%, #c9c6c0 14%, #7a7773 27%, #a9a6a1 36%, #fbf9f4 47%, #d2cfc8 55%, #7d7a76 68%, #b5b2ac 80%, #e4e1da 90%, #8d8b87);
 }
 .bluesteel {
-  --edge: #15183f;
+  --edge: var(--edge-bluesteel);
   --name: #e6e1d6;
   --cut: rgb(0 0 20 / .28);
   --metal: radial-gradient(closest-side, #0000 90%, #7a3fd088 98%), conic-gradient(from 200deg, #26348c, #6f8bf5 7%, #3a4fb8 14%, #161e58 27%, #2a3a97 36%, #7f97fa 47%, #3f55c4 55%, #161e58 68%, #2b3b99 80%, #5a73e4 90%, #26348c);

@@ -291,6 +291,8 @@ test('the spoken plain intro is composed English, so it follows announceLine\'s 
   assert.equal(plainRequestIntro(ISLA, 'Michael', { language: 'english' }), "Here's La Isla Bonita by Madonna, for Michael.");
   // A name the English voice can't read is left out, not the line.
   assert.equal(plainRequestIntro(ISLA, '小明', null), "Here's La Isla Bonita by Madonna.");
+  assert.equal(plainRequestIntro({ title: 'Группа крови', artist: 'Kino' }, 'Michael', null), '');
+  assert.equal(plainRequestIntro(ISLA, 'Наташа', null), "Here's La Isla Bonita by Madonna.");
 });
 
 // --- stand-ins (#1979) ------------------------------------------------------------

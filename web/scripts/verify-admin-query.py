@@ -576,9 +576,9 @@ def discovery_voice_refresh_is_immediate(page):
     refresh_button.scroll_into_view_if_needed()
     page.get_by_role("radiogroup", name="Cloud TTS provider").get_by_role("radio", name="ElevenLabs").click()
     # ElevenLabs has curated choices, so the picker remains rendered while its
-    # fresh discovery request is pending. Rachel proves the new provider input
+    # fresh discovery request is pending. Talia proves the new provider input
     # is committed before the refresh handler reads it.
-    page.get_by_role("button", name="Rachel").wait_for(state="visible")
+    page.get_by_role("button", name="Talia").wait_for(state="visible")
     refresh_button.click()
     page.wait_for_timeout(0)
     refresh_hits = [hit for hit in voice_hits if "provider=elevenlabs" in hit]
@@ -655,7 +655,7 @@ def discovery_stale_response_isolated(page):
     assert page.get_by_text("Old voice", exact=True).is_visible()
     page.keyboard.press("Escape")
     page.get_by_role("radiogroup", name="Cloud TTS provider").get_by_role("radio", name="ElevenLabs").click()
-    voice_picker = page.get_by_role("button", name="Rachel")
+    voice_picker = page.get_by_role("button", name="Talia")
     voice_picker.scroll_into_view_if_needed()
     voice_picker.click()
     assert not page.get_by_text("Old voice", exact=True).is_visible()

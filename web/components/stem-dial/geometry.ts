@@ -61,10 +61,13 @@ export const TURN = 0.8;
 /** How long a new ring takes to push the old one up, in seconds. */
 export const PUSH = 0.42;
 
+/** How long a thrown ring takes to fade, in seconds. */
+const GONE = 0.28;
+
 export interface RingPose { z: number; opacity: number }
 
 /** Where a part's two rings are, `since` seconds after its swap (below 0 before
- *  it). The push ends exactly on the swap; the old ring is gone 0.28 s later. */
+ *  it). The push ends exactly on the swap; the old ring is gone GONE later. */
 export function swapPose(since: number): { from: RingPose; to: RingPose } {
   if (since < -PUSH) return { from: { z: 0, opacity: 1 }, to: { z: 0, opacity: 0 } };
   if (since < 0) {
@@ -72,7 +75,8 @@ export function swapPose(since: number): { from: RingPose; to: RingPose } {
     return { from: { z, opacity: 1 }, to: { z: z - 8, opacity: 1 } };
   }
   return {
-    from: { z: 8 + 42 * since + 620 * since * since, opacity: Math.max(0, 1 - since / 0.28) },
+    // Gone, it lies where it began: flying on unseen, it would grow past the page.
+    from: since < GONE ? { z: 8 + 42 * since + 620 * since * since, opacity: 1 - since / GONE } : { z: 0, opacity: 0 },
     to: { z: 0.55 * Math.exp(-since * 26) * Math.abs(Math.sin(since * 60)), opacity: 1 },
   };
 }
@@ -131,6 +135,20 @@ export const GIVE = 7;
 export function giveUnder(x: number, y: number): { rx: number; ry: number } {
   const r = Math.max(100, Math.hypot(x, y));
   return { rx: (-GIVE * y) / r, ry: (GIVE * x) / r };
+}
+
+/** How far the camera is from the record's middle, in units: the `perspective`
+ *  in StemDial.module.css. */
+export const CAMERA = 2.4 * 2 * REACH;
+
+/** How something `z` above the record's plane looks from the camera, drawn in
+ *  that plane: moved `y` down it and scaled by `k` about the middle. Exact, as
+ *  the two planes are parallel, so a record at a known lean needs no 3D scene. */
+export function seenFlat(z: number, tilt = 0): { y: number; k: number } {
+  const a = (tilt * Math.PI) / 180;
+  const above = CAMERA * Math.cos(a);
+  const k = above / (above - z);
+  return { k, y: CAMERA * Math.sin(a) * (1 - k) };
 }
 
 /** The part under a point of the dial's box, given from its middle in units.

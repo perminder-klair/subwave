@@ -94,8 +94,24 @@ jobs:
             (inputs.stage && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
           )
         working-directory: router/source-sdk
+        shell: bash   # turns on pipefail, so tee can't hide npm's exit code
         env:
           PKG: ${{ steps.version.outputs.name }}@${{ steps.version.outputs.version }}
+        # A staged version isn't public, so the check above can't see one that an
+        # earlier release staged and nobody has approved yet. npm refuses to stage
+        # it twice; that is a reminder to approve it, not a failed release. Any
+        # other error still fails the job. The package also bundles router code
+        # from outside router/src/sdk (the conformance kit), so only the shasum
+        # says whether the staged copy is what this commit builds.
         run: |
-          npm stage publish --access public
-          echo "::notice::Staged $PKG: approve it on npmjs.com to publish it."
+          LOG="$RUNNER_TEMP/npm-stage.log"
+          if npm stage publish --access public 2>&1 | tee "$LOG"; then
+            echo "::notice::Staged $PKG: approve it on npmjs.com to publish it."
+          elif grep -q 'npm error code E409' "$LOG" && grep -q 'Cannot stage previously published version' "$LOG"; then
+            SHASUM=$(awk '/^npm notice shasum:/ { print $NF; exit }' "$LOG")
+            MSG="$PKG is already staged, so this run staged nothing. This build's shasum is ${SHASUM:-missing from the log}: compare it with the staged copy (npm stage list, or npmjs.com). If they match, approve that copy to publish it. If not, reject it and stage this version again."
+            echo "::warning::$MSG"
+            echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit 1
+          fi

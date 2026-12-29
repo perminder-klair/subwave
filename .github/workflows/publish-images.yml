@@ -80,6 +80,10 @@ jobs:
           - image: subwave-broadcast
             dockerfile: docker/Dockerfile.broadcast
             platforms: linux/amd64,linux/arm64
+            # Its runtime stage installs Debian's updates, and nothing in the
+            # Dockerfile changes when there are new ones. The Liquidsoap compile
+            # is another stage and stays cached.
+            no_cache_filters: runtime
           - image: subwave-controller
             dockerfile: docker/Dockerfile.controller
             platforms: linux/amd64,linux/arm64
@@ -377,6 +381,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          no-cache-filters: ${{ matrix.no_cache_filters }}
           cache-from: type=gha,scope=${{ matrix.image }}
           # mode=max caches every intermediate layer, which is right for the
           # small images. The cuda build exports NO cache at all: even mode=min

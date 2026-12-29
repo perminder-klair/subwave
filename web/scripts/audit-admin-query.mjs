@@ -240,6 +240,10 @@ const allowed = new Map([
       path: /^\/settings\/llm\/swap\/fit$/,
     }],
   ])],
+  ['mixing-desk/NowPlayingWaveform.tsx', new Map([
+    // Waveform and rendered stem audio are loaded into WaveSurfer, then released.
+    ['now-playing-waveform-peaks', { callee: 'adminResponse', method: 'GET', path: /^endpoint$/ }],
+  ])],
   ['settings/LibrarySection.tsx', new Map([
     ['locca-discovery-probe', {
       callee: 'adminResponse',

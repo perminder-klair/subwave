@@ -18,7 +18,7 @@ import { detailedTrackPeaks, MAX_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
-import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
+import { cachedStemBeatsCues, cachedWholeBeatGrid, cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
@@ -611,6 +611,24 @@ router.get('/now-playing/stem-blend-preview-peaks', requireAdmin, async (req, re
   } finally {
     release();
   }
+});
+
+// Grid preparation can finish after the waveform has been loaded. This small
+// read lets the desk follow the saved revision without decoding audio again. A
+// known revision is answered `unchanged` only after the full read, so a grid the
+// mixer has stopped accepting leaves the desk too.
+router.get('/now-playing/beat-grid', requireAdmin, (req, res) => {
+  const id = typeof req.query.id === 'string' ? req.query.id : '';
+  if (!id || !visibleTrack(id)) return res.status(404).json({ error: 'Track is not on the desk.' });
+  res.set('Cache-Control', 'no-store');
+  const evidence = cachedWholeBeatGridEvidence(id);
+  const revision = evidence?.revision ?? null;
+  if (revision && req.query.revision === revision) return res.json({ revision, unchanged: true });
+  return res.json({
+    revision,
+    beatsMs: evidence?.grid.beatsMs ?? [],
+    downbeatsMs: evidence?.grid.downbeatsMs ?? [],
+  });
 });
 
 router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {

@@ -383,21 +383,31 @@ silent" option.
 The one exception is the case where there is nothing to write from. If your
 skill has a data tool — its own `tool.mjs`, or the one a
 [`feed:`](#feeds-without-code) line generates — and it returns
-`{ available: false }` or fails, the
-forced run **stands down** rather than ordering a line anyway: nothing airs, and
-the reason is logged (and returned to **Run now** as `aired: false`). Without
-that, a skill handed no facts and told it must speak can only invent them — which
-is exactly what the web-search skill did when a search came back empty
-([#1412](https://github.com/perminder-klair/subwave/issues/1412)). Opt out with
+`{ available: false }` or fails, or the DJ never calls it, the run **stands
+down** rather than airing a line anyway: nothing airs, and the reason is logged
+(and returned to **Run now** as `aired: false`). Without that, a skill handed no
+facts can only invent them — which is exactly what the web-search skill did when
+a search came back empty
+([#1412](https://github.com/perminder-klair/subwave/issues/1412)).
+
+**The same rule covers every run**: Run now, a cron, a programme feature, a
+co-hosted discussion and the autonomous tick. On the autonomous tick the
+station drops a line the DJ wrote without usable data
+([#2757](https://github.com/perminder-klair/subwave/issues/2757)). The built-in
+weather skill alone may skip its tool, because the current reading is already in
+its prompt.
+
+Opt out with
 `export const requiresData = false` when your skill writes its own material and
 `{ available: false }` merely means "no external item this time" — that is what
 the built-in `curiosity` does.
 
 On the autonomous pool-mode tick, grounded `{ available: false }` results are
-skipped before the LLM call and logged with the selected skill. The scheduler
-then backs that skill off in memory for the shorter of its configured cooldown
-or 15 minutes, so an empty source does not consume retrieval work again on the
-next five-minute tick. Successful-air cooldowns remain separate.
+skipped before the LLM call and logged with the selected skill. In agent mode
+the DJ calls the tool itself, so the check runs on the finished line. Either
+way the scheduler then backs that skill off in memory for the shorter of its
+configured cooldown or 15 minutes, so an empty source does not consume retrieval
+work again on the next five-minute tick. Successful-air cooldowns remain separate.
 
 So a cron suits a skill that is worth hearing at a fixed moment every time — a
 morning bulletin, a sign-off, a running joke tied to a particular hour. It still
@@ -487,10 +497,11 @@ export const description = 'Fetch X for the … segment.';
 export const ready = (services) => services.searchReady();
 
 // OPTIONAL: opt out of the grounding rule. By default a skill with a tool
-// STANDS DOWN on a forced run (Run now, cron, programme feature) when this tool
-// returns `{ available: false }` or throws — no data, no segment, rather than
-// an invented one. Set this to false when your skill writes its own material
-// and `{ available: false }` just means "nothing external this time".
+// STANDS DOWN on every run, the autonomous tick included, when this tool
+// returns `{ available: false }` or throws, or the DJ never calls it — no data,
+// no segment, rather than an invented one. Set this to false when your skill
+// writes its own material and `{ available: false }` just means "nothing
+// external this time".
 // An operator can settle it per install with a `requiresData:` frontmatter line,
 // which wins over this.
 export const requiresData = false;
@@ -611,6 +622,11 @@ How a built-in still differs from a skill you add:
   way back from a broken edit — and the way to pull in a newer image's `tool.mjs`
   (the seeder never overwrites a file that already exists, so a shipped fix only
   reaches an existing install when you reset).
+- **`now-playing-dig` gets one extra lookup on DuckDuckGo.** DuckDuckGo's free
+  answers know names, not keywords, so when the dig's `services.searchWeb` finds
+  nothing there, the controller looks the song on air up by name and returns its
+  entry if there is one. This applies to your edited copy too. No other skill or
+  provider gets it.
 
 > The seeder never clobbers a file that already exists, so your edits survive a
 > restart and an upgrade. Only **Reset to default** (or deleting the file on disk)
