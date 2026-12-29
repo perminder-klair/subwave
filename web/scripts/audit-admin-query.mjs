@@ -25,37 +25,47 @@ const defaultOwnershipRegistry = [
       { callee: 'adminJson', method: 'GET', path: '/state', signal: 'signal' },
       { callee: 'adminJson', method: 'GET', path: '/session', signal: 'signal' },
     ],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashContext.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+  },
+  {
+    file: 'dash/queries.ts', function: 'fetchDashLayout',
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/dash/layout', signal: 'signal' }],
+    consumers: [{ file: 'dash/DashLayout.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchConnections',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/listeners/connections', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/ListenersWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchHealthStats',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/stats', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashHeader.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchNowPlayingFile',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/now-playing/file?id=${}', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashHeader.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchRequests',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/requests', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/RequestsWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchSuggestions',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/generate/say-suggestions', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/TalkDeskWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeover',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/schedule', signal: 'signal' }],
-    consumers: [{ file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [
+      { file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/ScheduleTodayWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/SkylineWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+    ],
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeoverWindow',
@@ -68,7 +78,7 @@ const defaultOwnershipRegistry = [
   {
     file: 'dash/queries.ts', function: 'fetchStationMode',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/dj/mode', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/BroadcastWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchSeam',
@@ -80,7 +90,8 @@ const defaultOwnershipRegistry = [
     reads: [{ callee: 'adminJson', method: 'GET', path: '/steer', signal: 'signal' }],
     consumers: [
       { file: 'dash/SteerCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
-      { file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/MixingDeskWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {
