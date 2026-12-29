@@ -36,7 +36,6 @@ export interface ProgrammeFeatureEvidence {
     brief?: EpisodeBriefPromptView | null;
   };
 }
-
 function text(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const clean = value.replace(/\s+/g, ' ').trim();
