@@ -2207,10 +2207,18 @@ html.lite .sw-ripple-circle {
 @media (max-width: 860px) {
     .bs-manual-nav {
         position: static;
-        padding: 24px 0 16px;
-        border-bottom: 1px solid var(--ink);
-        margin-bottom: 8px;
+        gap: 0;
+        margin: 20px 0 4px;
+        padding: 0;
+        border: 2px solid var(--ink);
     }
+    .bs-manual-nav > .bs-eyebrow {
+        display: none;
+    }
+}
+/* With no sidebar the contents are one button, and the list opens under it. */
+.bs-manual-nav-toggle {
+    display: none;
 }
 
 .bs-manual-nav-list {
@@ -2248,6 +2256,60 @@ html.lite .sw-ripple-circle {
     letter-spacing: 0.14em;
     font-weight: 700;
     color: var(--accent);
+}
+
+@media (max-width: 860px) {
+    .bs-manual-nav-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 48px;
+        padding: 0 14px;
+        border: 0;
+        background: none;
+        color: var(--ink);
+        font: inherit;
+        font-size: 15px;
+        font-weight: 800;
+        cursor: pointer;
+    }
+    .bs-manual-nav-toggle > :first-child {
+        margin-right: auto;
+        color: var(--accent);
+        font-size: 12px;
+        letter-spacing: 0.08em;
+    }
+    .bs-manual-nav-caret {
+        font-size: 11px;
+    }
+    .bs-manual-nav[data-open] .bs-manual-nav-caret {
+        rotate: 180deg;
+    }
+    .bs-manual-nav-list {
+        display: none;
+    }
+    .bs-manual-nav[data-open] .bs-manual-nav-list {
+        display: block;
+        columns: 2;
+        column-gap: 0;
+        padding: 6px;
+        border-top: 2px solid var(--ink);
+    }
+    .bs-manual-nav-list li {
+        break-inside: avoid;
+    }
+    .bs-manual-nav-link {
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 4px 8px;
+        font-size: 14px;
+    }
+    .bs-manual-nav-num {
+        flex: none;
+        width: 2em;
+        letter-spacing: 0.08em;
+    }
 }
 
 .bs-manual-content {
@@ -2544,8 +2606,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
    the clock and behind its floating address bar, and `top: 0` / `inset: 0` stop
    short of that. So anything meant to cover the screen has to run on past it:
    the plates below do, out of flow, and are never seen where the browser has no
-   such strip. The landing header does the same (landing.module.css, .plate).
-   Not visible in desktop Chromium's phone emulation. */
+   such strip. The landing header is glass there instead (landing.module.css,
+   .plate). Not visible in desktop Chromium's phone emulation. */
 @media (max-width: 700px), (hover: none) {
     /* The bar is opaque here: a plate above it can't match glass, and a blur
        re-done on every frame of a scroll is the dearest thing on a phone. */
