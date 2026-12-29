@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  countSpokenSentences,
   impressionGroundingRule,
   MIDSHOW_MAX_LINES,
   MIDSHOW_MAX_TURN_CHARS,
@@ -36,6 +37,71 @@ const valid = schema.parse({
 });
 assert.equal(valid.lines.length >= MIDSHOW_MIN_LINES, true);
 assert.equal(valid.lines.length <= MIDSHOW_MAX_LINES, true);
+
+const jimmyMartaSchema = midshowDialogueSchema(
+  ['p_jimmy', 'p_marta'],
+  ['tracks.current', 'preparation.subject'],
+  { priorText: 'Граница между замыслом и случайностью в новой записи' },
+);
+const jimmyMartaGolden = {
+  lines: [
+    {
+      speaker: 'p_jimmy',
+      turnKind: 'fact',
+      intent: 'reaction',
+      replyTo: null,
+      evidenceRef: 'tracks.current',
+      text: 'У этой версии есть ясный ход: пауза перед припевом держит внимание.',
+    },
+    {
+      speaker: 'p_marta',
+      turnKind: 'impression',
+      intent: 'reaction',
+      replyTo: 1,
+      text: 'Звучит почти как задержка дыхания, но трек при этом не останавливается.',
+    },
+    {
+      speaker: 'p_jimmy',
+      turnKind: 'transition',
+      intent: 'question',
+      replyTo: 2,
+      text: 'Что именно подтверждает карточка об этом месте?',
+    },
+    {
+      speaker: 'p_marta',
+      turnKind: 'fact',
+      intent: 'answer',
+      replyTo: 3,
+      evidenceRef: 'preparation.subject',
+      text: 'В данных указан укороченный вход второго припева в этой версии.',
+    },
+    {
+      speaker: 'p_jimmy',
+      turnKind: 'transition',
+      intent: 'callback',
+      replyTo: 4,
+      text: 'Тогда слушаем возврат к припеву уже через эту выдержанную паузу.',
+    },
+  ],
+};
+const parsedGolden = jimmyMartaSchema.parse(jimmyMartaGolden);
+assert.equal(parsedGolden.lines.length, 5);
+assert.equal(parsedGolden.lines[0].speaker, 'p_jimmy');
+assert.equal(parsedGolden.lines[0].intent, 'reaction');
+assert.equal(parsedGolden.lines.filter(line => line.speaker === 'p_marta').length, 2);
+assert.equal(parsedGolden.lines.filter(line => line.intent === 'question').length, 1);
+assert.equal(parsedGolden.lines.every(line => line.text.length <= MIDSHOW_MAX_TURN_CHARS), true);
+assert.equal(parsedGolden.lines.every(line => countSpokenSentences(line.text) <= MIDSHOW_MAX_TURN_SENTENCES), true);
+assert.doesNotMatch(
+  parsedGolden.lines.map(line => line.text).join('\n'),
+  /мне кажется|меня зацепило|для меня|источник проверен|правила схемы/i,
+  'the golden is natural without required hedge or policy vocabulary',
+);
+assert.equal(
+  parsedGolden.lines[parsedGolden.lines.findIndex(line => line.intent === 'question') + 1]?.intent,
+  'answer',
+  'Marta answers Jimmy immediately in the linked golden exchange',
+);
 
 const turn = (
   speaker: string,
@@ -126,6 +192,12 @@ rejects([
 rejects([
   turn('host', 'question', null, 'Так ведь всё уже ясно?'),
   turn('host', 'reaction', 1),
+  turn('guest', 'reaction', 2),
+  turn('host', 'callback', 3),
+]);
+rejects([
+  turn('guest', 'reaction', null),
+  turn('host', 'challenge', 1),
   turn('guest', 'reaction', 2),
   turn('host', 'callback', 3),
 ]);

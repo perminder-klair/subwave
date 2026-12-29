@@ -8,6 +8,11 @@ import test from 'node:test';
 process.env.STATE_DIR = createTempDir(join(tmpdir(), 'subwave-cohosted-skill-'));
 
 const { cohostedSkillSchema, cohostedSkillSystem } = await import('../src/llm/internal/prompts/cohosted-skill.js');
+const {
+  countSpokenSentences,
+  MIDSHOW_MAX_TURN_CHARS,
+  MIDSHOW_MAX_TURN_SENTENCES,
+} = await import('../src/llm/internal/prompts/dialogue.js');
 const { runCohostedCapability } = await import('../src/skills/cohosted.js');
 
 const host = { id: 'p_host', name: 'Mara', soul: 'measured and sceptical', language: 'English', tts: { engine: 'piper' } };
@@ -192,6 +197,95 @@ test('invalid programme dialogue is rewritten once, then stands down rather than
   assert.equal(refused.aired, false);
   assert.equal(refused.lines, null);
   assert.match(String(refused.reason), /spoken bounds|after one rewrite/i);
+});
+
+test('the Jimmy/Marta programme golden survives sanitization and still fails closed', async () => {
+  const jimmy = { id: 'p_jimmy', name: 'Джимми', soul: 'точный ведущий, держит музыкальную нить', language: 'Russian', tts: { engine: 'piper' } };
+  const marta = { id: 'p_marta', name: 'Марта', soul: 'внимательный слушатель, спорит конкретикой', language: 'Russian', tts: { engine: 'openai' } };
+  const programmeEvidence = {
+    mode: 'local-programme-evidence',
+    tracks: { current: { title: 'Ночь' }, previous: null, next: null },
+    queue: { depth: 0, nextOrigin: null },
+    picker: null,
+    episode: {
+      show: { id: 'show', name: 'Программа', topic: 'Музыка и редактура' },
+      featureTopic: 'Форма записи',
+      angle: 'Пауза перед припевом',
+      preparationSubject: null,
+      editorial: null,
+      brief: {
+        topic: 'Музыка и редактура',
+        mainQuestion: 'Как монтаж меняет впечатление от записи?',
+        facts: ['Проверенная карточка называет версию.'],
+      },
+    },
+  } as never;
+  const capability = {
+    kind: 'pervy-signal-notes',
+    requiresData: false,
+    config: { requiresData: 'false' },
+    toolFn: async () => ({
+      found: true,
+      webAnswer: 'Карточка называет версию 2001 года и её укороченный вход припева.',
+      webSources: [{ title: 'Проверенный источник' }],
+    }),
+  };
+  const golden = {
+    reason: 'Есть проверенные сведения о версии.',
+    air: true,
+    lines: [
+      { speaker: jimmy.id, turnKind: 'fact', intent: 'reaction', replyTo: null, evidenceRef: 'webAnswer', text: 'Джимми: Карточка называет версию 2001 года.' },
+      { speaker: marta.id, turnKind: 'impression', intent: 'reaction', replyTo: 1, text: 'Марта: Сухая пауза держит этот вход перед припевом.' },
+      { speaker: jimmy.id, turnKind: 'transition', intent: 'question', replyTo: 2, text: 'Джимми: Что подтверждает запись об этой детали?' },
+      { speaker: marta.id, turnKind: 'fact', intent: 'answer', replyTo: 3, evidenceRef: 'webAnswer', text: 'Марта: Источник отмечает укороченный вход второго куплета.' },
+      { speaker: jimmy.id, turnKind: 'transition', intent: 'callback', replyTo: 4, text: 'Джимми: Тогда возвращаемся к короткой выдержке без лишних объяснений.' },
+    ],
+  };
+  const aired = await runCohostedCapability({
+    capability, host: jimmy, guests: [marta], context: {}, situation: 'Программа сейчас.',
+    segmentState: {}, forced: true, programmeEvidence,
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async () => golden,
+  });
+  assert.equal(aired.aired, true);
+  assert.deepEqual(aired.lines?.map(line => line.persona.id), [jimmy.id, marta.id, jimmy.id, marta.id, jimmy.id]);
+  assert.ok(aired.lines?.every(line => !/^(?:Джимми|Марта):/u.test(line.text)));
+  assert.equal(aired.lines?.every(line =>
+    line.text.length <= MIDSHOW_MAX_TURN_CHARS
+    && countSpokenSentences(line.text) <= MIDSHOW_MAX_TURN_SENTENCES
+  ), true);
+
+  const sanitizedStandIn = {
+    ...golden,
+    lines: golden.lines.map((line, index) => index === 1
+      ? { ...line, text: 'Марта: placeholder' }
+      : line),
+  };
+  const refusedAfterSanitization = await runCohostedCapability({
+    capability, host: jimmy, guests: [marta], context: {}, situation: 'Программа сейчас.',
+    segmentState: {}, forced: true, programmeEvidence,
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async () => sanitizedStandIn,
+  });
+  assert.equal(refusedAfterSanitization.aired, false);
+  assert.equal(refusedAfterSanitization.lines, null);
+  assert.equal(refusedAfterSanitization.standIn, true);
+  assert.match(String(refusedAfterSanitization.reason), /speech guards/i);
+
+  let modelCalls = 0;
+  const unavailable = await runCohostedCapability({
+    capability: {
+      ...capability,
+      toolFn: async () => ({ found: false, webAnswer: null, webSources: [] }),
+    },
+    host: jimmy, guests: [marta], context: {}, situation: 'Программа сейчас.',
+    segmentState: {}, forced: true, programmeEvidence,
+    runAgent: async () => { throw new Error('source rubric uses the direct path'); },
+    runObject: async () => { modelCalls += 1; throw new Error('missing evidence must not reach the writer'); },
+  });
+  assert.equal(unavailable.aired, false);
+  assert.equal(unavailable.outcome, 'no_data');
+  assert.equal(modelCalls, 0);
 });
 
 test('a successful run maps immutable speaker ids back to the full persona objects', async () => {

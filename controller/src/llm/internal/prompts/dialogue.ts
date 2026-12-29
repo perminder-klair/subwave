@@ -148,10 +148,18 @@ function repeatedPriorContent(text: string, priorText: MidshowDialogueOptions['p
 function refineLines(
   value: DialogueTurn[],
   refs: string[],
+  hostId: string,
   ctx: z.RefinementCtx,
   path: (string | number)[] = [],
   options: MidshowDialogueOptions = {},
 ) {
+  if (value[0] && value[0].speaker !== hostId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [...path, 'lines', 0, 'speaker'],
+      message: 'the host must open the programme dialogue',
+    });
+  }
   if (new Set(value.map(line => line.speaker)).size < 2) {
     ctx.addIssue({ code: 'custom', path: [...path, 'lines'], message: 'a dialogue needs at least two speakers' });
   }
@@ -260,7 +268,7 @@ export function midshowDialogueSchema(
   return z.object({
     lines: z.array(lineSchema(castIds)).min(MIDSHOW_MIN_LINES).max(MIDSHOW_MAX_LINES),
   }).superRefine((value, ctx) => {
-    refineLines(value.lines, refs, ctx, [], options);
+    refineLines(value.lines, refs, castIds[0], ctx, [], options);
   });
 }
 
@@ -283,7 +291,7 @@ export function midshowSkillDialogueSchema(
       ctx.addIssue({ code: 'custom', path: ['lines'], message: `programme dialogue needs at least ${MIDSHOW_MIN_LINES} turns` });
       return;
     }
-    refineLines(value.lines, refs, ctx, [], options);
+    refineLines(value.lines, refs, castIds[0], ctx, [], options);
   });
 }
 

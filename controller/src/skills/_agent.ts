@@ -928,11 +928,12 @@ export async function runCapability(
     }
     // The caller's opt-in, as the solo announce below takes it: a programme
     // beat passes false and keeps its ducked placement on a co-hosted show too.
+    const programmeDialogue = Boolean(isSourceRubric(cap) && programmeEvidence?.episode.brief);
     const delivery = await queue.deliverExchange(result.lines, deliveryKind || cap.kind, {
       castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
       hostSpeech: speechOwner.hostSpeech,
-      minLines: programmeEvidence?.episode.brief ? 4 : undefined,
-      minSpeakers: programmeEvidence?.episode.brief ? 2 : undefined,
+      minLines: programmeDialogue ? 4 : undefined,
+      minSpeakers: programmeDialogue ? 2 : undefined,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.
