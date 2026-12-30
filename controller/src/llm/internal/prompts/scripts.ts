@@ -20,11 +20,12 @@ import { albumIsCompilation } from '../../../music/album-facts.js';
 import { trackFeelSuffix } from './track-feel.js';
 import { announceLine, nextAnnounceForm } from '../../../broadcast/announce-line.js';
 import * as library from '../../../music/library.js';
-import { briefClubMetaSummary, contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
+import { contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
 import { impressionGroundingRule } from './dialogue.js';
+import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
 
 // The feel note appended to a track line (track-feel.ts) is a STEER, not copy.
 // Without this the model reads the label out — "high-energy" spoken flat is
@@ -131,6 +132,10 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   const rawSleeves = selectSleeveNotes(
     contextSleeveNotesFor(enrichedCurrent, stationHistoryNote, stationYear(context?.date), { russian: isRu }),
     releaseYearMentionEligible(enrichedCurrent, context, releaseYearMentions),
+    {
+      showName: context?.activeShow?.name,
+      showTopic: context?.activeShow?.topic || context?.episodeEditorial,
+    },
   );
   const countrySeed = [current?.id || current?.title || '', current?.artist || '', context?.clock?.hhmm || ''].join('|');
   const includeCountry = !isRu || ruCountryEligible(countrySeed, context?.activeShow?.id ?? null);
@@ -151,8 +156,7 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
     const prevGenreStr = prevGenresArr.length
       ? (isRu ? formatRuGenres(prevGenresArr).join(', ') : prevGenresArr.join(', ').replace(/_/g, ' / '))
       : '';
-    const prevClub = briefClubMetaSummary(prevLib ? { ...prevLib, ...previous } : previous, isRu);
-    const prevMeta = [prevGenreStr, prevClub].filter(Boolean).join('; ');
+    const prevMeta = prevGenreStr;
     const prevArtist = isRu ? cleanRuArtistName(previous.artist) : String(previous.artist);
     const prevTitle = isRu ? cleanRuTrackTitle(previous.title, prevArtist) : String(previous.title);
     sections.push("Previous track (just finished):\n- " + prevTitle + " by " + prevArtist + (prevMeta ? " [" + prevMeta + "]" : "") + ".");
@@ -345,7 +349,7 @@ export function handoffGreetingPrompt({ personaIn, personaOut, showIn = null, ep
   const angleClause = showIn && episodeAngle ? ` Today's focus: ${episodeAngle} — set it up as you open.`
     : showIn && episodeSubject ? ` ${namedSubjectLine(String(episodeSubject))}` : '';
   const briefClause = showIn && episodeBrief
-    ? `\n${episodeBriefPrompt(episodeBrief)}\nIntroduce the episode's question naturally, not a genre/CTA rundown. ${impressionGroundingRule(personaIn?.language)}`
+    ? `\n${episodeBriefPrompt(episodeBrief)}\nIntroduce the episode's question naturally, not as a genre rundown. ${impressionGroundingRule(personaIn?.language)}`
     : '';
   const showClause = showIn ? ` You're kicking off "${showIn}".${angleClause}` : '';
   const handoffTask = sameHost
@@ -424,12 +428,12 @@ export function linkPrompt({
   const speaker = persona || settings.getEffectivePersona();
   const rules = [
     'Output only the words to be spoken on air.',
-    'The named track is already playing. Speak conversationally like a live human FM DJ — pick at most 1 natural detail from Sleeve Notes (never read them as a spec sheet), and NEVER invent cities, unverified instruments, tempo, or time of day.',
+    'The named track is already playing. Name the artist and title, then use at most one supplied Sleeve Note when it genuinely helps the link; never read the packet as a spec sheet, and NEVER invent cities, instruments, tempo, production or time of day.',
     'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
     'Never strengthen an approved station-history fact: “First station play” is not a premiere or a world premiere, and an album fact never means the album belongs to the station or presenter.',
-    'Use supplied Sleeve Notes facts (artist origin, album, instrumentation, vocal language, tags, lyric excerpt) naturally when relevant. Do not describe instrumentation, production, or lyrics unless they are explicitly supplied, and never invent artist biographies or chart history.',
+    'Use the one supplied Sleeve Note naturally when it is relevant to the moment. Instrumentation is relevant only when it matches the current show or topic; otherwise omit it. Do not combine album, country, year and instruments in one link, and never infer production, archive history, recording circumstances, artist biography or chart history from missing fields.',
     'Prefer a plain, accurate introduction to invented atmosphere. Do not add weather, season, local scenery, programme progress or station activity unless it appears in Current Context.',
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
@@ -459,11 +463,16 @@ export function linkPrompt({
     rules.push("Do not state a clock time; no verified air time was supplied.");
   }
 
+  const hasSleeveFact = facts.includes('Sleeve Notes:\n- ') && !facts.includes('Sleeve Notes:\n- None selected');
+  if (!hasSleeveFact) {
+    rules.push('No additional track fact was supplied. Keep the line to artist/title plus a safe, present-tense musical impression; do not explain what is not known or speculate about its recording, production or archive history.');
+  }
+
   const sections = [
     'Task: Give a brief spoken introduction to the track now playing.',
     `Rules:\n${rules.map((rule) => `- ${rule}`).join('\n')}`,
     facts,
-    context?.episodeEditorial || '',
+    stripEpisodeCta(context?.episodeEditorial),
   ];
   // The steer's introduction: the one line allowed to say where the music is
   // heading, so the generic clause, which forbids that, is left out. The

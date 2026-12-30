@@ -10,6 +10,7 @@ import * as settings from '../settings.js';
 import * as session from './session.js';
 import type { SessionContext } from './session.js';
 import type { QueueApi } from './queue.js';
+import type { Persona } from './queue/types.js';
 import * as dj from '../llm/dj.js';
 import { runCapability, skillCatalog } from '../skills/_agent.js';
 import { djCallsAllowed } from './listeners.js';
@@ -21,12 +22,13 @@ import { takeoverShowId } from '../schemas/schedule.js';
 import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
 import { handoverOffsetMinutes } from './handover-policy.js';
 import { nextShowBoundaryMs } from './show-boundary.js';
-import { withoutStandIns } from './stand-in-policy.js';
+import { standInToken, withoutStandIns } from './stand-in-policy.js';
 import { placementRefused } from './placed-line.js';
 import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
 import { buildProgrammeFeatureEvidence } from './programme-feature-context.js';
 import { resolveProgrammeFormat } from './programme-format.js';
 import { buildEpisodeBrief, episodeBriefIsCurrent, episodeBriefPrompt, type EpisodeBrief } from './episode-brief.js';
+import { finalizeEpisodeLines, finalizeEpisodeText, stripEpisodeCta } from './episode-cta.js';
 import { isSourceRubric } from '../skills/abstain-policy.js';
 
 // How long after the intro aired the generic hourly time-check stays
@@ -401,8 +403,10 @@ function airedScript(outcome: { accepted: boolean } | void, script: string): str
   return outcome?.accepted === false ? null : script;
 }
 
-function exchangeText(lines: { persona: { name: string }; text: string }[], castNames: string[]): string {
-  return withoutStandIns(lines, castNames).map(l => `${l.persona.name}: ${l.text}`).join('\n');
+function exchangeText(lines: { persona: { id?: string; name?: string }; text: string }[], castNames: string[]): string {
+  return withoutStandIns(lines, castNames)
+    .map(l => `${l.persona.name || l.persona.id || 'DJ'}: ${l.text}`)
+    .join('\n');
 }
 
 // Gate-free intro core — also the manual /dj/segment runner (via scheduler's
@@ -435,8 +439,13 @@ export async function runIntro(
     };
     if (roster.guests.length && roster.host) {
       try {
-        const lines = await generateProgrammeExchange({ beat: 'intro', host: roster.host, guests: roster.guests, ...common });
+        const rawLines = await generateProgrammeExchange({ beat: 'intro', host: roster.host, guests: roster.guests, ...common });
         const castNames = [roster.host, ...roster.guests].map(p => p.name);
+        const lines = withoutStandIns<{ persona: Persona; text: string }>(
+          rawLines?.map((line: any) => ({ ...line, text: stripEpisodeCta(line.text) }))
+            .filter((line: any) => line.text) || [],
+          castNames,
+        );
         // streamLines: the show opens on the host's first line as soon as it is
         // rendered, the rest of the dialog pipelining behind it — the atomic
         // render of a five-line exchange put the first word minutes into the
@@ -456,7 +465,7 @@ export async function runIntro(
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(soloHost, now)
       : { persona: soloHost, hostSpeech: null };
-    const script = await generateProgrammeIntro({ persona: speechOwner.persona, ...common });
+    const script = stripEpisodeCta(await generateProgrammeIntro({ persona: speechOwner.persona, ...common }));
     const outcome = await queue.announce(script, 'programme-intro', {
       persona: speechOwner.persona,
       meta: { personaId: speechOwner.persona?.id, personaName: speechOwner.persona?.name },
@@ -551,7 +560,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
   const episodeBrief = prog ? ensureEpisodeBrief(show, ctx, prog, plan, session.attachProgramme, true) : null;
   const idx = hourIndex ?? episodeSpan(now).index;
   const feature = planFeature(plan, idx);
-  const topic = feature?.topic || show.topic || `the heart of "${show.name}"`;
+  const topic = stripEpisodeCta(feature?.topic) || stripEpisodeCta(show.topic) || `the heart of "${show.name}"`;
   const pinned = String(show.segmentSkill || '').trim() || null;
   let kind = pinned || feature?.kind || null;
   // A producer-chosen kind is re-checked against the menu the producer is
@@ -581,7 +590,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
     if (kind && !reserved) {
       try {
         const featureBrief = isRussianPersona(speaker)
-          ? `Парный музыкальный выход программы «${show.name}»: построй живой диалог на вопросе выпуска и только на проверенных данных. ${episodeBrief ? episodeBriefPrompt(episodeBrief) : ''} Говори об отзвучавшем треке в прошедшем времени — без выдуманных биографий, встреч, концертов, цитат, личного опыта, объявления рубрик, гостей и приглашений в чат.`
+          ? `Парный музыкальный выход программы «${show.name}»: построй живой диалог на вопросе выпуска и только на проверенных данных. ${episodeBrief ? episodeBriefPrompt(episodeBrief) : ''} Говори об отзвучавшем треке в прошедшем времени — без выдуманных биографий, встреч, концертов, цитат, личного опыта, объявления рубрик или гостей.`
           : `This segment is the planned feature of the programme "${show.name}". Today's feature: ${topic}${plan?.angle ? ` (episode angle: ${plan.angle})` : ''}. Build the segment around it.`;
         const run = await runCapability(kind, ctx, {
           brief: featureBrief,
@@ -664,10 +673,10 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
       ? session.captureAutomaticHostSpeech(speaker, now)
       : { persona: speaker, hostSpeech: null };
     speaker = speechOwner.persona;
-    const script = await dj.generateProgrammeFeature({
+    const script = stripEpisodeCta(await dj.generateProgrammeFeature({
       show, topic, plan, episodeBrief, persona: speaker, context: ctx,
       recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
-    });
+    }));
     const outcome = await queue.announce(script, 'programme-feature', {
       persona: speaker,
       meta: { personaId: speaker?.id, personaName: speaker?.name },
@@ -735,13 +744,22 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
     };
     if (roster.guests.length && roster.host) {
       try {
-        const lines = await dj.generateProgrammeExchange({ beat: 'outro', host: roster.host, guests: roster.guests, ...common });
+        const rawLines = await dj.generateProgrammeExchange({ beat: 'outro', host: roster.host, guests: roster.guests, ...common });
         const castNames = [roster.host, ...roster.guests].map(p => p.name);
+        const spokenLines = withoutStandIns<{ persona: Persona; text: string }>(
+          rawLines?.map((line: any) => ({ ...line, text: stripEpisodeCta(line.text) })).filter((line: any) => line.text) || [],
+          castNames,
+        );
+        const needsCta = !session.programmeCtaQueued();
+        const lines = needsCta && spokenLines.length
+          ? finalizeEpisodeLines(spokenLines, roster.host)
+          : spokenLines;
         if (lines && await queue.announceExchange(lines, 'programme-outro', {
           castNames,
           minLines: episodeBrief ? 4 : undefined,
           minSpeakers: episodeBrief ? 2 : undefined,
         })) {
+          if (needsCta) session.markProgrammeCtaQueued(now);
           return exchangeText(lines, castNames);
         }
       } catch (err) {
@@ -752,12 +770,19 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(soloHost, now)
       : { persona: soloHost, hostSpeech: null };
-    const script = await dj.generateProgrammeOutro({ persona: speechOwner.persona, ...common });
+    const rawScript = await dj.generateProgrammeOutro({ persona: speechOwner.persona, ...common });
+    const needsCta = !session.programmeCtaQueued();
+    const cleanScript = stripEpisodeCta(rawScript);
+    const isSpeakable = !standInToken(cleanScript);
+    const script = needsCta && isSpeakable
+      ? finalizeEpisodeText(rawScript, speechOwner.persona)
+      : cleanScript;
     const outcome = await queue.announce(script, 'programme-outro', {
       persona: speechOwner.persona,
       meta: { personaId: speechOwner.persona?.id, personaName: speechOwner.persona?.name },
       hostSpeech: speechOwner.hostSpeech,
     });
+    if (outcome?.accepted !== false && needsCta) session.markProgrammeCtaQueued(now);
     return airedScript(outcome, script);
   });
 }

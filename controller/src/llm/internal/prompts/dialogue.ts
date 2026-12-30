@@ -1,12 +1,12 @@
 import { z } from 'zod';
+import { containsEpisodeCta } from '../../../broadcast/episode-cta.js';
 
 export const MIDSHOW_MIN_LINES = 4;
 export const MIDSHOW_MAX_LINES = 6;
 export const MIDSHOW_MAX_TURN_CHARS = 240;
 export const MIDSHOW_MAX_TURN_SENTENCES = 2;
 
-export const MIDSHOW_TURN_INTENTS = ['question', 'answer', 'reaction', 'challenge', 'callback', 'cta'] as const;
-const CTA_CUE = /(?:\b(?:subscribe|follow us|leave a comment|send us|share this|sign up|call in|request a song|link in bio|visit our)\b|(?:^|[^\p{L}])(?:подпишитесь|подписывайтесь|напишите|пишите нам|оставьте заявку|оставляйте комментарии|закажите|заказывайте|делитесь|переходите по ссылке)(?=$|[^\p{L}]))/iu;
+export const MIDSHOW_TURN_INTENTS = ['question', 'answer', 'reaction', 'challenge', 'callback'] as const;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const REPETITION_STOPWORDS = new Set([
   'about', 'after', 'again', 'also', 'and', 'are', 'because', 'been', 'being', 'but',
@@ -91,7 +91,7 @@ function lineSchema(castIds: string[]) {
       }),
     turnKind: z.enum(['fact', 'impression', 'transition']),
     intent: z.enum(MIDSHOW_TURN_INTENTS)
-      .describe('the turn action: question, answer, reaction, challenge, or callback; cta is emitted only so validation can reject it'),
+      .describe('the turn action: question, answer, reaction, challenge, or callback'),
     replyTo: z.number().int().positive().nullable()
       .describe('one-based index of the immediately preceding turn, or null only for the opening turn'),
     evidenceRef: z.string().trim().nullable().optional(),
@@ -183,8 +183,8 @@ function refineLines(
         message: 'programme dialogue speakers must alternate',
       });
     }
-    if (line.intent === 'cta' || CTA_CUE.test(line.text)) {
-      ctx.addIssue({ code: 'custom', path: [...path, 'lines', index, 'intent'], message: 'a CTA is not a valid programme dialogue turn' });
+    if (containsEpisodeCta(line.text)) {
+      ctx.addIssue({ code: 'custom', path: [...path, 'lines', index, 'text'], message: 'the programme dialogue cannot carry the episode closing instruction' });
     }
     const words = String(line.text).match(WORD_RE) || [];
     for (const group of MEANING_GROUPS) {
@@ -319,8 +319,7 @@ export function midshowDialogueRules(
 - Return ${MIDSHOW_MIN_LINES}–${MIDSHOW_MAX_LINES} short turns with at least two different live speakers. Alternate speakers on every turn. Each turn is at most ${MIDSHOW_MAX_TURN_SENTENCES} sentences and ${MIDSHOW_MAX_TURN_CHARS} characters.
 ${roleGuidance}
 - Give each line an intent: question, answer, reaction, challenge, or callback. Mark the opening turn with replyTo: null, then set replyTo to the immediately preceding turn's one-based index.
-- Ask at most one direct question. If a question appears, the next turn must be an answer from the other speaker, linked to that question. Mark any line ending in a question as question intent. Do not end on a question, insert a CTA between a question and its answer, or use an orphan answer. Never use a standalone rhetorical question or an unrelated next turn.
-- A CTA is not a valid turn and must not be written for this placement. There is no deterministic CTA instruction or call-to-action insertion here.
+- Ask at most one direct question. If a question appears, the next turn must be an answer from the other speaker, linked to that question. Mark any line ending in a question as question intent. Do not end on a question or use an orphan answer. Never use a standalone rhetorical question or an unrelated next turn.
 - Build a real conversation: react, allow mild disagreement, and call back to the episode's main question. Each turn responds to the one before it.
 - Do not restate the same meaning twice, especially the boundary, intention/design, or chance/randomness idea. Continue from details the opening already gave listeners instead of repeating the intro topic.
 - The structured output keeps each turn's role and source separate from its spoken text. A factual statement uses exactly one supplied source; never read the source label aloud. A conversational turn does not need a source. ${impressionGroundingRule('English')}

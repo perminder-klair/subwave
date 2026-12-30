@@ -9,12 +9,14 @@ import { djObject } from '../strategy/object.js';
 import { buildContextLines } from './context.js';
 import { onAirLocationGrounding } from './grounding.js';
 import * as library from '../../../music/library.js';
-import { lookupClubTrackMeta } from './sleeve-notes.js';
-import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, formatRuGenres, formatRuInstruments, isRuPlaceholderAlbum, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
+import { selectSleeveNotes, sleeveNotesFor } from './sleeve-notes.js';
+import { cleanRuArtistName, cleanRuTrackTitle, countRuChatMentions, findRuSpeechViolations, isRussianPersona, normalizeRuExchangeLines, ruSpeechRetryNote, shouldAcceptRuRetry } from './ru-speech-guard.js';
 import { episodeBriefPrompt } from '../../../broadcast/episode-brief.js';
 import { episodeBriefEvidenceRefs } from '../../../broadcast/episode-brief.js';
 import { programmeFormatPrompt, resolveProgrammeFormat } from '../../../broadcast/programme-format.js';
 import { MIDSHOW_MAX_LINES, MIDSHOW_MIN_LINES, midshowDialogueRules, midshowDialogueSchema, populatedEvidenceRefs } from './dialogue.js';
+import { stationYear } from '../../../broadcast/date-policy.js';
+import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471 — it dominated every segment); the dedicated
@@ -31,7 +33,7 @@ const MAX_LINES = 6;
 // is in the room, not to hand each one their whole character document.
 function castBlock(host: any, guests: any[]): string {
   const entry = (p: any, role: string) =>
-    `- ${p.id} — ${p.name} (${role}): ${soulBrief(p.soul) || 'no notes'}`;
+    `- ${p.id} — ${p.name} (${role}): ${stripEpisodeCta(soulBrief(p.soul)) || 'no notes'}`;
   return [entry(host, 'HOST'), ...guests.map((g: any) => entry(g, 'GUEST'))].join('\n');
 }
 
@@ -90,46 +92,20 @@ export async function generateBanter({
   if (isRu && current) {
     const libTrack = current?.id && typeof (library as any).getTrack === 'function' ? (library as any).getTrack(current.id) : null;
     const enriched = libTrack ? { ...libTrack, ...current, genres: current?.genres ?? libTrack.genres } : current;
-    const club = lookupClubTrackMeta(enriched);
-    const rawGenres = Array.isArray(enriched?.genres)
-      ? enriched.genres.map(String)
-      : (typeof enriched?.genres === 'string' && enriched.genres.startsWith('[') ? (() => { try { return JSON.parse(enriched.genres); } catch { return []; } })() : []);
-    const ruGenres = formatRuGenres(rawGenres, club?.tags);
-    const cardParts: string[] = [];
-    if (ruGenres.length) {
-      cardParts.push(`жанр: ${ruGenres.join(', ')}`);
-      dialogueEvidence.track.genres = ruGenres;
-    }
-    const rawAlb = String(club?.album || enriched?.album || '').trim();
-    const cleanAlb = cleanRuTrackTitle(rawAlb, cleanArtist);
-    if (cleanAlb && !isRuPlaceholderAlbum(cleanAlb, cleanArtist, cleanTitle)) {
-      cardParts.push(`альбом «${cleanAlb}»`);
-      dialogueEvidence.track.album = cleanAlb;
-    }
-    if (club?.country) {
-      cardParts.push(`страна: ${club.country}`);
-      dialogueEvidence.track.country = club.country;
-    }
-    const yr = club?.year || enriched?.year;
-    if (yr) {
-      cardParts.push(`год: ${yr}`);
-      dialogueEvidence.track.year = yr;
-    }
-    if (club?.language === 'instrumental') {
-      cardParts.push('инструментал без вокала');
-      dialogueEvidence.track.instrumental = true;
-    }
-    const ruInst = formatRuInstruments(club?.instruments, { notableOnly: false });
-    if (cardParts.length) ctxLines.push(`Проверенная карточка отзвучавшего трека: ${cardParts.join('; ')}.`);
-    if (ruInst.length) {
-      ctxLines.push(`Проверенные инструменты в записи: ${ruInst.join(', ')} (ЗАПРЕЩЕНО упоминать гитары, клавиши, духовые или любые другие инструменты, которых нет в этом списке!).`);
-      dialogueEvidence.track.instruments = ruInst;
+    const relevant = selectSleeveNotes(
+      sleeveNotesFor(enriched, stationYear(context?.date), { russian: true }),
+      true,
+      { showName: context?.activeShow?.name, showTopic: context?.activeShow?.topic || context?.episodeEditorial },
+    );
+    if (relevant[0]) {
+      ctxLines.push(`Проверенная дополнительная деталь отзвучавшего трека: ${relevant[0]}`);
+      dialogueEvidence.track.editorialFact = relevant[0];
     } else {
-      ctxLines.push('Инструменты и детали звучания НЕ указаны — СТРОГО ЗАПРЕЩЕНО описывать вокал, мелодию, ритм, пульс, грув, подачу или настроение песни.');
+      ctxLines.push('Дополнительные сведения о записи отсутствуют. Не придумывай производство, архивную историю, инструменты или обстоятельства записи; можно говорить только об артисте, названии и теме программы.');
     }
   }
   if (isRu && !authoredDialogue) {
-    ctxLines.push('Правила короткого включения в середине часа: РОВНО 2 короткие информативные реплики по одному предложению (ведущий и соведущий). 1) Первый спикер делает чистый FM бэк-анонс: называет только что прозвучавший трек и исполнителя (плюс год выпуска, альбом или страну, если они указаны в проверенной карточке выше) — СТРОГО БЕЗ выдуманных оценок звука, вокала, мелодии, пульса или «без лишней громкости/суеты». 2) Второй спикер коротко отмечает середину часа программы и переходит к следующему блоку музыки. Про чат и заказы НЕ упоминайте.');
+    ctxLines.push('Правила короткого включения в середине часа: РОВНО 2 короткие информативные реплики по одному предложению (ведущий и соведущий). Первый спикер называет отзвучавший трек и исполнителя и может добавить только одну проверенную дополнительную деталь. Второй коротко возвращает слушателя к следующему музыкальному блоку. СТРОГО БЕЗ выдуманных оценок звука, вокала, мелодии, пульса, производства или архивной истории.');
   }
   const evidenceRefs = [...new Set([
     ...populatedEvidenceRefs(dialogueEvidence),

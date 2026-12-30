@@ -8,6 +8,7 @@ import { soulBrief } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { episodeBriefPrompt, type EpisodeBrief, type EpisodeBriefPromptView } from '../../../broadcast/episode-brief.js';
 import { midshowDialogueRules, midshowSkillDialogueSchema } from './dialogue.js';
+import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
 
 interface CastPersona {
   id: string;
@@ -58,7 +59,7 @@ export function cohostedSkillSchema(cast: CastPersona[], options: {
 
 function castBlock(host: CastPersona, guests: CastPersona[]): string {
   const entry = (persona: CastPersona, role: string) =>
-    `- ${persona.id} — ${persona.name || persona.id} (${role}): ${soulBrief(persona.soul) || 'no notes'}`;
+    `- ${persona.id} — ${persona.name || persona.id} (${role}): ${stripEpisodeCta(soulBrief(persona.soul)) || 'no notes'}`;
   return [entry(host, 'HOST'), ...guests.map((guest) => entry(guest, 'GUEST CO-HOST'))].join('\n');
 }
 
@@ -85,7 +86,7 @@ The active cast (persona id — name (role): voice notes), in required speaking 
 ${castBlock(host, guests)}
 
 Skill "${capability.kind || 'discussion'}" brief:
-${capability.desc || ''}
+${stripEpisodeCta(capability.desc)}
 
 Rules:
 - ${contributionRule}

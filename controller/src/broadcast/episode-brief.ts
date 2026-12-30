@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProgrammeFormat } from './programme-format.js';
+import { stripEpisodeCta } from './episode-cta.js';
 
 const TEXT_MAX = 320;
 const QUESTION_MAX = 240;
@@ -45,7 +46,7 @@ export interface EpisodeBriefPromptView {
 
 function clip(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/\s+/g, ' ').trim().slice(0, max);
+  return stripEpisodeCta(value).slice(0, max);
 }
 
 export function clipEpisodeBriefDraft(raw: unknown): unknown {
@@ -152,9 +153,9 @@ export function episodeBriefIsCurrent(
 
 export function episodeBriefForPrompt(brief: EpisodeBrief): EpisodeBriefPromptView {
   return {
-    topic: brief.topic,
-    mainQuestion: brief.mainQuestion,
-    facts: brief.facts.map(fact => fact.text),
+    topic: stripEpisodeCta(brief.topic),
+    mainQuestion: stripEpisodeCta(brief.mainQuestion),
+    facts: brief.facts.map(fact => stripEpisodeCta(fact.text)).filter(Boolean),
   };
 }
 

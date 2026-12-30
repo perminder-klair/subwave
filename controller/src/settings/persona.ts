@@ -22,6 +22,7 @@ import { steerActiveAt, type Steer } from '../schemas/steer.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
+import { stripEpisodeCta } from '../broadcast/episode-cta.js';
 
 // DJ mode makes a persona behave like a working radio DJ rather than a
 // between-track narrator: it back-announces AND teases what's next, runs
@@ -523,7 +524,7 @@ export function renderDjPrompt(persona: unknown, ctx: unknown = {}) {
   // !/? change meaning, so all of those pass through untouched. A custom
   // template without "{soul}." supplies no punctuation of its own, so the
   // soul keeps whatever it ends with.
-  const rawSoulText = (((p?.soul as string) || DJ_SOULS[0])).trim();
+  const rawSoulText = stripEpisodeCta(((p?.soul as string) || DJ_SOULS[0]).trim());
   const soulText = tpl.includes('{soul}.')
     ? rawSoulText.replace(/(?<!\.)\.$/, '').trim()
     : rawSoulText;
@@ -539,12 +540,12 @@ export function renderDjPrompt(persona: unknown, ctx: unknown = {}) {
     const lang = String(p?.language || '').trim();
     // {language} stays the PRIMARY name; the template has no placeholder for
     // a mix, so a multilingual persona gets the stock directive appended.
-    return rendered.replaceAll('{language}', lang || 'English')
+    return stripEpisodeCta(rendered.replaceAll('{language}', lang || 'English')
       + (personaLanguages(persona).mix.length
         ? languageDirective(persona)
-        : `\n\nIMPORTANT: ${spokenProperNounDirective(persona)}`) + tone + house;
+        : `\n\nIMPORTANT: ${spokenProperNounDirective(persona)}`) + tone + house);
   }
-  return rendered + languageDirective(persona) + tone + house;
+  return stripEpisodeCta(rendered + languageDirective(persona) + tone + house);
 }
 
 // Station house rules — the operator's per-station rules that must reach EVERY
@@ -558,7 +559,7 @@ export function renderDjPrompt(persona: unknown, ctx: unknown = {}) {
 // structured output has internal fields the rules must not leak into).
 // Returns '' when unset, keeping default installs byte-identical everywhere.
 function houseRulesBlock(scope: string): string {
-  const rules = String(peek()?.djHouseRules ?? '').trim();
+  const rules = stripEpisodeCta(peek()?.djHouseRules);
   if (!rules) return '';
   return `\n\nStation house rules — ${scope}:\n${rules}`;
 }
@@ -625,7 +626,7 @@ export function agentPersonaPreamble(persona) {
   // Close the soul as a sentence: this preamble runs straight into the next
   // block, so a soul without terminal punctuation left the opener dangling
   // mid-sentence (the scripted path's template adds its own "." instead).
-  const rawSoul = String(persona?.soul || '').trim();
+  const rawSoul = stripEpisodeCta(persona?.soul);
   const soul = rawSoul && !/[.!?…]$/.test(rawSoul) ? `${rawSoul}.` : rawSoul;
   const station = peek()?.station || DEFAULTS.station;
   // Agent output is structured (ids, reasons, kinds) — bind the rules to the

@@ -15,6 +15,7 @@ import { countRuChatMentions, findRuSpeechViolations, hasRuDoubleSignoff, isRuss
 import { clipEpisodeBriefDraft, episodeBriefDraftSchema, episodeBriefPrompt, type EpisodeBrief } from '../../../broadcast/episode-brief.js';
 import { programmeFormatPrompt } from '../../../broadcast/programme-format.js';
 import { impressionGroundingRule } from './dialogue.js';
+import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
@@ -72,14 +73,14 @@ const TOPIC_MAX = 240;
 function clipPlanText(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const out = { ...(raw as Record<string, unknown>) };
-  out.angle = clipText(out.angle, ANGLE_MAX);
-  out.introNote = clipText(out.introNote, NOTE_MAX);
-  out.outroNote = clipText(out.outroNote, NOTE_MAX);
+  out.angle = clipText(stripEpisodeCta(out.angle), ANGLE_MAX);
+  out.introNote = clipText(stripEpisodeCta(out.introNote), NOTE_MAX);
+  out.outroNote = clipText(stripEpisodeCta(out.outroNote), NOTE_MAX);
   out.episodeBrief = clipEpisodeBriefDraft(out.episodeBrief);
   if (Array.isArray(out.features)) {
     out.features = out.features.map((f) =>
       f && typeof f === 'object' && !Array.isArray(f)
-        ? { ...(f as Record<string, unknown>), topic: clipText((f as Record<string, unknown>).topic, TOPIC_MAX) }
+        ? { ...(f as Record<string, unknown>), topic: clipText(stripEpisodeCta((f as Record<string, unknown>).topic), TOPIC_MAX) }
         : f);
   }
   return out;
@@ -110,7 +111,7 @@ export const planSchema = (maxFeatures: number) => z.preprocess(clipPlanText, z.
 // word-capped.
 const MENU_DESC_MAX = 160;
 function menuDesc(text: string): string {
-  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  const flat = stripEpisodeCta(text);
   const sentence = (flat.match(/^.*?[.!?](?=\s|$)/) || [flat])[0];
   if (sentence.length <= MENU_DESC_MAX) return sentence;
   return `${sentence.slice(0, MENU_DESC_MAX).replace(/\s+\S*$/, '')}…`;
@@ -145,8 +146,8 @@ export function programmePlanSystem(language?: string, show: any = null): string
   const langClause = language
     ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut", and never use clichés like «без лишних слов».`
     : "";
-  const audienceClause = " CRITICAL GROUNDING: You do NOT see or control the tracklist. NEVER promise specific countries, regions, or songs (like Iceland, Caribbean, acoustic finale, or holiday specials) in angle/introNote/outroNote, and NEVER invent fictional band/studio stories in feature.topic (for music-story skills, write a short brief to dig into whichever artist/track is playing on air). Keep outroNote a simple, natural sign-off without assuming what the final song sounds like.";
-  return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan and one EpisodeBrief. The openingHook must promise the mainQuestion without listing genres or inviting chat; the feature blocks must develop that question; closingCallback must return to it. Keep facts in the plan limited to supplied verified episode-source data, and put missing knowledge in uncertainties. Never invent biography, credits, quotes, meetings, concerts, personal experience, listener messages, callers, guest presence, future releases or playout.${langClause}${audienceClause} Notes are internal editorial cues for a live human-sounding host — concrete, natural, grounded in the brief. Never promise a specific sound or rundown. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}${programmeFormatPrompt(show)}`;
+  const audienceClause = " CRITICAL GROUNDING: You do NOT see or control the tracklist. NEVER promise specific countries, regions, or songs (like Iceland, Caribbean, acoustic finale, or holiday specials) in angle/introNote/outroNote, and NEVER invent fictional band/studio stories in feature.topic (for music-story skills, write a short brief to dig into whichever artist/track is playing on air). Keep outroNote focused on the episode callback without assuming what the final song sounds like.";
+  return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan and one EpisodeBrief. The openingHook must promise the mainQuestion without listing genres; the feature blocks must develop that question; closingCallback must return to it. Keep facts in the plan limited to supplied verified episode-source data, and put missing knowledge in uncertainties. Never invent biography, credits, quotes, meetings, concerts, personal experience, listener messages, callers, guest presence, future releases or playout.${langClause}${audienceClause} Notes are internal editorial cues for a live human-sounding host — concrete, natural, grounded in the brief. Never promise a specific sound or rundown. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}${programmeFormatPrompt(show)}`;
 }
 
 // `skillKinds` is the capability menu the plan may build features from
@@ -172,7 +173,7 @@ export async function generateProgrammePlan({
 
   const promptLines = [
     `The show: "${show.name}"${spanHours > 1 ? ` — ${spanHours} hours on air` : ' — one hour on air'}.`,
-    show.topic ? `Standing brief: ${show.topic}` : 'Standing brief: (none — build the episode from the moment and the cast)',
+    stripEpisodeCta(show.topic) ? `Standing brief: ${stripEpisodeCta(show.topic)}` : 'Standing brief: (none — build the episode from the moment and the cast)',
     cast,
     previousAngle ? `Last episode's angle (take a DIFFERENT one today): ${previousAngle}` : null,
     kindsClause,
@@ -214,8 +215,10 @@ export function narrowPlanKinds<T extends { features?: { kind?: string | null }[
 // ---------------------------------------------------------------------------
 
 function planClause(plan: any, note: string | null) {
-  if (!plan?.angle) return '';
-  return `\nToday's focus: ${plan.angle}${note ? `\nFor this moment: ${note}` : ''}`;
+  const angle = stripEpisodeCta(plan?.angle);
+  const cleanNote = stripEpisodeCta(note);
+  if (!angle) return '';
+  return `\nToday's focus: ${angle}${cleanNote ? `\nFor this moment: ${cleanNote}` : ''}`;
 }
 
 // The three solo beats' task lines are exported pure builders so the grounding
@@ -223,12 +226,13 @@ function planClause(plan: any, note: string | null) {
 // merely that the constant exists — a constant nothing appends is the exact
 // regression this guards against.
 export function introTask({ show, plan = null, speaker = null, episodeSubject = null, episodeBrief = null }: any): string {
-  const brief = show?.topic ? ` The show's brief: ${show.topic}.` : '';
+  const cleanTopic = stripEpisodeCta(show?.topic);
+  const brief = cleanTopic ? ` The show's brief: ${cleanTopic}.` : '';
   // A chosen but ungrounded subject, while the plan is still pending (#2321).
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}${arc}\n` +
-    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Set up the episode's question naturally, not a genre list, CTA, studio breakdown or case study. ${impressionGroundingRule(speaker?.language)} NEVER read producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
+    `Briefly and naturally welcome listeners and introduce the show (e.g. «шоу „${show.name}“» or «программа „${show.name}“»). Set up the episode's question naturally, not as a genre list, studio breakdown or case study. ${impressionGroundingRule(speaker?.language)} NEVER read producer cues or rubric labels aloud. ${lengthPhrase('link', speaker)}. A real FM host starting the hour, not an announcer reading a rundown. ${PROGRAMME_GROUNDING_RULE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, episodeBrief = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
@@ -237,7 +241,7 @@ export async function generateProgrammeIntro({ show, plan = null, episodeBrief =
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS });
   ctxLines.push(introTask({ show, plan, episodeBrief, speaker, episodeSubject }));
   if (isRu) {
-    ctxLines.push('Открой тему и вопрос выпуска, не перечисляй жанры и не упоминай чат, заявки или приглашения. Без приветствий по времени суток («добрый вечер/утро/день»).');
+    ctxLines.push('Открой тему и вопрос выпуска, не перечисляй жанры. Без приветствий по времени суток («добрый вечер/утро/день»).');
   }
   return djText({
     system: djSystem(speaker),
@@ -263,7 +267,7 @@ export async function generateProgrammeOutro({ show, plan = null, episodeBrief =
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS });
   ctxLines.push(outroTask({ show, plan, episodeBrief, speaker, nextShowName }));
   if (isRu) {
-    ctxLines.push('Закрой час спокойно и просто: без выдуманных итогов, без повторных приглашений в чат и без дежурного «спасибо, что были с нами».');
+    ctxLines.push('Закрой содержательную часть спокойно и просто: без выдуманных итогов и дежурного «спасибо, что были с нами».');
   }
   return djText({
     system: djSystem(speaker),
@@ -285,7 +289,7 @@ export async function generateProgrammeOutro({ show, plan = null, episodeBrief =
 // covering the on-air framing that clause never spoke to.
 export function featureTask({ show, topic, plan = null, speaker = null, episodeBrief = null }: any): string {
   const arc = episodeBrief ? `\n${episodeBriefPrompt(episodeBrief)}` : '';
-  return `Task: the feature segment of your show "${show.name}". Today's feature: ${topic}.${plan?.angle ? ` Today's focus: ${plan.angle}.` : ''}${arc}\n` +
+  return `Task: the feature segment of your show "${show.name}". Today's feature: ${stripEpisodeCta(topic)}.${stripEpisodeCta(plan?.angle) ? ` Today's focus: ${stripEpisodeCta(plan?.angle)}.` : ''}${arc}\n` +
     `Develop the relevant part of the discussion and its question in character — concrete and specific, something a listener leaves knowing or feeling. ${lengthPhrase('segment', speaker)}. Only what you actually know: no invented dates, quotes, statistics; no invented biography, credits, meetings, concerts, listener messages, personal experience, guest presence, or events. ${impressionGroundingRule(speaker?.language)} ${PROGRAMME_GROUNDING_RULE}`;
 }
 
@@ -362,18 +366,18 @@ export function exchangeContextLines({
   beat, show, plan = null, context = null, recap = null, recentOpeners = null, episodeSubject = null, episodeBrief = null,
 }: ExchangeContextArgs): string[] {
   const ctxLines = buildContextLines(context, { contextFields: PROGRAMME_CONTEXT_FIELDS });
-  if (show?.topic) {
+  if (stripEpisodeCta(show?.topic)) {
     ctxLines.push(isRussianShowName(show?.name)
-      ? `Внутренняя справка о программе (только ориентир по музыке часа, НЕ пересказывай и НЕ зачитывай список жанров вслух): ${show.topic}`
-      : `The show's brief: ${show.topic}`);
+      ? `Внутренняя справка о программе (только ориентир по музыке часа, НЕ пересказывай и НЕ зачитывай список жанров вслух): ${stripEpisodeCta(show?.topic)}`
+      : `The show's brief: ${stripEpisodeCta(show?.topic)}`);
   }
-  if (plan?.angle) ctxLines.push(`Today's focus: ${plan.angle}`);
+  if (stripEpisodeCta(plan?.angle)) ctxLines.push(`Today's focus: ${stripEpisodeCta(plan?.angle)}`);
   else if (beat !== 'outro' && episodeSubject) ctxLines.push(namedSubjectLine(String(episodeSubject)));
   // The intro's producer note rides with the angle, as in the solo intro's
   // planClause: an opening that withheld the angle (preparationOpening) gets no
   // note written alongside it either.
   const note = beat === 'outro' ? plan?.outroNote : plan?.angle ? plan?.introNote : null;
-  if (note) ctxLines.push(`For this moment: ${note}`);
+  if (stripEpisodeCta(note)) ctxLines.push(`For this moment: ${stripEpisodeCta(note)}`);
   if (episodeBrief) ctxLines.push(episodeBriefPrompt(episodeBrief));
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);
@@ -397,15 +401,15 @@ export async function generateProgrammeExchange({
   // per cast member, and the block places people in the room rather than
   // handing each of them their whole character document.
   const castBlock = [
-    `- ${host.id} — ${host.name} (HOST): ${soulBrief(host.soul) || 'no notes'}`,
-    ...guests.map((g: any) => `- ${g.id} — ${g.name} (GUEST): ${soulBrief(g.soul) || 'no notes'}`),
+    `- ${host.id} — ${host.name} (HOST): ${stripEpisodeCta(soulBrief(host.soul)) || 'no notes'}`,
+    ...guests.map((g: any) => `- ${g.id} — ${g.name} (GUEST): ${stripEpisodeCta(soulBrief(g.soul)) || 'no notes'}`),
   ].join('\n');
 
   const isRu = isRussianPersona(host);
   const beatTask = isRu
     ? (beat === 'outro'
-      ? `Финал программы «${show.name}»: 2–5 коротких живых реплик. Вернитесь к вопросу выпуска естественным выводом; отличайте свою оценку от того, что действительно известно. Не выдумывайте итог, гостей, встречи, цитаты или события.${nextShowName ? ` Коротко назовите следующую программу «${nextShowName}».` : ''} Прощается один последний спикер; не упоминайте чат и не обещайте дальнейший эфир.`
-      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу и естественно поставьте вопрос выпуска, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Не упоминайте чат и заявки. Без приветствий по времени суток.`)
+      ? `Финал программы «${show.name}»: 2–5 коротких живых реплик. Вернитесь к вопросу выпуска естественным выводом; отличайте свою оценку от того, что действительно известно. Не выдумывайте итог, гостей, встречи, цитаты или события.${nextShowName ? ` Коротко назовите следующую программу «${nextShowName}».` : ''} Содержательную часть заканчивает последний спикер; не обещайте дальнейший эфир.`
+      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу и естественно поставьте вопрос выпуска, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Без приветствий по времени суток.`)
     : (beat === 'outro'
       ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
       : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`);
@@ -454,12 +458,8 @@ export async function generateProgrammeExchange({
         v.push(`в открытии не названа программа «${show.name}»`);
       }
       const chatMentions = countRuChatMentions(ls);
-      if (beat === 'intro' && chatMentions > 1) {
-        v.push('чат/заказы упомянуты более чем в одной реплике (оставь упоминание чата строго у одного спикера)');
-      }
-      if (beat === 'outro' && chatMentions > 0) {
-        v.push('приглашение в чат в закрытии шоу');
-      }
+      if (beat === 'intro' && chatMentions > 0) v.push('служебное приглашение попало в открытие шоу');
+      if (beat === 'outro' && chatMentions > 0) v.push('служебное приглашение попало в содержание финала');
       if (beat === 'outro' && hasRuDoubleSignoff(ls)) {
         v.push('двойное прощание в двух репликах подряд (попрощаться должен только последний спикер)');
       }

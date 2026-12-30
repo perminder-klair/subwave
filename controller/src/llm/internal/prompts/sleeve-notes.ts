@@ -146,8 +146,9 @@ export function sleeveNotesFor(
   const club = lookupClubTrackMeta(track);
   const rawAlbum = text(track?.album);
   const title = text(track?.title);
+  const rejectTitleDuplicate = opts.russian ? title : undefined;
   const album = cleanRuTrackTitle(
-    rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase()) && !isRuPlaceholderAlbum(rawAlbum, track?.artist, title)
+    rawAlbum && !PLACEHOLDER_ALBUMS.has(rawAlbum.toLocaleLowerCase()) && !isRuPlaceholderAlbum(rawAlbum, track?.artist, rejectTitleDuplicate)
       ? rawAlbum
       : text(club?.album),
     track?.artist,
@@ -157,7 +158,7 @@ export function sleeveNotesFor(
     album &&
     albumLower !== title.toLocaleLowerCase() &&
     !PLACEHOLDER_ALBUMS.has(albumLower) &&
-    !isRuPlaceholderAlbum(album, track?.artist, title) &&
+    !isRuPlaceholderAlbum(album, track?.artist, rejectTitleDuplicate) &&
     !albumIsCompilation(track)
   ) {
     notes.push(`Album: ${album}.`);
@@ -240,8 +241,38 @@ export function contextSleeveNotesFor(
 export function selectSleeveNotes(
   notes: readonly string[],
   includeReleaseYear = true,
+  relevance: { showName?: unknown; showTopic?: unknown } = {},
 ): string[] {
-  return (includeReleaseYear ? notes : notes.filter((note) => !note.startsWith('Release year:'))).slice(0, 7);
+  const topic = `${String(relevance.showName ?? '')} ${String(relevance.showTopic ?? '')}`
+    .toLocaleLowerCase()
+    .normalize('NFKC');
+  const instrumentRelevant = (note: string) => {
+    if (!note.startsWith('Notable instruments:')) return true;
+    const instruments = note
+      .replace(/^Notable instruments:\s*/i, '')
+      .replace(/\.$/, '')
+      .toLocaleLowerCase()
+      .normalize('NFKC');
+    const families = [
+      /trumpet|труб|духов/,
+      /saxophone|саксофон/,
+      /guitar|гитар/,
+      /piano|фортепиан|роял/,
+      /keyboard|клавиш/,
+      /violin|скрип/,
+      /cello|виолонч/,
+      /flute|флейт/,
+      /banjo|банджо/,
+      /harmonica|гармон/,
+      /accordion|аккордеон/,
+      /sitar|ситар/,
+      /organ|орган/,
+    ];
+    return families.some(pattern => pattern.test(instruments) && pattern.test(topic));
+  };
+  return (includeReleaseYear ? notes : notes.filter((note) => !note.startsWith('Release year:')))
+    .filter(instrumentRelevant)
+    .slice(0, 1);
 }
 
 // A release year remains a verified library fact even when it is not useful

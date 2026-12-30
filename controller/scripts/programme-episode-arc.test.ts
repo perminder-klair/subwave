@@ -54,7 +54,7 @@ try {
     }
 
     const intro = introTask({ show, plan: null, episodeBrief: brief });
-    assert.match(intro, /not a genre list|не перечисляй жанры|Set up the episode's question/i);
+    assert.match(intro, /not as a genre list|не перечисляй жанры|Set up the episode's question/i);
     assert.doesNotMatch(intro, /чат лобби|заявки можно оставить/i);
     assert.match(outroTask({ show, episodeBrief: brief }), /return to the episode's question/i);
     assert.match(programmePlanSystem('Russian', show), new RegExp(format!.showName));

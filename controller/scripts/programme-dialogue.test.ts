@@ -308,7 +308,7 @@ assert.match(russianImpressionRule, /не больше одной лёгкой �
 assert.doesNotMatch(russianImpressionRule, /мне кажется|для меня|согласен|может быть|это наблюдение, а не факт/i);
 assert.match(rules, /Never invent biography/);
 assert.match(rules, /question, answer, reaction, challenge, or callback/);
-assert.match(rules, /CTA is not a valid turn/);
+assert.doesNotMatch(rules, /CTA|call-to-action|чат|заявк/i);
 assert.match(rules, /replyTo/);
 assert.match(rules, new RegExp(`${MIDSHOW_MAX_TURN_CHARS}`));
 assert.match(rules, new RegExp(`${MIDSHOW_MAX_TURN_SENTENCES} sentences`));

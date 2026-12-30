@@ -17,6 +17,7 @@ import type { Persona } from './queue/types.js';
 import { leaningsBlindPickReason } from './dj-agent/leanings-review.js';
 import { pickNoteLanguage } from './dj-agent/pick-reason-language.js';
 import { normalizeEpisodeBrief, type EpisodeBrief } from './episode-brief.js';
+import { stripEpisodeCta } from './episode-cta.js';
 
 // Type-only import, erased at runtime, so no cycle with context.ts.
 export type SessionContext = Awaited<ReturnType<typeof getFullContext>> & { episodeOccurrenceId?: string | null };
@@ -71,6 +72,7 @@ interface ProgrammeEpisode {
   episodeBrief?: EpisodeBrief;
   beats?: Record<string, boolean>;
   introAiredAt: string | null;
+  ctaQueuedAt?: string;
 }
 
 export interface ProgrammeState extends ProgrammeEpisode {
@@ -90,6 +92,8 @@ export interface RolledFrom {
   sameHost?: boolean;
   /** Saved source data for the outgoing sign-off, never its raw speech. */
   episodeEditorial?: string;
+  episodeProgramme?: boolean;
+  episodeCtaQueued?: boolean;
 }
 
 // A mic-pass armed while the final outgoing track is on air. Look-ahead is
@@ -216,7 +220,8 @@ function scenarioOf(ctx: SessionContext): Scenario {
 
 function scenarioText(s: Session) {
   if (s.kind === 'show') {
-    return `Show "${s.show?.name}" begins${s.show?.topic ? ` — theme: ${s.show.topic}` : ''}.` +
+    const topic = stripEpisodeCta(s.show?.topic);
+    return `Show "${s.show?.name}" begins${topic ? ` — theme: ${topic}` : ''}.` +
            ` Host: ${s.persona?.name || 'the DJ'}.`;
   }
   const sc = s.scenario;
@@ -599,6 +604,8 @@ function stampRolledFrom(next: Session, prev: Session) {
         at: Date.now(),
         sameHost: sameHostShowChange,
         episodeEditorial: prev.episodeEditorial || '',
+        episodeProgramme: Boolean(prev.programme),
+        episodeCtaQueued: Boolean(prev.programme?.ctaQueuedAt),
       }
     : null;
 }
@@ -715,6 +722,27 @@ export function getBoundaryProgramme(): ProgrammeState | null {
   return _session?.boundaryHandoff?.programme ?? null;
 }
 
+export function programmeCtaQueued(): boolean {
+  return Boolean(_session?.programme?.ctaQueuedAt);
+}
+
+export function markProgrammeCtaQueued(at: Date = new Date()) {
+  if (!_session?.programme || _session.programme.ctaQueuedAt) return;
+  _session.programme.ctaQueuedAt = at.toISOString();
+  if (_session.boundaryHandoff) _session.boundaryHandoff.episodeCtaQueued = true;
+  schedulePersist();
+}
+
+export function markHandoffCtaQueued() {
+  const handoff = _session?.boundaryHandoff || _session?.rolledFrom;
+  if (!handoff) return;
+  handoff.episodeCtaQueued = true;
+  if (_session?.boundaryHandoff && _session.programme) {
+    _session.programme.ctaQueuedAt ||= new Date().toISOString();
+  }
+  schedulePersist();
+}
+
 export function attachBoundaryProgramme(programme: ProgrammeState, immediate = false) {
   if (!_session?.boundaryHandoff || _session.boundaryHandoff.aired) return;
   _session.boundaryHandoff.programme = programme;
@@ -760,6 +788,8 @@ export function armBoundaryHandoff(
     aired: false,
     at: Date.now(),
     episodeEditorial: _session.episodeEditorial || '',
+    episodeProgramme: Boolean(_session.programme),
+    episodeCtaQueued: Boolean(_session.programme?.ctaQueuedAt),
   };
   schedulePersist();
   return true;

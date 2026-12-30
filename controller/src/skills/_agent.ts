@@ -33,6 +33,7 @@ import { skillEligible } from './eligibility.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, standDownReason, type GroundingIssue } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import type { ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
+import { stripEpisodeCta } from '../broadcast/episode-cta.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
@@ -459,7 +460,7 @@ function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { fo
   let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
-  if (brief) situation += `\n\n${brief}`;
+  if (stripEpisodeCta(brief)) situation += `\n\n${stripEpisodeCta(brief)}`;
   return situation;
 }
 
@@ -510,7 +511,7 @@ ${onAirLocationGrounding()}
 
 Your job: decide whether to air ONE between-track "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
 
-${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
+${stripEpisodeCta(cap.desc)}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
 }
 
 // Wall-clock guard for the simple path's single djObject call: djObject has no
@@ -801,7 +802,7 @@ ${onAirLocationGrounding()}
 
 The operator asked you to air ONE ${cap.kind} segment now — ${mandate} You are NOT choosing music.
 
-${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
+${stripEpisodeCta(cap.desc)}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
 }
 
 // The operator-override variant of directorAgent. Two module-level agents rather
@@ -980,7 +981,7 @@ export async function runCapability(
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
   const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) })
-    + (brief ? `\n\n${brief}` : '');
+    + (stripEpisodeCta(brief) ? `\n\n${stripEpisodeCta(brief)}` : '');
   const sources = runSources(situation);
 
   // Whether this skill may stand down at all: decided once, applied identically
@@ -1061,7 +1062,7 @@ export async function runCapability(
     return standDown(object?.reason?.trim() || 'nothing usable to write the segment from');
   }
 
-  const text = object?.text?.trim();
+  const text = stripEpisodeCta(programmeEvidence ? object?.text : object?.text?.trim());
   if (!text) {
     // A grounded skill returning nothing has effectively declined: same silence,
     // and a red booth-log error would be wrong. Anything else is a real failure.

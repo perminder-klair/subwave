@@ -10,6 +10,7 @@ import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { writingForLater } from '../../../broadcast/placed-line.js';
 import { spokenContext } from '../../../settings.js';
 import { dateDetailFor, fullDateText, type DateDetail } from '../../../broadcast/date-policy.js';
+import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
 import { isRussianShowName } from './ru-speech-guard.js';
 
 // Narrative angles per call type. One is picked at random and injected into the
@@ -251,12 +252,14 @@ export function buildContextLines(
     lines.push(`Festival: ${context.festival.name}${note}`);
   }
   if (on('show') && context?.activeShow) {
-    const topic = context.activeShow.topic ? ` — ${context.activeShow.topic}` : '';
+    const cleanTopic = stripEpisodeCta(context.activeShow.topic);
+    const topic = cleanTopic ? ` — ${cleanTopic}` : '';
     // A programme episode's angle (set by the producer plan, riding on
     // getFullContext) keeps mid-show links and segments on today's line, not
     // just the standing brief.
     // RADIO-39: Russian shows rely on real track cards and show briefs rather than invented producer episode angles.
-    const angle = context.activeShow.episodeAngle && !isRussianShowName(context.activeShow.name) ? ` Today's focus: ${context.activeShow.episodeAngle}.` : '';
+    const cleanAngle = stripEpisodeCta(context.activeShow.episodeAngle);
+    const angle = cleanAngle && !isRussianShowName(context.activeShow.name) ? ` Today's focus: ${cleanAngle}.` : '';
     // The pinned moods already steer the pick pool via dominantMood, but the
     // talk prompts never saw them — say them here so the delivery follows the
     // show's brief, not the hour's default.

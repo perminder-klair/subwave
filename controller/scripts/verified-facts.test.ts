@@ -26,7 +26,7 @@ assert.deepEqual(contextSleeveNotesFor(track(), 'First station play.').slice(0, 
   'First station play.', 'Album: After Laughter Comes Tears.',
 ], 'a qualifying first play must not be displaced by routine album/year metadata');
 assert.deepEqual(selectSleeveNotes(sleeveNotesFor(track())), [
-  'Album: After Laughter Comes Tears.', 'Release year: 1964.',
+  'Album: After Laughter Comes Tears.',
 ]);
 assert.deepEqual(selectSleeveNotes(sleeveNotesFor(track()), false), [
   'Album: After Laughter Comes Tears.',
@@ -96,6 +96,9 @@ assert.match(prompt, /day of week is for accuracy, not generic atmosphere/);
 assert.match(prompt, /First station play” is not a premiere or a world premiere/);
 assert.match(prompt, /Prefer a plain, accurate introduction to invented atmosphere/);
 assert.match(prompt, /must never be a closing or end-of-segment tag/);
+assert.match(prompt, /at most one supplied Sleeve Note/);
+assert.match(prompt, /- Album: After Laughter Comes Tears/);
+assert.doesNotMatch(prompt, /- Release year: 1964/);
 assert.match(prompt, /Approximate air time: around half past 8pm/);
 assert.match(prompt, /Current show: "Night Drive"/);
 assert.match(prompt, /Track on air:\n- After Laughter \(Comes Tears\) by Wendy Rene/);

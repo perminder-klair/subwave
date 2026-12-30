@@ -10,6 +10,7 @@ import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { groundingDecision, isSourceRubric, requiresGrounding, type GroundingIssue } from './abstain-policy.js';
 import type { ProgrammeFeatureEvidence } from '../broadcast/programme-feature-context.js';
 import { episodeBriefEvidenceRefs } from '../broadcast/episode-brief.js';
+import { stripEpisodeCta } from '../broadcast/episode-cta.js';
 import {
   MIDSHOW_MAX_TURN_CHARS,
   MIDSHOW_MAX_TURN_SENTENCES,
@@ -228,7 +229,9 @@ export async function runCohostedCapability({
   const mapCohostLines = (raw: CohostedObject) => (raw?.lines || []).map((line) => ({
     persona: byId.get(String(line.speaker || '')),
     speaker: String(line.speaker || ''),
-    text: isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim(),
+    text: programmeEvidence
+      ? stripEpisodeCta(isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim())
+      : (isRu ? sanitizeRuSpokenLine(line.text) : String(line.text || '').trim()),
     turnKind: line.turnKind,
     intent: line.intent,
     replyTo: line.replyTo,

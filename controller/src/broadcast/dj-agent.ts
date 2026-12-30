@@ -53,6 +53,8 @@ import { dropEchoedLink, enqueuePick, generatePickLink, trackFields, trimLinkToI
 import { promptHandover } from './host-name-guard.js';
 import { advanceRun, notePickShow, runActive } from './dj-agent/runs.js';
 import { prepareEpisodeContext, preparationOpening, showPreparation } from './show-preparation.js';
+import { finalizeEpisodeText, stripEpisodeCta } from './episode-cta.js';
+import { standInToken } from './stand-in-policy.js';
 import { prepareShortlistSearches } from './shortlist-search-preparation.js';
 import { pickSchemaBase, pickSystem, requestSchema, requestSystem, resolveEditorialLeanings, transitionChoiceNudge, type EditorialLeaningsContext } from './dj-agent/schemas.js';
 import { agenticDiscoverySelectionReason, agenticSelectionReason, agenticTrackRef, plainAgenticSelectionReason, resolveAgenticLeaningsUsage, verifiedAgenticReason, type AgenticPickResolution } from './dj-agent/leanings-review.js';
@@ -2569,6 +2571,12 @@ export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps 
         signoffText = null;
       }
     }
+    const needsEpisodeCta = Boolean(pending.episodeProgramme && !pending.episodeCtaQueued);
+    if (needsEpisodeCta) {
+      signoffText = finalizeEpisodeText(standInToken(signoffText) ? '' : signoffText, personaOut);
+    } else if (signoffText) {
+      signoffText = standInToken(signoffText) ? null : stripEpisodeCta(signoffText);
+    }
 
     // 2. Greeting, in the INCOMING persona's voice. It acknowledges the
     //    outgoing presenter by name but does not ingest their raw sign-off:
@@ -2614,6 +2622,7 @@ export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps 
     }
 
     if (aired) {
+      if (needsEpisodeCta) session.markHandoffCtaQueued();
       session.markHandoffQueued();
       logEvent('dj.handoff', { from: personaOut.name, to: personaIn.name, show: showIn });
     }
