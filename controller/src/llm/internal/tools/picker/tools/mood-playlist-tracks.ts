@@ -1,7 +1,7 @@
 import { tool } from 'ai';
 import { allowsMoodPlaylistDiscovery } from '../../../../../music/discovery-policy.js';
 import { z } from 'zod';
-import * as subsonic from '../../../../../music/subsonic.js';
+import * as playlistStore from '../../../../../music/playlists.js';
 import { shuffle } from '../../../../../util/shuffle.js';
 import { cachedPickerSource, pickerSourceAvailable } from '../source-pool-cache.js';
 import { definePickerTool, toolDeadlineResult } from '../defs.js';
@@ -15,12 +15,12 @@ export default definePickerTool({
     inputSchema: z.object({ mood: z.string().min(1) }),
     execute: async ({ mood }, { abortSignal }: { abortSignal?: AbortSignal }) => {
       try {
-        const playlists = await cachedPickerSource('mood-playlists', () => subsonic.getPlaylists({ signal: abortSignal }), undefined, abortSignal);
+        const playlists = await cachedPickerSource('mood-playlists', () => playlistStore.getPlaylists({ signal: abortSignal }), undefined, abortSignal);
         const matched = shuffle(playlists.filter(p => p.name?.toLowerCase().includes(mood.toLowerCase()))).slice(0, 2);
         const rows: any[] = [];
         for (const playlist of matched) {
           abortSignal?.throwIfAborted();
-          try { rows.push(...await cachedPickerSource(`mood-playlist:${playlist.id}`, () => subsonic.getPlaylist(playlist.id, { signal: abortSignal }), undefined, abortSignal)); } catch { /* Try the other playlist. */ }
+          try { rows.push(...await cachedPickerSource(`mood-playlist:${playlist.id}`, () => playlistStore.getPlaylist(playlist.id, { signal: abortSignal }), undefined, abortSignal)); } catch { /* Try the other playlist. */ }
         }
         if (abortSignal?.aborted) return toolDeadlineResult('moodPlaylistTracks');
         const out = collect(rows);

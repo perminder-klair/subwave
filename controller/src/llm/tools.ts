@@ -5,6 +5,7 @@
 export { buildPickerTools, pickerScope, PICKER_TOOLS } from './internal/tools/picker/index.js';
 export type { PickerScope } from './internal/tools/picker/index.js';
 export { PICKER_TOOL_TIMEOUT_MS } from './internal/tools/picker/defs.js';
+export { seedCandidatesOutside } from './internal/tools/picker/seed-steer.js';
 export { waypointCandidatesOutside } from './internal/tools/picker/waypoint-steer.js';
 export { exactRequestIn, exactRequestStop, readExactRequest } from './internal/tools/picker/exact-request.js';
 

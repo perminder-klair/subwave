@@ -30,11 +30,11 @@ after(async () => {
 });
 
 test('every desk route requires admin authentication', async () => {
-  for (const route of [...routes, 'queue-status']) assert.equal((await get(route, false)).status, 401, route);
+  for (const route of [...routes, 'queue-status', 'beat-grid?id=a']) assert.equal((await get(route, false)).status, 401, route);
 });
 
 test('absent tracks and unprepared pairs cannot expose audio', async () => {
-  for (const route of routes) assert.equal((await get(route)).status, 404, route);
+  for (const route of [...routes, 'beat-grid?id=a']) assert.equal((await get(route)).status, 404, route);
   for (const route of routes.slice(3)) {
     assert.equal((await get(route.replace('role=outgoing', 'role=invalid'))).status, 400);
   }
@@ -58,6 +58,44 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
     assert.equal(await overlap({ gridCrossSec: 0 }), 6, 'a grid cross of 0 is no grid cross');
     assert.equal(await overlap({}, { bedded: true, bedDelaySec: 3 }), 0, 'a bed before the next track');
     assert.equal(await overlap({}, { pauseDelaySec: 12 }), 0, 'a pause-and-talk break before it');
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
+test('the desk draws a Stem Beats mix with the handover it was rendered with', async () => {
+  const { current, upcoming } = queue;
+  const timing = { sampleRate: 1000, incomingEntryFrame: 33_000, handoverFrame: 43_000, outgoingEndFrame: 43_000 };
+  const drawn = async (handoverSec?: number) => {
+    queue.current = { track: { id: 'a', crossSec: 6 }, stemBlend: { kind: 'stem-beats', incomingTrackId: 'b', clipSec: 72,
+      clipPath: '/x.wav', beatsPlayback: { timing, style: 'short-exchange', handoverSec } } } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, stemSeam: true }] as unknown as typeof queue.upcoming;
+    const body = await (await get('visual-events?id=a')).json() as { stemTransition: { timing: typeof timing } };
+    return body.stemTransition.timing;
+  };
+  try {
+    assert.deepEqual(await drawn(), timing);
+    assert.deepEqual(await drawn(38.42), { ...timing, handoverFrame: 38_420 });
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
+test('the desk draws a Stem Blend handover from where the last line ends to where the next singer arrives', async () => {
+  const { current, upcoming } = queue;
+  const handover = { beats: 16, lineEndsSec: 8, voiceInSec: 15.5, arrivesSec: 16, outgoingRate: 1, outgoingFrom: [[0, 100]], incomingFrom: [[8, 4]] };
+  const drawn = async (regular: object) => {
+    queue.current = { track: { id: 'a', crossSec: 0.3 }, stemBlend: { kind: 'stem-blend', incomingTrackId: 'b', clipSec: 18,
+      clipPath: '/x.wav', leadPath: '/x-lead.wav', entryPath: '/x-entry.wav', regular } } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, stemSeam: true }] as unknown as typeof queue.upcoming;
+    const { stemTransition: made } = await (await get('visual-events?id=a')).json() as { stemTransition: Record<string, unknown> };
+    return [made.incomingAtSec, made.outgoingUntilSec, made.forecastOffsetSec];
+  };
+  try {
+    assert.deepEqual(await drawn({ style: 'drums-late', handover }), [8, 16, 8]);
+    assert.deepEqual(await drawn({ style: 'drums-late' }), [0, 18, 0]);
   } finally {
     queue.current = current;
     queue.upcoming = upcoming;
@@ -140,5 +178,48 @@ test('waveforms use the stored curve and report missing measurements', async () 
   } finally {
     queue.current = current;
     queue.upcoming = upcoming;
+  }
+});
+
+test('desk grid reads follow late preparation and subsequent revisions', async () => {
+  const settings = await import('../src/settings.js');
+  const { beatThisModelSha256 } = await import('../src/schemas/beat-grid.js');
+  const wasEnabled = settings.get().audio.wholeTrackBeatGrids;
+  const current = queue.current;
+  const sql = db.requireDb();
+  const id = 'desk-late-grid';
+  db.upsertTrackMeta(id, { title: id });
+  try {
+    await settings.update({ audio: { wholeTrackBeatGrids: true } });
+    queue.current = { track: { id } } as typeof queue.current;
+    assert.deepEqual(await (await get(`beat-grid?id=${id}`)).json(),
+      { revision: null, beatsMs: [], downbeatsMs: [] });
+    const grid = {
+      status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+      modelSha256: beatThisModelSha256.small0[0], preprocessingVersion: 1,
+      durationMs: 2000, beatsMs: [0, 500, 1000, 1500], downbeatsMs: [0, 1000],
+      source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
+    };
+    sql.prepare(`INSERT INTO whole_track_beat_grids
+      (track_id, revision, grid_json, encoding_version, status, source_bytes, model, model_sha256)
+      VALUES (?, ?, ?, 0, 'ready', 123, 'small0', ?)`)
+      .run(id, 'first', JSON.stringify(grid), grid.modelSha256);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}`)).json(),
+      { revision: 'first', beatsMs: grid.beatsMs, downbeatsMs: grid.downbeatsMs });
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=first`)).json(),
+      { revision: 'first', unchanged: true });
+    sql.prepare('UPDATE whole_track_beat_grids SET revision = ?, grid_json = ? WHERE track_id = ?')
+      .run('second', JSON.stringify({ ...grid, beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] }), id);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=first`)).json(),
+      { revision: 'second', beatsMs: [10, 510, 1010, 1510], downbeatsMs: [10, 1010] });
+    // The row's columns still name revision 'second', but the grid no longer reads.
+    sql.prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?')
+      .run(JSON.stringify({ ...grid, beatsMs: [1000, 0] }), id);
+    assert.deepEqual(await (await get(`beat-grid?id=${id}&revision=second`)).json(),
+      { revision: null, beatsMs: [], downbeatsMs: [] });
+  } finally {
+    queue.current = current;
+    sql.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    await settings.update({ audio: { wholeTrackBeatGrids: wasEnabled } });
   }
 });

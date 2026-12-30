@@ -431,7 +431,7 @@ export default function ShowsPanel() {
   const tagSuggestions = allTags;
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <section className="card">
         <div className="stack-mobile grid grid-cols-[1fr_auto] items-center gap-4 p-4">
           <div>
@@ -507,7 +507,7 @@ export default function ShowsPanel() {
           summary={filterOn ? `${entries.length} of ${shows.length}` : undefined}
           extraFilters={personas.length > 1 && (
             <Select value={hostSel || ANY_HOST} onValueChange={v => setHostSel(v === ANY_HOST ? '' : v)}>
-              <SelectTrigger className="min-w-0 flex-1 sm:w-[170px] sm:flex-none" aria-label="Filter by host">
+              <SelectTrigger className="min-w-[6.25rem] flex-1 sm:w-[170px] sm:flex-none" aria-label="Filter by host">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

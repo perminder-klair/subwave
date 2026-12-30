@@ -70,6 +70,8 @@ export interface DashStatus {
   listeners?: ListenerCount | number | null;
   streamOnline?: boolean;
   streamBitrate?: number | null;
+  /** `bufferSeconds`: how far listeners sit behind the live edge. */
+  stream?: { bufferSeconds?: number | null } | null;
   activeShow?: ActiveShow | null;
   queue?: QueueState;
   sessionMessages?: SessionTurn[];

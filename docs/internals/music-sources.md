@@ -55,7 +55,7 @@ Decided with it, and still so:
 | `host/activity.ts` | the bounded request feed behind the admin Signal path monitor |
 | `subsonic/` | auth, envelope, one handler per endpoint |
 | `subsonic/coverage.ts` | which optional op each endpoint leans on, and what it does without it |
-| `internal/routes.ts` | `/internal/status`, `/internal/reload`, `/internal/test`, `/internal/activity` for the controller |
+| `internal/routes.ts` | `/internal/status`, `/internal/serving` (what is served, no probe), `/internal/reload`, `/internal/test`, `/internal/activity` for the controller |
 
 ### Rules that are easy to break
 
@@ -77,6 +77,7 @@ Decided with it, and still so:
 - **Plex genre lists refresh behind their readers.** Every Plex song takes its genres from a listing of the whole section, kept ten minutes. An old one is served while the next is read, and kept if that fails, so a slow or failing listing never stops a song read once the first has answered.
 - **A swapped-out source closes after its last request** (`registry.ts holdSource`, `retire`), or after ten minutes. Every save and Rescan rebuilds the source on air, and closing it at the swap cut off a track being downloaded.
 - **Listing playlists reads no songs.** A plugin may answer `playlists()` with `songCount` and `duration` and an empty `songs`; the built-ins do. Reading them all cost one request per playlist, with every track in each.
+- **A merged playlist write needs one track its server can hold.** A playlist lives on one source, so `host/composite.ts` drops the other sources' ids. When that leaves nothing it refuses the write: it used to create an empty playlist, or empty the one being overwritten. An append of only foreign ids is still a no-op, and the controller reports it (`music.md`, the playlist builder). The controller matches the refusal's sentence, so change both together.
 
 ### Plugins and trust
 

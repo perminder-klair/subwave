@@ -207,14 +207,14 @@ export function requestSchema() {
     // and repickRequestFromSeen's comment records the same id-copied-from-the-
     // session-turn signature. requestSystem() says it in prose; the field
     // description is what travels to every provider as the output contract.
-    id: z.string().nullable().describe(`the exact song id returned by one of the discovery tools — never invent or compose ids. ${SEED_NOT_A_PICK_CLAUSE} Null ONLY when kind is "chat"`),
+    id: z.string().nullable().describe(`the exact song id returned by one of the discovery tools — never invent or compose ids. ${SEED_NOT_A_PICK_CLAUSE} Null when kind is "chat", or when kind is "track" and your lookups found no match for the song or artist the listener named or described`),
     ack: z.string().describe('short on-air acknowledgement of the listener, in character — max 20 words; no "thank you for listening" or self-intros'),
   });
   // `kind` is REQUIRED and non-nullable, so coerceModelPayload deliberately
   // leaves it alone when the model omits it ("modelTolerant's fallbacks handle
   // it") and a plain enum would throw the run away. Fall back to 'track' — the
   // pre-existing, already-safe behaviour from before this field existed. Same
-  // precedent as REQUEST_SCHEMA_TOLERANT (llm/internal/prompts/request.ts) and
+  // precedent as requestMatchSchema (llm/internal/prompts/request.ts) and
   // skills/_agent.ts's `segment`.
   const tolerant = { objectFallbacks: { kind: 'track' } };
   // Station voice off (settings.tts.enabled): no spoken intro can air, so the

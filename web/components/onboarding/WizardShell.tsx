@@ -9,6 +9,7 @@ import { useWizard, STEP_LABELS } from './useWizard';
 import { DjStep, LlmStep, NavidromeStep, ReviewStep, TtsStep } from './steps';
 import { SignalChain } from './SignalChain';
 import OnAir from './OnAir';
+import { noMusic } from './wizardMusic';
 
 // Outer chrome for the first-run wizard: sign-in gate (admin creds from .env),
 // the signal chain, the step's body, Back. The last step calls `onDone`, and
@@ -58,13 +59,23 @@ export default function WizardShell({
     );
   }
 
+  // A step fills its form in once, when it opens, so none opens before the
+  // saved station is known (useWizard.ts stationRead).
+  if (!w.stationRead) {
+    return (
+      <div role="status" className="p-8 text-sm text-muted">
+        {w.stationError ? `Couldn't read the station's settings (${w.stationError}). Trying again…` : 'Loading…'}
+      </div>
+    );
+  }
+
   if (done) {
     return (
       <AdminQueryProvider key={w.auth.auth}>
         <OnAir
           stationName={w.data.dj.stationName}
           hosted={hosted}
-          noMusic={w.data.music.mode !== 'router' && !w.data.navidrome.url}
+          noMusic={noMusic(w.data.music, w.data.navidrome, w.data.saved.navidrome, w.data.musicTest)}
         />
       </AdminQueryProvider>
     );
@@ -94,6 +105,11 @@ export default function WizardShell({
 
         <SignalChain steps={w.steps} current={w.stepIdx} reached={w.reached} onGo={w.goto} />
 
+        {w.step && w.retype.includes(w.step) && (
+          <p role="status" className="mb-3 border-l-2 border-vermilion bg-accent-soft px-4 py-2 text-sm text-ink">
+            The page was reloaded. Your answers are still here, but passwords and keys aren&apos;t kept: type this one again.
+          </p>
+        )}
         <div className="border border-ink bg-surface p-6">{body}</div>
 
         {/* Each step owns its validated submit button. A shell-level Next would bypass validation. */}

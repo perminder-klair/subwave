@@ -20,6 +20,11 @@ export interface ClockFace {
   day: boolean;
 }
 
+/** A printed time to the minute, whatever follows the seconds ("9:41:07 pm"). */
+export function withoutSeconds(time: string): string {
+  return time.replace(/(\d+:\d+):\d+/, '$1');
+}
+
 export function clockFace(now: number, tz: string | null, locale: StationLocale): ClockFace {
   const at = (type: Intl.DateTimeFormatPartTypes): number => {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -47,5 +52,5 @@ export function viewerTime(now: number, tz: string | null, locale: StationLocale
       weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(zone ? { timeZone: zone } : {}),
     }).format(new Date(now));
   if (!tz || minute(tz) === minute(viewerTz)) return null;
-  return fmtClock(now, viewerTz, locale).replace(/(\d+:\d+):\d+/, '$1');
+  return withoutSeconds(fmtClock(now, viewerTz, locale));
 }

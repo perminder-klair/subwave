@@ -134,6 +134,13 @@ export function internalRoutes(): Router {
     res.json(await status());
   });
 
+  // What is served now, from memory: `status` probes every source, which a
+  // caller deciding where to save a playlist cannot wait for.
+  router.get('/serving', (_req, res) => {
+    const serving = getSource();
+    res.json({ sources: activeEntries().length, playlists: serving?.capabilities.playlists ?? false });
+  });
+
   // The admin Signal path monitor: recent /rest requests and the source calls
   // each made. Never a query string, id or credential (host/activity.ts).
   router.get('/activity', (_req, res) => {

@@ -81,7 +81,9 @@ export default function PlayerShowcase({ stations = [] }: PlayerShowcaseProps) {
         </span>
       </div>
 
-      {visible.length > 1 && (
+      {/* Up from the start when there are stations to try: it used to arrive with
+          the first answer and push the page down under a reader. */}
+      {stations.length > 1 && (
         <div className={styles.rxBank}>
           <div className={styles.rxKeys} role="tablist" aria-label="Stations">
             {visible.map((s, i) => {

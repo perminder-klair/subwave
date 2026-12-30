@@ -26,7 +26,8 @@ tabs:
   from Assist, see [Request a song from Home Assistant](./homeassistant/README.md).
 - **Webhooks** — the push direction: register outbound HTTP POSTs that fire on
   station events (track changes, likes, requests, on-air segments), with every payload
-  shape documented.
+  shape documented. Each payload names the `station` that sent it, so one receiver
+  can serve several.
 
 ## Building a public station page
 
@@ -43,7 +44,11 @@ an admin credential:
 - `GET /dj` — who is on air *right now* (a scheduled show can put someone other
   than `activePersonaId` behind the mic).
 - `GET /now-playing` — the current track, plus `context.activeShow` with the
-  live show's host and guests already hydrated.
+  live show's host and guests already hydrated. `duration` is the span of its own
+  file the track airs. A stem clip that brings it in or takes it out keeps it on
+  air longer, and `onAirSec` is then that whole time, from the track's start: run
+  a progress bar to `onAirSec` when it is there, else to `duration`. The same
+  pair is on `GET /state`'s `current`.
 - `GET /lyrics/current` — lyrics for the track a listener is hearing, when the
   operator has the Lyrics panel on (see **Lyrics** below).
 - `GET /now-playing/peaks` — waveform bars for the track a listener is hearing
@@ -276,7 +281,8 @@ needs the station password.
   `recent`, `next`). Anything else gets a `409`, so the read cannot walk the
   library. Without `songId` it answers for the on-air track.
 - `cueInMs` and `cueOutMs` are the span of the file this play airs, after the
-  dead-air trim, a length cap, a show-boundary fade or a blend. `null` means
+  dead-air trim, a length cap, a show-boundary fade or a blend, with the part
+  that airs inside the stem clips either side of it. `null` means
   the file's own start or end. The listener's clock (elapsed since the track
   started) is file time less `cueInMs`, so the playhead sits at
   `cueInMs + elapsedMs` on the bars. For `play: "next"` they are a forecast
@@ -289,6 +295,46 @@ needs the station password.
 - The answer holds for the whole play. It carries an `ETag` and
   `Cache-Control: private, no-cache`, so fetch it once when the track changes,
   not on every poll; a repeat with `If-None-Match` gets a `304`.
+
+## BPM Analysis review (admin)
+
+The Library's **BPM Analysis** tab re-measures a track's Track, Head and Tail
+tempos and lets the operator choose what to save
+(`docs/internals/music.md`, Track, Head and Tail BPM). Every route needs
+`admin`. Bodies are JSON, validated by `controller/src/schemas/bpm-review.ts`,
+and a malformed one gets a `400` with one request-level `error`.
+
+| Route | Body / query | Answer |
+| --- | --- | --- |
+| `GET /library/suspect-bpm` | `offset`, `limit` (1–100, default 50), `reviewed=1` for decided rows, `view=all\|review\|eligible\|no-beat\|hybrid\|hybrid-saved` | `{ total, rows, trust, job, history, noBeat?, hybrid? }`: `trust` is each correction kind's listening evidence and the bar it must clear |
+| `POST /library/suspect-bpm/availability` | `{ limit, ids? }` | `{ canApply, count, token }`: whether the scope holds a preview that apply would save |
+| `POST /library/suspect-bpm/scan` | `{ mode: "preview"\|"apply"\|"upgrade"\|"remeasure", limit, ids?, approvalToken?, guardedIncreases? }` | `202 { job }`; `400` for `guardedIncreases` outside `upgrade` or with Beat Grids off; `409` when maintenance or another run is going, or, for `apply`, nothing in scope is eligible |
+| `POST /library/suspect-bpm/cancel` | — | `{ job }`; `409` with no run going |
+| `POST /library/suspect-bpm/decision` | `{ id, accept, bpm, proposed, token?, choices? }` | `{ ok: true }`; `409` when the track or its preview changed |
+| `POST /library/suspect-bpm/undo` | `{ id, bpm, token?, releaseOnly? }` | `{ ok: true }`; `409` when the track changed |
+| `POST /library/suspect-bpm/hybrid` | `{ id, action: "accept"\|"undo", basic, proposed }` | `{ ok: true }`; `409` when the track, its grid or the suggestion changed |
+| `POST /library/suspect-bpm/undo-scan` | `{ batch }` | Restore matching changes from the latest eligible batch |
+
+- `limit` is a whole number, `0` for no limit. `ids` is 1–10,000 track ids;
+  absent or `null` means the library in its usual order.
+- `bpm` is the stored BPM the client was shown, and `proposed` the proposal:
+  a decision on a track whose stored tempo has moved since is refused.
+- `token` is the row's preview token, `null` for a row without a preview.
+  `choices` picks a value per reading, each `stored`, `proposed`, `half` or
+  `double`: `{ track, head, tail }`. The server works out the tempos from the
+  saved preview. The one BPM a client may send is its own Track tempo (30 to
+  300, with `head` and `tail` both `stored`), for a single previewed track.
+- `view=hybrid` lists Hybrid suggestions in `hybrid`, and `view=hybrid-saved`
+  the saved ones: each has
+  `basic`, `proposed` and a `disposition` (`increase`, `largeIncrease`,
+  `aboveCeiling`, `nearDouble`, `decrease`). `guardedIncreases: true` lets that
+  one upgrade save the `increase` ones, and nothing else. `hybrid` accepts any
+  one of them as listed, or undoes a saved one, however it was saved.
+- `releaseOnly: true` clears a decision a later analysis made stale without
+  rewriting any tempo.
+- Apply requires the current availability token as `approvalToken`. A preview never writes `tracks`. A scan runs in the background; poll
+  `GET /library/suspect-bpm` for `job` (`status`, counters, `waiting` while it
+  yields to library maintenance, an analyzer job or Quiet times).
 
 ## OpenAPI
 

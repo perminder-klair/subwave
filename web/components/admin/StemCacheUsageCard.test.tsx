@@ -8,7 +8,7 @@ import { GB } from './settings/stem-budget';
 test('cache usage shows both style totals and scales the bars against the saved budget', () => {
   const html = renderToStaticMarkup(createElement(StemCacheUsageCard, { response: {
     budgetBytes: 8 * GB,
-    usage: { bytes: 4 * GB, dirs: 12, estTrackBytes: GB, pickWindowBytes: GB, pickWindowDirs: 3 },
+    usage: { bytes: 4 * GB, dirs: 12, pickWindowBytes: GB, pickWindowDirs: 3 },
   } }));
   assert.match(html, /4\.0 GB used/);
   assert.match(html, /8\.0 GB budget/);

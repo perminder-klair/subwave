@@ -25,6 +25,7 @@ import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
+import { leanBpmOf } from '../music/tempo-lean.js';
 import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
@@ -36,8 +37,9 @@ import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
+import { pickTempoLeanEnabled } from './regular-stem-mode.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
-import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
+import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, seedCandidatesOutside, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
   HANDOFF_MAX_AGE_MS,
   agentDeadline,
@@ -187,6 +189,19 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
   }
 }
 
+// What an unsigned request's prompt adds after the listener's words (#2644):
+// "an unnamed listener asked" alone never said not to invent a name, while the
+// system prompt says to greet a requester by name and the run's window carries
+// other listeners' named requests (`Listener "…" requests`) and the DJ's lines
+// greeting them. One rule for every request-agent call that writes lines (the
+// run's own answer, the corrective re-pick, the exact recording's speech), on
+// its per-request text, never the shared requestSystem(), which is the same
+// for every listener. Empty for a named request, whose prompt is unchanged. A
+// leading space, to follow the sentence before it.
+function unnamedRequesterRule(requester: string): string {
+  return isNamedRequester(requester) ? '' : ` ${dj.UNNAMED_REQUESTER_CLAUSE}`;
+}
+
 // Request-flavoured corrective re-pick (D1): mirrors repickFromSeen above, for
 // when the request agent returns an id outside its own discovery trail. Seen
 // live as the SAME hallucinated id recurring across independent requests hours
@@ -221,7 +236,7 @@ async function repickRequestFromSeen({ seen, badId, requester, text, persona, re
     const outcome: any = await djObject({
       system: requestSystem(persona),
       prompt: JSON.stringify({ candidates: [...seen.values()] }, null, 2)
-        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
+        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".${unnamedRequesterRule(requester)} ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
       schema,
       temperature: 0.3,
       kind: 'djAgentRequestRepick',
@@ -277,10 +292,9 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
 // and under a strict playlist lock a sample of the locked playlist as well
 // (#2426), all through the picker's own scope and `collect()`, so recency,
 // show locks (the playlist lock included), the blocklist and the track-length
-// floor all apply. No model call. The sound-alike and playlist reads keep at
-// most their `collect()` cap (eight neighbours, twelve playlist tracks) BEFORE
-// the guard drops the run's genre, so when most of them share the genre the
-// re-pick sees only a few; the waypoint read applies the guard's rule first.
+// floor all apply. No model call. The sound-alike and waypoint reads apply the
+// guard's rule before their cap. Under a strict playlist lock the sound-alike
+// and playlist reads keep their caps BEFORE the guard drops the run's genre.
 // New tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
   scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>, outsideRun: (song: CandidateLike) => boolean,
@@ -303,9 +317,16 @@ async function steerAwayCandidates<T>(
     try {
       for (const [id, song] of await waypointCandidatesOutside(scope, outsideRun)) if (!fresh.has(id)) fresh.set(id, song);
     } catch { /* no extra candidates */ }
-  } else {
+  } else if (scope.playlistLock) {
+    // The playlist sample below reads this list's fresh tracks, in the run or
+    // not, to decide whether recency may relax. So a locked show keeps the
+    // tool's own read.
     try {
       await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
+    } catch { /* no extra candidates */ }
+  } else {
+    try {
+      for (const [id, song] of await seedCandidatesOutside(scope, seedId!, outsideRun)) if (!fresh.has(id)) fresh.set(id, song);
     } catch { /* no extra candidates */ }
   }
   // Under a strict playlist lock the sound-alike neighbours may all fall
@@ -330,7 +351,8 @@ async function steerAwayCandidates<T>(
 // Build the exact discovery scope used by a live next-track pick. Diagnostics
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
-export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any } = {}) {
+// `pickAnchor` is the track the pick will follow.
+export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
   const preparedContext = context ? await prepareEpisodeContext(context) : null;
   // A steered playlist sets the prepared episode aside, with its brief.
   const { episodeSource, context: pickContext } = preparedContext
@@ -468,6 +490,9 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     // over the run's current waypoint, so the agent path drifts the sound the
     // same way the pool path does. The event text tells the agent to use it.
     audioWaypoint,
+    // The predecessor's own tempo, never a mix run's target: the target sits
+    // about 6 BPM away, which is already too far to blend.
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? leanBpmOf(pickAnchor, 'tail') : null,
     genreLock,
     eraLock,
     moodLock,
@@ -555,7 +580,7 @@ export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink 
   // The show's genres, soft or strict — the same list buildShortlist plans from.
   showGenres?: readonly string[] | null;
 }): ShortlistSelectionContext {
-  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor) : null));
+  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null));
   const anchorRecord = timePhase('pick.anchorRecord', () => (pickAnchor?.id ? library.get(pickAnchor.id) : null));
   const recentTransitions = settings.effectsActive()
     ? (typeof queue.recentTransitionChoices === 'function' ? queue.recentTransitionChoices() : [])
@@ -622,7 +647,7 @@ export function shouldExplore({ inRun, audioWaypoint, strictPlaylist }: {
 // the caller counts a breaker failure even though a track was queued.
 async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = null, pickAnchor = null, predecessor, showAt = null, rankTarget = null, editorialLeanings, explore = false, health = { modelFailed: false } }: { wantLink: boolean; audioWaypoint?: number[] | null; pickAnchor?: any; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; rankTarget?: { bpm: number | null; key: string | null } | null; editorialLeanings: EditorialLeaningsContext; explore?: boolean; health?: { modelFailed: boolean } }): Promise<boolean> {
   const pickStarted = performance.now();
-  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx });
+  const { scope, playlistTracks, activeShow, episodeSource, context: pickContext } = await livePickerScope(queue, { audioWaypoint, showAt, context: ctx, pickAnchor });
   // livePickerScope prepared the episode context (#1802). Every later use in
   // this pick, the link writer and the pool rescue included, must see that
   // prepared copy, not the raw one this function was handed.
@@ -632,7 +657,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // persona's, read once so the prompt and the Booth line cannot disagree
   // (pick-reason-language.ts; null is English, as before).
   const noteLanguage = onAirPickNoteLanguage();
-  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor) : null;
+  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null;
   const selectionContext = selectionContextForPick(queue, ctx, {
     scope, wantLink, audioWaypoint, pickAnchor, predecessor, rankTarget, explore, useShortlist,
     showGenres: activeShow?.genres ?? scope.genreLock,
@@ -682,7 +707,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       rotationSeed: Math.floor(Math.random() * 0x100000000),
       // Same target the pool's soft re-rank uses: the run's, else the
       // predecessor's own measured tempo and ending key.
-      transitionTarget: rankTarget ?? anchorAnalysis,
+      transitionTarget: rankTarget ?? anchorAnalysis, programmeTarget: !!rankTarget,
     });
     steps = shortlist.sourceRuns.length;
     toolCalls = shortlist.sourceRuns;
@@ -1914,10 +1939,13 @@ export async function runRequest(queue: any, input: RequestAgentInput) {
 // exact-request path asks before it writes any speech, and the cooldown refusal
 // in runRequestViaAgent asks the same function, so the window can never be
 // read two ways.
-function requestRefusalFor(queue: any, id: string): 'cooldown' | 'already-queued' | null {
+//
+// By id, then by song: another source's copy has an id of its own, and is the
+// same song to the listener who just heard it (queue.requestRepeats).
+function requestRefusalFor(queue: any, song: { id: string; title?: string; artist?: string }): 'cooldown' | 'already-queued' | null {
   const cdMin = Number((settings.get() as any)?.requests?.repeatCooldownMin ?? 120);
-  if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(id)) return 'cooldown';
-  return queue.queuedIds().has(id) ? 'already-queued' : null;
+  if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(song.id)) return 'cooldown';
+  return queue.queuedIds().has(song.id) ? 'already-queued' : queue.requestRepeats(cdMin / 60)(song);
 }
 
 // The ack and intro for an exact recording the run already chose (#2528): one
@@ -1935,7 +1963,7 @@ async function exactRequestSpeech({ exactId, title, artist, requester, text, per
       prompt: `The library has exactly what the listener asked for, and it is already chosen and will play: "${title}"${artist ? ` by ${artist}` : ''} [id: ${exactId}]. `
         + `This is a music request, so "kind" is "track" and "id" is ${exactId}. Write the acknowledgement${autoVoiceAllowed() ? ' and the intro' : ''} for this track only: never another song, and never say it is missing.`
         + (cur ? ` Currently playing: "${cur.title}" by ${cur.artist}.` : '')
-        + ` ${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".`,
+        + ` ${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".${unnamedRequesterRule(requester)}`,
       schema: requestSchema(),
       temperature: 0.6,
       kind: 'djAgentRequestSpeech',
@@ -1999,10 +2027,14 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // system prompt now tells the agent to greet whoever the tail names
     // (REQUESTER_GREETING_CLAUSE), so handing it the ledger stand-in 'anon'
     // would put that word on air as a name (#1347).
+    // An unsigned request also says not to invent a name, at the end of this
+    // line and so after every named request the window carries (#2644).
+    const unnamedRule = unnamedRequesterRule(requester);
     const tail = (isNamedRequester(requester)
       ? `The request to resolve now — listener "${requester}" asks: "${text}"`
       : `The request to resolve now — an unnamed listener asks: "${text}"`)
-      + (cur ? ` (currently playing "${cur.title}" by ${cur.artist}${cur.id ? ` [id: ${cur.id}]` : ''})` : '');
+      + (cur ? ` (currently playing "${cur.title}" by ${cur.artist}${cur.id ? ` [id: ${cur.id}]` : ''})` : '')
+      + (unnamedRule ? `.${unnamedRule}` : '');
     const messages = session.windowMessages();
     const last = messages[messages.length - 1];
     if (last && last.role === 'user') last.content += '\n' + tail;
@@ -2019,7 +2051,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // one exception: the model never sees what the route would refuse.
     // requestText lets searchLibrary find what the listener named however the
     // model words its query (#2195).
-    const scope = pickerScope({ recentIds, requestText: text, excludeExplicit: excludesExplicit(settings.resolvePickShow()) });
+    const scope = pickerScope({ recentIds, repeatOf: queue.requestRepeats(2), requestText: text, excludeExplicit: excludesExplicit(settings.resolvePickShow()) });
     const run = await requestAgent.run({
       messages,
       scope,
@@ -2070,7 +2102,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     if (exact && exactRow) {
       const title = typeof exactRow.title === 'string' ? exactRow.title : exact.id;
       const artist = typeof exactRow.artist === 'string' ? exactRow.artist : '';
-      const refusal = requestRefusalFor(queue, exact.id);
+      const refusal = requestRefusalFor(queue, { ...exactRow, id: exact.id });
       const ownLines = object?.id === exact.id && typeof object?.ack === 'string' && object.ack.trim();
       if (!ownLines) {
         throwIfAborted();
@@ -2350,8 +2382,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // the caller nothing was queued: it returns a track (the one it declined,
     // so the ack and the operator log can name it), and without the flag the
     // route reported a queue position for a play that will never happen.
-    if (requestRefusalFor(queue, song.id) === 'cooldown') {
-      const cdAck = queue.cooldownAck(song.id, song.title);
+    if (requestRefusalFor(queue, song) === 'cooldown') {
+      const cdAck = queue.cooldownAck(song, song.title);
       session.appendTurn({ role: 'dj', kind: 'request', text: cdAck, meta: { trackId: song.id, requester, toolCalls } });
       return { ack: cdAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: [claimGuard, spacingGuard].filter(Boolean).join('+') || null, refused: 'cooldown', candidateCount: extras.seen.size, confidence: 1 };
     }
@@ -2449,7 +2481,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // "coming up", no intro to air) and still append the line as the session
     // reply so the request event isn't left without one.
     if (pos === -1) {
-      const dupAck = queue.dedupAck(song.id);
+      const dupAck = queue.dedupAck(song);
       session.appendTurn({
         role: 'dj', kind: 'request',
         text: dupAck,

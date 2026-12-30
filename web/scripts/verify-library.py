@@ -119,8 +119,7 @@ def new_page(pw):
     # Desktop viewport: the row action buttons are sm:-and-up; below that they
     # collapse into an overflow menu and every [title=…] lookup misses.
     ctx = browser.new_context(viewport={"width": 1440, "height": 900})
-    # Pre-seed the admin token: the sign-in form's delayed /admin/dash push
-    # races Playwright in dev mode.
+    # Pre-seed the admin token, so no check has to go through the sign-in form.
     ctx.add_init_script(
         f"try {{ localStorage.setItem('subwave_admin_auth', '{AUTH}'); }} catch (e) {{}}"
     )

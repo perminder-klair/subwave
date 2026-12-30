@@ -7,7 +7,7 @@ export const stemsKeys = {
 };
 
 export type StemCheckId =
-  | 'stems-on' | 'mix-chosen' | 'pair-aware' | 'beat-grids' | 'stem-cache'
+  | 'stems-on' | 'pair-aware' | 'beat-grids'
   | 'separator' | 'quiet-only' | 'dj-mode';
 export interface StemCheck { id: StemCheckId; state: 'ok' | 'blocked' | 'unknown' }
 

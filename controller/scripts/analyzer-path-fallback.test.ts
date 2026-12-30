@@ -81,7 +81,6 @@ test('a sidecar path-unavailable response retries once by URL without shared-pat
       embed: true,
       vocal: true,
       complete: false,
-      stems_dir: '/var/sub-wave/stems/remote-track',
       embedding_only: true,
     },
     () => { toldUrl += 1; },
@@ -91,23 +90,16 @@ test('a sidecar path-unavailable response retries once by URL without shared-pat
   assert.equal(toldUrl, 1, 'the caller is told the URL input was used (facet source provenance)');
   const requests = seen.filter((body) => body.path === '/remote/missing.audio' || body.url?.includes('id=remote-track'));
   assert.equal(requests.length, 2);
-  const sharedPathRequest = { ...requests[0] };
-  const stemCacheGate = sharedPathRequest.stem_cache_gate;
-  delete sharedPathRequest.stem_cache_gate;
-  assert.deepEqual(sharedPathRequest, {
+  assert.deepEqual(requests[0], {
     path: '/remote/missing.audio',
     embed: true,
     vocal: true,
     complete: false,
-    stems_dir: '/var/sub-wave/stems/remote-track',
     embedding_only: true,
   });
-  assert.equal(typeof stemCacheGate, 'string', 'the local-stems request carries the shared cache gate');
   assert.equal(typeof requests[1].url, 'string');
   assert.equal(requests[1].path, undefined);
   assert.equal(requests[1].complete, undefined, 'the URL downloader must determine completeness itself');
-  assert.equal(requests[1].stems_dir, undefined, 'a remote analyzer cannot write controller-local stems');
-  assert.equal(requests[1].stem_cache_gate, undefined, 'the URL retry has no controller-local cache gate');
   assert.equal(requests[1].embed, true);
   assert.equal(requests[1].vocal, true);
   assert.equal(requests[1].embedding_only, true);

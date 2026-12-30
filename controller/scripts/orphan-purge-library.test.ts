@@ -37,10 +37,13 @@ const META = { title: 'Song', artist: 'A', album: 'B', duration: 200 };
 
 // 'keep' stays in the library throughout, so an id set is never empty.
 db.upsertTrackMeta('keep', META);
-db.upsertTrackAnalysis('keep', { bpm: 120, musicalKey: 'Am', stemsAttempted: true });
+db.upsertTrackAnalysis('keep', { bpm: 120, musicalKey: 'Am' });
+// It remembers stems an older version saved: what an unmounted share is told by.
+requireDb().prepare("UPDATE tracks SET stems_at = '2026-10-01T00:00:00Z' WHERE id = 'keep'").run();
 
 // The analyzer's own tail-meta.json: the decoded duration the stems were cut
 // from, which a release compares with the returning row's (META's 200 s).
+const bothWindows = (id: string) => ['head', 'tail'].every(w => cache.STEM_NAMES.every(s => existsSync(join(ROOT, id, `${w}-${s}.flac`))));
 const tailMeta = (durationSec = META.duration) =>
   JSON.stringify({ tail_start_sec: durationSec - 30, duration_sec: durationSec });
 
@@ -48,7 +51,7 @@ function seedStems(id: string, windows: ReadonlyArray<'head' | 'tail'>) {
   const dir = join(ROOT, id);
   mkdirSync(dir, { recursive: true });
   for (const w of windows) {
-    for (const s of cache.STEM_NAMES) writeFileSync(cache.stemPath(id, w, s), 'x'.repeat(64));
+    for (const s of cache.STEM_NAMES) writeFileSync(join(dir, `${w}-${s}.flac`), 'x'.repeat(64));
   }
   if (windows.includes('tail')) writeFileSync(join(dir, 'tail-meta.json'), tailMeta());
   const t = new Date(T0 - 2 * DAY);
@@ -60,7 +63,7 @@ function seedStems(id: string, windows: ReadonlyArray<'head' | 'tail'>) {
 // what the walk finds at that path: the same file unless a test says otherwise.
 async function leaveAndReturn(id: string, windows: ReadonlyArray<'head' | 'tail'>, day: number, back = META) {
   db.upsertTrackMeta(id, META);
-  db.upsertTrackAnalysis(id, { bpm: 120, musicalKey: 'Am', stemsAttempted: true });
+  db.upsertTrackAnalysis(id, { bpm: 120, musicalKey: 'Am' });
   seedStems(id, windows);
   db.pruneMissingTracks(new Set(['keep']));
   await purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now: T0 + day * DAY });
@@ -69,19 +72,17 @@ async function leaveAndReturn(id: string, windows: ReadonlyArray<'head' | 'tail'
   return purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now: T0 + (day + 1) * DAY });
 }
 
-test('a released dir with both windows complete is stamped, so the stem backfill leaves it alone', async () => {
+test('a dir whose track comes back is released', async () => {
   const id = 'back-complete';
   assert.deepEqual((await leaveAndReturn(id, ['head', 'tail'], 10)).released, [id]);
-  assert.equal(db.needsStemsIds().includes(id), false);
 });
 
-test('a head-only dir is held: with no tail-meta.json nothing proves it is the same audio, and the backfill still owes it stems', async () => {
+test('a head-only dir is held: with no tail-meta.json nothing proves it is the same audio', async () => {
   const id = 'back-head-only';
   const rep = await leaveAndReturn(id, ['head'], 20);
   assert.deepEqual(rep.released, []);
   assert.equal(rep.mismatchedCount, 1);
   assert.ok(existsSync(join(QU, id)), 'still quarantined');
-  assert.equal(db.needsStemsIds().includes(id), true);
   rmSync(join(QU, id), { recursive: true, force: true });
 });
 
@@ -93,9 +94,7 @@ test('a different recording back at the same path is never handed the old stems 
   assert.deepEqual(rep.released, []);
   assert.equal(rep.mismatchedCount, 1);
   assert.ok(existsSync(join(QU, id)), 'still quarantined');
-  assert.ok(!existsSync(join(ROOT, id)), 'the live slot stays free for stems of its own');
-  assert.equal(await cache.hasWindow(id, 'head'), false, 'a blend finds no stems for it');
-  assert.equal(db.needsStemsIds().includes(id), true, 'not stamped: the backfill still owes it stems');
+  assert.ok(!existsSync(join(ROOT, id)), 'nothing of the old recording is filed under it');
   // Held on every pass until it ages out, like a superseded copy.
   const later = await purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now: T0 + 33 * DAY });
   assert.deepEqual(later.released, []);
@@ -106,15 +105,13 @@ test('the same recording back inside the tolerance is released: the row holds wh
   const id = 'back-rounded';
   const rep = await leaveAndReturn(id, ['head', 'tail'], 35, { ...META, duration: 201 });
   assert.deepEqual(rep.released, [id]);
-  assert.equal(db.needsStemsIds().includes(id), false);
 });
 
 test('a release keeps the track\'s analysis failure history', async () => {
-  // The stamp says stems exist, not that an analysis answered: only a real
-  // analysis may clear a failure.
+  // Only a real analysis may clear a failure.
   const id = 'back-failed';
   db.upsertTrackMeta(id, META);
-  db.upsertTrackAnalysis(id, { bpm: 120, musicalKey: 'Am', stemsAttempted: true });
+  db.upsertTrackAnalysis(id, { bpm: 120, musicalKey: 'Am' });
   seedStems(id, ['head', 'tail']);
   db.pruneMissingTracks(new Set(['keep']));
   await purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now: T0 + 30 * DAY });
@@ -124,18 +121,6 @@ test('a release keeps the track\'s analysis failure history', async () => {
   assert.ok(existsSync(join(ROOT, id)), 'released');
   const row = requireDb().prepare('SELECT analyze_error FROM tracks WHERE id = ?').get(id) as { analyze_error: string | null };
   assert.equal(row.analyze_error, 'decode failed');
-});
-
-test('a release does not save the separation: the new row is analysed, and analysis keeps writing an existing dir', async () => {
-  // What the claims in orphan-purge-pure.ts and the panel rest on. The stamp
-  // answers the backfill scope only. The row came back with no analysis, so a
-  // pass takes it (needsAnalysisIds), and stems ride along for an existing dir
-  // whatever stems_at says (stemWriteDecision, allocateStems in analyze.ts).
-  const id = 'back-analysed';
-  assert.deepEqual((await leaveAndReturn(id, ['head', 'tail'], 40)).released, [id]);
-  assert.equal(db.needsAnalysisIds().includes(id), true);
-  assert.equal(cache.stemWriteDecision({ cacheOn: true, slotsLeft: 0, hasExistingDir: true }).want, true);
-  rmSync(join(ROOT, id), { recursive: true, force: true });
 });
 
 test('an offline share runs only the aged delete: a release waits until it is back', async () => {
@@ -177,14 +162,13 @@ test('an offline share runs only the aged delete: a release waits until it is ba
 const legacyId = (n: number) => n.toString(16).padStart(32, 'e');
 
 // adoptRotatedIds commits the rows and the journal first, and only then does
-// moveStemDirs rename the dirs, one at a time. stems_at rides to the new row and
-// disk absence is not backfill eligibility, so a dir lost in that window is
-// never separated again.
+// moveStemDirs rename the dirs, one at a time: a dir read as an orphan in that
+// window would be quarantined out from under its rename.
 function startRotation(old: string, seed = true) {
   const neu = canonicalId(old);
   assert.notEqual(neu, old);
   db.upsertTrackMeta(old, META);
-  db.upsertTrackAnalysis(old, { bpm: 120, musicalKey: 'Am', stemsAttempted: true });
+  db.upsertTrackAnalysis(old, { bpm: 120, musicalKey: 'Am' });
   if (seed) seedStems(old, ['head', 'tail']);
   // The walk has already written the row under its new id; adoption merges the
   // old row into it.
@@ -204,11 +188,10 @@ test('a pass inside a rotation leaves the old dir for the rename, so the track k
   assert.ok(!existsSync(join(QU, old)), 'not quarantined');
 
   await rotation.adoptAndPrune(live);
-  assert.ok(await cache.hasWindow(neu, 'head') && await cache.hasWindow(neu, 'tail'), 'the rename found it');
+  assert.ok(bothWindows(neu), 'the rename found it');
 
   await purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now: now + 8 * DAY });
-  assert.ok(await cache.hasWindow(neu, 'head') && await cache.hasWindow(neu, 'tail'), 'still there a week on');
-  assert.equal(db.needsStemsIds().includes(neu), false, 'stamped, with stems to show for it');
+  assert.ok(bothWindows(neu), 'still there a week on');
   db.acknowledgeIdRotations(db.pendingIdRotations());
 });
 
@@ -252,7 +235,7 @@ test('an old id already quarantined comes back for the rename to find', async ()
   const rep = await purge.runOrphanPurge({ knownIds: db.allTrackIdsOrdered(), confirm: true, now });
   assert.ok(rep.released.includes(old));
   await rotation.adoptAndPrune(live);
-  assert.ok(await cache.hasWindow(neu, 'head') && await cache.hasWindow(neu, 'tail'));
+  assert.ok(bothWindows(neu));
   db.acknowledgeIdRotations(db.pendingIdRotations());
 });
 

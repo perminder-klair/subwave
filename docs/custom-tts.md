@@ -203,7 +203,8 @@ Two different doors, so pick by shape:
 ## See also
 
 - [docs/gpu-tts.md](gpu-tts.md) — running Chatterbox on an NVIDIA GPU, either
-  via the OpenAI layer or by GPU-enabling the bundled sidecar.
+  via the OpenAI layer or by GPU-enabling the bundled sidecar, or on an Apple
+  Silicon Mac's GPU.
 - [docs/tts-heavy.md](tts-heavy.md) — the bundled heavy voices (Chatterbox,
   PocketTTS) and the acoustic analyzer, including running analysis on another
   machine.

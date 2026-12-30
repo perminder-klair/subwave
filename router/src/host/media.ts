@@ -9,6 +9,7 @@
 // same rule enforced once more at the source, so a plugin cannot be the
 // weak link.
 
+import { envInt } from '../env.js';
 import type { ByteBody, CoverArt, StreamResult } from '../sdk/types.js';
 import type { ResolvedArt, ResolvedStream } from './types.js';
 
@@ -23,7 +24,7 @@ export class MediaError extends Error {
 }
 
 /** Time allowed for an upstream to START answering. The body may then take as long as it needs. */
-const HEADERS_TIMEOUT_MS = Number(process.env.ROUTER_MEDIA_TIMEOUT_MS || 30_000);
+const HEADERS_TIMEOUT_MS = envInt('ROUTER_MEDIA_TIMEOUT_MS', 30_000);
 const MAX_ART_BYTES = 10 * 1024 * 1024;
 
 const PASS_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];

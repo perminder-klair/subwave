@@ -15,7 +15,7 @@ export interface StoredDraft {
   name: string;
   description: string | null;
   tracks: DraftTrack[];
-  // The Navidrome playlist this deck was opened from or saved to.
+  // The music server's playlist this deck was opened from or saved to.
   existingId?: string;
   isPublic: boolean;
   keepInSync: boolean;

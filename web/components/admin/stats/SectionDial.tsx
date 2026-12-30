@@ -135,7 +135,7 @@ export function SectionDial() {
     <nav
       ref={navRef}
       aria-label="Stats sections"
-      className="sticky top-[49px] z-10 border border-ink bg-[var(--card-bg)]"
+      className="sticky top-[calc(env(safe-area-inset-top)_+_57px)] z-10 border border-ink bg-[var(--card-bg)] sm:top-[49px]"
     >
       <div ref={stripRef} className="[scrollbar-width:none] overflow-x-auto [&::-webkit-scrollbar]:hidden">
         <div className="relative min-w-[700px]">

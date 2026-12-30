@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import test, { after } from 'node:test';
 import Database from 'better-sqlite3';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createLibraryFile } from './test-utils/library-file.js';
 
 // A fake Navidrome with one album, filed under its own artist id.
 let songs: Array<Record<string, unknown>> = [];
@@ -117,6 +118,8 @@ test('walkNavidrome stores it; a writer without it keeps it', async () => {
 test('the analyzer walk stores it', async () => {
   songs = [{ id: 'analyzer-walk', title: 'Song', artist: 'Trio', artistId: 'trio', album: 'Album', duration: 200, albumArtists: [{ id: 'bill' }] }];
   const cliDir = createTempDir(join(tmpdir(), 'subwave-album-artist-id-cli-'));
+  // The file a station's controller makes first: a CLI never creates it.
+  createLibraryFile(cliDir);
   try {
     // Its own state dir: this walk prunes whatever Navidrome did not report.
     const { code, output } = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {

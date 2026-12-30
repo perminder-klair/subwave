@@ -62,6 +62,8 @@ let flatDelayMs = 0;
 // which `saysWholeFileOnFlat` turns true once a regular (flat) request lands.
 let wholeFileHealth: boolean | null = true;
 let saysWholeFileOnFlat = false;
+// The Beat This provenance the tail answers with, per track; absent = librosa beats.
+let tailProvenance: ((songId: string) => object) | null = null;
 
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
@@ -116,7 +118,8 @@ function handler(req: IncomingMessage, res: ServerResponse) {
           data: {
             ...(tw && placedAnswer ? { tail_window: 'edges', tail_silence_ms: tw.duration_ms - tw.end_ms, tail_start_ms: tw.end_ms }
               : { tail_silence_ms: 400, tail_start_ms: 213_600 }),
-            outro: { startMs: end - 6000, ending: 'cold', bpm: 120, beats: [end - 2000, end - 1500], ...(curveAnswer ? { loudnessCurve: CURVE } : {}) },
+            outro: { startMs: end - 6000, ending: 'cold', bpm: 120, beats: [end - 2000, end - 1500], ...(curveAnswer ? { loudnessCurve: CURVE } : {}),
+              ...(tailProvenance ? { gridProvenance: tailProvenance(String(r.url ?? r.stream_url ?? r.path)) } : {}) },
           },
         };
       }
@@ -1254,5 +1257,89 @@ test('the tail retake and the whole-file slice leave out rows the source does no
   assert.equal(analyzer.tailRetakeSupport(), true);
   // Settled so later tests start clean.
   await runAnalysisPass({ plan: (await tailRetakePlan())!, vocalBackfill: false });
+  consistent();
+});
+
+
+test('transition tail retake preserves both saved tempo values', () => {
+  track('tempo-retake');
+  writeEdges('tempo-retake', 20_000);
+  db.writeFacetResults('tempo-retake', { source: 'full', tail: {
+    outro: { ...OUTRO, bpm: 123 }, tailSilenceMs: 500, tailStartMs: 213_500 } });
+  db.requireDb().prepare('UPDATE tracks SET tail_bpm=125 WHERE id=?').run('tempo-retake');
+  db.writeFacetResults('tempo-retake', { source: 'full', preserveTailTempo: true, tail: {
+    outro: { ...OUTRO, bpm: 130, startMs: 199_000 }, tailSilenceMs: 500, tailStartMs: 213_500 } });
+  const result = db.getTrack('tempo-retake')!;
+  assert.equal(result.tailBpm, 125);
+  assert.equal(result.outro?.bpm, 125); // Read mapping prefers the dedicated column.
+  const raw = db.requireDb().prepare("SELECT json_extract(outro_json,'$.bpm') AS bpm FROM tracks WHERE id=?").get('tempo-retake') as { bpm: number };
+  assert.equal(raw.bpm, 123);
+  assert.equal(result.outro?.startMs, 199_000);
+});
+
+test('a retake that cannot match its grid is asked once, and never holds the cap from the tracks behind it', async () => {
+  const { tailRetakePlan } = await import('../src/music/analyze.js');
+  const { encodeWholeBeatGrid } = await import('../src/music/beat-grid-codec.js');
+  const { beatThisModelSha256 } = await import('../src/schemas/beat-grid.js');
+  const source = (c: string, bytes = 11) => ({ sha256: c.repeat(64), bytes, complete: true as const });
+  const modelSha256 = beatThisModelSha256.small0[0];
+  const provenance = (from: ReturnType<typeof source>) => ({
+    version: 1 as const, backend: 'beat-this-onnx' as const, model: 'small0' as const, modelSha256, preprocessingVersion: 1,
+    windowStartMs: 154_000, windowEndMs: 194_000, evidence: { medianBpm: 120, intervalSupport: 1, librosaBeatSupport: 1 }, source: from,
+  });
+  const storeGrid = (id: string, from: ReturnType<typeof source>) => {
+    const { blob, encoding } = encodeWholeBeatGrid({
+      status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256, preprocessingVersion: 1, durationMs: 214_000,
+      beatsMs: [0, 500, 1000, 1500], downbeatsMs: [0, 1000], source: from,
+    } as Parameters<typeof encodeWholeBeatGrid>[0]);
+    sql(`INSERT OR REPLACE INTO whole_track_beat_grids
+      (track_id, revision, grid_json, grid_blob, encoding_version, status, source_bytes, model, model_sha256, measured_at)
+      VALUES (?, ?, '{}', ?, ?, 'ready', ?, 'small0', ?, '2026-01-01T00:00:00Z')`)
+      .run(id, from.sha256, blob, encoding, from.bytes, modelSha256);
+  };
+  const ids = ['rt-1', 'rt-2', 'rt-3', 'rt-stale'];
+  for (const id of ids) {
+    track(id);
+    writeEdges(id, 20_000);
+    db.writeFacetResults(id, { source: 'full', tail: { version: 3, tailSilenceMs: 500, tailStartMs: 194_000,
+      outro: { ...OUTRO, loudnessCurve: CURVE, gridProvenance: provenance(source('a', 10)) } } });
+    storeGrid(id, source('b'));
+  }
+  // The library already knows this grid is of an older file.
+  sql('UPDATE tracks SET file_size = 99 WHERE id = ?').run('rt-stale');
+  const attempts = (id: string) => (sql('SELECT COALESCE(analyze_fail_count, 0) AS n FROM tracks WHERE id = ?').get(id) as { n: number }).n;
+  const lane = config.analyzer as { tailRetakePerRun: number };
+  const cap = lane.tailRetakePerRun;
+  // Only rt-3's file is the one its grid was measured from.
+  tailProvenance = (from) => provenance(source(from.includes('rt-3') ? 'b' : 'c'));
+  try {
+    // Whatever earlier tests left due goes first, so only these remain.
+    lane.tailRetakePerRun = 100;
+    for (const item of (await tailRetakePlan())!.items) {
+      if (!ids.includes(item.id)) sql("UPDATE tracks SET outro_json = json_remove(outro_json, '$.gridProvenance') WHERE id = ?").run(item.id);
+    }
+    lane.tailRetakePerRun = 1;
+    const planned: string[] = [];
+    for (let run = 0; run < 12; run++) {
+      const p = await tailRetakePlan();
+      if (!p) break;
+      planned.push(...p.items.map(i => i.id));
+      await runAnalysisPass({ plan: p, vocalBackfill: false });
+    }
+    assert.deepEqual(planned.filter(id => ids.includes(id)), ['rt-1', 'rt-2', 'rt-3']);
+    assert.equal(await tailRetakePlan(), null, 'nothing is asked again');
+    assert.deepEqual(db.getTrack('rt-1')?.outro?.gridProvenance?.source, source('a', 10), 'the old tail stands');
+    assert.deepEqual(db.getTrack('rt-3')?.outro?.gridProvenance?.source, source('b'), 'the repairable one is repaired');
+    assert.equal(attempts('rt-1'), 0, 'not a failure of the track: its other measurements stay open');
+    // A new grid is new evidence.
+    storeGrid('rt-1', source('c'));
+    assert.deepEqual((await tailRetakePlan())!.items.map(i => i.id), ['rt-1']);
+    await runAnalysisPass({ plan: (await tailRetakePlan())!, vocalBackfill: false });
+    assert.deepEqual(db.getTrack('rt-1')?.outro?.gridProvenance?.source, source('c'));
+    assert.equal(await tailRetakePlan(), null);
+  } finally {
+    tailProvenance = null;
+    lane.tailRetakePerRun = cap;
+  }
   consistent();
 });

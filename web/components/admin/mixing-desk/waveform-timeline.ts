@@ -6,10 +6,13 @@ export function deckElapsedSeconds(liveElapsedSeconds: number, reducedMotion: bo
   return reducedMotion ? Math.floor(liveElapsedSeconds) : liveElapsedSeconds;
 }
 
-/** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view. */
-export function waveformSnapPosition(elapsedSeconds: number) {
+/** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view.
+ *  While the marker is being dragged, `heldSeconds` keeps the view it was grabbed in, so the
+ *  waveform can't turn its page under the hand; the marker may then run from 5% to 95%. */
+export function waveformSnapPosition(elapsedSeconds: number, heldSeconds?: number) {
   const elapsed = Math.max(0, elapsedSeconds);
-  const snappedSeconds = Math.floor(elapsed / 30) * 30;
+  const held = heldSeconds != null && elapsed >= heldSeconds - 12 && elapsed <= heldSeconds + 42;
+  const snappedSeconds = held ? heldSeconds : Math.floor(elapsed / 30) * 30;
   return { snappedSeconds, playheadPercent: 25 + (elapsed - snappedSeconds) / 30 * 50 };
 }
 

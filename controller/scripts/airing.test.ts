@@ -10,7 +10,7 @@
 //
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR, so STATE_DIR is set
 // before library-db is imported (dynamic import below), matching
-// scripts/stem-backfill.test.ts.
+// scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- airing`.
 
 import test, { after } from 'node:test';

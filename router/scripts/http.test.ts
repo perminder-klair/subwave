@@ -52,6 +52,14 @@ test('the internal API needs the router credentials', async () => {
   assert.match((byName.get('old-api') as any).error, /plugin API v99/);
 });
 
+test('GET /internal/serving says what is served, and needs the credentials', async () => {
+  r.writeConfig(configWith([{ plugin: 'mock' }]));
+  await reload();
+  assert.equal((await fetch(`${r.base}/internal/serving`)).status, 401);
+  const res = await r.internal('/serving');
+  assert.deepEqual(await res.json(), { sources: 1, playlists: true });
+});
+
 test('Subsonic auth: wrong credentials are code 40, wrong user too', async () => {
   const resp = await fetch(`${r.base}/rest/ping?${r.auth('subwave', 'wrong-password-xxxxxxxx')}`);
   const body = ((await resp.json()) as any)['subsonic-response'];

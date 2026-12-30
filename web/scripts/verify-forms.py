@@ -119,7 +119,7 @@ def api_write(method, path, body=None, ok_statuses=None):
 def new_page(pw):
     browser = pw.chromium.launch()
     ctx = browser.new_context()
-    # Before load: signing in through the form races a delayed /admin/dash push.
+    # Before load, so no check has to go through the sign-in form.
     ctx.add_init_script(
         f"localStorage.setItem('subwave_admin_auth', '{AUTH}')"
     )
@@ -1327,8 +1327,8 @@ def onboarding(page):
         dj_next.click()
         page.wait_for_selector("text=Where is your music?", timeout=15000)
 
-        # 3. Music step: Test connection gates on navidromeProbeSchema
-        #    (all three fields required), Next does not (skipping Navidrome
+        # 3. Music step: Test connection needs a complete login
+        #    (all three fields), Next does not (skipping Navidrome
         #    is a supported path — useWizard.save()/routes/onboarding.ts both
         #    persist empty creds fine).
         test_conn = page.get_by_role("button", name="Test connection")
@@ -1341,7 +1341,10 @@ def onboarding(page):
         page.get_by_label("Password").fill("verify-pass")
         assert not test_conn.is_disabled(), "Test connection stayed disabled with all 3 fields filled"
 
+        # Next tests the untested login first; this server does not exist, so
+        # the step holds once with its reason (nextGate.ts).
         next_btn.click()
+        page.get_by_role("button", name="Continue anyway →").click(timeout=30000)
         page.wait_for_selector("text=Who runs the DJ's brain?", timeout=15000)
 
         # 4. Brain step: the FAILS-BEFORE case (confirmed by hand against the
@@ -1365,7 +1368,7 @@ def onboarding(page):
 
         # Next tests the untested model first; this one is unreachable, so the
         # step holds once with its reason and the button becomes the way on
-        # (llmGate.ts).
+        # (nextGate.ts).
         next_btn.click()
         page.get_by_role("button", name="Continue anyway →").click(timeout=70000)
         page.wait_for_selector("text=What does the DJ sound like?", timeout=15000)
@@ -1383,10 +1386,10 @@ def onboarding(page):
         # 6. Save — the full round trip, not just a client-side state flip:
         #    confirmed against GET /onboarding/status on the SECOND
         #    controller afterward, same pattern as festivals()/moods()'s save
-        #    steps against the shared one. The Navidrome fields were filled, so
-        #    the wizard ends on the on-air screen (OnAir.tsx).
+        #    steps against the shared one. The Navidrome login failed its test,
+        #    so the on-air screen says setup is saved, not on air (OnAir.tsx).
         page.get_by_role("button", name="● Go on air").click()
-        page.wait_for_selector("text=You're on air.", timeout=20000)
+        page.wait_for_selector("text=Setup is saved.", timeout=20000)
         after = json.loads(_onboard_curl("GET", f"{ONBOARD_API}/onboarding/status"))
         assert after.get("needsSetup") is False, f"needsSetup did not flip to false after save: {after}"
         assert after.get("setupCompletedAt"), f"setupCompletedAt was not stamped: {after}"
@@ -2177,7 +2180,8 @@ def schedule(page):
     brush = page.locator('button[title*="Click to arm"]').first
     brush.wait_for(state="visible")
     brush.click()
-    page.locator("button", has_text="+").filter(has_not_text="Add show").first.click()
+    # "+ Name" is a silent slot under the brush; "+3 more" is the shelf's fold.
+    page.locator("button", has_text=re.compile(r"^\+\s")).first.click()
 
     save = page.get_by_role("button", name="Save the week").first
     assert not save.is_disabled(), "Save the week stayed disabled after a booking"

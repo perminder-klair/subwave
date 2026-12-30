@@ -326,7 +326,7 @@ Everything that survives `docker compose down` lives in `state/`:
 | `voice/` | Controller | TTS WAVs rendered for each spoken segment |
 | `archive/` | Liquidsoap | Hourly MP3 archive (`YYYY-MM-DD/HH-00.mp3`) |
 | `logs/` | Controller + Liquidsoap | Event logs |
-| `stems/` | Analyzer | Cached Demucs stem windows for stem-blend transitions — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
+| `stems/` | Analyzer | Stem windows kept for Stem mixes, and per-track stems an older version saved — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
 | `stem-cache-usage.json`, `stem-cache-usage.journal` | Controller + tagger | The stem cache's stored size, so the hourly sweep need not walk it, and the journal of stem-folder changes that keeps it true. Not backed up (re-measured on the next walk); safe to delete, which costs one walk |
 | `transitions/` | Analyzer | Rendered stem-blend clips (swept after ~1h) |
 | `next.txt`, `jingle-now.txt`, `say.txt`, `intro.txt`, `auto.m3u`, `now-playing.json` | Controller ⇄ Liquidsoap | File-based IPC (see `CLAUDE.md`) |
@@ -402,16 +402,16 @@ Before you do it, know this:
   and, when `STEMS_DIR` is set, the relocated root as well, which the in-state
   loop never reaches.
 - **What the analyzer writes inside the cache stays deletable.** The
-  per-track folders (`stems/<id>/`) and the stem files are created 777 / 666
-  whatever the analyzer's umask, so a controller that is a different user on
+  stem files are created 666 in folders opened to 777, whatever the analyzer's
+  umask, so a controller that is a different user on
   the share (a remote analyzer, or NFS squashing root to `nobody`) can still
-  evict them. Before, they came out 755 / 644 and eviction failed with
+  evict them. The per-track folders (`stems/<id>/`) of older versions could
+  come out 755 / 644, and eviction failed with
   `dir delete(s) failed — check ownership/permissions on state/stems`; a
   `umask 0000` override on the analyzer's command was the workaround, and can
   go.
 
-  Folders already on disk keep their old mode, because a cached track is not
-  written again. If you saw that error, open them once after upgrading, from
+  Those folders keep their old mode. If you saw that error, open them once after upgrading, from
   inside the analyzer, which is the user that owns them. Run this wherever the
   analyzer runs. With a remote analyzer that is the GPU host, not the station:
   `ANALYZER_REPLICAS=0` removes the station's `analyzer` container, and the
@@ -430,8 +430,7 @@ Before you do it, know this:
   as used. A folder the sweep's permission check catches costs no other track.
   One that passes the check and then refuses its delete leaves the budget check
   only when that delete fails, so the tracks the sweep deleted before reaching
-  it may have gone in its place. A cache held over budget by stuck folders alone
-  writes no new stems.
+  it may have gone in its place.
 - **Transition clips are not part of this cache.** The rendered clips live in
   `state/transitions` (multi-station: `state/stations/<id>/transitions`), so
   `STEMS_DIR` does not move them and they do not count against the stem
@@ -456,14 +455,13 @@ Before you do it, know this:
   can't write just means transitions fall back to a plain crossfade, but the
   same warning on `voice/` or `logs/` is worth acting on.
 - **An unmounted share is not read as an empty cache.** The cache root
-  carries a marker file, `.subwave-stems`, written the first time the analysis
-  pass uses the cache (an existing cache gets one on its next pass). If the
+  carries a marker file, `.subwave-stems`, written the first time a stem mix
+  uses the cache. If the
   share is not mounted, the mount point is still there with no marker and no
   stems in it while the library still has stems recorded, so the controller
-  treats the cache as offline: no stems are written, backfilled or swept, the
-  analysis pass and the hourly sweep log why, and the doctor warns. Mount the
-  share and everything resumes. An analyzer on another machine checks the
-  same marker on its own mount before writing. If you emptied the cache on
+  treats the cache as offline: no stems are written or swept, the
+  hourly sweep logs why, and the doctor warns. Mount the
+  share and everything resumes. If you emptied the cache on
   purpose and want to start again, create the file yourself:
   `touch /mnt/bigdisk/subwave-stems/.subwave-stems`.
 

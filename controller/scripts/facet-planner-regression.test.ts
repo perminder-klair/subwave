@@ -314,14 +314,12 @@ for (const instrumental of [false, true]) {
   });
 }
 
-test('clearing analysis resets failure history on kept vocal and stems measurements', () => {
+test('clearing analysis resets failure history on kept vocal measurements', () => {
   seed('clear-kept', true);
-  db.upsertTrackAnalysis('clear-kept', { stemsAttempted: true });
   for (let i = 0; i < 3; i++) db.recordAnalysisFailure('clear-kept', 'decode failed');
-  db.clearAnalysis({ keepVocal: true, clearStems: false });
-  const kept = db.loadFacetState(['vocal', 'stems']).get('clear-kept');
+  db.clearAnalysis({ keepVocal: true });
+  const kept = db.loadFacetState(['vocal']).get('clear-kept');
   assert.equal(kept?.get('vocal')?.attempts, 0);
-  assert.equal(kept?.get('stems')?.attempts, 0);
   assert.equal(checkFacets().driftCount, 0);
 });
 

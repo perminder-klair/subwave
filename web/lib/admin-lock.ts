@@ -3,8 +3,11 @@
 // auth.ts). Every other 429 on an admin route is that route's own business, so
 // `code` is what identifies this one.
 const LOCK_CODE = 'admin_locked';
-// Only for a proxy that drops Retry-After: the controller's own window.
-const FALLBACK_LOCK_MS = 15 * 60_000;
+// The controller's own window. Only for a lock whose end nothing states: a proxy
+// that drops Retry-After, or the guess that locks (its 401 carries no time).
+export const LOCK_WINDOW_MS = 15 * 60_000;
+// On a refused guess, and only once three or fewer are left (ATTEMPTS_WARN_AT).
+const ATTEMPTS_HEADER = 'X-Admin-Attempts-Remaining';
 
 /** When the lock on this response lifts, or null if it isn't the lock. */
 export async function adminLockedUntil(response: Response, now = Date.now()): Promise<number | null> {
@@ -12,7 +15,20 @@ export async function adminLockedUntil(response: Response, now = Date.now()): Pr
   const body = await response.clone().json().catch(() => null) as { code?: unknown } | null;
   if (body?.code !== LOCK_CODE) return null;
   const seconds = Number(response.headers.get('Retry-After'));
-  return now + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : FALLBACK_LOCK_MS);
+  return now + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : LOCK_WINDOW_MS);
+}
+
+/** Wrong guesses left before the lock, 0 when this one locked it, or null when
+ *  the controller didn't say (more than three left, or no lock to warn of). */
+export function attemptsLeft(response: Response): number | null {
+  const raw = response.headers.get(ATTEMPTS_HEADER);
+  return raw && /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/** What a refused password reads as, with a warning once the lock is near. */
+export function wrongPasswordCopy(left: number | null): string {
+  if (left == null) return 'Wrong username or password.';
+  return `Wrong username or password. ${left}\u00a0${left === 1 ? 'try' : 'tries'} left before a ${LOCK_WINDOW_MS / 60_000}-minute lockout.`;
 }
 
 /** Time left on the lock, rounded up: it never reads as over before it is. */

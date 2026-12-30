@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_STATION_ORIGIN } from '@/lib/stationOrigin';
+import type { NoMusic } from './wizardMusic';
 
 interface NowPlaying {
   title: string;
@@ -32,7 +33,7 @@ export function trackOnAir(body: unknown): NowPlaying | null {
 
 type Tuning = 'off' | 'connecting' | 'playing' | 'failed';
 
-export default function OnAir({ stationName, hosted, noMusic }: { stationName: string; hosted: boolean; noMusic: boolean }) {
+export default function OnAir({ stationName, hosted, noMusic }: { stationName: string; hosted: boolean; noMusic: NoMusic | null }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [tuning, setTuning] = useState<Tuning>('off');
   const [track, setTrack] = useState<NowPlaying | null>(null);
@@ -111,9 +112,9 @@ export default function OnAir({ stationName, hosted, noMusic }: { stationName: s
             </>
           ) : (
             <p className="text-sm text-muted">
-              {noMusic
-                ? 'No library is connected yet, so there is nothing to play. Connect one in Admin → Music source.'
-                : 'The DJ is choosing the first record. This takes a minute on a new station.'}
+              {noMusic === 'empty' ? 'Your library is connected, but there is no music in it yet. The station starts playing once there is.'
+                : noMusic ? 'No library is connected yet, so there is nothing to play. Connect one in Admin → Music source.'
+                  : 'The DJ is choosing the first record. This takes a minute on a new station.'}
             </p>
           )}
         </div>
@@ -124,7 +125,7 @@ export default function OnAir({ stationName, hosted, noMusic }: { stationName: s
           onError={() => setTuning((t) => (t === 'off' ? t : 'failed'))}
         />
         <div className="mt-5 flex flex-wrap items-center gap-3">
-          <Button variant="solid" size="lg" onClick={toggle} disabled={noMusic && tuning === 'off'}>
+          <Button variant="solid" size="lg" onClick={toggle} disabled={!!noMusic && tuning === 'off'}>
             {tuning === 'playing' ? '■ Stop' : tuning === 'connecting' ? 'Tuning in…' : '▶ Listen now'}
           </Button>
           <Button asChild variant="outline" size="lg">
@@ -148,7 +149,7 @@ export default function OnAir({ stationName, hosted, noMusic }: { stationName: s
         {noMusic ? (
           <NextThing
             href="/admin/music?tab=source"
-            title="Connect your music"
+            title={noMusic === 'empty' ? 'Check your music' : 'Connect your music'}
             body="Navidrome, Jellyfin or Plex, or the demo library to hear the station straight away. It goes on air as soon as it has one."
           />
         ) : (

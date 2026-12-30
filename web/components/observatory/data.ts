@@ -3,7 +3,7 @@
    is derived deterministically from the discrete `energy` band. */
 
 // seeded RNG (mulberry32)
-function mulberry32(a: number) {
+export function mulberry32(a: number) {
   return function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -24,7 +24,7 @@ function gauss(rng: () => number): number {
 
 // Stable string → uint32 seed (FNV-1a), so per-track positions and energy
 // jitter are identical across reloads.
-function hashStr(s: string): number {
+export function hashStr(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -236,6 +236,8 @@ export interface LibraryData {
   toneScale: ToneScale;
   // False on a controller before the live layer: hide the history modes.
   hasHistory: boolean;
+  // The controller's name for these rows; null on the mock and older controllers.
+  rev: string | null;
   mock: boolean;
 }
 
@@ -384,7 +386,7 @@ export interface TrackFile {
 }
 
 // The analysis passes, in the order the dossier lists them.
-export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'year'] as const;
+export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'edges', 'year'] as const;
 
 export interface Neighbour {
   id: string;
@@ -670,13 +672,23 @@ const PROBE_ORDER: [number, number][] = [
 
 export function buildSynapseLinks(tracks: ObsTrack[]): [number, number][] {
   const CELL = 64; // ~ the gaussian cluster spread in layoutTracks
-  const grid = new Map<string, number[]>();
-  const cellKey = (g: string, x: number, y: number) =>
-    `${g}|${Math.floor(x / CELL)}|${Math.floor(y / CELL)}`;
-  tracks.forEach((t, i) => {
+  // Numbers, not strings, for the cells and the duplicate guard: this runs
+  // before the first star is drawn, and at 20k tracks built 400k strings.
+  const HALF = 1 << 12; // cells either side of the origin
+  const cellKey = (genre: number, gx: number, gy: number) => (genre * 2 * HALF + gx + HALF) * 2 * HALF + gy + HALF;
+  const grid = new Map<number, number[]>();
+  const genreIds = new Map<string, number>();
+  const genresOf = tracks.map((t) => {
     const tagged = trackGenres(t);
-    for (const genre of tagged.length ? tagged : [NO_GENRE]) {
-      const key = cellKey(genre, t.x, t.y);
+    return (tagged.length ? tagged : [NO_GENRE]).map((genre) => {
+      let id = genreIds.get(genre);
+      if (id === undefined) genreIds.set(genre, (id = genreIds.size));
+      return id;
+    });
+  });
+  tracks.forEach((t, i) => {
+    for (const genre of genresOf[i]!) {
+      const key = cellKey(genre, Math.floor(t.x / CELL), Math.floor(t.y / CELL));
       const bucket = grid.get(key);
       if (bucket) bucket.push(i);
       else grid.set(key, [i]);
@@ -685,25 +697,27 @@ export function buildSynapseLinks(tracks: ObsTrack[]): [number, number][] {
   const out: [number, number][] = [];
   const seen = new Set<number>();
   const n = tracks.length;
+  // The last track that looked at each one.
+  const checkedBy = new Int32Array(n).fill(-1);
   tracks.forEach((t, i) => {
-    const tagged = trackGenres(t);
+    const genres = genresOf[i]!;
     const gx = Math.floor(t.x / CELL);
     const gy = Math.floor(t.y / CELL);
     let best = -1;
     let bd = Infinity;
     let budget = LINK_SCAN_BUDGET;
     // Single-genre tracks occupy one grid partition and need no duplicate guard.
-    const checked = tagged.length > 1 ? new Set<number>() : null;
+    const guard = genres.length > 1;
     // Own cell first, ring after: when the budget engages, candidates must come
     // from the immediate neighbourhood or every link spans a cell diagonal.
     // Own-cell-first also keeps picks mutual, so the a<b dedup still collapses.
-    probe: for (const genre of (tagged.length ? tagged : [NO_GENRE])) {
+    probe: for (const genre of genres) {
       for (const [dx, dy] of PROBE_ORDER) {
-        const cell = grid.get(`${genre}|${gx + dx}|${gy + dy}`);
+        const cell = grid.get(cellKey(genre, gx + dx, gy + dy));
         if (!cell) continue;
         for (const j of cell) {
-          if (j === i || checked?.has(j)) continue;
-          checked?.add(j);
+          if (j === i || (guard && checkedBy[j] === i)) continue;
+          checkedBy[j] = i;
           const ddx = t.x - tracks[j]!.x;
           const ddy = t.y - tracks[j]!.y;
           const d = ddx * ddx + ddy * ddy;
@@ -1001,6 +1015,7 @@ export function buildMockLibrary(count = 400): LibraryData {
     mapProjection: null,
     toneScale: toneScaleOf(tracks, MOCK_NOW),
     hasHistory: true,
+    rev: null,
     mock: true,
   };
 }
@@ -1177,6 +1192,34 @@ export function unpackObservatory(packed: PackedNodes): RawTrack[] {
     }
   }
   return rows as unknown as RawTrack[];
+}
+
+// GET /library/observatory/history (controller music/observatory-payload.ts
+// packHistory): the airings and likes, each by its place in the map `rev` names.
+export interface PackedHistory {
+  rev: string;
+  played: { at: number[]; plays: number[]; lastSec: Array<number | null> };
+  liked: { at: number[]; likes: number[]; operator: Array<0 | 1> };
+}
+
+// The same map with this history on it. A track whose history did not move
+// keeps its object, and everything laid out (`centers`, each x and y) is kept.
+export function withHistory(lib: LibraryData, history: PackedHistory, now: number): LibraryData {
+  const played = new Map(history.played.at.map((at, i) => [at, i]));
+  const liked = new Map(history.liked.at.map((at, i) => [at, i]));
+  const tracks = lib.tracks.map((t) => {
+    const p = played.get(t.idx);
+    const l = liked.get(t.idx);
+    const plays = p == null ? 0 : history.played.plays[p]!;
+    const lastSec = p == null ? null : history.played.lastSec[p]!;
+    const lastPlayedAt = lastSec == null ? null : lastSec * 1000;
+    const likes = l == null ? 0 : history.liked.likes[l]!;
+    const likedByOperator = l != null && history.liked.operator[l] === 1;
+    const same =
+      t.plays === plays && t.lastPlayedAt === lastPlayedAt && t.likes === likes && t.likedByOperator === likedByOperator;
+    return same ? t : { ...t, plays, lastPlayedAt, likes, likedByOperator };
+  });
+  return { ...lib, tracks, toneScale: toneScaleOf(tracks, now), hasHistory: true };
 }
 
 // The showcase's playout, grid, pedigree, passes and airings, from the same

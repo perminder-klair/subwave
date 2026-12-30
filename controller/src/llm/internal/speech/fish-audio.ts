@@ -5,6 +5,7 @@ import { open, rename, unlink } from 'node:fs/promises';
 import { mpegLayer3FrameLength, mp3FrameOffset } from '../../../audio/mp3-frames.js';
 import { resolveTtsOutPath } from '../../../audio/tts-out.js';
 import { fetchWithTimeout } from '../../../util/fetch-timeout.js';
+import { FISH_AUDIO_ID_MAX } from '../../../schemas/onboarding.js';
 
 const FISH_API_ORIGIN = 'https://api.fish.audio';
 export const FISH_DEFAULT_MODEL = 's2.1-pro';
@@ -33,7 +34,8 @@ export interface FishTtsRequest {
   temperature: number;
   top_p: number;
   latency: FishLatency;
-  prosody: { speed: number };
+  /** Absent at normal speed: a model without speed control wants it omitted (#2814). */
+  prosody?: { speed: number };
 }
 
 interface FishTtsParams {
@@ -59,6 +61,12 @@ export interface FishTransportOptions {
   signal?: AbortSignal;
 }
 
+export interface FishSpeech {
+  outPath: string;
+  /** The model refused the asked-for speed, so this take is at normal speed. */
+  speedRefused: boolean;
+}
+
 export interface FishVoice {
   id: string;
   label: string;
@@ -76,15 +84,15 @@ function finiteInRange(value: unknown, fallback: number, min: number, max: numbe
 
 function cleanHeaderValue(value: unknown, field: string): string {
   const v = String(value || '').trim();
-  if (!v || v.length > 100 || /[\r\n]/.test(v)) {
-    throw new Error(`Fish Audio ${field} must be 1-100 characters`);
+  if (!v || v.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(v)) {
+    throw new Error(`Fish Audio ${field} must be 1-${FISH_AUDIO_ID_MAX} characters`);
   }
   return v;
 }
 
 function cleanReferenceId(value: unknown): string {
   const v = String(value || '').trim();
-  if (!v || v.length > 100) throw new Error('Fish Audio reference_id must be 1-100 characters');
+  if (!v || v.length > FISH_AUDIO_ID_MAX) throw new Error(`Fish Audio reference_id must be 1-${FISH_AUDIO_ID_MAX} characters`);
   return v;
 }
 
@@ -92,6 +100,7 @@ export function buildFishTtsRequest({ text, referenceId, temperature = 0.7, topP
   const cleanText = String(text || '').trim();
   if (!cleanText) throw new Error('Empty TTS text');
   const cleanLatency = FISH_LATENCIES.includes(latency as FishLatency) ? latency as FishLatency : 'normal';
+  const cleanSpeed = finiteInRange(speed, 1, 0.5, 2);
   return {
     text: cleanText,
     reference_id: cleanReferenceId(referenceId),
@@ -99,12 +108,22 @@ export function buildFishTtsRequest({ text, referenceId, temperature = 0.7, topP
     temperature: finiteInRange(temperature, 0.7, 0, 1),
     top_p: finiteInRange(topP, 0.7, 0, 1),
     latency: cleanLatency,
-    prosody: { speed: finiteInRange(speed, 1, 0.5, 2) },
+    ...(cleanSpeed !== 1 ? { prosody: { speed: cleanSpeed } } : {}),
   };
 }
 
 export function shouldRetryFishStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status <= 599);
+}
+
+// Models that refused a custom speed, learned from Fish's own answer rather than
+// guessed from the id (#2814: `s3-pro-free` refuses one, and which models do is
+// Fish's to change). Kept until the controller restarts, so a refusing model
+// costs one wasted request, not one per line.
+const speedRefusedBy = new Set<string>();
+
+function refusesSpeed(status: number, detail: string): boolean {
+  return (status === 400 || status === 422) && /prosody/i.test(detail);
 }
 
 function retryDelayMs(res: Response, fallbackMs: number): number {
@@ -223,11 +242,13 @@ async function streamResponseToFile(res: Response, outPath: string): Promise<voi
   }
 }
 
-export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text, referenceId, temperature, topP, latency, speed, outPath: customPath }: FishSynthesisParams, transport: FishTransportOptions = {}): Promise<string> {
+export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text, referenceId, temperature, topP, latency, speed, outPath: customPath }: FishSynthesisParams, transport: FishTransportOptions = {}): Promise<FishSpeech> {
   const key = String(apiKey || '').trim();
   if (!key) throw new Error('Fish Audio API key not configured');
   const cleanModel = cleanHeaderValue(model, 'model');
   const request = buildFishTtsRequest({ text, referenceId, temperature, topP, latency, speed });
+  const wantsSpeed = request.prosody != null;
+  if (speedRefusedBy.has(cleanModel)) delete request.prosody;
   const { outPath } = await resolveTtsOutPath(request.text, customPath, { ext: 'mp3' });
   const delays = transport.retryDelaysMs || DEFAULT_RETRY_DELAYS_MS;
   const attempts = delays.length + 1;
@@ -248,10 +269,21 @@ export async function synthesizeFish({ apiKey, model = FISH_DEFAULT_MODEL, text,
 
     if (res.ok) {
       await streamResponseToFile(res, outPath);
-      return outPath;
+      return { outPath, speedRefused: wantsSpeed && request.prosody == null };
     }
 
     const detail = await errorDetail(res, key);
+    if (request.prosody && refusesSpeed(res.status, detail)) {
+      if (!speedRefusedBy.has(cleanModel)) {
+        speedRefusedBy.add(cleanModel);
+        console.warn(`[cloud-tts] Fish Audio model ${cleanModel} takes no custom speed; rendering at 1x and setting the pace here`);
+      }
+      // Sent again at once and not counted as a retry: Fish isn't struggling,
+      // the body was wrong. It can only happen once, the field is gone now.
+      delete request.prosody;
+      attempt--;
+      continue;
+    }
     if (!shouldRetryFishStatus(res.status) || attempt === attempts - 1) {
       throw new Error(`Fish Audio TTS failed (${res.status}): ${detail}`);
     }
@@ -273,7 +305,7 @@ export function normalizeFishVoices(payload: unknown): FishVoice[] {
     const row = item as Record<string, unknown>;
     if (row.type !== 'tts' || row.state !== 'trained') continue;
     const id = typeof row._id === 'string' ? row._id.trim() : '';
-    if (!id || id.length > 100 || seen.has(id)) continue;
+    if (!id || id.length > FISH_AUDIO_ID_MAX || seen.has(id)) continue;
     seen.add(id);
     const label = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : id;
     const description = typeof row.description === 'string' ? row.description.trim() : '';

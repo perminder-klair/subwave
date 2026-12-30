@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from '../../../lib/cn';
+import FoldChips from '../FoldChips';
 import { FILTER_VALUES_MAX } from './types';
 
 // Toggleable chip row for the multi-select music filters (#929). Selected
@@ -13,7 +14,7 @@ export function ChipRow({ options, selected, onToggle, cap = FILTER_VALUES_MAX }
   cap?: number;
 }) {
   return (
-    <div className="flex flex-wrap gap-1">
+    <FoldChips limit={8} noun="options" keep={i => selected.includes(options[i]?.key ?? '')}>
       {options.map(o => {
         const on = selected.includes(o.key);
         const atCap = !on && selected.length >= cap;
@@ -35,7 +36,7 @@ export function ChipRow({ options, selected, onToggle, cap = FILTER_VALUES_MAX }
           </button>
         );
       })}
-    </div>
+    </FoldChips>
   );
 }
 

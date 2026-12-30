@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CONTROLLER = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,6 +111,26 @@ test('the live stemsRoot()/dirFor() pair reads config, station segment included'
     const [root, dir] = out.split('\n');
     assert.equal(root, join(MOUNT, 'stations', 'night-shift'));
     assert.equal(dir, join(MOUNT, 'stations', 'night-shift', 'trk-1'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('dirFor never resolves outside the cache root', async () => {
+  // path.basename() strips separators but hands back "." / ".." / "" as is, and
+  // path.join(root, "..") is the PARENT of the cache root: a degenerate or
+  // hostile track id would point the sweep's deletes at <stateDir> itself.
+  const tmp = mkdtempSync(join(tmpdir(), 'subwave-stems-dirfor-'));
+  process.env.STATE_DIR = tmp;
+  try {
+    const cache = await import('../src/music/stem-cache.js');
+    const root = cache.stemsRoot();
+    for (const id of ['..', '.', '', '...', 'a/..', 'x/../..', '/etc/passwd']) {
+      const dir = cache.dirFor(id);
+      assert.ok(dir.startsWith(root + sep), `dirFor(${JSON.stringify(id)}) escaped: ${dir}`);
+    }
+    const id = 'a1b2c3d4-0000-4000-8000-abcdefabcdef';
+    assert.equal(cache.dirFor(id), join(root, id), 'a well-formed id keeps its own dir');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

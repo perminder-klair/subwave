@@ -1,12 +1,13 @@
 'use client';
 
+import { memo } from 'react';
 import { cn } from '../../../lib/cn';
 import { Conversation, ConversationContent } from '../../ai-elements/conversation';
 import { Message, MessageContent } from '../../ai-elements/message';
 import type { DebugSession } from './types';
 import { mapChatRole } from './TtsPanels';
 
-export function SessionChat({ session }: { session: DebugSession }) {
+export const SessionChat = memo(function SessionChat({ session }: { session: DebugSession }) {
   const msgs = session.messages || [];
   return (
     // StickToBottom's inner scroll element is height:100%, so it needs a definite
@@ -49,6 +50,6 @@ export function SessionChat({ session }: { session: DebugSession }) {
       </ConversationContent>
     </Conversation>
   );
-}
+});
 
 

@@ -3,7 +3,8 @@
 // generated mirror (web/lib/theme-tokens.generated.ts, `npm run gen:themes`).
 //
 // Adding a token: a descriptor here AND a :root fallback in web/app/globals.css,
-// then regenerate the mirror.
+// then regenerate the mirror. An `optional` token has no :root value: its
+// fallback sits where it is used, as var(--token, <default>).
 
 export type TokenType = 'color' | 'font' | 'grain' | 'keyword';
 export type TokenGroup =
@@ -27,6 +28,9 @@ export interface TokenDescriptor {
   fontSet?: FontSet;
   /** For `type: 'keyword'` — which closed keyword set the value is drawn from. */
   keywordSet?: KeywordSet;
+  /** An override most themes leave unset, for a default that follows light or
+   *  dark mode. The AI theme generator is not asked to fill it. */
+  optional?: boolean;
 }
 
 export type FontSet = 'display' | 'mono';
@@ -83,6 +87,8 @@ export const THEME_TOKENS: readonly TokenDescriptor[] = [
   { key: '--surface', label: 'surface', group: 'surface', type: 'color' },
   { key: '--surface-border', label: 'surface border', group: 'surface', type: 'color' },
   { key: '--field', label: 'field', group: 'surface', type: 'color' },
+  { key: '--field-admin', label: 'admin field', group: 'surface', type: 'color', optional: true },
+  { key: '--input-admin', label: 'admin field outline', group: 'surface', type: 'color', optional: true },
   // Text / ink ladder (--ink > --muted > --ink-faint)
   { key: '--ink', label: 'text', group: 'text', type: 'color' },
   { key: '--muted', label: 'muted text', group: 'text', type: 'color' },

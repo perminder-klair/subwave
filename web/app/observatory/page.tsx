@@ -9,7 +9,7 @@ import ObservatoryApp from '../../components/observatory/ObservatoryApp';
 import AdminQueryProvider from '../../components/admin/AdminQueryProvider';
 
 export default function ObservatoryPage() {
-  const { auth, needsAuth, hydrated, signIn, adminFetch } = useAdminAuth();
+  const { auth, needsAuth, hydrated, lockedUntil, signIn, adminFetch } = useAdminAuth();
 
   if (!hydrated) {
     return (
@@ -25,7 +25,7 @@ export default function ObservatoryPage() {
     return (
       <div className="observatory-root" style={{ justifyContent: 'center' }}>
         <div style={{ width: '100%', maxWidth: 1440, margin: '0 auto', padding: '48px 28px' }}>
-          <SignInForm onSubmit={signIn} />
+          <SignInForm onSubmit={signIn} lockedUntil={lockedUntil} />
         </div>
       </div>
     );

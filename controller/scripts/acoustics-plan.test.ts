@@ -44,6 +44,8 @@ let facetsCapable = false;
 // Per-facet answers the stub gives for a facet request (default: ok).
 let facetAnswers: Record<string, Record<string, unknown>> = {};
 let rejectSharedPath = false;
+let flatBpm: number | null = 120;
+let bpmRequests = 0;
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
     res.setHeader('Content-Type', 'application/json');
@@ -59,6 +61,11 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const r = JSON.parse(body);
+      if (r.compare_librosa_tempos || r.score_librosa_pulse) {
+        bpmRequests++;
+        res.end(JSON.stringify({ ok: false, error: 'BPM comparison unsupported' }));
+        return;
+      }
       requests.push(r);
       res.setHeader('Content-Type', 'application/json');
       if (rejectSharedPath && r.path) {
@@ -92,7 +99,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
         return;
       }
       res.end(JSON.stringify({
-        ok: true, bpm: 120, key: 'Am', intro_ms: 1000, confidence: 0.9,
+        ok: true, bpm: flatBpm, key: 'Am', intro_ms: 1000, confidence: 0.9,
         loudness_lufs: -10, peak_db: -1,
         tail_silence_ms: 1500, tail_start_ms: 200_000,
         outro: { startMs: 190_000, ending: 'fade' },
@@ -202,11 +209,11 @@ test('parsers reject unknown names', () => {
 });
 
 test('clap alone takes the embedding-only fast path', () => {
-  assert.deepEqual(P.requestFor(['clap']), { embeddingOnly: true, clap: true, vocal: false, stems: false });
+  assert.deepEqual(P.requestFor(['clap']), { embeddingOnly: true, clap: true, vocal: false });
 });
 
 test('tail alone is a full analysis with CLAP and vocals off', () => {
-  assert.deepEqual(P.requestFor(['tail']), { embeddingOnly: false, clap: false, vocal: false, stems: false });
+  assert.deepEqual(P.requestFor(['tail']), { embeddingOnly: false, clap: false, vocal: false });
 });
 
 test('the dry-run summary names ride-along facets', () => {
@@ -239,6 +246,7 @@ test('analyses exactly the planned tracks, with per-track flags', async () => {
 
 test('a tail redo turns CLAP and vocals explicitly off and fixes the tail facet', async () => {
   requests.length = 0;
+  const before = bpmRequests;
   const p = plan('tail', 'unmeasurable:capped');
   const stats = await runAnalysisPass({ plan: p });
   assert.equal(stats.analyzed, 1);
@@ -246,6 +254,8 @@ test('a tail redo turns CLAP and vocals explicitly off and fixes the tail facet'
   assert.equal(requests[0].embed, false);
   assert.equal(requests[0].vocal, false);
   assert.ok(!requests[0].embedding_only);
+  assert.equal(bpmRequests, before);
+  assert.equal(db.getTrack('b')?.bpm, 100);
   const tail = sql().prepare(`SELECT status FROM track_facet_status WHERE track_id = 'b' AND facet = 'tail'`).get() as { status: string };
   assert.equal(tail.status, 'ok');
 });
@@ -257,61 +267,19 @@ test('an empty plan analyses nothing', async () => {
   assert.equal(requests.length, 0);
 });
 
-test('a plan that asks for no stems never walks the stem cache, even with the cache on', async () => {
-  const settings = await import('../src/settings.js');
-  const stemCacheStore = await import('../src/music/stem-cache.js');
-  vocalCapable = true;
-  analyzer._resetBackendCacheForTests();
-  await settings.update({ audio: { stemCache: true } });
+test('flat Head comparison still runs when the opening has no pulse', async () => {
+  const id = 'silent-opening';
+  db.upsertTrackMeta(id, { title: id, duration: 214 });
+  const before = bpmRequests;
+  const p = P.planAcoustics({ ids: [id], facets: ['head'], where: { kind: 'all' },
+    state: db.loadFacetState(['head']), capabilities: { clap: true, demucs: false, tailVocal: false } });
+  flatBpm = null;
   try {
-    db.upsertTrackMeta('t7', { title: 't7', artist: 'A', album: 'B', duration: 214 });
-    db.upsertTrackAnalysis('t7', { bpm: 128, musicalKey: 'G', loudnessLufs: -8, source: 'capped' });
-    const p = P.planAcoustics({ ids: ['t7'], facets: ['tail'], where: { kind: 'unmeasurable' },
-      state: db.loadFacetState(['tail']), capabilities: { clap: true, demucs: true, tailVocal: true } });
-    assert.equal(p.items.length, 1);
-    assert.ok(!p.items[0].request.stems, 'a tail plan asks for no stems');
-    const before = stemCacheStore._cacheWalksForTests();
-    const stats = await runAnalysisPass({ plan: p });
-    assert.equal(stats.analyzed, 1);
-    assert.equal(stemCacheStore._cacheWalksForTests(), before, 'the plan walked the stem cache');
-    // The control: a plain pass with the cache on still sizes the budget.
-    db.upsertTrackMeta('t8', { title: 't8', artist: 'A', album: 'B', duration: 214 });
-    await runAnalysisPass({ limit: 1 });
-    assert.ok(stemCacheStore._cacheWalksForTests() > before, 'a plain pass no longer walks the cache');
-  } finally {
-    await settings.update({ audio: { stemCache: false } });
-    vocalCapable = false;
-    analyzer._resetBackendCacheForTests();
-  }
-});
-
-test('a stems plan on an unmounted stems share sends no stems_dir', async () => {
-  const stemCacheStore = await import('../src/music/stem-cache.js');
-  const { readdirSync } = await import('node:fs');
-  vocalCapable = true;
-  analyzer._resetBackendCacheForTests();
-  try {
-    // The share is gone: the root has no marker and no stem dirs, yet the
-    // library says stems were cached, so the root reads offline.
-    const root = stemCacheStore.stemsRoot();
-    rmSync(root, { recursive: true, force: true });
-    sql().prepare(`UPDATE tracks SET stems_at = 1 WHERE id = 'a'`).run();
-    db.upsertTrackMeta('t9', { title: 't9', artist: 'A', album: 'B', duration: 214 });
-    const p = P.planAcoustics({ ids: ['t9'], facets: ['stems'], where: { kind: 'all' },
-      state: db.loadFacetState(['stems']), capabilities: { clap: true, demucs: true, tailVocal: true } });
-    assert.equal(p.items.length, 1);
-    assert.ok(p.items[0].request.stems, 'a stems plan asks for stems');
-    requests.length = 0;
     await runAnalysisPass({ plan: p });
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].stems_dir, undefined, JSON.stringify(requests[0]));
-    let left: string[] = [];
-    try { left = readdirSync(root); } catch { /* not recreated: fine */ }
-    assert.deepEqual(left, [], 'the plan wrote into the unmounted share');
+    assert.equal(bpmRequests, before + 1);
+    assert.equal(db.getTrack(id)?.musicalKey, 'Am');
   } finally {
-    sql().prepare(`UPDATE tracks SET stems_at = NULL WHERE id = 'a'`).run();
-    vocalCapable = false;
-    analyzer._resetBackendCacheForTests();
+    flatBpm = 120;
   }
 });
 
@@ -371,50 +339,6 @@ test('with vocal activity on, a tail-only request asks for the tail vocals and s
     await runAnalysisPass({ plan: q, vocalBackfill: false });
     assert.equal(requests[0].tail_vocals, undefined);
   } finally {
-    vocalCapable = false;
-    analyzer._resetBackendCacheForTests();
-  }
-});
-
-test('a stems facet request carries stems_require_marker with its stems_dir', async () => {
-  const stemCacheStore = await import('../src/music/stem-cache.js');
-  const { mkdirSync, writeFileSync } = await import('node:fs');
-  const path = await import('node:path');
-  const root = stemCacheStore.stemsRoot();
-  mkdirSync(root, { recursive: true });
-  writeFileSync(path.join(root, stemCacheStore.STEMS_MARKER), '');
-  vocalCapable = true;
-  analyzer._resetBackendCacheForTests();
-  try {
-    db.upsertTrackMeta('t10', { title: 't10', artist: 'A', album: 'B', duration: 214, fileSize: 7_654_321 });
-    const p = P.planAcoustics({ ids: ['t10'], facets: ['stems'], where: { kind: 'all' },
-      state: db.loadFacetState(['stems']), capabilities: { clap: true, demucs: true, tailVocal: true } });
-    assert.equal(p.items.length, 1);
-    requests.length = 0;
-    await runAnalysisPass({ plan: p });
-    assert.equal(requests.length, 1);
-    const r = requests[0];
-    assert.deepEqual(r.facets, ['stems']);
-    assert.ok(typeof r.stems_dir === 'string', JSON.stringify(r));
-    assert.equal(r.stems_require_marker, true, 'a remote analyzer must check the share before writing');
-    // The library's size rides with the stems_dir, for the worker to stamp on
-    // the windows it writes, capped download or not (#2238).
-    assert.equal(r.source_size, 7_654_321, JSON.stringify(r));
-
-    // Every flat request that writes stems carries it too; one that writes none,
-    // or a track with no known size, does not.
-    db.upsertTrackMeta('t11', { title: 't11', artist: 'A', album: 'B', duration: 214 });
-    requests.length = 0;
-    await analyzer.analyze('t10', { stems_dir: '/s/t10' });
-    await analyzer.analyze('t10', {});
-    await analyzer.analyze('t11', { stems_dir: '/s/t11' });
-    await analyzer.analyzePathWithUrlFallback('t10', path.join(stateDir, 'staged.flac'), { stems_dir: '/s/t10' });
-    assert.deepEqual(requests.map(q => q.source_size), [7_654_321, undefined, undefined, 7_654_321]);
-  } finally {
-    // Leave no stems stamp behind: with the root gone it would read offline.
-    sql().prepare(`UPDATE tracks SET stems_at = NULL WHERE id = 't10'`).run();
-    (await import('../src/music/library-db/facets.js')).syncTrackFacets('t10');
-    rmSync(root, { recursive: true, force: true });
     vocalCapable = false;
     analyzer._resetBackendCacheForTests();
   }
@@ -567,50 +491,19 @@ test('an unavailable-only job does not interrupt the systemic failure guard', as
   } finally { facetAnswers = {}; }
 });
 
-test('a facet stems plan skips separation while the share is offline', async () => {
-  const stemCacheStore = await import('../src/music/stem-cache.js');
-  const id = 'offline-stems';
-  db.upsertTrackMeta(id, { title: id, duration: 214 });
-  rmSync(stemCacheStore.stemsRoot(), { recursive: true, force: true });
-  sql().prepare("UPDATE tracks SET stems_at = 1 WHERE id = 'a'").run();
-  try {
-    requests.length = 0;
-    const stats = await runAnalysisPass({ plan: facetPlan([id], ['stems']) });
-    assert.equal(requests.length, 0, 'no facet work can run without a stems target');
-    assert.equal(stats.analyzed, 0);
-    assert.equal(sql().prepare('SELECT stems_at FROM tracks WHERE id = ?').pluck().get(id), null);
-    assert.equal(facetPlan([id], ['stems'], 'needs').items.length, 1);
-    requests.length = 0;
-    await runAnalysisPass({ plan: facetPlan([id], ['head', 'stems']) });
-    assert.deepEqual(requests[0]?.facets, ['head'], 'other requested work still runs');
-  } finally { sql().prepare("UPDATE tracks SET stems_at = NULL WHERE id = 'a'").run(); }
-});
-
-test('URL fallback omits stems and leaves a stems-only job retryable', async () => {
-  const stemCacheStore = await import('../src/music/stem-cache.js');
-  const { mkdirSync, writeFileSync } = await import('node:fs');
-  const root = stemCacheStore.stemsRoot();
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, stemCacheStore.STEMS_MARKER), '');
-  const id = 'remote-stems';
+test('a facet request whose path the analyzer cannot open is sent once more by URL', async () => {
+  const id = 'remote-facets';
   db.upsertTrackMeta(id, { title: id, duration: 214 });
   rejectSharedPath = true;
   try {
     requests.length = 0;
-    const stats = await runAnalysisPass({ plan: facetPlan([id], ['stems']) });
-    assert.equal(requests.length, 1, 'no URL retry may force stems without a shared output dir');
-    assert.equal(stats.analyzed, 0);
-    assert.equal(sql().prepare('SELECT stems_at FROM tracks WHERE id = ?').pluck().get(id), null);
-    assert.equal(facetPlan([id], ['stems'], 'needs').items.length, 1);
-    requests.length = 0;
-    await runAnalysisPass({ plan: facetPlan([id], ['head', 'stems']) });
+    const stats = await runAnalysisPass({ plan: facetPlan([id], ['head']) });
+    assert.equal(stats.analyzed, 1);
     assert.equal(requests.length, 2);
-    assert.deepEqual(requests[1]?.facets, ['head']);
-    assert.equal(requests[1]?.stems_dir, undefined);
-  } finally {
-    rejectSharedPath = false;
-    rmSync(root, { recursive: true, force: true });
-  }
+    assert.deepEqual(requests.map(r => r.facets), [['head'], ['head']]);
+    assert.equal(requests[1]?.path, undefined);
+    assert.equal(typeof requests[1]?.url, 'string');
+  } finally { rejectSharedPath = false; }
 });
 
 test('fresh tail vocals complete a current head-only vocal measurement', async () => {

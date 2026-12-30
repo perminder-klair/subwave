@@ -1,5 +1,6 @@
 'use client';
 import { cn } from '../../../lib/cn';
+import { onRadioGroupKeyDown, radioTabStop } from '../../../lib/radioKeys';
 import {
   PROVIDER_META, groupProviders, providerStatus, type ProviderGroupView, type ProviderStatus,
 } from './providerMeta';
@@ -29,14 +30,16 @@ interface ProviderPickerProps {
 // GatewayRows) can be added later without touching the others.
 export function ProviderPicker({ value, providerIds, label, env, keyAware = true, onChange, className }: ProviderPickerProps) {
   const status = (id: string) => providerStatus(id, env, keyAware);
+  const groups = groupProviders(providerIds);
+  const tabStop = radioTabStop(groups.flatMap(g => g.ids), value);
   return (
-    <div role="radiogroup" aria-label={label} className={cn('@container grid gap-4', className)}>
-      {groupProviders(providerIds).map(view => (
+    <div role="radiogroup" aria-label={label} onKeyDown={onRadioGroupKeyDown} className={cn('@container grid gap-4', className)}>
+      {groups.map(view => (
         <div key={view.group} className="grid gap-2" data-group={view.group}>
           <GroupHeading>{view.label}</GroupHeading>
           {view.group === 'gateway'
-            ? <GatewayRows view={view} value={value} status={status} onChange={onChange} />
-            : <ProviderCards view={view} value={value} status={status} onChange={onChange} />}
+            ? <GatewayRows view={view} value={value} tabStop={tabStop} status={status} onChange={onChange} />
+            : <ProviderCards view={view} value={value} tabStop={tabStop} status={status} onChange={onChange} />}
         </div>
       ))}
     </div>
@@ -46,6 +49,8 @@ export function ProviderPicker({ value, providerIds, label, env, keyAware = true
 interface GroupProps {
   view: ProviderGroupView;
   value: string;
+  // The one provider Tab stops on, across all groups.
+  tabStop: string | undefined;
   status: (id: string) => ProviderStatus;
   onChange: (id: string) => void;
 }
@@ -70,7 +75,7 @@ const CARD_COLUMNS: Record<number, string> = {
 };
 const cardColumns = (count: number) => CARD_COLUMNS[count] ?? 'grid-cols-2 @md:grid-cols-3';
 
-function ProviderCards({ view, value, status, onChange }: GroupProps) {
+function ProviderCards({ view, value, tabStop, status, onChange }: GroupProps) {
   return (
     <div className={cn('grid gap-2.5', cardColumns(view.ids.length))} data-layout="cards">
       {view.ids.map(id => {
@@ -82,6 +87,7 @@ function ProviderCards({ view, value, status, onChange }: GroupProps) {
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={id === tabStop ? 0 : -1}
             onClick={() => onChange(id)}
             className={cn(
               'grid cursor-pointer content-start gap-1.5 border p-3 text-left font-[inherit]',
@@ -103,7 +109,7 @@ function ProviderCards({ view, value, status, onChange }: GroupProps) {
   );
 }
 
-function GatewayRows({ view, value, status, onChange }: GroupProps) {
+function GatewayRows({ view, value, tabStop, status, onChange }: GroupProps) {
   return (
     <div className="grid gap-1.5" data-layout="rows">
       {view.ids.map(id => {
@@ -115,6 +121,7 @@ function GatewayRows({ view, value, status, onChange }: GroupProps) {
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={id === tabStop ? 0 : -1}
             onClick={() => onChange(id)}
             className={cn(
               'flex min-w-0 cursor-pointer items-center gap-2 border px-3 py-2 text-left font-[inherit]',
