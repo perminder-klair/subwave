@@ -36,8 +36,7 @@ is added here.
 - **Automatic BPM updates at pick time.** After upgrading, stations with Beat Grids off
   (the default) can have their saved BPMs corrected as tracks are queued or played.
   The controller checks one eligible recording at a time using Full Librosa with
-  Basic Librosa fallback. Beat Grids on selects background grid preparation instead,
-  even with Stems off. The Stems master switch does not select the scanner.
+  Basic Librosa fallback. With Beat Grids on, grid preparation takes priority. Once the grid is ready, the watcher can recover a missing first Librosa assessment even with Stems and pick-time Hybrid off. Recovery needs 90 seconds clear of the crossfade. It can fill in an unchanged tempo or increase it by up to 5% within the 180 BPM ceiling. The small increase allowance covers modest catalogue errors while excluding common subdivision jumps. The ceiling follows Hybrid's upper limit. Decreases and larger changes stay deferred for a manual scan. An explicit undo also prevents automatic retries. The Stems master switch does not select the scanner.
   Background pause, quiet-only analysis and analyzer availability still apply.
   See Library → BPM Analysis → Scan History for saved upgrades and undo.
 - A fading exit and a Legacy stem blend are now sized and judged on a song's Track
