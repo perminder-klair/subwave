@@ -75,6 +75,7 @@ interface Snapshot {
   edgeTailMs: number | null; decodedDurationMs: number | null;
   protectedGrid: number;
   initialGrid: number;
+  library: number;
   trackBpm: number | null; estimate: string | null;
   id: string; title: string | null; artist: string | null; bpm: number; stamp: string;
   bytes: number | null; headProvenance: string | null; gridJson: string | null; gridBlob: Buffer | null;
@@ -112,12 +113,17 @@ const snapshotSql = (library: boolean) => `SELECT t.id, t.title, t.artist, t.bpm
   t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
   t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
   g.grid_json AS gridJson, g.grid_blob AS gridBlob, g.encoding_version AS encodingVersion,
-  g.source_bytes AS sourceBytes, g.revision, ${library ? readyGrid() : operatorProtected()} AS protectedGrid, ${initialGrid(true)} AS initialGrid
+  g.source_bytes AS sourceBytes, g.revision, ${library ? readyGrid() : operatorProtected()} AS protectedGrid, ${initialGrid(true)} AS initialGrid,
+  ${library ? 1 : 0} AS library
   FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id`;
 
 function snapshot(id: string, library = false) {
   return requireDb().prepare(snapshotSql(library) + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
 }
+
+// Recheck a row under the grid rule it was read with. The operator's retry
+// exception must never reach a library pass inside its write transaction.
+const reread = (s: Snapshot) => snapshot(s.id, !!s.library);
 
 function review(id: string) {
   return requireDb().prepare(`SELECT r.*, t.bpm, g.revision FROM bpm_review r
@@ -140,7 +146,7 @@ interface Change { bpm: number; preview: Preview; grid: null }
 function saveSuggestion(s: Snapshot, result: LibrosaTempos, change: Change) {
   const db = requireDb();
   return db.transaction(() => {
-    const current = snapshot(s.id);
+    const current = reread(s);
     if (!matches(s, current)) return false;
     if (s.initialGrid) change.preview.initialGrid = true;
     db.prepare(`INSERT OR REPLACE INTO bpm_review
@@ -239,6 +245,16 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
     }
     if (token) db.prepare('DELETE FROM bpm_listening_evidence WHERE track_id = ? AND token = ?').run(id, token);
     db.prepare('DELETE FROM bpm_review WHERE track_id = ?').run(id);
+    // A preview leaves no upgrade record, so without one the track would look
+    // unassessed and pick-time recovery would save the same tempo again.
+    if (preview && preview.initialGrid) {
+      const restored = snapshot(id)!;
+      db.prepare(`INSERT INTO bpm_upgrade (track_id, stamp, version, batch, outcome, revision, state, bpm)
+        VALUES (?, ?, ?, ?, 'undone', ?, ?, ?)
+        ON CONFLICT(track_id) DO UPDATE SET stamp=excluded.stamp, version=excluded.version, outcome='undone',
+          revision=excluded.revision, state=excluded.state, bpm=excluded.bpm, prior=NULL, token=NULL, deferred_json=NULL`)
+        .run(id, restored.stamp, BPM_VERSION, preview.token, restored.revision, restored.state, restored.bpm ?? 0);
+    }
     return true;
   }).immediate();
   if (saved && changed) clearBpmCaches();
@@ -439,7 +455,7 @@ function commitDeferred(s: Snapshot, result: LibrosaTempos,
   assessment: { reason: string | null; values: Values }, run: Job) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL')
       .get(s.id) as { preview_json: string | null } | undefined;
     if (priorReview) {
@@ -467,7 +483,7 @@ function commitDeferred(s: Snapshot, result: LibrosaTempos,
 function commitEstimate(s: Snapshot, run: Job) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
       VALUES (?, ?, ?, ?, 'estimated', ?, ?, ?, NULL, NULL)`)
@@ -481,7 +497,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
   fallback?: { bpm: number; values: Values; source: string | null }) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL').get(s.id);
     const pending = change?.preview.reason || change?.grid;
     const next = fallback ?? (!change ? null : pending ? null : { bpm: change.bpm, values: change.preview.after });
@@ -495,7 +511,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
     if ((run.library || run.recovery) && (changed || pending || priorReview)) {
       db.prepare('INSERT OR IGNORE INTO bpm_scan (id, summary) VALUES (?, ?)').run(run.batch, JSON.stringify(run));
     }
-    const now = snapshot(s.id)!;
+    const now = reread(s)!;
     if (!rejected) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(s.id);
     if (pending && change) {
       // Individual undo restores the post-upgrade baseline. Batch undo owns
@@ -772,7 +788,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   if (unchanged && !reason) {
     if (upgrade && !commitUpgrade(s, result, null, run, stats)) { run.skipped++; return; }
     if (!upgrade && complete) db.transaction(() => {
-      if (matches(s, snapshot(id))) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
+      if (matches(s, reread(s))) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
     }).immediate();
     run.unchanged++;
     return;

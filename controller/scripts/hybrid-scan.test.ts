@@ -14,6 +14,7 @@ process.env.NAVIDROME_USER = 'test';
 process.env.NAVIDROME_PASS = 'test';
 const calls: string[] = [];
 let during: (() => void) | undefined;
+let duringPulse: (() => Promise<void>) | undefined;
 const sha = 'a'.repeat(64);
 let source = sha;
 let outdated = false;
@@ -25,6 +26,7 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const payload = JSON.parse(body);
   if (payload.score_librosa_pulse) {
+    await duringPulse?.();
     res.end(JSON.stringify({ ok: true, pulse_score: {
       version: 'librosa-pulse-v1', bpm: payload.pulse_context.base, switched: false, margin: 0,
     } }));
@@ -162,8 +164,42 @@ test('a first-assessment preview can be applied and individually undone', async 
     assert.equal(review.listBpmReviews(0, 20, true).total, 1);
     assert.equal(review.undoBpmDecision(id, 105, entry.token), true);
     assert.deepEqual(sql.prepare('SELECT bpm, track_bpm FROM tracks WHERE id=?').get(id), { bpm: 100, track_bpm: null });
+    // The undo holds against the queue, and an operator scan can still retry.
+    assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'idle');
+    assert.equal(sql.prepare('SELECT bpm FROM tracks WHERE id=?').pluck().get(id), 100);
+    assert.equal((await run('preview', [id])).suggested, 1);
+    const retry = review.bpmApprovalBatch(0, [id]).entries[0];
+    assert.equal(review.decideBpm(id, false, 100, 105, true, retry.token), true);
+    assert.equal(review.undoBpmDecision(id, 100, retry.token), true);
+    assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'idle');
+    assert.equal((await run('upgrade', [id])).applied, 1);
+    assert.equal(sql.prepare('SELECT bpm FROM tracks WHERE id=?').pluck().get(id), 105);
   } finally {
     initialBasic = false;
+    removeFixture(id);
+  }
+});
+
+test('a library pass keeps ready-grid protection when Beat Grids turn on while it scores', async () => {
+  const id = 'library-late-grids';
+  db.upsertTrackMeta(id, { title: id, artist: 'Artist', duration: 200 });
+  sql.prepare(`UPDATE tracks SET bpm=80, file_size=1234, decoded_duration_ms=200000, file_path=?
+    WHERE id=?`).run(id + '.mp3', id);
+  addGrid(id);
+  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  let scored = 0;
+  duringPulse = async () => {
+    scored++;
+    await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  };
+  try {
+    await review.libraryBpmPass()(id, () => {});
+    assert.equal(scored, 1);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm FROM tracks WHERE id=?').get(id), { bpm: 80, track_bpm: null });
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_upgrade WHERE track_id=?').get(id), undefined);
+  } finally {
+    duringPulse = undefined;
+    await settings.update({ audio: { wholeTrackBeatGrids: true } });
     removeFixture(id);
   }
 });
