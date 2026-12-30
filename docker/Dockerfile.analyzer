@@ -132,7 +132,7 @@ COPY docker/analyzer/server.py /app/server.py
 COPY controller/scripts/analyze_worker.py controller/scripts/hybrid_sections.py /app/workers/
 COPY controller/scripts/bpm_pulse.py controller/scripts/bpm_pulse_model.json /app/workers/
 COPY controller/scripts/beat_this_grid.py /app/workers/beat_this_grid.py
-COPY controller/scripts/stem_beats_cues.py /app/workers/stem_beats_cues.py
+COPY controller/scripts/stem_beats_cues.py controller/scripts/stem_beats_evidence.py /app/workers/
 COPY controller/scripts/stem_beats_audition.py /app/workers/stem_beats_audition.py
 # The clip verifier the three stem renders call, log only (#2636, #2640).
 # Missing, a render answers without `qa`, never fails.

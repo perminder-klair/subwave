@@ -1,6 +1,7 @@
 // Verify the complete recording before reusing a grid during preparation and
 // before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
+import { stemBeatsCuesSchema, parseStemBeatsEvidence, type StemBeatsEvidence } from './stem-beats-evidence.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { statSync } from 'node:fs';
@@ -533,26 +534,11 @@ export function hasCueCoverage(grid: WholeTrackBeatGrid): boolean {
   return grid.status === 'ready' && grid.beatsMs[63] < grid.durationMs && grid.downbeatsMs[7] < grid.durationMs;
 }
 
-const stemBeatsCueSchema = z.object({
-  sourceSeconds: z.number().min(0).max(1200),
-  bpm: z.number().min(60).max(190),
-  strength: z.number().nonnegative(),
-  reason: z.enum(['opening', 'ending']),
-  barNumber: z.number().int().nonnegative().optional(),
-  timingSource: z.enum(['fitted-grid', 'opening-grid']),
-  timingValidated: z.boolean().optional(),
-  phraseBars: z.union([z.literal(8), z.literal(16)]).optional(),
-  phraseStartSeconds: z.number().min(0).max(1200).optional(),
-  phraseEndSeconds: z.number().min(0).max(1200).optional(),
-});
-const usableCues = z.array(stemBeatsCueSchema).max(8).transform(cues => cues.filter(cue => cue.timingValidated !== false));
-const stemBeatsCuesSchema = z.object({
-  incoming: usableCues,
-  outgoing: usableCues,
-});
 const storedStemBeatsCuesSchema = stemBeatsCuesSchema.extend({ cuePolicy: z.literal(CUE_POLICY) });
 
-export function cachedStemBeatsCues(trackId: string) {
+type StemBeatsCues = z.infer<typeof stemBeatsCuesSchema> & { outgoingEvidence?: StemBeatsEvidence };
+
+export function cachedStemBeatsCues(trackId: string): { grid: WholeTrackBeatGrid; revision: string; cues: StemBeatsCues } | null {
   if (!wholeBeatGridEnabled() || !getDb() || !stemBeatsCuesReady()) return null;
   const row = snapshot(trackId);
   const grid = savedGridFor(row);
@@ -561,8 +547,11 @@ export function cachedStemBeatsCues(trackId: string) {
     'SELECT cues_json FROM stem_beats_cues WHERE track_id = ? AND grid_revision = ? AND json_valid(cues_json)',
   ).pluck().get(trackId, row.revision);
   if (typeof saved !== 'string') return null;
-  const parsed = storedStemBeatsCuesSchema.safeParse(JSON.parse(saved));
-  return parsed.success ? { grid, revision: row.revision, cues: parsed.data } : null;
+  const raw = JSON.parse(saved);
+  const parsed = storedStemBeatsCuesSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const evidence = parseStemBeatsEvidence(raw.outgoingEvidence, raw.outgoing, grid, row.revision, true);
+  return { grid, revision: row.revision, cues: evidence ? { ...parsed.data, outgoingEvidence: evidence } : parsed.data };
 }
 
 export function listStemBeatsCandidates() {
@@ -610,7 +599,7 @@ export function listStemBeatsCandidates() {
 }
 
 type StemBeatsCuePreparation =
-  | { outcome: 'measured' | 'reused'; cues: z.infer<typeof stemBeatsCuesSchema> }
+  | { outcome: 'measured' | 'reused'; cues: StemBeatsCues }
   | Extract<Preparation, { outcome: 'conflict' }>
   | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
 
@@ -656,12 +645,14 @@ export async function prepareStemBeatsCues(
     ).pluck().get(trackId, revision);
     // Check the current raw stream as a same-size replacement can precede the library scan.
     if (!refresh && typeof saved === 'string') {
-      const stored = storedStemBeatsCuesSchema.safeParse(JSON.parse(saved));
+      const raw = JSON.parse(saved);
+      const stored = storedStemBeatsCuesSchema.safeParse(raw);
       if (stored.success) {
+        const evidence = parseStemBeatsEvidence(raw.outgoingEvidence, raw.outgoing, grid, revision, true);
         const verified = await requestWholeBeatGrid(trackId, 'beat_grid_source', undefined, undefined, undefined, deadlineMs);
         if (verified?.status !== 'ok') return { outcome: 'failed', reason: 'Could not verify the current recording.' };
         return isCurrent() && sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)
-          ? { outcome: 'reused', cues: stored.data } : sourceChanged;
+          ? { outcome: 'reused', cues: evidence ? { ...stored.data, outgoingEvidence: evidence } : stored.data } : sourceChanged;
       }
     }
 
@@ -678,7 +669,8 @@ export async function prepareStemBeatsCues(
     if (answer?.status !== 'ok') {
       return { outcome: 'failed', reason: detail ? `Analyzer cue request failed: ${detail}` : 'Analyzer returned no successful cue result.' };
     }
-    const parsed = stemBeatsCuesSchema.safeParse(answer?.data?.stem_beats_cues);
+    const rawCues = answer?.data?.stem_beats_cues as { outgoing?: unknown; outgoingEvidence?: unknown } | undefined;
+    const parsed = stemBeatsCuesSchema.safeParse(rawCues);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return { outcome: 'failed', reason: `Analyzer returned invalid cue data at ${issue?.path.join('.') || 'cue result'} (${issue?.code ?? 'invalid'}).` };
@@ -695,14 +687,16 @@ export async function prepareStemBeatsCues(
     if (verified?.status !== 'ok') return { outcome: 'failed', reason: 'Could not verify the current recording.' };
     if (!sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)) return sourceChanged;
     const db = requireDb();
+    const evidence = parseStemBeatsEvidence(rawCues?.outgoingEvidence, rawCues?.outgoing, grid, revision, false);
+    const result = evidence ? { ...parsed.data, outgoingEvidence: evidence } : parsed.data;
     const savedCues = db.transaction(() => {
       if (!isCurrent()) return false;
       db.prepare(`INSERT INTO stem_beats_cues (track_id, grid_revision, cues_json) VALUES (?, ?, ?)
         ON CONFLICT(track_id) DO UPDATE SET grid_revision = excluded.grid_revision, cues_json = excluded.cues_json`)
-        .run(trackId, revision, JSON.stringify({ ...parsed.data, cuePolicy: CUE_POLICY }));
+        .run(trackId, revision, JSON.stringify({ ...result, cuePolicy: CUE_POLICY }));
       return true;
     }).immediate();
-    return savedCues ? { outcome: 'measured', cues: parsed.data } : sourceChanged;
+    return savedCues ? { outcome: 'measured', cues: result } : sourceChanged;
   } finally {
     preparing = false;
     releaseAnalyzerJob(job);

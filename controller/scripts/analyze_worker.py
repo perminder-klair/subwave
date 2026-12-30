@@ -4586,7 +4586,7 @@ def whole_beat_grid_facet(librosa, req, name):
         if name == "stem_beats_cues":
             from stem_beats_cues import cues_from_whole_grid
 
-            cues = cues_from_whole_grid(grid, source, audio, BT_SR)
+            cues = cues_from_whole_grid(grid, source, audio, BT_SR, with_evidence=True)
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
