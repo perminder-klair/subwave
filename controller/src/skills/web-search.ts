@@ -1,7 +1,7 @@
 // All providers return { answer, results: [{ title, content }] } behind a 30-minute memo.
 // DDG instant answers may be empty; Tavily/Brave need keys; SearXNG needs a base URL;
 // Keenable is keyless, with an optional key that raises its rate limit; Firecrawl,
-// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search.
+// Outcrawl and SpecStream need a key, and Kagi does too. Parallel uses anonymous MCP search.
 // Brave supports artist-name queries (#623); searxngEngines pins only these calls (#1353).
 
 import { parallelSearch } from './parallel-search.js';
@@ -22,6 +22,7 @@ const KEENABLE_ENDPOINT = 'https://api.keenable.ai/v1/search';
 const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/search';
 const OUTCRAWL_ENDPOINT = 'https://api.outcrawl.ai/v1/search';
 const SPECSTREAM_ENDPOINT = 'https://api.specstream.ai/v1/web-search';
+const KAGI_ENDPOINT = 'https://kagi.com/api/v1/search';
 
 export type WebSearchFailureReason = 'timeout' | 'rate-limit' | 'captcha' | 'malformed' | 'unavailable';
 
@@ -723,6 +724,83 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
   return { answer: '', results };
 }
 
+// Kagi backend. Keyed via the shared settings.search.apiKey / SEARCH_API_KEY
+// slot, like Tavily and Brave. Kagi publishes no key prefix, so another
+// provider's known prefix is refused here and any other format goes through.
+// recency rides in the inline lens as lens.time_relative (day/week/month).
+export async function kagiSearch(
+  query: string,
+  recency?: 'day' | 'week' | 'month',
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const apiKey = searchKeySlot().key;
+  if (!apiKey) throw new Error('Kagi API key not configured');
+  const refusal = keyOnFileRefusal('kagi', apiKey);
+  if (refusal) throw new Error(refusal);
+  const { url, init } = buildKagiRequest({ query, apiKey, recency });
+  const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true });
+  if (!res.ok) throw new Error(`Kagi HTTP ${res.status}`);
+  const data = await res.json();
+  return parseKagiResponse(data);
+}
+
+// Pure request builder for a Kagi search, exported so endpoint, headers and
+// body can be pinned without mocking fetch. A search asks for 5 results; the
+// admin "Test key" probe asks for 1.
+export function buildKagiRequest(opts: {
+  query: string;
+  apiKey: string;
+  recency?: 'day' | 'week' | 'month';
+  limit?: number;
+}): { url: string; init: RequestInit } {
+  const body: Record<string, unknown> = { query: opts.query, limit: opts.limit ?? 5 };
+  if (opts.recency) body.lens = { time_relative: opts.recency };
+  return {
+    url: KAGI_ENDPOINT,
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey.trim()}` },
+      body: JSON.stringify(body),
+    },
+  };
+}
+
+// Pure parser for Kagi's search JSON (data.search[] of url/title/snippet, plus
+// an optional data.direct_answer). Snippets can carry HTML entities, so they go
+// through the same cleanup as Brave's, then whitespace is collapsed before the
+// 300-char cap. direct_answer is an array of result rows in the OpenAPI schema
+// and a plain string in some responses; either fills the answer slot when it
+// carries text. Any shape mismatch yields { answer: '', results: [] }.
+export function parseKagiResponse(data: unknown): SearchResponse {
+  if (!data || typeof data !== 'object') return { answer: '', results: [] };
+  const inner = (data as Record<string, unknown>).data;
+  if (!inner || typeof inner !== 'object') return { answer: '', results: [] };
+  const d = inner as Record<string, unknown>;
+  const raw = d.search;
+
+  const text = (v: unknown): string => cleanSnippet(v).replace(/\s+/g, ' ').trim();
+  const results: SearchResult[] = [];
+  for (const r of Array.isArray(raw) ? raw : []) {
+    if (!r || typeof r !== 'object') continue;
+    const rec = r as Record<string, unknown>;
+    const title = text(rec.title);
+    const content = text(rec.snippet).slice(0, 300);
+    if (!title || !content) continue;
+    results.push({ title, content });
+    if (results.length >= 5) break;
+  }
+
+  const direct = d.direct_answer;
+  const first = Array.isArray(direct) ? direct[0] : direct;
+  const answer = typeof first === 'string'
+    ? text(first)
+    : text(first && typeof first === 'object'
+      ? (first as Record<string, unknown>).snippet || (first as Record<string, unknown>).title
+      : '');
+
+  return { answer, results };
+}
+
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
 // 30-min memo. Cache key includes the provider, recency and objective so two
@@ -748,6 +826,7 @@ export async function searchWeb(
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
       if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
+      if (provider === 'kagi') return kagiSearch(query, recency, opts?.signal);
       return duckduckgoSearch(query, opts?.signal);
     });
   } catch (error) {
@@ -765,12 +844,13 @@ export async function searchWeb(
 //   firecrawl:    the same, and it has to be an fc- key
 //   outcrawl:     the same, and it has to be an ock_ key
 //   specstream:   the same, and it has to be an ss_ key
+//   kagi:         the same; any key not carrying another provider's prefix
 //   searxng:      needs settings.search.baseUrl (no env fallback by design)
 export function searchReady(): boolean {
   const s = settings.get().search;
   const provider = s?.provider || 'duckduckgo';
   if (provider === 'duckduckgo' || provider === 'keenable' || provider === 'parallel') return true;
   if (provider === 'searxng') return !!(s?.baseUrl && s.baseUrl.trim());
-  // tavily / brave / firecrawl / outcrawl / specstream (and any future keyed provider)
+  // tavily / brave / firecrawl / outcrawl / specstream / kagi (and any future keyed provider)
   return searchKeyFits(provider, searchKeySlot().key);
 }

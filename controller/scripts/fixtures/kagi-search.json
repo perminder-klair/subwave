@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "trace": "97383064af92b8980b9b4d419b4ce4a9",
+    "ms": 314,
+    "node": "us-east4"
+  },
+  "data": {
+    "search": [
+      {
+        "url": "https://en.wikipedia.org/wiki/Phoebe_Bridgers",
+        "title": "Phoebe Bridgers - Wikipedia",
+        "snippet": "Phoebe Lucille Bridgers (born August 17, 1994) is an American singer-songwriter, record producer, and actress. She is best known as the lead vocalist of the band boygenius.",
+        "props": { "language": "en" }
+      },
+      {
+        "url": "https://pitchfork.com/artists/phoebe-bridgers/",
+        "title": "Phoebe Bridgers - Albums, Songs, and News | Pitchfork",
+        "snippet": "Phoebe Bridgers News: Rob Moose and Phoebe Bridgers Share New Song &quot;Wasted&quot; and more.",
+        "props": { "language": "en" }
+      },
+      {
+        "url": "https://www.npr.org/artists/519693526/phoebe-bridgers",
+        "title": "npr phoebe bridgers",
+        "snippet": ""
+      },
+      {
+        "url": "https://www.last.fm/music/Phoebe+Bridgers",
+        "title": "Phoebe Bridgers music, videos, stats, and photos | Last.fm",
+        "snippet": "Phoebe Bridgers Join others and track this artist. Scrobble, find and rediscover music with a Last.fm account."
+      }
+    ]
+  }
+}

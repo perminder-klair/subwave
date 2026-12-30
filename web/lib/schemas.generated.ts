@@ -4989,6 +4989,11 @@ export const SEARCH_PROVIDER_CATALOG = [
     keyName: 'SpecStream', keyPlaceholder: 'ss_live_…', keyUrl: 'https://specstream.ai/signup',
     hint: 'SpecStream web search: real web results for artist queries. Needs an API key; a paid API at $1 per 1,000 searches. SUB/WAVE caches every search for 30 minutes.',
   },
+  {
+    id: 'kagi', group: 'keyed', label: 'Kagi (API key)', key: 'required',
+    keyName: 'Kagi', keyPlaceholder: 'Kagi API key', keyUrl: 'https://kagi.com/api/keys',
+    hint: 'Kagi Search API: real web results for artist queries. Needs an API key; a paid API at $12 per 1,000 searches. SUB/WAVE caches every search for 30 minutes.',
+  },
 ] as const satisfies readonly SearchProviderEntry[];
 
 export const SETTINGS_SEARCH_PROVIDERS = SEARCH_PROVIDER_CATALOG.map((p) => p.id);
