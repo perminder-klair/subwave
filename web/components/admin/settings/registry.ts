@@ -185,6 +185,7 @@ export const RESTART_PATHS: readonly string[] = [
   'stream.opusEnabled',
   'stream.opusBitrate',
   'stream.flacEnabled',
+  'stream.flacTitles',
   'stream.aacEnabled',
   'stream.aacBitrate',
   'stream.bitrate',

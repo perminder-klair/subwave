@@ -19,7 +19,7 @@
 
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir } from './test-utils/temp-dir.js';
@@ -158,4 +158,22 @@ test('the admin Connect catalog lists only the mounts the ceiling leaves on', as
     .find((m: any) => m.mount === '/stream.flac').enabled;
   assert.equal(await withCeiling('192', flac), false);
   assert.equal(await flac(), true);
+});
+
+test('FLAC titles: on by default, off on the operator\'s word, and kept across a restart', async () => {
+  const path = join(stateDir, 'liquidsoap_flac_titles.txt');
+  assert.equal(settings.get().stream.flacTitles, true);
+  assert.equal(liq('flac_titles'), 'true');
+  // An upgraded station has no file yet; titles on needs none, so nothing asks for a mixer restart.
+  rmSync(path);
+  assert.deepEqual((await settings.ensureLiquidsoapSettingsFile()).rewroteMountFiles, []);
+  const off = await settings.update({ stream: { flacTitles: false } });
+  assert.equal(off.requiresRestart, true, 'the mixer reads the file at its start');
+  assert.equal(liq('flac_titles'), 'false');
+  assert.equal(storedStream().flacTitles, false);
+  rmSync(path);
+  assert.deepEqual((await settings.ensureLiquidsoapSettingsFile()).rewroteMountFiles, ['liquidsoap_flac_titles.txt']);
+  await settings.load();
+  assert.equal(settings.get().stream.flacTitles, false, 'a cold load keeps it');
+  await settings.update({ stream: { flacTitles: true } });
 });

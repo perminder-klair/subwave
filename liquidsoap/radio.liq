@@ -148,6 +148,7 @@ archive_bitrate = ref(128)
 opus_enabled = ref(false)
 opus_bitrate = ref(96)
 flac_enabled = ref(false)
+flac_titles = ref(true)
 aac_enabled = ref(false)
 aac_bitrate = ref(192)
 stream_bitrate = ref(192)
@@ -291,12 +292,19 @@ if file.exists("#{state_dir}/liquidsoap_flac_enabled.txt") then
   flac_enabled := (raw == "true")
 end
 
+# Song titles inside /stream.flac. ON unless the file says "false": see the
+# output for what each choice costs.
+if file.exists("#{state_dir}/liquidsoap_flac_titles.txt") then
+  raw = string.trim(file.contents("#{state_dir}/liquidsoap_flac_titles.txt"))
+  flac_titles := (raw != "false")
+end
+
 if file.exists("#{state_dir}/liquidsoap_station_name.txt") then
   raw = string.trim(file.contents("#{state_dir}/liquidsoap_station_name.txt"))
   if raw != "" then station_name := raw end
 end
 
-log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} ogg_metadata=native station_name=#{station_name()}")
+log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} flac_titles=#{flac_titles()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} ogg_metadata=native station_name=#{station_name()}")
 
 # subhttp:<full-url> — whole-file download via curl (http.get.stream returns
 # spurious 522s on the Cloudflare-fronted Navidrome origin).
@@ -3769,6 +3777,7 @@ def make_stream_outputs() =
   # and 16-bit is universally decodable.
   flac_shutdown =
     if flac_enabled() then
+      flac_source = if flac_titles() then (radio : source) else source.drop.metadata(radio) end
       flac_out = output.icecast(
         %ogg(
           %flac(
@@ -3782,6 +3791,9 @@ def make_stream_outputs() =
         fallible=true,
         # Ogg-FLAC metadata must stay in the encoder: Icecast does not apply
         # external ICY updates to this codec, while false emits native chained tags.
+        # Each tag starts a new Ogg section with its clock back at zero, where
+        # some players stop or reconnect (VLC 3): flac_titles off sends one
+        # section for the whole connection, and no titles.
         send_icy_metadata=false,
         host=environment.get(default="icecast", "ICECAST_HOST"),
         port=7702,
@@ -3791,7 +3803,7 @@ def make_stream_outputs() =
         description="Personal frequency from the homelab — lossless",
         genre="Various",
         url="http://localhost:7700",
-        radio
+        flac_source
       )
       flac_out.shutdown
     else
