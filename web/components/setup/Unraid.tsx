@@ -486,8 +486,10 @@ export default function Unraid() {
             </li>
             <li>
               <strong>Caddy</strong>:{' '}
-              <code className="bs-code-inline">{'reverse_proxy … { flush_interval -1; header_up -Range }'}</code>{' '}
-              on the stream path.
+              <code className="bs-code-inline">{'reverse_proxy … {'}</code> with{' '}
+              <code className="bs-code-inline">flush_interval -1</code> and{' '}
+              <code className="bs-code-inline">header_up -Range</code> as
+              separate lines in the block, on the stream path.
             </li>
             <li>
               <strong>Traefik</strong>: nothing for buffering; strip{' '}

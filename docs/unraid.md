@@ -377,7 +377,7 @@ The same two knobs in the other proxies:
 | Proxy | What to set on `/stream*` |
 |---|---|
 | **raw nginx** | `proxy_buffering off;`, `proxy_set_header Range "";` (+ a long `proxy_read_timeout`) in a `location ^~ /stream` block |
-| **Caddy** | `reverse_proxy … { flush_interval -1; header_up -Range }` on the stream path |
+| **Caddy** | `reverse_proxy … {` with `flush_interval -1` and `header_up -Range` as separate lines in the block, on the stream path |
 | **Traefik** | nothing for buffering; strip `Range` with a request-header middleware (`customrequestheaders.Range: ""`) as in [reverse-proxy.md](reverse-proxy.md) |
 
 ### Prefer to drop the bundled Caddy entirely?
