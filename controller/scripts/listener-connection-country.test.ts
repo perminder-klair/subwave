@@ -107,7 +107,7 @@ test('the cache is capped and evicts the least recently beaconed IP', () => {
 // GeoIP status for the Listeners card, and retrying a failed open
 // ---------------------------------------------------------------------------
 
-const { geoipStatus, lookupCountry, resetGeoipCache, FAILED_OPEN_RETRY_MS } =
+const { geoipStatus, lookupCountry, recordCountryCode, resetGeoipCache, FAILED_OPEN_RETRY_MS } =
   await import('../src/broadcast/geoip.js');
 const settings = await import('../src/settings.js');
 const { writeFileSync } = await import('node:fs');
@@ -141,4 +141,14 @@ test('an unreadable path reports the reason, and is retried after the window', a
 
   await settings.update({ stream: { geoipDbPath: '' } });
   resetGeoipCache();
+});
+
+test('a database record gives its country code in either layout', () => {
+  assert.equal(recordCountryCode({ country: { iso_code: 'DE' }, registered_country: { iso_code: 'FR' } }), 'DE');
+  assert.equal(recordCountryCode({ registered_country: { iso_code: 'FR' } }), 'FR');
+  // InternetData's IP Country: the code and the name are plain text.
+  assert.equal(recordCountryCode({ continent: 'EU', country: 'AT', country_name: 'Austria' }), 'AT');
+  for (const empty of [null, undefined, {}, { country: '' }, { country: {} }, { country: { iso_code: 7 } }]) {
+    assert.equal(recordCountryCode(empty), undefined);
+  }
 });

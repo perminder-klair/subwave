@@ -93,6 +93,17 @@ export function normalizeLookupIp(raw: unknown): string {
   return mapped ? mapped[1] : ip;
 }
 
+// The country code in a database record, or undefined. MaxMind's layout nests it
+// (`country.iso_code`); InternetData's files hold it as plain text (`country`).
+export function recordCountryCode(record: unknown): string | undefined {
+  const { country, registered_country: registered } = (record ?? {}) as {
+    country?: string | { iso_code?: unknown };
+    registered_country?: { iso_code?: unknown };
+  };
+  const code = typeof country === 'string' ? country : country?.iso_code || registered?.iso_code;
+  return typeof code === 'string' && code ? code : undefined;
+}
+
 // ISO alpha-2 for an IP, or undefined. Never throws. `registered_country` is
 // the documented fallback for an address mapped to a registrant but no
 // location. Returns the database's string verbatim — the country-code rule
@@ -109,9 +120,7 @@ export function lookupCountry(rawIp: string): string | undefined {
   const ip = normalizeLookupIp(rawIp);
   if (!ip) return undefined;
   try {
-    const res = reader.get(ip);
-    const code = res?.country?.iso_code || res?.registered_country?.iso_code;
-    return typeof code === 'string' ? code : undefined;
+    return recordCountryCode(reader.get(ip));
   } catch {
     // mmdb-lib throws on an unparseable address; that is a miss.
     return undefined;
