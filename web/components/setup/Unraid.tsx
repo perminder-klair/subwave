@@ -469,26 +469,31 @@ export default function Unraid() {
           </p>
           <CodeBlock lang="nginx">{`location /stream.mp3 {
     proxy_pass http://YOUR-UNRAID-IP:7700;
+    proxy_set_header Range "";   # live mount has no seek; a resume must get the live edge
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;   # the stream never ends, don't time it out
 }`}</CodeBlock>
-          <p>The same one knob in the other proxies:</p>
+          <p>The same two knobs in the other proxies:</p>
           <ul className="bs-list">
             <li>
               <strong>raw nginx</strong>:{' '}
-              <code className="bs-code-inline">proxy_buffering off;</code> plus a
-              long <code className="bs-code-inline">proxy_read_timeout</code> in a{' '}
-              <code className="bs-code-inline">location /stream.mp3</code> block.
+              <code className="bs-code-inline">proxy_buffering off;</code>,{' '}
+              <code className="bs-code-inline">proxy_set_header Range &quot;&quot;;</code>{' '}
+              plus a long <code className="bs-code-inline">proxy_read_timeout</code>{' '}
+              in a <code className="bs-code-inline">location /stream.mp3</code>{' '}
+              block.
             </li>
             <li>
               <strong>Caddy</strong>:{' '}
-              <code className="bs-code-inline">{'reverse_proxy … { flush_interval -1 }'}</code>{' '}
+              <code className="bs-code-inline">{'reverse_proxy … { flush_interval -1; header_up -Range }'}</code>{' '}
               on the stream path.
             </li>
             <li>
-              <strong>Traefik</strong>: nothing, it doesn&apos;t buffer responses
-              by default.
+              <strong>Traefik</strong>: nothing for buffering; strip{' '}
+              <code className="bs-code-inline">Range</code> with a request-header
+              middleware (<code className="bs-code-inline">customrequestheaders.Range: &quot;&quot;</code>)
+              as in the reverse-proxy recipes.
             </li>
           </ul>
         </div>

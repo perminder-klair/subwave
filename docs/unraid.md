@@ -365,19 +365,20 @@ from the main tab):
 ```nginx
 location ^~ /stream {
     proxy_pass http://YOUR-UNRAID-IP:7700;
+    proxy_set_header Range "";   # live mount has no seek; a resume must get the live edge
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;   # the stream never ends — don't time it out
 }
 ```
 
-The same one knob in the other proxies:
+The same two knobs in the other proxies:
 
 | Proxy | What to set on `/stream*` |
 |---|---|
-| **raw nginx** | `proxy_buffering off;` (+ a long `proxy_read_timeout`) in a `location ^~ /stream` block |
-| **Caddy** | `reverse_proxy … { flush_interval -1 }` on the stream path |
-| **Traefik** | nothing — Traefik doesn't buffer responses by default |
+| **raw nginx** | `proxy_buffering off;`, `proxy_set_header Range "";` (+ a long `proxy_read_timeout`) in a `location ^~ /stream` block |
+| **Caddy** | `reverse_proxy … { flush_interval -1; header_up -Range }` on the stream path |
+| **Traefik** | nothing for buffering; strip `Range` with a request-header middleware (`customrequestheaders.Range: ""`) as in [reverse-proxy.md](reverse-proxy.md) |
 
 ### Prefer to drop the bundled Caddy entirely?
 

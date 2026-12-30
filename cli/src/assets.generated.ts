@@ -509,7 +509,7 @@ export const COMPOSE_BYO_YML = `# SUB/WAVE — production without the bundled re
 # The web image is baked for same-origin /api + /stream.mp3, so point your proxy
 # at ONE hostname and replicate docker/Caddyfile's route table:
 #   /api/listener-auth*      → 404 / deny   (do this one FIRST — see below)
-#   /stream*                 → host:\${ICECAST_PORT}      (keep path; disable buffering)
+#   /stream*                 → host:\${ICECAST_PORT}      (keep path; disable buffering, strip Range)
 #   /listen.pls /listen.m3u  → host:\${CONTROLLER_PORT}   (keep path)
 #   /api/*                   → host:\${CONTROLLER_PORT}   (strip the /api prefix)
 #   everything               → host:\${WEB_PORT}
@@ -520,8 +520,9 @@ export const COMPOSE_BYO_YML = `# SUB/WAVE — production without the bundled re
 # \`auth\` query parameter, or Sec-Fetch-Dest: audio|video with Sec-Fetch-Site:
 # same-origin, and ONLY then. Browsers answer Icecast's 401 challenge with a native
 # dialog over the whole player, but ffmpeg, mpv and GStreamer send \`user:pass@\` only
-# once challenged, so a blanket strip locks them out. docs/reverse-proxy.md has the
-# recipes.
+# once challenged, so a blanket strip locks them out. Strip Range from the request
+# so a resumed player gets a fresh 200 and the live edge, never a 206 from an old
+# byte offset (#2925). docs/reverse-proxy.md has the recipes.
 #
 # Block /api/listener-auth at your proxy: it is Icecast's URL-auth callback and
 # answers 200/401 on the shared privacy.password, so routing it hands the

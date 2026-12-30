@@ -1,11 +1,15 @@
 // Both bundled Caddyfiles (docker/Caddyfile and docker/aio/Caddyfile, in
 // lockstep) protect Icecast-KH stream mounts behind TLS-terminating proxies
-// (#2405):
+// (#2405, #2925):
 //   1. Rewrite Icecast-KH's WebKit `302 Location: http://...` to `https://...`
 //      ONLY when the incoming request arrived over HTTPS
 //      (`X-Forwarded-Proto: https`), leaving plain-HTTP LAN installs untouched.
 //   2. Strip `Cookie` upstream (`header_up -Cookie`) so large same-host cookie
 //      jars never trip Icecast-KH's ~4 KB request-header TCP reset limit.
+//   3. Strip `Range` upstream (`header_up -Range`): a live mount is not
+//      seekable, and a 206 continuation at an old byte offset appends Icecast's
+//      connect burst behind the paused audio, leaving a resumed listener further
+//      behind live after every interruption (#2925).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -67,6 +71,14 @@ for (const file of FILES) {
     assert.ok(
       proxy.includes('header_up -Cookie'),
       `${file}: strips Cookie on the Icecast reverse_proxy`,
+    );
+  });
+
+  test(`${file} strips Range before proxying streams to Icecast`, () => {
+    const proxy = reverseProxyBlock(streamBlock(file));
+    assert.ok(
+      proxy.includes('header_up -Range'),
+      `${file}: strips Range on the Icecast reverse_proxy so a resume gets the live edge`,
     );
   });
 }

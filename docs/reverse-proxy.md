@@ -26,7 +26,7 @@ Every split-service proxy must apply these rules in this order:
 | Public path | Upstream | Path sent upstream | Required handling |
 |---|---|---|---|
 | `/api/listener-auth` and anything starting with it | none | none | Return 404 or otherwise deny it before the general API rule. Match it as a case-insensitive prefix: the controller also answers `/listener-auth/` and any case variant, so an exact-path rule leaves those routed. Icecast calls this password callback over the private Compose network; it must not be public. |
-| `/stream*` | Icecast on `:7702` | unchanged | Disable response buffering, caching, and compression. Match the prefix so optional Opus, FLAC, and AAC mounts work without another proxy edit. Drop `WWW-Authenticate` from the response for a client that can't answer it, and only then: see [The stream's 401 challenge](#the-streams-401-challenge). |
+| `/stream*` | Icecast on `:7702` | unchanged | Disable response buffering, caching, and compression. Strip `Range` before proxying (Caddy `header_up -Range`, nginx `proxy_set_header Range "";`, Traefik `customrequestheaders.Range: ""`) so a resumed player gets a fresh `200` and the live burst, never a `206` continuing an old position (#2925). Match the prefix so optional Opus, FLAC, and AAC mounts work without another proxy edit. Drop `WWW-Authenticate` from the response for a client that can't answer it, and only then: see [The stream's 401 challenge](#the-streams-401-challenge). |
 | `/listen.pls`, `/listen.m3u` | Controller on `:7701` | unchanged | These tune-in files are controller routes, not Icecast routes. |
 | `/api/*` | Controller on `:7701` | strip `/api` | `/api/health` must reach the controller as `/health`. Keep streaming responses such as diagnosis events unbuffered. Pass WebSocket upgrades through: the live mic (`/api/dj/mic`) is one (Caddy and Traefik do this by themselves; nginx needs `proxy_http_version 1.1` and the `Upgrade`/`Connection` headers). Pass error responses through unchanged, with no custom error pages (nginx `proxy_intercept_errors`, a Traefik `errors` middleware): the web player and the app read the controller's own `/api/station-auth` answers to tell a right or wrong station password from a proxy's 401 or login page. |
 | everything else | Web on `:7700` | unchanged | Player, admin, onboarding, manual, and static assets. |
@@ -78,9 +78,9 @@ it for every client.** Leaving it costs listeners with an out-of-date password
 that dialog until the player's check clears it. Stripping it locks every client
 in the first list out, with no error that says why.
 
-### Safari behind a TLS proxy and large cookies
+### Icecast-KH stream behaviours
 
-Two Icecast-KH behaviours affect `/stream*` when another proxy sits in front of
+Three Icecast-KH behaviours affect `/stream*` when another proxy sits in front of
 SUB/WAVE:
 
 - **WebKit 302 redirects to `http://`.** Icecast-KH answers Safari with a `302`
@@ -99,6 +99,14 @@ SUB/WAVE:
   before proxying to Icecast (`header_up -Cookie`). On a BYO nginx proxy, add
   `proxy_set_header Cookie "";` and `proxy_redirect http:// https://;` to both
   `/stream` locations if you see Safari stalls or `502` resets on stream opens.
+- **Resumed players must rejoin the live edge.** A live mount cannot be seeked.
+  The iOS app's player resumes an interrupted stream with a `Range` request at
+  its old byte offset; Icecast-KH answers `206` from that offset and appends
+  its connect burst, leaving the listener further behind after every
+  interruption (#2925). Both bundled Caddyfiles drop `Range` upstream
+  (`header_up -Range`), and the recipes below do the same, so the player gets a
+  fresh `200` and the live burst. A missing Range header is what a new tune-in
+  sends, so nothing legitimate is lost.
 
 ### Optional: a listener-country header
 
@@ -142,6 +150,7 @@ location ^~ /stream {
     if ($stream_fetch ~ ^same-origin:(audio|video)$) { return 418; }
 
     proxy_pass http://127.0.0.1:7702;
+    proxy_set_header Range "";
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;
@@ -153,6 +162,7 @@ location ^~ /stream {
 # allow/deny or limit_req you add above, or `?auth=` skips it.
 location @stream-media {
     proxy_pass http://127.0.0.1:7702;
+    proxy_set_header Range "";
     proxy_hide_header WWW-Authenticate;
     proxy_buffering off;
     proxy_cache off;
@@ -249,6 +259,7 @@ location ^~ /stream {
     if ($stream_fetch ~ ^same-origin:(audio|video)$) { return 418; }
 
     proxy_pass http://SUBWAVE_HOST:7702;
+    proxy_set_header Range "";
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;
@@ -257,6 +268,7 @@ location ^~ /stream {
 
 location @stream-media {
     proxy_pass http://SUBWAVE_HOST:7702;
+    proxy_set_header Range "";
     proxy_hide_header WWW-Authenticate;
     proxy_buffering off;
     proxy_cache off;
@@ -320,7 +332,11 @@ services:
       traefik.http.routers.subwave-stream.tls.certresolver: letsencrypt
       traefik.http.routers.subwave-stream.priority: "20"
       traefik.http.routers.subwave-stream.service: subwave-stream
+      traefik.http.routers.subwave-stream.middlewares: subwave-no-range
       traefik.http.services.subwave-stream.loadbalancer.server.port: "7702"
+      # Live mounts cannot be seeked; a Range continuation would leave a resumed
+      # player behind the live edge (#2925). An empty value removes the header.
+      traefik.http.middlewares.subwave-no-range.headers.customrequestheaders.Range: ""
       # The same stream, minus Icecast's 401 challenge, for a client that can't
       # answer it. An empty value removes the header.
       traefik.http.middlewares.subwave-no-challenge.headers.customresponseheaders.WWW-Authenticate: ""
@@ -329,7 +345,7 @@ services:
       traefik.http.routers.subwave-stream-media.tls: "true"
       traefik.http.routers.subwave-stream-media.tls.certresolver: letsencrypt
       traefik.http.routers.subwave-stream-media.priority: "30"
-      traefik.http.routers.subwave-stream-media.middlewares: subwave-no-challenge
+      traefik.http.routers.subwave-stream-media.middlewares: subwave-no-challenge,subwave-no-range
       traefik.http.routers.subwave-stream-media.service: subwave-stream
 
   controller:

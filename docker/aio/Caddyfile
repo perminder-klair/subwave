@@ -53,6 +53,11 @@
 			# all ports). Icecast never reads Cookie — listener auth uses ?auth=
 			# or HTTP Basic — so drop it upstream (#2405).
 			header_up -Cookie
+			# Live mounts are not seekable. A 206 to a resumed Range appends
+			# Icecast's burst behind the paused audio, leaving the listener
+			# behind live after every interruption (#2925). Drop Range so a
+			# reconnect gets a fresh 200 and the live burst.
+			header_up -Range
 			flush_interval -1
 			transport http {
 				read_buffer 16KB

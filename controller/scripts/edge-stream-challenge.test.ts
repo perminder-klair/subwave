@@ -160,6 +160,9 @@ test('the nginx recipes hide the challenge only on the media route', () => {
     for (const directive of ['proxy_buffering off;', 'proxy_cache off;', 'proxy_read_timeout 1h;', 'gzip off;']) {
       assert.ok(media.includes(directive), directive);
     }
+    // Both stream routes must strip Range so a resumed player gets a fresh 200.
+    assert.match(stream, /proxy_set_header Range "";/);
+    assert.match(media, /proxy_set_header Range "";/);
   }
 });
 
@@ -168,9 +171,10 @@ test('the Traefik recipe drops the challenge on a second router, never the first
   const yaml = [...doc.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => b.includes('subwave-stream.rule'));
   assert.ok(yaml, 'the Traefik overlay');
   const label = (name: string) => yaml.split('\n').find((l) => l.trim().startsWith(`${name}:`))?.trim().slice(name.length + 1).trim();
-  assert.equal(label('traefik.http.routers.subwave-stream.middlewares'), undefined);
+  assert.equal(label('traefik.http.routers.subwave-stream.middlewares'), 'subwave-no-range');
+  assert.equal(label('traefik.http.middlewares.subwave-no-range.headers.customrequestheaders.Range'), '""');
   assert.equal(label('traefik.http.middlewares.subwave-no-challenge.headers.customresponseheaders.WWW-Authenticate'), '""');
-  assert.equal(label('traefik.http.routers.subwave-stream-media.middlewares'), 'subwave-no-challenge');
+  assert.equal(label('traefik.http.routers.subwave-stream-media.middlewares'), 'subwave-no-challenge,subwave-no-range');
   assert.equal(label('traefik.http.routers.subwave-stream-media.service'), 'subwave-stream');
   const rule = (router: string) => label(`traefik.http.routers.${router}.rule`)?.replace(/^"|"$/g, '') ?? '';
   assert.ok(rule('subwave-stream-media').startsWith(`${rule('subwave-stream')} && `), 'the media rule narrows the stream rule');
