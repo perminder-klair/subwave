@@ -41,6 +41,8 @@ const { shortlistCandidateForPick } = await import('../src/broadcast/dj-agent/sh
 const { enqueuePick } = await import('../src/broadcast/dj-agent/enqueue.js');
 const { phraseReadyTiers, clearPhraseReadyCache } = await import('../src/music/phrase-ready.js');
 const { showMusicLean } = await import('../src/llm/dj.js');
+const { forgetNextTracks, nextTracks } = await import('../src/broadcast/next-tracks.js');
+const db = await import('../src/music/library-db.js');
 const { PHRASE_READY_CLAUSE } = await import('../src/music/phrase-ready-policy.js');
 
 type Song = { id: string; title: string; artist: string; duration: number; genre: string; genres: Array<{ name: string }> };
@@ -340,5 +342,32 @@ test('pool and Shortlist: a track whose bars cannot be matched is offered only w
     const list = await buildShortlist({ scope, discoveryPasses: 1 } as never);
     const got = ids(list.candidates);
     assert.ok(got.includes('ready-127') && !got.includes('unsure-124'), String(got));
+  }
+});
+
+// ─── The operator's next tracks (broadcast/next-tracks.ts) ──────────────────
+
+test('next tracks: ranked and scored on the grid\'s tempo in a Hot Mix show, with no booth line', async () => {
+  await storeSteadyTrack('far-130', 130);
+  random = [song('far-130'), song('no-grid-here'), ...ALL];
+  const set = (bpm: number, id = 'on-air-124') => db.requireDb().prepare('UPDATE tracks SET bpm = ? WHERE id = ?').run(bpm, id);
+  // The library's own readings are off: only the grids say 124 and 130.
+  set(131);
+  set(124, 'far-130');
+  try {
+    await onAir(NO_PHRASE);
+    const { q, logs } = stubQueue();
+    q.current.track.bpm = 131;
+    forgetNextTracks();
+    const { rows } = await nextTracks(q, 12);
+    assert.deepEqual([...ids(rows)].sort(), ['far-130', ...ids(ALL)].sort(), 'inside the window, with a grid');
+    assert.equal(rows.at(-1)!.id, 'far-130', 'near 131, the wrong reading, is not near 124');
+    const fit = Object.fromEntries(rows.map((r) => [r.id, r.fit]));
+    assert.equal(fit['none-124'], 5);
+    assert.ok(fit['far-130']! < 5, 'the fit it shows is judged on the grid too');
+    assert.deepEqual(logs, []);
+  } finally {
+    set(124);
+    forgetNextTracks();
   }
 });
