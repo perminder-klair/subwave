@@ -23,10 +23,12 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // failover leg: called before each leg builds its tools, it returns the args
   // to build them from (the state behind a view that records this leg's
   // writes) and an undo, run before the next leg builds, that reverts only
-  // this leg's writes and drops any it makes later. The segment director needs
-  // it: the web search and track-dig skills stamp the subject they looked up,
-  // and a stamped subject reads to the backup as "already covered", while a
-  // segment that aired meanwhile keeps what it wrote (skills/segment-state-journal.ts).
+  // this leg's writes and drops any it makes later, along with anything else
+  // the args collect from the tools (the segment runs' grounding). The segment
+  // director needs it: the web search and track-dig skills stamp the subject
+  // they looked up, and a stamped subject reads to the backup as "already
+  // covered", while a segment that aired meanwhile keeps what it wrote
+  // (skills/segment-state-journal.ts).
   legToolState?: (args: TArgs) => { args: TArgs; undo: () => void };
   maxSteps?: number;
   // A function form is resolved at each run, so the deadline can follow a

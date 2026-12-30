@@ -491,7 +491,7 @@ for (const [name, { answer, aired }] of Object.entries(RUNS)) {
   });
 }
 
-test('a co-hosted backup starts from the state the primary found', async (t) => {
+test('a co-hosted backup starts from the state the primary started from', async (t) => {
   // A feed skill burns the items it reads, so on the state a failed primary
   // left behind the backup would find nothing fresh.
   const { answer, aired } = RUNS['co-hosted'];

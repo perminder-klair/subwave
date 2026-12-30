@@ -47,7 +47,7 @@ import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
-import { segmentLeg } from './segment-state-journal.js';
+import { segmentLeg, type SegmentLegArgs } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -406,9 +406,13 @@ function segmentDeadline(): number {
   return settings.get().llm?.agentTimeoutMs ?? 45000;
 }
 
+// What a segment agent runs on. The per-leg fields are named, so a run that
+// leaves `grounding` out is a type error, not a leg that is never reset (#2895).
+type SegmentAgentArgs = SegmentLegArgs & Record<string, any>;
+
 // The autonomous segment director. Schema, prompt and tool builder bundled
 // here; agenticTick only feeds the dynamic per-tick state.
-export const directorAgent = defineAgent({
+export const directorAgent = defineAgent<SegmentAgentArgs>({
   kind: 'djAgentSegment',
   schema: () => segmentSchema(),
   // Discovery (step 0) + exactly one committed done-tool attempt (step 1), same
@@ -916,7 +920,7 @@ ${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the
 // from" check would exist only in the prompt. Optional: it must not be
 // load-bearing for a run that doesn't pass one.
 function defineForcedAgent(mayAbstain: boolean) {
-  return defineAgent({
+  return defineAgent<SegmentAgentArgs>({
     kind: 'djAgentSegment',
     schema: () => forcedSchema({ mayAbstain }),
     // djAgent's default cap (8) leaves seven tool rounds open, so the last
