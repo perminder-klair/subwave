@@ -48,7 +48,7 @@ import * as analyzer from './analyzer.js';
 import { reportProgress, makeEventLogger } from './tagger-progress.js';
 import { readFileSync } from 'node:fs';
 import { analysisPart, formatPlan, parseFacets, parseWhere, planAcoustics, planStateFacets, yearPart, type AcousticsPlan } from './acoustics-plan.js';
-import { runYearLookups, yearLookupSettings } from './original-year.js';
+import { runAlbumYearLookups, runYearLookups, yearLookupSettings } from './original-year.js';
 import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
 import { walkFileInfo } from './tag-library/flags.js';
 import { reembedNewlyMarked } from './tag-library/embed.js';
@@ -216,6 +216,12 @@ async function main() {
       const years = await runYearLookups(yearIds, { label: '[analyze]' });
       logEvent('info', `Original years: ${years.found} found, ${years.notFound} not found, ${years.errors} errors`);
       console.log('[analyze] year stats:', JSON.stringify(years));
+    }
+    if (plan.facets.includes('year') && yearLookupSettings().enabled) {
+      const albums = await runAlbumYearLookups();
+      if (albums.albums || albums.errors) {
+        logEvent('info', `Original years (release groups): ${albums.found} found, ${albums.notFound} not found, ${albums.errors} errors, ${albums.tracks} tracks updated`);
+      }
     }
     process.exit(0);
   }

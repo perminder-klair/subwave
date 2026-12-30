@@ -16,6 +16,8 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     album: row.album,
     albumId: row.album_id ?? null,
     artistId: row.artist_id ?? null,
+    albumMusicBrainzId: row.album_mbid ?? null,
+    albumReleaseGroupId: row.album_release_group_id ?? null,
     year: row.year,
     originalYear: row.original_year ?? null,
     originalYearSource: row.original_year_source ?? null,

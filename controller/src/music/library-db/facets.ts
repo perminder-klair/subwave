@@ -215,7 +215,7 @@ export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 
 // Where the analysed audio came from, as far as the controller knows; or, for
 // the year row, which lookup host gave the answer (original-year-policy.ts).
-export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs' | 'legacy';
+export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'musicbrainz-release-group' | 'discogs' | 'legacy';
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags
 // in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads (or,
@@ -357,8 +357,10 @@ export function deriveFacetRows(
 
   if (row.has_edges) ok('edges');
 
-  // Year. Its rows never take the analysis failure count.
-  if (!row.year_suspect) {
+  // Year. Its rows never take the analysis failure count. A year the album
+  // release-group lookup answered on a trusted album (#2402) is a real
+  // resolution, not 'not-needed'.
+  if (!row.year_suspect && row.original_year_source !== 'musicbrainz-release-group') {
     out.push({ facet: 'year', status: 'ok', version: FACET_VERSIONS.year, reason: 'not-needed', attempts: 0 });
   } else if (row.has_original_year) {
     out.push({ facet: 'year', status: 'ok', version: FACET_VERSIONS.year, reason: row.original_year_source ?? null, attempts: 0 });

@@ -142,6 +142,8 @@ export interface Album {
   /** This edition's release date. */
   releaseDate?: DateParts;
   musicBrainzId?: string;
+  /** The MusicBrainz release-group id, when the backend supplies it. */
+  musicBrainzReleaseGroupId?: string;
 }
 
 export interface Artist {

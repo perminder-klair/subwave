@@ -145,11 +145,7 @@ export function needsOriginalYearLookup(
   return reEnrich || !t.originalYearCheckedAt;
 }
 
-async function searchRecordings(query: string): Promise<MbRecording[]> {
-  // limit=100 (the API max): results are relevance-ranked with no date sort, so
-  // a heavily re-released track's original often falls outside the top 25 and
-  // the earliest-year fold wants the widest set one request can carry.
-  const url = `${MB_API}/recording?query=${encodeURIComponent(query)}&fmt=json&limit=100`;
+async function mbGet<T>(url: string, allow404 = false): Promise<T | null> {
   const get = () => fetchWithTimeout(url, {
     timeoutMs: TIMEOUT_MS,
     bodyDeadline: true,
@@ -168,9 +164,22 @@ async function searchRecordings(query: string): Promise<MbRecording[]> {
   }
   // Any non-2xx is a question MusicBrainz did not answer (a 503 is its rate
   // limit), never an empty result: thrown, so the lookup reports an error.
-  if (!res.ok) throw new Error(`MusicBrainz HTTP ${res.status}`);
-  const body = (await res.json()) as { recordings?: MbRecording[] };
-  return Array.isArray(body.recordings) ? body.recordings : [];
+  // Direct entity lookups treat a 404 as "not found", an answer rather than an
+  // outage.
+  if (!res.ok) {
+    if (allow404 && res.status === 404) return null;
+    throw new Error(`MusicBrainz HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function searchRecordings(query: string): Promise<MbRecording[]> {
+  // limit=100 (the API max): results are relevance-ranked with no date sort, so
+  // a heavily re-released track's original often falls outside the top 25 and
+  // the earliest-year fold wants the widest set one request can carry.
+  const url = `${MB_API}/recording?query=${encodeURIComponent(query)}&fmt=json&limit=100`;
+  const body = await mbGet<{ recordings?: MbRecording[] }>(url);
+  return Array.isArray(body?.recordings) ? body.recordings : [];
 }
 
 // Escape a value for use inside a quoted Lucene phrase.
@@ -236,6 +245,76 @@ export async function lookupOriginalYear(track: {
       if (y != null) return { kind: 'found', year: y };
     }
     return { kind: 'not-found' };
+  } catch (err) {
+    return { kind: 'error', reason: yearErrorReason(err) };
+  }
+}
+
+// ── Release-group first release year (#2402) ────────────────────────────────
+
+export interface MbReleaseGroup {
+  id?: string;
+  title?: string;
+  'first-release-date'?: string;
+  'secondary-types'?: string[];
+}
+
+export interface MbRelease {
+  id?: string;
+  'release-group'?: MbReleaseGroup;
+}
+
+export type ReleaseGroupOutcome =
+  | { kind: 'found'; year: number; releaseGroupId: string | null; secondaryTypes: string[] }
+  | { kind: 'not-found'; releaseGroupId: string | null }
+  | { kind: 'error'; reason: string };
+
+function releaseGroupYear(group: MbReleaseGroup | null | undefined): number | null {
+  const frd = group?.['first-release-date'] ?? '';
+  const y = parseInt(String(frd).slice(0, 4), 10);
+  if (!Number.isFinite(y) || y < MIN_YEAR || y > new Date().getUTCFullYear() + 1) return null;
+  return y;
+}
+
+function secondaryTypesOf(group: MbReleaseGroup | null | undefined): string[] {
+  const raw = group?.['secondary-types'];
+  return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === 'string') : [];
+}
+
+// Read one album's release-group first-release-date. A release-group id is
+// looked up directly; without one the release id is read with its release
+// group. Never throws: found / not-found / error like lookupOriginalYear. A
+// compilation release group's year is returned with its secondary types so the
+// caller can reject it (the group's date is the compilation's, not a
+// recording's).
+export async function lookupReleaseGroupYear(track: {
+  releaseGroupId?: string | null;
+  releaseId?: string | null;
+}): Promise<ReleaseGroupOutcome> {
+  const groupId = (track.releaseGroupId ?? '').trim();
+  const releaseId = (track.releaseId ?? '').trim();
+  if (!groupId && !releaseId) return { kind: 'not-found', releaseGroupId: null };
+  try {
+    if (groupId) {
+      const body = await throttled(() =>
+        mbGet<MbReleaseGroup>(`${MB_API}/release-group/${encodeURIComponent(groupId)}?fmt=json`, true),
+      );
+      if (!body) return { kind: 'not-found', releaseGroupId: groupId };
+      const year = releaseGroupYear(body);
+      return year != null
+        ? { kind: 'found', year, releaseGroupId: body.id || groupId, secondaryTypes: secondaryTypesOf(body) }
+        : { kind: 'not-found', releaseGroupId: body.id || groupId };
+    }
+    const release = await throttled(() =>
+      mbGet<MbRelease>(`${MB_API}/release/${encodeURIComponent(releaseId)}?inc=release-groups&fmt=json`, true),
+    );
+    const group = release?.['release-group'];
+    if (!group) return { kind: 'not-found', releaseGroupId: null };
+    const id = typeof group.id === 'string' && group.id ? group.id : null;
+    const year = releaseGroupYear(group);
+    return year != null
+      ? { kind: 'found', year, releaseGroupId: id, secondaryTypes: secondaryTypesOf(group) }
+      : { kind: 'not-found', releaseGroupId: id };
   } catch (err) {
     return { kind: 'error', reason: yearErrorReason(err) };
   }

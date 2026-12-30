@@ -289,7 +289,7 @@ test('a failed or missed lookup row names the source that gave that answer', () 
 });
 
 test('the walk and an id adoption keep a Discogs year, as they keep a MusicBrainz or manual one', () => {
-  assert.deepEqual([...policy.KEPT_YEAR_SOURCES].sort(), ['discogs', 'manual', 'musicbrainz']);
+  assert.deepEqual([...policy.KEPT_YEAR_SOURCES].sort(), ['discogs', 'manual', 'musicbrainz', 'musicbrainz-release-group']);
   assert.equal(policy.yearSourceKept('album-tag'), false);
   assert.equal(policy.yearSourceKept(null), false);
   suspect('dg-walked');

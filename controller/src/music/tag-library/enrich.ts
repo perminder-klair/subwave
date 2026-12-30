@@ -5,7 +5,7 @@
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
-import { dueYearIds, runYearLookups, yearLookupSettings } from '../original-year.js';
+import { dueAlbumYearCandidates, dueYearIds, runAlbumYearLookups, runYearLookups, yearLookupSettings } from '../original-year.js';
 import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
@@ -39,6 +39,7 @@ export async function phaseEnrich(
   // Scoped in SQL, not by the tagger's untagged/enriched id set: gating on the
   // enrich scope would never backfill an already-tagged library.
   const yearIds = pendingOriginalYearIds(reEnrich, ids);
+  const albumYearWork = dueAlbumYearCandidates().length > 0;
   const trackTagIds = trackTagsOn
     ? selectTrackTagIds({ reEnrich, limit, ids, owed: db.idsNeedingLastfmTrackTags() })
     : [];
@@ -56,8 +57,8 @@ export async function phaseEnrich(
     logEvent('warning', 'Discogs genres and styles are on but there is no usable Discogs token: ' +
       'add or re-test it under Settings → Library → Enrichment');
   }
-  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) return;
-  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
+  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork && !albumYearWork) return;
+  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork && !albumYearWork) {
     console.log('[tag] phase-0 skipped: lastfmTags and lyrics disabled, no original-year lookups pending');
     return;
   }
@@ -138,6 +139,7 @@ export async function phaseEnrich(
 
   enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
   enrichedYears = await backfillOriginalYears(yearIds, concurrency);
+  enrichedYears += await backfillAlbumYears();
   if (discogsScope) await backfillDiscogsTags(discogsScope);
 
   // A remembered refusal already said why at info level; only a key refused this
@@ -239,4 +241,12 @@ export function pendingOriginalYearIds(retryMisses: boolean, scope: readonly str
 export async function backfillOriginalYears(yearIds: string[], concurrency: number): Promise<number> {
   const stats = await runYearLookups(yearIds, { automatic: true, concurrency });
   return stats.found;
+}
+
+// Album release-group years (#2402): one MusicBrainz request per album with a
+// MusicBrainz id, for every album not yet asked. Returns the tracks whose year
+// changed.
+export async function backfillAlbumYears(): Promise<number> {
+  const stats = await runAlbumYearLookups();
+  return stats.tracks;
 }

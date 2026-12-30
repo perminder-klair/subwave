@@ -1082,6 +1082,10 @@ function ensureNamedColumns(d: Database.Database): void {
     // or its unavailable marker. NULL = the figure predates them, or none.
     // Never in a wide row read (handle.ts wideTrackColumns).
     ['fine_levels', 'BLOB'],
+    // Album-level MusicBrainz ids the walk reads (#2402): the release MBID
+    // (Navidrome's album musicBrainzId) and the release-group id when the
+    // server supplies it. NULL = not walked since, or the server had none.
+    ['album_mbid', 'TEXT'], ['album_release_group_id', 'TEXT'],
     // 1 = transition grids/cues need refreshing after an accepted replacement.
     ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];
@@ -1090,10 +1094,28 @@ function ensureNamedColumns(d: Database.Database): void {
     return wanted.filter(([name]) => !have.has(name));
   };
   ensureEraOverrideTable(d);
+  ensureAlbumYearLookupTable(d);
   if (missing().length === 0) return;
   d.transaction(() => {
     for (const [name, type] of missing()) runDdl(d, `ALTER TABLE tracks ADD COLUMN ${name} ${type}`);
   }).immediate();
+}
+
+// The album release-group year lookups already answered (#2402): one row per
+// release group / release MBID, so a station asks MusicBrainz once per album,
+// not once per track or once per pass. Failed requests stamp nothing and are
+// retried. By name, like the columns, for the same reason: no user_version to
+// collide over.
+function ensureAlbumYearLookupTable(d: Database.Database): void {
+  if (d.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_year_lookup'`).get()) return;
+  runDdl(d, `
+    CREATE TABLE IF NOT EXISTS album_year_lookup (
+      album_key   TEXT PRIMARY KEY,
+      checked_at  TEXT NOT NULL,
+      first_year  INTEGER,
+      compilation INTEGER
+    );
+  `);
 }
 
 // The era review's per-album record (see ensureNamedColumns). By name, like

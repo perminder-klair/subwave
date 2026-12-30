@@ -58,7 +58,7 @@ export { albumEraKey, ERA_ALBUM_KEY_SQL };
 /** The selection both the listing and the CSV export answer over: tracks the
  *  walk marked untrusted, plus every track of an overridden album (a trusted
  *  override zeroes era_untrusted, and the operator still needs to find it). */
-const ERA_SELECTION_SQL = `(t.era_untrusted = 1 OR o.album_key IS NOT NULL)`;
+const ERA_SELECTION_SQL = `(t.era_untrusted = 1 OR o.album_key IS NOT NULL OR t.original_year_source = 'musicbrainz-release-group')`;
 
 /** The per-track year state: the original-year lookup's answer, if any. */
 const YEAR_STATE_SQL = `CASE
@@ -481,6 +481,10 @@ export function countEraToReview(d: Database): number {
        SELECT o.album_key AS k, t.original_year
          FROM era_override o JOIN tracks t ON ${ERA_ALBUM_KEY_SQL} = o.album_key
         WHERE t.era_untrusted IS NOT 1
+       UNION ALL
+       SELECT ${ERA_ALBUM_KEY_SQL} AS k, original_year
+         FROM tracks
+        WHERE era_untrusted IS NOT 1 AND original_year_source = 'musicbrainz-release-group'
      )
      SELECT o.verdict AS verdict, SUM(s.original_year IS NULL) AS open
        FROM sel s LEFT JOIN era_override o ON o.album_key = s.k

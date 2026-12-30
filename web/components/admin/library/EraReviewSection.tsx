@@ -399,8 +399,11 @@ export default function EraReviewSection() {
   );
 }
 
+const canClearYear = (source: string | null) => source === 'manual' || source === 'musicbrainz-release-group';
+
 const SOURCE_LABEL: Record<string, string> = {
-  manual: 'set by hand', musicbrainz: 'MusicBrainz', 'album-tag': 'album tag',
+  manual: 'set by hand', musicbrainz: 'MusicBrainz', 'musicbrainz-release-group': 'release group',
+  'album-tag': 'album tag',
 };
 
 // One album's tracks with their recording years; a missing or wrong one is
@@ -504,7 +507,7 @@ function AlbumTracks({ album, engine }: { album: EraAlbum; engine: SearchEngine 
                   onKeyDown={e => { if (e.key === 'Enter') commitAll(); else yearProps(t).onKeyDown(e); }} />
                 <Btn sm disabled={save.isPending || pending.length === 0} onClick={commitAll}
                   title={pending.length > 1 ? `Save the ${pending.length} years typed in this album` : 'Save the year typed in'}>{setLabel}</Btn>
-                {t.originalYearSource === 'manual' && (
+                {canClearYear(t.originalYearSource) && (
                   <Btn sm disabled={save.isPending} onClick={() => save.mutate({ groups: [{ entryId: t.id, ids: yearTargets(t), originalYear: null }] })}
                     title="Clear the hand-set year on this line only; the lookups take the track back">Clear</Btn>
                 )}

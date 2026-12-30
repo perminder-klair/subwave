@@ -9,7 +9,7 @@
 import * as subsonic from './subsonic.js';
 import * as musicbrainz from './musicbrainz.js';
 import * as discogs from './discogs.js';
-import { YEAR_REASKS_PER_DAY, type OriginalYearOutcome } from './original-year-policy.js';
+import { YEAR_REASKS_PER_DAY, isCompilationReleaseGroup, releaseGroupYearApplies, type OriginalYearOutcome } from './original-year-policy.js';
 import * as db from './library-db.js';
 import * as settings from '../settings.js';
 import { zonedISODate } from '../time.js';
@@ -61,6 +61,76 @@ export function dueYearIds(opts: { limit?: number } = {}): string[] {
   if (!enabled) return [];
   const reaskLimit = YEAR_REASKS_PER_DAY - db.yearReasksOn(zonedISODate());
   return db.yearLookupDueIds(Date.now(), { retryDays, reaskLimit, limit: opts.limit });
+}
+
+// The release-group year pass (#2402): an album with a MusicBrainz id is
+// asked once, however ordinary it looks, and the release group's
+// first-release-date becomes the tracks' original year when it is at least two
+// years earlier than their tagged year. Every album answered (matched or
+// settled miss) is remembered in album_year_lookup; an error stamps nothing, so
+// a later pass asks again.
+export interface AlbumYearPassStats {
+  albums: number;
+  found: number;
+  notFound: number;
+  errors: number;
+  tracks: number;
+}
+
+export function dueAlbumYearCandidates(opts: { limit?: number } = {}): db.AlbumYearCandidate[] {
+  const { enabled } = yearLookupSettings();
+  if (!enabled) return [];
+  return db.albumYearCandidates(opts.limit);
+}
+
+// At most `limit` due items across both year lanes, for the daily job's gate.
+export function dueYearJobCount(limit: number): number {
+  const trackIds = dueYearIds({ limit });
+  const left = Math.max(0, limit - trackIds.length);
+  return trackIds.length + dueAlbumYearCandidates({ limit: left }).length;
+}
+
+export async function runAlbumYearLookups(opts: { limit?: number } = {}): Promise<AlbumYearPassStats> {
+  const stats: AlbumYearPassStats = { albums: 0, found: 0, notFound: 0, errors: 0, tracks: 0 };
+  const candidates = dueAlbumYearCandidates(opts);
+  if (!candidates.length) return stats;
+  console.log(`[tag] original years: ${candidates.length} album release groups to resolve via MusicBrainz${musicbrainz.MIN_GAP_MS ? ' (~1/s)' : ''}`);
+  for (const c of candidates) {
+    const outcome = await musicbrainz.lookupReleaseGroupYear({
+      releaseGroupId: c.releaseGroupId,
+      releaseId: c.releaseMbid,
+    });
+    if (outcome.kind === 'error') {
+      stats.errors += 1;
+      continue;
+    }
+    stats.albums += 1;
+    const learned = outcome.releaseGroupId ? `rg:${outcome.releaseGroupId}` : null;
+    if (c.releaseMbid && outcome.releaseGroupId) db.setAlbumReleaseGroupId(c.releaseMbid, outcome.releaseGroupId);
+    const keys = learned && learned !== c.albumKey ? [c.albumKey, learned] : [c.albumKey];
+    if (outcome.kind === 'not-found') {
+      stats.notFound += 1;
+      db.recordAlbumYearLookup(keys);
+      continue;
+    }
+    stats.found += 1;
+    const compilation = isCompilationReleaseGroup(outcome.secondaryTypes);
+    for (const t of db.albumYearTrackRows(c.releaseGroupId, c.releaseMbid)) {
+      if (t.originalYearSource != null && t.originalYearSource !== 'album-tag') continue;
+      if (!releaseGroupYearApplies({
+        firstYear: outcome.year,
+        taggedYear: t.year,
+        secondaryTypes: outcome.secondaryTypes,
+      })) continue;
+      if (db.setReleaseGroupOriginalYear(t.id, outcome.year)) stats.tracks += 1;
+    }
+    db.recordAlbumYearLookup(keys, { firstYear: outcome.year, compilation });
+  }
+  console.log(
+    `[tag] original years (release groups) done: ${stats.found} found, ${stats.notFound} not found, ` +
+    `${stats.errors} errors, ${stats.tracks} track(s) updated`,
+  );
+  return stats;
 }
 
 // Effectively serial whatever the pool width: every MusicBrainz request waits

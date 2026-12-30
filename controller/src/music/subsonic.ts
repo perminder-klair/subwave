@@ -924,6 +924,11 @@ export async function* iterateAllSongs({ requireComplete = false, includeBlocked
         const isCompilation = typeof r.album?.isCompilation === 'boolean' ? r.album.isCompilation : null;
         const ord = r.album?.originalReleaseDate?.year;
         const originalYear = Number.isFinite(ord) && ord > 0 ? ord : null;
+        const mbidField = (v: any) => typeof v === 'string' && v.trim() ? v.trim() : null;
+        const albumMusicBrainzId = mbidField(r.album?.musicBrainzId);
+        const albumReleaseGroupId = mbidField(r.album?.musicBrainzReleaseGroupId)
+          ?? mbidField(r.album?.releaseGroupId)
+          ?? mbidField(r.album?.mbzReleaseGroupId);
         const songs = includeBlocked
           ? (r.album?.song || []).filter((s: any) => !isStationArchive(s))
           : rejectArchive(r.album?.song || []);
@@ -960,6 +965,11 @@ export async function* iterateAllSongs({ requireComplete = false, includeBlocked
             albumArtistId: firstAlbumArtistId(s, r.album ?? album),
             albumIsCompilation: isCompilation,
             albumOriginalYear: originalYear,
+            // Album-level MusicBrainz ids (#2402): the release MBID and, when
+            // the server supplies it, the release-group id. The walk stores
+            // them so the release-group date is asked once per album.
+            albumMusicBrainzId,
+            albumReleaseGroupId,
             albumEraUntrusted: suspicion.suspect,
             albumEraReason: suspicion.reason,
             albumOwner,
