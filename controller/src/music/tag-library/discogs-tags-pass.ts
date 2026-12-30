@@ -39,6 +39,7 @@ import {
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { reportProgress } from '../tagger-progress.js';
 import { shuffle } from '../../util/shuffle.js';
+import * as runlog from '../run-log.js';
 import { logEvent } from './log.js';
 
 export interface DiscogsAlbumJob {
@@ -245,7 +246,6 @@ export async function backfillDiscogsTags(
   }
   const total = scope.albums.length;
   if (!total) return stats;
-  console.log(`[tag] Discogs: ${total} albums to look up (about ${Math.ceil(total / 60)} min at 60 a minute)`);
   reportProgress({ phase: 'enrich', label: 'Fetching Discogs genres and styles', done: 0, total });
   let lastError = '';
   for (const job of scope.albums) {
@@ -272,28 +272,20 @@ export async function backfillDiscogsTags(
       if (answer.matched) stats.matched += 1;
       else stats.missed += 1;
     }
-    if (stats.albums % 100 === 0) console.log(`[tag] Discogs ${stats.albums}/${total} albums (${stats.matched} matched)`);
+    runlog.progress(stats.albums, total, 'Discogs albums');
     reportProgress({ phase: 'enrich', label: 'Fetching Discogs genres and styles', done: stats.albums, total });
   }
   stats.gaveUp = pacer.gaveUp;
-  logEvent(stats.refused || stats.gaveUp ? 'warning' : 'info', discogsPassSummary(stats, total, lastError));
+  // The step's result gives the matches; this says why albums are still owed.
+  const owed = stats.matched + stats.missed < total;
+  if (owed) logEvent(stats.refused || stats.gaveUp ? 'warning' : 'info', discogsPassSummary(stats, total, lastError));
   return stats;
 }
 
 const n = (x: number): string => x.toLocaleString('en-GB');
 const count = (x: number, one: string, many = `${one}s`): string => `${n(x)} ${x === 1 ? one : many}`;
 
-// The pass's scope, said before it asks: how many tracks on how many albums,
-// and why the rest of the library is not asked. Pure, like the summary.
-export function discogsScopeLine(scope: DiscogsTagScope, backfill: boolean): string {
-  const tracks = scope.albums.reduce((t, a) => t + a.ids.length, 0);
-  return `Discogs genres and styles: ${count(tracks, 'track')} on ${count(scope.albums.length, 'album')} to look up` +
-    (backfill ? ' (the whole library, on request)'
-      : ' (only tracks enriched this run; the rest of the library is looked up only on request)');
-}
-
-// The pass's one event line: what it found, and why albums are left owed when
-// it ended early. Pure, so the wording is pinned by discogs-tags.test.ts.
+// What the pass found, and why albums are left owed when it ended early. Pure, so the wording is pinned by discogs-tags.test.ts.
 export function discogsPassSummary(stats: DiscogsPassStats, total: number, lastError = ''): string {
   const left = total - stats.matched - stats.missed;
   const found = `Discogs genres and styles: ${n(stats.matched)} of ${count(stats.albums, 'album')} matched` +

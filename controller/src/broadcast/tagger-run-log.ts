@@ -13,9 +13,11 @@
 // A raw line is held RUN_LOG_HOLD_MS before it is committed, because the child's
 // makeEventLogger prints a terse echo just before each [event] sentinel and the
 // event replaces it, exactly as lastLog drops it. A held line keeps the time it
-// arrived. The log closes on the child's 'close', once its pipes have drained,
-// never on 'exit' and never because the next run started, and the page keeps
-// reading until the log reports `closed`.
+// arrived. A run-log line (music/run-log.ts) comes as an event with no echo and
+// carries its own mark, so it is written without a `[kind]`. The log closes on
+// the child's 'close', once its pipes have drained, never on 'exit' and never
+// because the next run started, and the page keeps reading until the log reports
+// `closed`.
 //
 // The file name grammar is the safety property, as in backup/pure.ts: retention
 // deletes, and the download route opens a file named by the request. Only
@@ -25,7 +27,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { TaggerEvent } from '../music/tagger-progress.js';
+import { carriesOwnMark, type TaggerEvent } from '../music/tagger-progress.js';
 import type { MaintenanceMode } from './tagger-followups.js';
 
 export type RunLogLine = string | TaggerEvent;
@@ -154,7 +156,8 @@ export class RunLog {
   private commitEvent(ev: TaggerEvent): void {
     this.push({ seq: ++this.seq, line: ev });
     const ts = Number.isNaN(Date.parse(ev.at)) ? this.nowFn() : Date.parse(ev.at);
-    this.writeToSink(`${hhmmss(ts)}  [${ev.kind}] ${oneLine(ev.text)}\n`);
+    const kind = carriesOwnMark(ev.text) ? '' : `[${ev.kind}] `;
+    this.writeToSink(`${hhmmss(ts)}  ${kind}${oneLine(ev.text)}\n`);
   }
 
   private push(entry: RunLogEntry): void {

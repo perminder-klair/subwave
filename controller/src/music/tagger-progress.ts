@@ -58,7 +58,7 @@ export interface TaggerEvent {
   replaced?: { bySize: number; byChangeTime: number };
 }
 
-function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
+export function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
   console.log(EVENT_PREFIX + JSON.stringify({ ...e, at: new Date().toISOString() }));
 }
 
@@ -114,17 +114,23 @@ export function makeEventLogger(prefix: string) {
   };
 }
 
-// Slowest-first, zero-duration phases dropped. Shared by the CLI breakdown line
-// and the 'done' event's `timings` so the two can't drift.
+// A run-log line (music/run-log-format.ts) carries its own mark or its own
+// indentation, so the log box and the log file put no kind in front of it.
+// MIRROR: web/lib/runLogLine.ts `carriesOwnMark`.
+const OWN_MARK_RE = /^(?:\s|━━|[▶▷✔⚠✖…■])/;
+export function carriesOwnMark(text: string): boolean {
+  return OWN_MARK_RE.test(text);
+}
+
+// The words of a run-log line, for a reader with a mark or a heading of its own
+// (a hold in the panel, the last run's error).
+export function withoutMark(text: string): string {
+  return text.replace(/^\s*(?:━━|[▶▷✔⚠✖…■])\s*/, '');
+}
+
+// Slowest-first, zero-duration phases dropped: the 'done' event's `timings`.
 export function sortedPhaseTimings(timings: Record<string, number>): Array<[string, number]> {
   return Object.entries(timings)
     .filter(([, ms]) => ms > 0)
     .sort((a, b) => b[1] - a[1]);
-}
-
-// e.g. "seed 480s · learn 360s · embed 120s"; '' when nothing was timed.
-export function formatPhaseBreakdown(timings: Record<string, number>): string {
-  return sortedPhaseTimings(timings)
-    .map(([p, ms]) => `${p} ${Math.round(ms / 1000)}s`)
-    .join(' · ');
 }

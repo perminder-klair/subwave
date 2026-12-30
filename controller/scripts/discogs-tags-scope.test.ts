@@ -26,8 +26,9 @@ const policy = await import('../src/music/discogs-tags-policy.js');
 const { enrichOwed } = await import('../src/music/enrich-scope.js');
 const { forgetDiscogsRefusal, setDiscogsMinGapForTests } = await import('../src/music/discogs.js');
 const { discogsTagScope } = await import('../src/music/tag-library/discogs-tags-pass.js');
-const { phaseEnrich } = await import('../src/music/tag-library/enrich.js');
-const { discogsScopeLine } = await import('../src/music/tag-library/discogs-tags-pass.js');
+const { enrichSwitches, phaseEnrich } = await import('../src/music/tag-library/enrich.js');
+const runlog = await import('../src/music/run-log.js');
+const F = await import('../src/music/run-log-format.js');
 await settings.load();
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
 setDiscogsMinGapForTests(0);
@@ -94,14 +95,12 @@ async function enrichRun(
 ) {
   await coldLoadSettings({ embedding: { enrichment: { lyrics: false, originalYear: false, ...cfg } } });
   const lines: string[] = [];
-  const { log, warn } = console;
-  console.log = (...a: unknown[]) => { lines.push(a.join(' ')); };
-  console.warn = (...a: unknown[]) => { lines.push(a.join(' ')); };
+  runlog.resetRunLog();
+  runlog.setRunLogSink((_kind, text) => { lines.push(text); });
   try {
     await phaseEnrich(ids, reEnrich, Infinity, opts);
   } finally {
-    console.log = log;
-    console.warn = warn;
+    runlog.setRunLogSink(null);
   }
   return lines;
 }
@@ -145,7 +144,9 @@ test('an already-processed library: Discogs on adds no request, no stamp, no emb
     const lines = await enrichRun(ids, { ...lastfm, discogsTags: true });
     assert.equal(seen.length, offRequests, `no request with Discogs on (Last.fm ${lastfm.lastfmTags ? 'on' : 'off'})`);
     assert.deepEqual(snapshot(), off, 'every row, and the tag, embed and re-embed scopes, as with Discogs off');
-    assert.ok(!lines.some((l) => /Discogs/.test(l)), 'the run says nothing about Discogs');
+    // The step's title names the switches that are on; nothing else mentions Discogs.
+    const said = lines.map((l) => l.replaceAll(F.enrichTitle(enrichSwitches()), ''));
+    assert.ok(!said.some((l) => /Discogs/.test(l)), said.join('\n'));
     delete process.env.LASTFM_API_KEY;
   }
   assert.equal(seen.length, 0);
@@ -191,7 +192,7 @@ test('new tracks: asked once per album, written only to them; a known album cost
   assert.deepEqual(db.getTrack('z2')!.discogsTags, ['house']);
   for (const id of ['x1', 'x2', 'x4']) assert.equal(stamped(id), false, `${id}: an old track of the album is not written`);
   assert.deepEqual(db.getTrack('x1')!.lastfmTags, ['new wave']);
-  assert.ok(lines.some((l) => l.includes('Discogs genres and styles: 3 tracks on 2 albums to look up (only tracks enriched this run; the rest of the library is looked up only on request)')),
+  assert.ok(lines.some((l) => l.includes('3 tracks on 2 albums for Discogs genres and styles (only tracks enriched this run; the rest of the library is looked up only on request)')),
     lines.join('\n'));
 });
 
@@ -218,7 +219,7 @@ test('--discogs-backfill looks up the old tracks, on request only, and marks not
   reply(none, none, none); // album master, release, then the fragment's song
   const lines = await enrichRun([], { lastfmTags: false, discogsTags: true }, { discogsBackfill: true });
   assert.equal(stamped('o1'), true);
-  assert.ok(lines.some((l) => l.includes('Discogs genres and styles: 2 tracks on 1 album to look up (the whole library, on request)')), lines.join('\n'));
+  assert.ok(lines.some((l) => l.includes('2 tracks on 1 album for Discogs genres and styles (the whole library, on request)')), lines.join('\n'));
 });
 
 test('a --rescan re-enrich (the Re-scan tab) keeps the Discogs answers; a scoped --re-enrich asks again', async () => {
@@ -230,7 +231,7 @@ test('a --rescan re-enrich (the Re-scan tab) keeps the Discogs answers; a scoped
   const ids = ['r1', 'r2', 'r3', 'r4'];
   const lines = await enrichRun(ids, { lastfmTags: false, lyrics: true, discogsTags: true }, { rescan: true }, true);
   assert.equal(seen.filter((u) => u.hostname === 'api.discogs.com').length, 0, 'no Discogs request over the already-enriched library');
-  assert.ok(!lines.some((l) => /Discogs genres and styles: \d/.test(l)), lines.join('\n'));
+  assert.ok(!lines.some((l) => /album.* Discogs|Discogs genres and styles for/.test(l)), lines.join('\n'));
   assert.deepEqual(db.getTrack('r1')!.discogsTags, ['house']);
 
   reply(hit(10, 'Old Act - Old Record', ['Dub']));
@@ -240,9 +241,10 @@ test('a --rescan re-enrich (the Re-scan tab) keeps the Discogs answers; a scoped
 });
 
 test('the scope line says which tracks and why the rest is not asked', () => {
-  const albums = Array.from({ length: 9 }, (_, i) => ({ ids: Array.from({ length: i < 1 ? 4 : 3 }, (_, k) => `t${i}-${k}`) }));
-  const scope = { albums, copies: [], due: [] } as unknown as Parameters<typeof discogsScopeLine>[0];
-  assert.equal(discogsScopeLine(scope, false),
-    'Discogs genres and styles: 28 tracks on 9 albums to look up (only tracks enriched this run; the rest of the library is looked up only on request)');
-  assert.equal(discogsScopeLine(scope, true), 'Discogs genres and styles: 28 tracks on 9 albums to look up (the whole library, on request)');
+  const scope = (backfill: boolean) => F.enrichScope({
+    lastfm: false, lyrics: false, tracks: 0, trackTags: 0, years: 0, discogs: { tracks: 28, albums: 9, backfill }, pool: 900,
+  });
+  assert.equal(scope(false),
+    '28 tracks on 9 albums for Discogs genres and styles (only tracks enriched this run; the rest of the library is looked up only on request), out of 900 in the library');
+  assert.equal(scope(true), '28 tracks on 9 albums for Discogs genres and styles (the whole library, on request), out of 900 in the library');
 });

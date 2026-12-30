@@ -84,7 +84,5 @@ test('formatEvalSummary reads sanely', () => {
     0.35,
   );
   const line = formatEvalSummary(s);
-  assert.ok(line.includes('2 held-out tracks'));
-  assert.ok(line.includes('mood agreement 100%'));
-  assert.ok(line.includes('energy match 100%'));
+  assert.equal(line, 'Check on 2 tracks already tagged: similar tracks alone would tag 100% of them; for those, moods match 100% and energies match 100%');
 });

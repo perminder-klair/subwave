@@ -5,7 +5,7 @@
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
-import { dueYearIds, runYearLookups, yearLookupSettings } from '../original-year.js';
+import { dueYearIds, runYearLookups, yearLookupSettings, yearSources, type YearPassStats } from '../original-year.js';
 import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
@@ -13,10 +13,37 @@ import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
 import { lastfmKeySkippedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
+import * as runlog from '../run-log.js';
+import * as F from '../run-log-format.js';
+import { musicServerWhere } from '../run-log-where.js';
 import { logEvent } from './log.js';
 import { discogsTagsEnabled } from '../discogs-tags.js';
 import { discogsReAsks } from '../discogs-tags-policy.js';
-import { backfillDiscogsTags, discogsScopeLine, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
+import { backfillDiscogsTags, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
+
+const LASTFM_WHERE = 'Last.fm API';
+const DISCOGS_WHERE = 'Discogs API';
+
+// What the step fetches by the operator's switches, for its title in the banner.
+export function enrichSwitches(): F.EnrichSwitches {
+  const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
+  return {
+    lastfm: lastfm.lastfmEnrichEnabled(enrichCfg.lastfmTags, lastfm.hasLastfmKey()),
+    lyrics: enrichCfg.lyrics !== false,
+    years: yearLookupSettings().enabled,
+    discogs: discogsTagsEnabled(enrichCfg),
+  };
+}
+
+// The services it asks besides the music server, for the banner.
+export function enrichServices(): string[] {
+  const on = enrichSwitches();
+  return [
+    ...(on.lastfm && lastfm.hasLastfmKey() ? [LASTFM_WHERE] : []),
+    ...(on.years ? [yearSources()] : []),
+    ...(on.discogs ? [DISCOGS_WHERE] : []),
+  ];
+}
 
 // `discogsBackfill` (--discogs-backfill): the Discogs pass takes every track
 // of the library still without an answer, not only this run's
@@ -29,6 +56,7 @@ export async function phaseEnrich(
   limit: number = Infinity,
   opts: { discogsBackfill?: boolean; rescan?: boolean } = {},
 ): Promise<void> {
+  const step = runlog.step('enrich', F.enrichTitle(enrichSwitches()));
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   // With a Last.fm api_key we hit the API directly (it returns tags); the
   // tri-state gate keeps keyless installs off the tag-less getArtistInfo2 path.
@@ -52,22 +80,44 @@ export async function phaseEnrich(
     })
     : null;
   const discogsWork = (discogsScope?.albums.length ?? 0) > 0 || (discogsScope?.copies.length ?? 0) > 0;
-  if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {
+  const sayNoDiscogsToken = () => {
+    if (enrichCfg.discogsTags !== true || discogsScope) return;
     logEvent('warning', 'Discogs genres and styles are on but there is no usable Discogs token: ' +
       'add or re-test it under Settings → Library → Enrichment');
-  }
-  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) return;
-  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
-    console.log('[tag] phase-0 skipped: lastfmTags and lyrics disabled, no original-year lookups pending');
+  };
+  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) {
+    step.skip('no track is waiting for any');
     return;
   }
-  if (lastfmEnabled) {
-    const methods = trackTagsOn ? 'track.getTopTags + artist.getTopTags' : 'artist.getTopTags';
-    console.log(
-      `[tag] phase-0 Last.fm tags via ${hasKey ? `direct API (${methods})` : 'Navidrome getArtistInfo2 (no api_key — likely empty)'}`,
-    );
+  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
+    sayNoDiscogsToken();
+    step.skip('Last.fm tags and lyrics are off, and no original year is due');
+    return;
   }
-  if (discogsScope?.albums.length) logEvent('info', discogsScopeLine(discogsScope, discogsBackfill));
+  // Skip the loop when both are disabled: running it would stamp enrichedAt on
+  // empty rows and mask a later re-enable.
+  const metaIds = lastfmEnabled || lyricsEnabled ? ids : [];
+  // Of those, the ones the loop will fetch for: a track held back by an earlier
+  // run is in scope and already has its details.
+  const owed = reEnrich ? metaIds.length : metaIds.filter(id => enrichOwed(db.getTrack(id), false)).length;
+  if (owed + yearIds.length + trackTagIds.length === 0 && !discogsWork) step.skip('every track in this run already has its details');
+  step.start({
+    runsOn: [
+      lastfmEnabled && owed + trackTagIds.length > 0 ? (hasKey ? LASTFM_WHERE : `${musicServerWhere()} (Last.fm tags, usually none without a Last.fm API key)`) : '',
+      lyricsEnabled && owed > 0 ? `${musicServerWhere()} (lyrics)` : '',
+      yearIds.length > 0 ? yearSources() : '',
+      discogsScope?.albums.length ? `${DISCOGS_WHERE} (60 requests a minute)` : '',
+    ].filter(Boolean).join(' · '),
+    scope: F.enrichScope({
+      lastfm: lastfmEnabled, lyrics: lyricsEnabled,
+      tracks: owed, trackTags: trackTagIds.length, years: yearIds.length,
+      discogs: discogsScope && {
+        tracks: discogsScope.albums.reduce((n, a) => n + a.ids.length, 0), albums: discogsScope.albums.length, backfill: discogsBackfill,
+      },
+      pool: db.trackCount(),
+    }),
+  });
+  sayNoDiscogsToken();
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
   // One key gate for the whole step, artist and track lookups alike: a key Last.fm
   // refuses is asked once and reported once.
@@ -81,7 +131,6 @@ export async function phaseEnrich(
   let enrichedTracks = 0;
   let enrichedLyrics = 0;
   let enrichedTags = 0;
-  let enrichedYears = 0;
 
   // I/O-bound, so drain with a bounded pool. DB writes are synchronous
   // (better-sqlite3) and so serialise on the event loop without locking.
@@ -90,9 +139,6 @@ export async function phaseEnrich(
     Math.min(32, parseInt(process.env.TAG_ENRICH_CONCURRENCY || '', 10) || 6),
   );
 
-  // Skip the loop when both are disabled: running it would stamp enrichedAt on
-  // empty rows and mask a later re-enable.
-  const metaIds = lastfmEnabled || lyricsEnabled ? ids : [];
   await mapPool(metaIds, concurrency, async (id) => {
     const t = db.getTrack(id);
     if (!t || !enrichOwed(t, reEnrich)) return;
@@ -128,26 +174,26 @@ export async function phaseEnrich(
     enrichedTracks += 1;
     if (!trackTagsOn && fetchedTags) enrichedTags += 1;
     if (lyricExcerpt) enrichedLyrics += 1;
+    step.progress(enrichedTracks, owed);
     if (enrichedTracks % 100 === 0) {
-      console.log(
-        `[tag] enriched ${enrichedTracks}/${metaIds.length} (lastfm: ${enrichedTags}, lyrics: ${enrichedLyrics})`,
-      );
       reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: enrichedTracks, total: metaIds.length });
     }
   });
 
   enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
-  enrichedYears = await backfillOriginalYears(yearIds, concurrency);
-  if (discogsScope) await backfillDiscogsTags(discogsScope);
+  const years = await backfillOriginalYears(yearIds, concurrency, step);
+  const discogs = discogsScope ? await backfillDiscogsTags(discogsScope) : null;
 
   // A remembered refusal already said why at info level; only a key refused this
   // run makes the closing line a warning.
-  logEvent(
-    gate.refusal && !gate.remembered ? 'warning' : 'info',
-    `Metadata fetched for ${enrichedTracks.toLocaleString('en-GB')} tracks ` +
-      `(${gate.refusal ? 'Last.fm tags skipped' : `${enrichedTags} Last.fm`}, ` +
-      `${enrichedLyrics} lyrics, ${enrichedYears} original years)`,
-  );
+  step.done({
+    summary: F.enrichSummary({
+      lastfm: lastfmEnabled ? { found: enrichedTags, of: trackTagsOn ? trackTagIds.length : enrichedTracks, refused: !!gate.refusal } : null,
+      lyrics: lyricsEnabled ? { found: enrichedLyrics, of: enrichedTracks } : null,
+      years, discogs,
+    }),
+    outcome: (gate.refusal && !gate.remembered) || discogs?.refused || discogs?.gaveUp ? 'partial' : 'ok',
+  });
 }
 
 // The step's gate: its one line when Last.fm refuses the key (lastfm.ts). A
@@ -173,7 +219,6 @@ export async function backfillLastfmTrackTags(
   gate: lastfm.LastfmKeyGate = createStepKeyGate(),
 ): Promise<number> {
   if (!ids.length || gate.refusal) return 0;
-  console.log(`[tag] track tags: ${ids.length} tracks to look up via Last.fm (~4/s)`);
   reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: 0, total: ids.length });
   const source = lastfm.pacedTagSource(pacer, gate);
   let checked = 0;
@@ -194,8 +239,8 @@ export async function backfillLastfmTrackTags(
     if (merged.answered) answered += 1;
     if (merged.answered && merged.trackTagCount > 0) ownTags += 1;
     if (stored) listed += 1;
+    runlog.progress(checked, ids.length, 'Last.fm track tags');
     if (checked % 100 === 0) {
-      console.log(`[tag] track tags ${checked}/${ids.length} (${ownTags} with their own tags)`);
       reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: checked, total: ids.length });
     }
   });
@@ -235,8 +280,7 @@ export function pendingOriginalYearIds(retryMisses: boolean, scope: readonly str
 // Original-year backfill (#842) for era-suspect tracks whose `year` is the
 // reissue's release date. Also run by --reconcile-only: that walk stamps
 // era_untrusted and clears stale album-tag years, so it must answer the tracks
-// it has just made suspect (#1418). Returns the number resolved.
-export async function backfillOriginalYears(yearIds: string[], concurrency: number): Promise<number> {
-  const stats = await runYearLookups(yearIds, { automatic: true, concurrency });
-  return stats.found;
+// it has just made suspect (#1418). `step`: the run-log step it runs in.
+export async function backfillOriginalYears(yearIds: string[], concurrency: number, step: runlog.Step): Promise<YearPassStats> {
+  return runYearLookups(yearIds, { automatic: true, concurrency, step });
 }

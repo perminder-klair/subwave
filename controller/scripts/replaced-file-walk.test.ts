@@ -165,13 +165,14 @@ test.after(async () => {
   await removeTempDir(state);
 });
 
-// A real reconcile: the walk, then its final progress label and the walk's one
-// line on the change-time signal.
-async function reconcile(...flags: string[]): Promise<{ out: string; check: string; label: string }> {
+// A real reconcile as the controller spawns it (its log lines come as events),
+// with the counts by signal that --verbose adds: the final progress label, the
+// walk's line on replaced files, and those counts.
+async function reconcile(...flags: string[]): Promise<{ out: string; found: string; check: string; label: string }> {
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', '--import', preload, 'src/music/tag-library.ts', '--reconcile-only', ...flags],
-    { cwd: controller, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
+    ['--import', 'tsx', '--import', preload, 'src/music/tag-library.ts', '--reconcile-only', '--verbose', ...flags],
+    { cwd: controller, env: { ...process.env, SUBWAVE_TAGGER_MANAGED: '1' }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
   );
   let out = '';
   child.stdout.on('data', chunk => { out += chunk; });
@@ -183,7 +184,8 @@ async function reconcile(...flags: string[]): Promise<{ out: string; check: stri
   assert.equal(code, 0, out);
   return {
     out,
-    check: out.match(/Replaced-file check[^"\n]*/)?.[0] ?? '',
+    found: out.match(/Replaced files:[^"\n]*/)?.[0] ?? '',
+    check: out.match(/replaced-file check:[^"\n]*/)?.[0] ?? '',
     label: [...out.matchAll(/"label":"([^"]*)"/g)].at(-1)?.[1] ?? '',
   };
 }
@@ -226,6 +228,7 @@ test('a mass replacement is held: nothing clears, the sizes and the mark stay, a
   assert.equal(holds.length, 1, 'the panel is told, not just the log');
   assert.equal(holds[0].kind, 'warning');
   assert.match(holds[0].text, /--accept-replaced/);
+  assert.equal(first.found, `Replaced files: ${MASS + 1} found, on hold until you answer (see the warning)`);
   assert.deepEqual(holds[0].replaced, { bySize: 1, byChangeTime: MASS }, 'the split rides the hold, for a client to recommend an answer');
   assert.equal(stored('s0').bpm, 100);
   assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS, 'a held size is not stored');
@@ -270,7 +273,7 @@ test('--accept-replaced clears nothing, and the same files are not found again',
 
   assert.doesNotMatch(accepted.out, /NOT cleared/);
   assert.deepEqual(holdsIn(accepted.out), []);
-  assert.match(accepted.out, new RegExp(`${MASS + 1} file\\(s\\) accepted`));
+  assert.equal(accepted.found, `Replaced files: ${MASS + 1} accepted as they are, their audio analysis is kept`);
   assert.equal(stored('s0').bpm, 100, 'the analysis stays');
   assert.equal(existsSync(stemDir), true, 'the stems stay');
   assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS + 5, 'the size is stored');
@@ -331,8 +334,7 @@ test('--confirm-replaced=size clears the new sizes and accepts the change times,
 
   assert.doesNotMatch(answered.out, /NOT cleared/);
   assert.deepEqual(holdsIn(answered.out), []);
-  assert.match(answered.out, /1 file\(s\) replaced at the same path/);
-  assert.match(answered.out, new RegExp(`${MASS} file\\(s\\) accepted`));
+  assert.equal(answered.found, `Replaced files: 1 found, their audio analysis is due again; ${MASS} accepted as they are, their audio analysis is kept`);
   assert.equal(stored(`s${MASS}`).bpm, null, 'the new size clears');
   assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS + 5);
   assert.equal(stored('s0').bpm, 100, 'a change time alone keeps its analysis');
@@ -414,10 +416,10 @@ test('a partial read is acted on, says so, and does not move the mark', async ()
   padding = Array.from({ length: 1_000 }, (_, i) => ({ id: `pad${i}`, size: 1, updatedAt: iso(NOW - HOUR) }));
   failDeepPage = true;
 
-  const { check } = await reconcile();
+  const { found } = await reconcile();
 
-  assert.match(check, /partial/);
-  assert.doesNotMatch(check, /server stopped/, 'running out of pages is not the server\'s doing');
+  assert.match(found, /only partly read, so the next run reads it again/);
+  assert.doesNotMatch(found, /server stopped/, 'running out of pages is not the server\'s doing');
   assert.equal(stored('s0').bpm, null, 'the changes read are the newest: they still count');
   assert.equal(mark(), MARK);
 });
@@ -427,11 +429,11 @@ test('a refused login reads as size only, without blaming the server for having 
   by('s1').updatedAt = CHANGED;
   refuseLogin = true;
 
-  const { check } = await reconcile();
+  const { found } = await reconcile();
 
-  assert.match(check, /size only/);
-  assert.match(check, /refused/);
-  assert.match(check, /kept the password back/);
+  assert.match(found, /size only/);
+  assert.match(found, /refused/);
+  assert.match(found, /kept the password back/);
   assert.equal(stored('s0').bpm, null, 'the size check stands alone');
   assert.equal(stored('s1').bpm, 100);
   assert.equal(mark(), MARK);
@@ -442,10 +444,10 @@ test('a failed ping is a size-only walk: no login, a changed size still clears, 
   by('s1').updatedAt = CHANGED;
   pingDown = true;
 
-  const { check } = await reconcile();
+  const { found } = await reconcile();
 
-  assert.match(check, /size only/);
-  assert.match(check, /did not answer/);
+  assert.match(found, /size only/);
+  assert.match(found, /did not answer/);
   assert.equal(logins, 0, 'the password goes only to a server that has just answered');
   assert.equal(stored('s0').bpm, null, 'the size check stands alone');
   assert.equal(stored('s0').file_size, by('s0').size);

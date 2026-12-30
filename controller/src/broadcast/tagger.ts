@@ -18,7 +18,7 @@ import { recordWalk } from '../music/library-walk.js';
 import { createIdRotationRecovery, type RotationRecoveryResult, type RotatedIdEvidence } from '../music/id-rotation-recovery.js';
 import { refreshTaggerFallback, runTaggerFollowups, type MaintenanceMode } from './tagger-followups.js';
 import type { ReplacedAnswerValue } from '../schemas/replaced-answer.js';
-import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, SWITCH_BLOCKS_PREFIX, type TaggerProgress, type TaggerEvent, type TaggerRotation, type SwitchBlocksReport } from '../music/tagger-progress.js';
+import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, SWITCH_BLOCKS_PREFIX, withoutMark, type TaggerProgress, type TaggerEvent, type TaggerRotation, type SwitchBlocksReport } from '../music/tagger-progress.js';
 import { writePidfile, clearPidfile, readPidfile, isPidAlive, MANAGED_ENV } from '../music/tagger-lock.js';
 import path from 'node:path';
 import { STATE_DIR } from '../config.js';
@@ -148,7 +148,7 @@ function stripLogPrefix(s: string): string {
 function lastErrorText(): string | null {
   for (let i = tagger.lastLog.length - 1; i >= 0; i--) {
     const e = tagger.lastLog[i];
-    if (typeof e === 'object' && e.kind === 'error') return e.text;
+    if (typeof e === 'object' && e.kind === 'error') return withoutMark(e.text);
   }
   for (let i = tagger.lastLog.length - 1; i >= 0; i--) {
     const e = tagger.lastLog[i];
@@ -539,9 +539,10 @@ function spawnChild(
             if (typeof last === 'string' && stripLogPrefix(last) === ev.text) tagger.lastLog.pop();
             tagger.lastLog.push({ kind: ev.kind, text: ev.text, at: ev.at });
             if (ev.hold) {
-              tagger.holds.push(ev.text);
+              const held = withoutMark(ev.text);
+              tagger.holds.push(held);
               if (ev.replaced) tagger.replacedHold = { bySize: ev.replaced.bySize, byChangeTime: ev.replaced.byChangeTime };
-              runEnd.hold(ev.text);
+              runEnd.hold(held);
             }
             thisRunLog.event(ev, (raw) => stripLogPrefix(raw) === ev.text);
           } catch { /* malformed sentinel — drop */ }

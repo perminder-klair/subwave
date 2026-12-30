@@ -62,14 +62,13 @@ export function summariseEval(cases: EvalCase[], confidenceThreshold: number): E
   };
 }
 
-// One human-readable line for the run log / progress panel.
+// One plain line for the run log.
 export function formatEvalSummary(s: EvalSummary): string {
-  if (s.sampled === 0) return 'propagation self-check skipped (not enough trusted tags)';
+  if (s.sampled === 0) return 'Check: not enough tracks tagged by the LLM or by hand to compare with';
   const pct = (n: number, d: number) => `${Math.round((n / Math.max(1, d)) * 100)}%`;
-  const parts = [
-    `${pct(s.gatePassed, s.sampled)} of ${s.sampled} held-out tracks would auto-tag`,
-  ];
-  if (s.moodJaccard != null) parts.push(`mood agreement ${Math.round(s.moodJaccard * 100)}%`);
-  if (s.energyComparable > 0) parts.push(`energy match ${pct(s.energyMatched, s.energyComparable)}`);
-  return `Propagation self-check — ${parts.join(', ')}`;
+  const matches: string[] = [];
+  if (s.moodJaccard != null) matches.push(`moods match ${Math.round(s.moodJaccard * 100)}%`);
+  if (s.energyComparable > 0) matches.push(`energies match ${pct(s.energyMatched, s.energyComparable)}`);
+  return `Check on ${s.sampled} tracks already tagged: similar tracks alone would tag ${pct(s.gatePassed, s.sampled)} of them` +
+    (matches.length ? `; for those, ${matches.join(' and ')}` : '');
 }

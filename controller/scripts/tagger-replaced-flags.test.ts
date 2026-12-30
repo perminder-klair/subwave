@@ -4,7 +4,8 @@
 // explicit true or a signal's name ('size', 'time': `--confirm-replaced=size`,
 // #2549), and a run with neither body field stays as it was. A replaced-file
 // hold's split reaches `tagger.replacedHold` and the next run resets it. The
-// walk's side of the flags is in replaced-file-walk.test.ts.
+// walk's side of the flags is in replaced-file-walk.test.ts. A hold's words, and a
+// failed run's error, reach the state without the run log's mark.
 // Run: npm test -- tagger-replaced-flags
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { failingMusicServer } from './test-utils/http.js';
@@ -30,13 +31,14 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 
 const started: string[][] = [];
-// What the stand-in run prints before it exits 0.
+// What the stand-in run prints before it exits, and its exit code.
 let childOutput = '';
+let childExit = 0;
 const spawn = cp.spawn;
 cp.spawn = ((command: string, args: readonly string[], opts: cp.SpawnOptions) => {
   if (command === 'npx' && opts?.cwd === '/app') {
     started.push([...args]);
-    return spawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(childOutput)}); process.exitCode = 0`], { ...opts, cwd: STATE });
+    return spawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(childOutput)}); process.exitCode = ${childExit}`], { ...opts, cwd: STATE });
   }
   return spawn(command, args, opts);
 }) as typeof cp.spawn;
@@ -114,5 +116,30 @@ test('a replaced-file hold\'s split reaches the tagger state, and the next run r
   for (let i = 0; i < 400 && !t.tagger.holds.length; i++) await new Promise((r) => setTimeout(r, 25));
   assert.deepEqual(t.tagger.holds, ['prune held']);
   assert.equal(t.tagger.replacedHold, null, 'another hold is not a replaced-file one');
+  childOutput = '';
+});
+
+const event = (kind: string, text: string, more: object = {}) =>
+  `[event] ${JSON.stringify({ kind, text, at: new Date().toISOString(), ...more })}\n`;
+
+test('a hold said by the run log is kept in its words, the log keeps the marked line', async () => {
+  const replaced = { bySize: 1, byChangeTime: 2 };
+  childOutput = event('warning', '⚠ 3 tracks look replaced', { hold: true, replaced });
+  await flagsOf('/library/reconcile', {});
+  for (let i = 0; i < 400 && !t.tagger.holds.length; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(t.tagger.holds, ['3 tracks look replaced']);
+  assert.deepEqual(t.tagger.replacedHold, replaced);
+  assert.ok(t.taggerView().lastLog.some(l => typeof l === 'object' && l.text === '⚠ 3 tracks look replaced'));
+  childOutput = '';
+});
+
+test('a failed run\'s error is its cause, not the step or the summary around it', async () => {
+  childExit = 1;
+  childOutput = event('error', '✖ [1/9] Read the music library — stopped before the end · 0 s') +
+    event('error', '✖ The library could not be read.') + event('info', '■ Stopped after 1 s') + event('info', '      ✖ [1] Read the music library · 0 s');
+  await flagsOf('/library/reconcile', {});
+  assert.equal(t.tagger.lastRun?.outcome, 'failed');
+  assert.equal(t.tagger.lastRun?.error, 'The library could not be read.');
+  childExit = 0;
   childOutput = '';
 });
