@@ -21,3 +21,10 @@ export function hybridDisposition(basic: number, proposed: number, reason: strin
   if (proposed > MAX_HYBRID_INCREASE_BPM) return 'aboveCeiling'
   return belowDouble ? 'increase' : 'largeIncrease'
 }
+
+// Recovery may fill in an unchanged tempo or make a small upward correction.
+// Larger changes and decreases retain the catalogue reading for explicit review.
+export function safeRecoveryTempo(stored: number, measured: number | null) {
+  return measured != null && (measured === stored ||
+    (measured > stored && measured <= MAX_HYBRID_INCREASE_BPM && measured <= stored * 1.05));
+}

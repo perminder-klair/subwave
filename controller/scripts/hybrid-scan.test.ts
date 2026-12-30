@@ -153,9 +153,13 @@ test('a first-assessment preview can be applied and individually undone', async 
   initialBasic = true;
   try {
     assert.equal((await run('preview', [id])).suggested, 1);
+    sql.prepare("UPDATE whole_track_beat_grids SET revision='refreshed' WHERE track_id=?").run(id);
+    assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
+    assert.equal((await run('preview', [id])).suggested, 1);
     const entry = review.bpmApprovalBatch(0, [id]).entries[0];
     assert.ok(entry);
     assert.equal(review.decideBpm(id, true, 100, 105, true, entry.token), true);
+    assert.equal(review.listBpmReviews(0, 20, true).total, 1);
     assert.equal(review.undoBpmDecision(id, 105, entry.token), true);
     assert.deepEqual(sql.prepare('SELECT bpm, track_bpm FROM tracks WHERE id=?').get(id), { bpm: 100, track_bpm: null });
   } finally {
@@ -179,15 +183,24 @@ test('queued recovery works without Hybrid opt-in and preserves unsafe catalogue
   await settings.update({ audio: { pickTimeHybrid: false } });
   try {
     assert.equal(await review.prepareQueuedBpmRecovery(ids, () => 30), 'defer');
+    await review.libraryBpmPass()(ids[1], () => {});
+    assert.equal(sql.prepare('SELECT bpm FROM tracks WHERE id=?').pluck().get(ids[1]), 80);
+    const history = sql.prepare('SELECT count(*) FROM bpm_scan').pluck();
+    const count = Number(history.get());
     for (const id of ids) assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'worked');
     assert.deepEqual(sql.prepare('SELECT bpm,track_bpm FROM tracks WHERE id=?').get(ids[0]), { bpm: 120, track_bpm: 120 });
     for (const [id, bpm] of [[ids[1], 80], [ids[2], 130]] as const) {
       assert.deepEqual(sql.prepare('SELECT bpm,track_bpm FROM tracks WHERE id=?').get(id), { bpm, track_bpm: null });
       assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'idle');
     }
+    assert.equal(history.get(), count + 1);
+    assert.equal(sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck().get(ids[2]), 'deferred');
     const batch = sql.prepare('SELECT batch FROM bpm_upgrade WHERE track_id=?').pluck().get(ids[0]) as string;
     assert.equal(review.undoBpmScan(batch), 1);
     assert.equal(review.undoBpmScan(operator.batch), 1);
+    sql.prepare("UPDATE bpm_upgrade SET outcome='unavailable' WHERE track_id=?").run(ids[1]);
+    assert.ok(review.listBpmReviews(0, 20, false, 'no-beat').noBeat?.some(row => row.id === ids[1]));
+    assert.equal((await run('upgrade', [ids[0], ids[2]])).applied, 2);
   } finally {
     for (const id of ids) removeFixture(id);
     removeFixture(operatorId);

@@ -24,6 +24,7 @@ type Suggestion = Track & {
 };
 type Job = {
   pickTime?: boolean;
+  recovery?: boolean;
   pickTrackId?: string;
   hybrid?: HybridCounts;
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
@@ -269,7 +270,7 @@ export default function SuspectBpmTab() {
             <Btn sm onClick={() => setConfirmUndo('')}>Cancel</Btn>
           </div>}
             {query.data?.history.map(({ id, summary, started, undone }) => <p key={id} className="py-1">
-              {started} UTC · {summary.pickTime ? <>Pick-time Hybrid · </> : <>{summary.mode === 'upgrade' ? 'Scan & Upgrade' : summary.mode} · </>} {summary.applied} updated · {summary.manual} need review · {summary.unchanged} unchanged · {summary.rejected} unavailable · {summary.failed} failed
+              {started} UTC · {summary.recovery ? <>Pick-time BPM recovery · </> : summary.pickTime ? <>Pick-time Hybrid · </> : <>{summary.mode === 'upgrade' ? 'Scan & Upgrade' : summary.mode} · </>} {summary.applied} updated · {summary.manual} need review · {summary.unchanged} unchanged · {summary.rejected} unavailable · {summary.failed} failed
               {summary.hybrid && <HybridSummary counts={summary.hybrid} />}
               {undone != null && ` · ${undone} restored`}
             </p>)}
