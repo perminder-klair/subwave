@@ -656,7 +656,7 @@ def level_step_metrics(sr, clip, clip_power, out_before, in_after):
     return out
 
 
-def energy_dip_metrics(sr, clip, clip_power, out_placed, in_placed):
+def energy_dip_metrics(sr, clip, clip_power, out_placed, in_placed, vocal_hold_sec=None):
     if out_placed is None or in_placed is None:
         return {}
     for side in (out_placed, in_placed):
@@ -672,14 +672,21 @@ def energy_dip_metrics(sr, clip, clip_power, out_placed, in_placed):
     ref = min(_window_lufs(clip_power, 0, edge), _window_lufs(clip_power, n - edge, n))
     if not math.isfinite(ref):
         return {}
+    hold = None
+    if isinstance(vocal_hold_sec, (tuple, list)) and len(vocal_hold_sec) == 2:
+        a, b = vocal_hold_sec
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in (a, b)) and b > a:
+            hold = (a * sr, b * sr)
 
     drums = _sum_stems(out_placed, ("drums",), n) + _sum_stems(in_placed, ("drums",), n)
     vocals = _sum_stems(out_placed, ("vocals",), n) + _sum_stems(in_placed, ("vocals",), n)
+    out_vocals = _sum_stems(out_placed, ("vocals",), n)
     mix = _fit(clip, n)
     kick_onsets = _onset_envelope(drums, sr)
     onset_floor = KICK_MIN_ONSET_SHARE * float(kick_onsets.max()) if kick_onsets.size else 0.0
     onset_hop = max(1, int(round(ONSET_HOP_MS / 1000.0 * sr)))
     c_voc = np.concatenate([[0.0], np.cumsum(vocals * vocals)])
+    c_out_voc = np.concatenate([[0.0], np.cumsum(out_vocals * out_vocals)])
     c_mix = np.concatenate([[0.0], np.cumsum(mix * mix)])
 
     raw_min = math.inf
@@ -693,10 +700,17 @@ def energy_dip_metrics(sr, clip, clip_power, out_placed, in_placed):
         kick = onset_floor > 0.0 and onsets.size > 0 and float(onsets.max()) >= onset_floor
         mix_e = c_mix[e] - c_mix[s]
         voc_e = c_voc[e] - c_voc[s]
+        out_voc_e = c_out_voc[e] - c_out_voc[s]
+        # A held vocal over a stripped beat is a deliberate voice carry, not a
+        # hole: inside the spec's vocalHold span an outgoing upfront vocal
+        # carries the window however far under the edges it sits (#2638).
+        in_hold = hold is not None and s >= hold[0] and e <= hold[1]
         vocal = (
             mix_e > 0.0
-            and voc_e >= UPFRONT_VOCAL_SHARE * mix_e
-            and level >= ref - VOCAL_CARRY_MAX_DROP_DB
+            and (
+                (voc_e >= UPFRONT_VOCAL_SHARE * mix_e and level >= ref - VOCAL_CARRY_MAX_DROP_DB)
+                or (in_hold and (out_voc_e >= UPFRONT_VOCAL_SHARE * mix_e or voc_e >= UPFRONT_VOCAL_SHARE * mix_e))
+            )
         )
         if not (kick or vocal):
             judged += 1
@@ -756,6 +770,7 @@ def measure_clip(
     limit_scale=None,
     out_tail_stems=None,
     blend_start_sec=None,
+    vocal_hold_sec=None,
 ):
     """Every measurement this module takes for one clip, as one dict. See the
     module header for each key, its definition and what it needs. Pure: reads
@@ -782,7 +797,7 @@ def measure_clip(
     qa.update(overlap_metrics(sr, n, a, out_placed, in_placed))
     power = k_weighted_power(a, sr)
     qa.update(level_step_metrics(sr, a, power, out_before, in_after))
-    qa.update(energy_dip_metrics(sr, a, power, out_placed, in_placed))
+    qa.update(energy_dip_metrics(sr, a, power, out_placed, in_placed, vocal_hold_sec))
     return qa
 
 

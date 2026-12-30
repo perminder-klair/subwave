@@ -13,7 +13,7 @@ import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
 import * as loudness from '../music/loudness.js';
 import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
-import { blendOutro, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { blendOutro, enabledNewShapes, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
 import { handoverAffordable, spanning } from './stem-handover-plan.js';
 import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
@@ -120,6 +120,24 @@ type BlendOptions = {
   log?: (message: string) => void;
 };
 
+// The shapes chosen on the last few blends, oldest first (variety, #2638).
+// In memory only, like the transition anti-streak ledger: a restart forgets it.
+let recentShapes: string[] = [];
+
+/** The new shapes the operator has switched on. Each is off by default, so a
+ *  station that never touched them airs exactly today's three shapes. */
+function enabledShapes() {
+  const t = settings.get()?.transitions as { stemBlendShapes?: Record<string, boolean> } | undefined;
+  const flags = t?.stemBlendShapes;
+  return enabledNewShapes({
+    'loop-tighten': flags?.loopTighten === true,
+    'drum-band-split': flags?.drumBandSplit === true,
+    'filtered-exit': flags?.filteredExit === true,
+    'held-vocal': flags?.heldVocal === true,
+    'harmonic-sustain': flags?.harmonicSustain === true,
+  });
+}
+
 // The Stem Blend this pair would get from what is measured now, or null.
 function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndSec: number | null | undefined, refused?: Refused) {
   const sides = blendSides(outTrack.id!, inTrack.id!);
@@ -135,7 +153,8 @@ function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndS
   // pairs are simply too far apart, and the log should show that at a glance.
   const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, outTrimEndSec,
     refused && (why => refused(
-      `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
+      `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)),
+    { enabledShapes: enabledShapes(), recentShapes });
   return plan && {
     ...plan,
     outgoing: { ...plan.outgoing, revision: outGrid?.revision },
@@ -220,7 +239,7 @@ async function renderClaimedBlend(
     const inGainDb = await loudness.resolveGainDb(inTrack) ?? 0;
     await mkdir(transitionsDir(), { recursive: true, mode: 0o777 });
     const started = performance.now();
-    return await withVerifiedStemWindows<BlendPlan>(heard ?? plan, deadlineMs, stillCurrent, async (windows, evidenceCurrent) => {
+    const rendered = await withVerifiedStemWindows<BlendPlan>(heard ?? plan, deadlineMs, stillCurrent, async (windows, evidenceCurrent) => {
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const extractionMs = (windows.outgoing.extractionMs ?? 0) + (windows.incoming.extractionMs ?? 0);
@@ -230,7 +249,7 @@ async function renderClaimedBlend(
       }
       const renderStarted = performance.now();
       const answer = await analyzer.requestStemBeatsAudition({
-        ...windows, regular_style: plan.style, output,
+        ...windows, regular_style: plan.style, regular_spec: plan.spec, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,
         incoming_grid: plan.incomingGrid, stretch,
         ...(heard && plan.handover ? {
@@ -310,6 +329,10 @@ async function renderClaimedBlend(
           outgoingTrackId: outId, incomingTrackId: inId },
       };
     }, { retainOnSuccess: true, cacheFeature: 'stem-blend' });
+    // Remember the shape for the variety rule (#2638), after the evidence
+    // checks are done: the chosen plan must stay stable while it renders.
+    recentShapes = [...recentShapes, plan.style].slice(-4);
+    return rendered;
   } catch (err) {
     await unlink(stagedPath).catch(() => {});
     await Promise.all([clipPath, leadPath, entryPath].map(file => unlink(file).catch(() => {})));

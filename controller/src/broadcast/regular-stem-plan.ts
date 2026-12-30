@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import type { TrackRecord } from '../music/library-db/types.js';
 import { musicEndMs } from '../music/curve-ending.js';
@@ -6,10 +5,14 @@ import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
 import { tempoMatch } from '../music/mix.js';
 import { handoverWindows, type HandoverWindows } from './stem-handover-plan.js';
 import { fitBeatLine, tempoMatchMap, TEMPO_MATCH_MAX_SHARE, type BeatLine, type StretchPoint } from './stem-tempo-match.js';
+import {
+  STEM_BLEND_BASE_STYLES, STEM_BLEND_NEW_SHAPES,
+  type StemBlendNewShape, type StemBlendSpec, type StemBlendStyle,
+} from '../schemas/stem-blend-spec.js';
+import { chooseStemBlendShape, type ShapeEvidence } from './stem-blend-shape-policy.js';
 
 const SAMPLE_RATE = 44_100;
-const STYLES = ['drums-late', 'rhythm-late', 'vocals-late'] as const;
-export type RegularStemBlendStyle = typeof STYLES[number];
+export type RegularStemBlendStyle = StemBlendStyle;
 
 const BLEND_BARS = 8;
 
@@ -24,6 +27,8 @@ export interface RegularStemPlan {
   outgoing: StemWindow;
   incoming: StemWindow;
   style: RegularStemBlendStyle;
+  /** The render spec for `style` (#2638): the worker validates and renders it. */
+  spec: StemBlendSpec;
   sampleRate: number;
   /** The outgoing window's time map onto the clip, which lasts as long as the
    *  incoming window. */
@@ -35,6 +40,11 @@ export interface RegularStemPlan {
    *  countable one (half or double time, not four beats to a bar), and it gets
    *  the plain blend above. */
   handover?: HandoverWindows;
+}
+
+/** The new shapes the operator switched on, in schema order. */
+export function enabledNewShapes(flags: Partial<Record<StemBlendNewShape, boolean>> | null | undefined): StemBlendNewShape[] {
+  return STEM_BLEND_NEW_SHAPES.filter(shape => flags?.[shape] === true);
 }
 
 function barWindow(bars: readonly number[], startMs: number, endMs: number, side: 'head' | 'tail', count = BLEND_BARS) {
@@ -67,7 +77,8 @@ export function tempoGapText(out: number | null, inn: number | null): string {
 }
 
 type AcousticEvidence = Pick<TrackRecord,
-  'id' | 'outro' | 'edgeLeadMs' | 'leadSilenceMs' | 'decodedDurationMs' | 'edgeTailMs' | 'tailStartMs'>;
+  'id' | 'outro' | 'edgeLeadMs' | 'leadSilenceMs' | 'decodedDurationMs' | 'edgeTailMs' | 'tailStartMs'>
+  & ShapeEvidence;
 
 // The projected ending can predate a grid refresh. Read the accepted
 // recording pair from the database alongside that projected timing.
@@ -76,11 +87,19 @@ export function blendOutro(stored: TrackRecord['outro'], projected: TrackRecord[
   return stored?.blendRetag ? { ...projected, blendRetag: stored.blendRetag } : projected;
 }
 
+export interface RegularStemPlanOptions {
+  /** The new shapes the operator switched on (settings.transitions.stemBlendShapes). */
+  enabledShapes?: readonly StemBlendNewShape[];
+  /** Shapes chosen on the last few blends, oldest first: variety is enforced here. */
+  recentShapes?: readonly string[];
+}
+
 export function planRegularStemBlend(
   out: AcousticEvidence, inn: AcousticEvidence,
   outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
   outTrimEndSec?: number | null,
   refused: Refused = () => {},
+  opts: RegularStemPlanOptions = {},
 ): RegularStemPlan | null {
   const no = (why: string): null => { refused(why); return null; };
   const outroSource = out.outro?.gridProvenance?.source;
@@ -104,10 +123,8 @@ export function planRegularStemBlend(
   if (!tail || !head) return no(`the ${tail ? 'incoming' : 'outgoing'} beat grid holds fewer than eight bars`);
   if (tail.startMs <= 10_000
     || tail.startMs + CLIP_SEAM_CROSS_SEC * 1000 >= Math.min(outGrid.durationMs, (outTrimEndSec ?? Infinity) * 1000)) return no('the outgoing track is too short, or its ending is trimmed inside the blend');
-  const styleIndex = createHash('sha256').update(JSON.stringify([out.id, inn.id])).digest()[0] % STYLES.length;
-  const style = STYLES[styleIndex];
   const latest = Math.min(outGrid.durationMs, (outTrimEndSec ?? Infinity) * 1000);
-  return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), latest, style, no);
+  return planTempoMatched(out.id, inn.id, outGrid, inGrid, tail, Math.max(start, 10_000), latest, out, inn, opts, no);
 }
 
 const tooFarApart = (out: number, inn: number) =>
@@ -169,7 +186,8 @@ function steadyWindow(
 // no unsynced overlap, so the seam is then the normal transition.
 function planTempoMatched(
   outId: string, inId: string, outGrid: WholeTrackBeatGrid, inGrid: WholeTrackBeatGrid,
-  tail: { startMs: number; endMs: number }, earliestMs: number, latestMs: number, style: RegularStemBlendStyle,
+  tail: { startMs: number; endMs: number }, earliestMs: number, latestMs: number,
+  outTrack: AcousticEvidence, inTrack: AcousticEvidence, opts: RegularStemPlanOptions,
   no: (why: string) => null,
 ): RegularStemPlan | null {
   const outMetre = usualMetre(outGrid);
@@ -220,12 +238,23 @@ function planTempoMatched(
     || Math.max(outEnd, inEnd) > 1200 * SAMPLE_RATE) return no(OUTSIDE);
   const stretch = tempoMatchMap(outEnd - outStart, inEnd - inStart, BLEND_BARS, SAMPLE_RATE);
   if (!stretch) return no(OUTSIDE);
-  const handover = out.metre === 4
+  const inBarMs = inMs / inn.bars;
+  const choice = chooseStemBlendShape({
+    out: outTrack, inn: inTrack,
+    tail: { startMs: out.barsMs[0], endMs: out.barsMs[out.bars] },
+    head: { startMs: inn.barsMs[0], endMs: inn.barsMs[inn.bars] },
+    inBarMs,
+    enabledShapes: opts.enabledShapes ?? [],
+    recentShapes: opts.recentShapes ?? [],
+    outId, inId,
+  });
+  const handover = out.metre === 4 && (STEM_BLEND_BASE_STYLES as readonly string[]).includes(choice.style)
     ? handoverWindows(outGrid, inGrid, out.barsMs[out.bars], inn.barsMs[0], earliestMs, latestMs, SAMPLE_RATE, octave) : null;
   return {
     outgoing: { trackId: outId, source: outGrid.source, startSample: outStart, endSample: outEnd },
     incoming: { trackId: inId, source: inGrid.source, startSample: inStart, endSample: inEnd },
-    style,
+    style: choice.style,
+    spec: choice.spec,
     sampleRate: SAMPLE_RATE,
     stretch,
     incomingGrid: { bars_sec: inn.barsMs.map(ms => ms / 1000), beats_per_bar: inn.metre },

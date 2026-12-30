@@ -1371,6 +1371,13 @@ export async function load() {
       stemMixes: stemMixes.on,
       stemMixFirst: stored.transitions?.stemMixFirst === 'beats' ? 'beats' : 'blend',
       stemMixesNotice: stemMixes.movedFromLegacy || (stemMixes.on && stored.transitions?.stemMixesNotice === true),
+      stemBlendShapes: {
+        loopTighten: stored.transitions?.stemBlendShapes?.loopTighten === true,
+        drumBandSplit: stored.transitions?.stemBlendShapes?.drumBandSplit === true,
+        filteredExit: stored.transitions?.stemBlendShapes?.filteredExit === true,
+        heldVocal: stored.transitions?.stemBlendShapes?.heldVocal === true,
+        harmonicSustain: stored.transitions?.stemBlendShapes?.harmonicSustain === true,
+      },
       cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
@@ -2732,6 +2739,12 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     if (fx !== undefined) {
       for (const k of TRANSITION_EFFECTS) {
         if (fx[k] !== undefined) (next.transitions.effects as Record<string, unknown>)[k] = fx[k];
+      }
+    }
+    const shapes = tr.stemBlendShapes as Record<string, unknown> | undefined;
+    if (shapes !== undefined) {
+      for (const k of ['loopTighten', 'drumBandSplit', 'filteredExit', 'heldVocal', 'harmonicSustain'] as const) {
+        if (shapes[k] !== undefined) (next.transitions.stemBlendShapes as Record<string, unknown>)[k] = shapes[k];
       }
     }
   }

@@ -99,6 +99,22 @@ test('a rendered stem blend owns the whole seam', () => {
   );
 });
 
+test('a new Stem Blend shape names itself in the seam label; the three original shapes keep theirs', () => {
+  const label = (style?: string) => nextTransitionLabel(
+    { track: {}, sent: true, stemBlend: { kind: 'stem-blend', ...(style ? { regular: { style } } : {}) } },
+    { track: {}, sent: true, stemSeam: true },
+  );
+  for (const style of ['drums-late', 'rhythm-late', 'vocals-late']) {
+    assert.equal(label(style), 'Stem blend', style);
+  }
+  assert.equal(label('held-vocal'), 'Stem blend · held vocal');
+  assert.equal(label('loop-tighten'), 'Stem blend · loop tighten');
+  assert.equal(label('drum-band-split'), 'Stem blend · drum band split');
+  assert.equal(label('filtered-exit'), 'Stem blend · filtered exit');
+  assert.equal(label('harmonic-sustain'), 'Stem blend · harmonic sustain');
+  assert.equal(label(), 'Stem blend', 'a snapshot from before regular was saved');
+});
+
 test('a show-boundary cut on the outgoing track is a plain crossfade', () => {
   // radio.liq reads liq_show_fade off the OUTGOING track and stands every
   // gesture down on both sides of the seam (#1574) — an entry flag left on the

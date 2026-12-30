@@ -813,6 +813,16 @@ const transitionEffectsPatchSchema = settingsBlockOf({
   loop: settingsBoolLike(),
 });
 
+// Each new Stem Blend shape has its own switch, off by default (#2638): an
+// upgrade airs exactly today's blends until an operator turns one on.
+const stemBlendShapesPatchSchema = settingsBlockOf({
+  loopTighten: settingsStrictOneOf([true, false], 'transitions.stemBlendShapes.loopTighten must be true or false'),
+  drumBandSplit: settingsStrictOneOf([true, false], 'transitions.stemBlendShapes.drumBandSplit must be true or false'),
+  filteredExit: settingsStrictOneOf([true, false], 'transitions.stemBlendShapes.filteredExit must be true or false'),
+  heldVocal: settingsStrictOneOf([true, false], 'transitions.stemBlendShapes.heldVocal must be true or false'),
+  harmonicSustain: settingsStrictOneOf([true, false], 'transitions.stemBlendShapes.harmonicSustain must be true or false'),
+});
+
 export const transitionsPatchSchema = settingsBlockOf({
   stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
   // Which mix a pair that suits both gets; the other is its backup.
@@ -841,6 +851,7 @@ export const transitionsPatchSchema = settingsBlockOf({
     .transform((raw) => raw as number),
   tailFromCurve: settingsStrictOneOf([true, false], 'transitions.tailFromCurve must be true or false'),
   effects: transitionEffectsPatchSchema,
+  stemBlendShapes: stemBlendShapesPatchSchema,
 });
 
 export const webhooksPolicyPatchSchema = settingsBlockOf({
