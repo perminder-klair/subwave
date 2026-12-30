@@ -861,8 +861,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'nothing; queue one with POST /dj/queue-track. `after` is the track they ' +
           'follow, the last in the queue or the one on air (`from`), and `airsAt` ' +
           'when a track queued now would start, null when a length ahead of it is ' +
-          'unknown. `status` is "ready", "nothing" (no track passed) or "empty" ' +
-          '(nothing on air or queued to follow). Rows are Library rows, best first, ' +
+          'unknown. `status` is "ready", "nothing" (no track passed, the music server ' +
+          'did not answer in time, or the library has not read its tracks yet) or ' +
+          '"empty" (nothing on air or queued to follow). Rows are Library rows, best first, ' +
           'one per artist before any second. `reasons` are facts, never a model\'s ' +
           'words: `mix` (tempo and key), `source` (how it was found) and `airing` ' +
           '(when it last played); `why` joins the first two. `fit` is the ' +

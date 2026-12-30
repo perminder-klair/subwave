@@ -28,6 +28,7 @@ const db = await import('../src/music/library-db.js');
 const blocklist = await import('../src/music/blocklist.js');
 const session = await import('../src/broadcast/session.js');
 const { showPreparation } = await import('../src/broadcast/show-preparation.js');
+const { clearServerCaches } = await import('../src/music/subsonic.js');
 const { buildShortlist } = await import('../src/music/shortlist.js');
 const { pickerScope } = await import('../src/llm/tools.js');
 const { queue } = await import('../src/broadcast/queue.js');
@@ -184,8 +185,13 @@ test('best fit first, with the reasons, and unanalysed tracks last with no fit',
   assert.deepEqual(rows[1].reasons[0], { kind: 'mix', text: '+2 BPM · 8A to 9A' });
   assert.ok(rows[1].why.startsWith('+2 BPM · 8A to 9A'));
   assert.ok(!rows[2].reasons.some(r => r.kind === 'mix'));
-  assert.equal(rows[0].likeCount, 0);
   assert.equal(rows[0].duration, 240, 'a Library row');
+});
+
+test('a track with a key but no tempo goes below every track with a fit', async () => {
+  stock([{ id: 'air' }, { id: 'keyonly', bpm: null, key: '8A' }, { id: 'loose', bpm: 133, key: '2B' }]);
+  const { rows } = await nextTracks(queue, 12);
+  assert.deepEqual(rows.map(r => [r.id, r.fit]), [['loose', 1], ['keyonly', null]]);
 });
 
 test('leaves out never-play, another copy of a waiting song, and a second copy of a row', async () => {
@@ -272,6 +278,16 @@ test('a run given a time limit ends there with what it has, however slow the mus
   assert.ok(run.sourceRuns.length >= 1);
 });
 
+test('the limit covers the show\'s own lookups, and a list it can\'t hold to the show is not given', async () => {
+  await putOnAir({ genres: ['Rock'], filtersStrict: true, playlistIds: ['hung-a', 'hung-b'], playlistStrict: true });
+  clearServerCaches();
+  libraryHangs = true;
+  const started = performance.now();
+  const answer = await nextTracks(queue, 12, { timeoutMs: 150 });
+  assert.ok(performance.now() - started < 1500, 'not the music server\'s own timeout for each lookup');
+  assert.deepEqual([answer.status, answer.rows.length, answer.show?.id], ['nothing', 0, 's_next']);
+});
+
 // ── The kept answer ─────────────────────────────────────────────────────────
 
 test('one answer per tail track, shared by callers who ask together', async () => {
@@ -331,7 +347,9 @@ test('the route needs the operator, a paired computer needs only `read`, and lim
     assert.equal((await fetch(`${url}/dj/next-tracks`)).status, 401);
     const headers = { Authorization: `Basic ${Buffer.from('next-admin:next-pass').toString('base64')}` };
     const get = async (query: string) => (await fetch(`${url}/dj/next-tracks${query}`, { headers })).json() as Promise<any>;
-    assert.equal((await get('')).rows.length, 3);
+    const { rows } = await get('');
+    assert.equal(rows.length, 3);
+    assert.deepEqual([rows[0].likeCount, rows[0].likedByOperator], [0, false]);
     assert.ok((await get('?limit=500')).rows.length <= 12);
     assert.equal((await get('?limit=0')).rows.length, 1);
     assert.equal((await get('?limit=nope')).rows.length, 3);

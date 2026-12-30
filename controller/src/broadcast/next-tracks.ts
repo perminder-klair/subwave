@@ -23,18 +23,18 @@
 import * as settings from '../settings.js';
 import * as library from '../music/library.js';
 import * as subsonic from '../music/subsonic.js';
-import * as likes from './likes.js';
 import { getFullContext } from '../context.js';
 import { SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import { albumKeyFor } from '../music/album-facts.js';
 import { unairedFlag } from '../music/airing.js';
-import { mixScorer, whyOf, type Fit } from '../music/mix-fit.js';
+import { mixScorer, whyOf, type Fit, type MixScore } from '../music/mix-fit.js';
 import { seamKeys } from '../music/mix.js';
 import { nextTrackReasons, whyLine, type NextTrackReason } from '../music/next-track-reasons.js';
 import { RecordingSet } from '../music/recording-dedupe.js';
 import { artistRootKey, type CandidateLike } from '../music/recency.js';
 import { buildShortlist, type ShortlistCandidate } from '../music/shortlist.js';
 import { CandidateOffers } from '../music/shortlist-offers.js';
+import { onFreshAlbum } from './dj-agent/album-guard.js';
 import { ARTIST_VARIETY_WINDOW } from './dj-agent/artist-guard.js';
 import { livePickerScope } from './dj-agent.js';
 import { pickShowDate } from './queue/pure.js';
@@ -48,15 +48,16 @@ const KEEP_MS = 10 * 60_000;
 // A short list is as likely a music server that didn't answer as a small
 // library, so it is asked again soon.
 const KEEP_SHORT_MS = 30_000;
-// Someone is waiting: less than a live pick gives a source (10 s each).
+// Someone is waiting: less than a live pick gives a source (10 s each), and one
+// limit over the whole build. The show's playlists, its genres and the server's
+// features are looked up before any source runs, and each of those waits as
+// long as the music server's own timeout (30 s) when it hangs.
 const SOURCE_TIMEOUT_MS = 4_000;
 const BUILD_TIMEOUT_MS = 8_000;
 
 type AdminRow = ReturnType<typeof library.adminRow>;
 export interface NextTrackRow extends AdminRow {
   blockedBy: null;
-  likeCount: number;
-  likedByOperator: boolean;
   /** The Mixes fit, 5 best. null when either track isn't analysed. */
   fit: Fit | null;
   reasons: NextTrackReason[];
@@ -65,7 +66,11 @@ export interface NextTrackRow extends AdminRow {
 }
 
 export interface NextTracksAnswer {
-  /** `nothing`: no track passed the guards. `empty`: nothing on air or queued to follow. */
+  /**
+   * `nothing`: no track to suggest. None passed the guards, the music server
+   * didn't answer in time, or it named only tracks the library hasn't read yet.
+   * `empty`: nothing on air or queued to follow.
+   */
   status: 'ready' | 'nothing' | 'empty';
   after: { id: string; title: string | null; artist: string | null; from: 'queue' | 'on-air' } | null;
   /** When a track queued now would start. null when a length ahead of it is unknown. */
@@ -94,9 +99,37 @@ export function forgetNextTracks(): void {
 const fresh = (built: Built, now: number) =>
   now - built.at < (built.found.length < NEXT_TRACKS_DEFAULT_LIMIT ? KEEP_SHORT_MS : KEEP_MS);
 
-async function shortlistAfter(queue: any, tail: any, showAt: Date | null): Promise<Built['found']> {
+/** What `work` answers, or null once the signal fires. The work is left to finish behind it. */
+function orNullAt<T>(signal: AbortSignal, work: Promise<T>): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) resolve(null);
+    signal.addEventListener('abort', () => resolve(null), { once: true });
+    work.then(resolve, reject);
+  });
+}
+
+async function scopeAfter(queue: any, tail: any, showAt: Date | null) {
   const context = await getFullContext(showAt ?? undefined);
   const { scope, activeShow } = await livePickerScope(queue, { showAt, context, pickAnchor: tail, readOnly: true });
+  return { context, scope, activeShow };
+}
+
+/** Scores a track as the one after `tail`, with the tempo and keys it was judged on. */
+function mixAfter(tail: any) {
+  const cur = library.bpmKeyFor(tail, 'tail');
+  const score = mixScorer(cur);
+  return (track: any): { bpm: number | null; mix: MixScore | null } => {
+    const next = library.bpmKeyFor(track, 'head');
+    return { bpm: next.bpm, mix: score?.(next.bpm, seamKeys(cur, next).to) ?? null };
+  };
+}
+
+async function shortlistAfter(queue: any, tail: any, showAt: Date | null, timeoutMs: number): Promise<Built['found']> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const scoped = await orNullAt(signal, scopeAfter(queue, tail, showAt));
+  // Without its scope a list can't be held to the show, so there is none.
+  if (!scoped) return [];
+  const { context, scope, activeShow } = scoped;
   const llm = settings.get().llm;
   const { candidates } = await buildShortlist({
     scope,
@@ -111,11 +144,15 @@ async function shortlistAfter(queue: any, tail: any, showAt: Date | null): Promi
     recentArtistRoots: queue.neighbourArtistRoots(llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW),
     rotationSeed: Math.floor(Math.random() * 0x100000000),
     transitionTarget: library.bpmKeyFor(tail, 'tail'),
-  }, new CandidateOffers(), { sourceTimeoutMs: SOURCE_TIMEOUT_MS, signal: AbortSignal.timeout(BUILD_TIMEOUT_MS) });
+  }, new CandidateOffers(), { sourceTimeoutMs: SOURCE_TIMEOUT_MS, signal });
 
-  const cooled = offRecentAlbums(candidates, queue);
+  // A track with a key and no tempo still scores on its key in the shortlist's
+  // order, but shows no fit, so it goes below every row that shows one.
+  const after = mixAfter(tail);
+  const cooled = offRecentAlbums(candidates, queue).map(track => ({ track, fits: after(track).mix !== null }));
+  const ranked = [...cooled.filter(c => c.fits), ...cooled.filter(c => !c.fits)].map(c => c.track);
   // An episode or a strict playlist may be one artist by design.
-  const ordered = scope.episodeSource || scope.playlistLock ? cooled : oneArtistEachFirst(cooled);
+  const ordered = scope.episodeSource || scope.playlistLock ? ranked : oneArtistEachFirst(ranked);
   return ordered.map(c => ({ id: c.id, source: c.shortlistSources[0] ?? null }));
 }
 
@@ -123,7 +160,7 @@ async function shortlistAfter(queue: any, tail: any, showAt: Date | null): Promi
 function offRecentAlbums(candidates: ShortlistCandidate[], queue: any): ShortlistCandidate[] {
   const recent: Set<string> = queue.recentAlbumKeys(Number(settings.get().picker?.albumHours) || 0);
   if (!recent.size) return candidates;
-  const off = candidates.filter(c => !recent.has(albumKeyFor(c)));
+  const off = candidates.filter(c => onFreshAlbum(c, recent, albumKeyFor));
   return off.length ? off : candidates;
 }
 
@@ -161,8 +198,7 @@ function rowsFrom(built: Built, tail: any, queue: any, limit: number): NextTrack
   const inQueue: Set<string> = queue.queuedIds();
   const playedSince: Set<string> = queue.recentlyPlayed((now - built.at) / 3_600_000).ids;
   const sourceOf = new Map(built.found.map(f => [f.id, f.source]));
-  const cur = library.bpmKeyFor(tail, 'tail');
-  const score = mixScorer(cur);
+  const after = mixAfter(tail);
   const aired = library.lastAiredInfo();
 
   const list = new RecordingSet<NextTrackRow>();
@@ -171,8 +207,7 @@ function rowsFrom(built: Built, tail: any, queue: any, limit: number): NextTrack
   const ids = built.found.map(f => f.id).filter(id => !inQueue.has(id) && !playedSince.has(id));
   for (const record of library.servableByIds(ids)) {
     if (subsonic.isStationArchive(record)) continue;
-    const next = library.bpmKeyFor(record, 'head');
-    const mix = score?.(next.bpm, seamKeys(cur, next).to) ?? null;
+    const { bpm, mix } = after(record);
     const reasons = nextTrackReasons({
       mix: mix && whyOf(mix),
       source: sourceOf.get(record.id) ?? null,
@@ -180,16 +215,19 @@ function rowsFrom(built: Built, tail: any, queue: any, limit: number): NextTrack
       neverAired: !!unairedFlag(record, aired),
       nowMs: now,
     });
-    const row = { ...library.adminRow(record), bpm: next.bpm, blockedBy: null, fit: mix?.fit ?? null, reasons, why: whyLine(reasons) };
-    list.offer(likes.annotate([row])[0]);
+    list.offer({ ...library.adminRow(record), bpm, blockedBy: null, fit: mix?.fit ?? null, reasons, why: whyLine(reasons) });
   }
   return list.rows.slice(0, limit);
 }
 
-export async function nextTracks(queue: any, limit: number = NEXT_TRACKS_DEFAULT_LIMIT): Promise<NextTracksAnswer> {
+export async function nextTracks(
+  queue: any,
+  limit: number = NEXT_TRACKS_DEFAULT_LIMIT,
+  { timeoutMs = BUILD_TIMEOUT_MS }: { timeoutMs?: number } = {},
+): Promise<NextTracksAnswer> {
   const tail = queue.tailTrack(false);
   if (!tail?.id) return { status: 'empty', after: null, airsAt: null, show: null, rows: [] };
-  await Promise.all([library.load(), likes.load()]);
+  await library.load();
 
   const now = Date.now();
   const leadSec: number | null = queue.secondsUntilQueuedTail(false);
@@ -201,7 +239,7 @@ export async function nextTracks(queue: any, limit: number = NEXT_TRACKS_DEFAULT
   const show = settings.resolvePickShow(at);
   const episode = showPreparation.read({ context: { at: at.toISOString() } as SessionContext }).music?.identity ?? null;
   const key = JSON.stringify([tail.id, show, episode]);
-  const built = await foundFor(key, () => shortlistAfter(queue, tail, showAt));
+  const built = await foundFor(key, () => shortlistAfter(queue, tail, showAt, timeoutMs));
 
   const rows = rowsFrom(built, tail, queue, Math.min(Math.max(limit, 1), NEXT_TRACKS_MAX_LIMIT));
   return {
