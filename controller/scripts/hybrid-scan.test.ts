@@ -17,6 +17,7 @@ let during: (() => void) | undefined;
 const sha = 'a'.repeat(64);
 let source = sha;
 let outdated = false;
+let initialBasic = false;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -37,7 +38,8 @@ const server = createServer(async (req, res) => {
     ...(request && outdated ? { legacy_head: request.basic } : request ? { legacy_head: request.basic, hybrid_sections: {
       basic: request.basic, grid: request.grid, sectionSourceSha: sha, sectionRevision: request.revision,
       sections: request.basic === 95 ? [[1, 0], [0, 1]] : [[0, 1], [0, 1]],
-    } } : { track: { bpm: 120, support: .95 }, pulse_evidence: 'test-evidence' }),
+    } } : initialBasic ? { legacy_head: 105, track: { bpm: null, support: 0 } }
+      : { track: { bpm: 120, support: .95 }, pulse_evidence: 'test-evidence' }),
   } }));
 });
 server.listen(0, '127.0.0.1');
@@ -59,7 +61,8 @@ const sql = db.requireDb();
 after(async () => {
   analyzer.shutdown();
   db.close();
-  server.close();
+  server.closeAllConnections();
+  await new Promise<void>(resolve => server.close(() => resolve()));
   await removeTempDir(dir);
 });
 await settings.update({ audio: { wholeTrackBeatGrids: true, analyzeQuietOnly: false } });
@@ -86,6 +89,110 @@ function readings() {
   return ['tracks', 'bpm_review', 'bpm_upgrade', 'whole_track_beat_grids'].map(table =>
     sql.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all());
 }
+function removeFixture(id: string) {
+  for (const table of ['hybrid_observations', 'bpm_review', 'bpm_upgrade', 'whole_track_beat_grids']) {
+    sql.prepare('DELETE FROM ' + table + ' WHERE track_id=?').run(id);
+  }
+  sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+}
+
+test('ready grids without a first assessment can enter a guarded scan and undo both changes', async () => {
+  const id = 'unassessed-grid';
+  db.upsertTrackMeta(id, { title: id, artist: 'Artist', duration: 200 });
+  sql.prepare(`UPDATE tracks SET bpm=100, file_size=1234, decoded_duration_ms=200000, file_path=?
+    WHERE id=?`).run(id + '.mp3', id);
+  addGrid(id);
+  initialBasic = true;
+  try {
+    const preview = await run('preview', [id]);
+    assert.equal(preview.applied, 0);
+    assert.equal(preview.suggested, 1);
+    assert.equal(review.bpmApprovalBatch(0, [id]).count, 1);
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_upgrade WHERE track_id=?').get(id), undefined);
+    const result = await run('upgrade', [id], 0, 'complete', true);
+    assert.equal(result.hybrid?.applied, 1, JSON.stringify(result));
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id),
+      { bpm: 120, track_bpm_estimate: 'hybrid' });
+    assert.equal(review.undoBpmScan(result.batch), 2);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id),
+      { bpm: 100, track_bpm: null, track_bpm_estimate: null });
+  } finally {
+    initialBasic = false;
+    removeFixture(id);
+  }
+});
+
+test('pick-time first assessment respects playback budget and then reaches Hybrid', async () => {
+  const id = 'unassessed-pick';
+  db.upsertTrackMeta(id, { title: id, artist: 'Artist', duration: 200 });
+  sql.prepare(`UPDATE tracks SET bpm=105, file_size=1234, decoded_duration_ms=200000, file_path=?
+    WHERE id=?`).run(id + '.mp3', id);
+  addGrid(id);
+  await settings.update({ audio: { pickTimeHybrid: true } });
+  initialBasic = true;
+  try {
+    assert.equal(await review.prepareQueuedBpmRecovery([id], () => 30), 'defer');
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_upgrade WHERE track_id=?').get(id), undefined);
+    assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'worked');
+    assert.equal(sql.prepare('SELECT track_bpm_estimate FROM tracks WHERE id=?').pluck().get(id), 'legacy-head');
+    await review.prepareQueuedHybrid([id], () => 120);
+    assert.equal(sql.prepare('SELECT track_bpm_estimate FROM tracks WHERE id=?').pluck().get(id), 'hybrid');
+  } finally {
+    initialBasic = false;
+    removeFixture(id);
+    await settings.update({ audio: { pickTimeHybrid: false } });
+  }
+});
+
+test('a first-assessment preview can be applied and individually undone', async () => {
+  const id = 'unassessed-preview';
+  db.upsertTrackMeta(id, { title: id, artist: 'Artist', duration: 200 });
+  sql.prepare(`UPDATE tracks SET bpm=100, file_size=1234, decoded_duration_ms=200000, file_path=?
+    WHERE id=?`).run(id + '.mp3', id);
+  addGrid(id);
+  initialBasic = true;
+  try {
+    assert.equal((await run('preview', [id])).suggested, 1);
+    const entry = review.bpmApprovalBatch(0, [id]).entries[0];
+    assert.ok(entry);
+    assert.equal(review.decideBpm(id, true, 100, 105, true, entry.token), true);
+    assert.equal(review.undoBpmDecision(id, 105, entry.token), true);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm FROM tracks WHERE id=?').get(id), { bpm: 100, track_bpm: null });
+  } finally {
+    initialBasic = false;
+    removeFixture(id);
+  }
+});
+
+test('queued recovery works without Hybrid opt-in and preserves unsafe catalogue changes', async () => {
+  const ids = ['recover-safe', 'recover-large', 'recover-decrease'];
+  const operatorId = 'recover-operator';
+  db.upsertTrackMeta(operatorId, { title: operatorId, artist: 'Artist', duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=100 WHERE id=?').run(operatorId);
+  const operator = await run('upgrade', [operatorId]);
+  for (const [i, id] of ids.entries()) {
+    db.upsertTrackMeta(id, { title: id, artist: 'Artist', duration: 200 });
+    sql.prepare(`UPDATE tracks SET bpm=?, file_size=1234, decoded_duration_ms=200000, file_path=?
+      WHERE id=?`).run([115, 80, 130][i], id + '.mp3', id);
+    addGrid(id);
+  }
+  await settings.update({ audio: { pickTimeHybrid: false } });
+  try {
+    assert.equal(await review.prepareQueuedBpmRecovery(ids, () => 30), 'defer');
+    for (const id of ids) assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'worked');
+    assert.deepEqual(sql.prepare('SELECT bpm,track_bpm FROM tracks WHERE id=?').get(ids[0]), { bpm: 120, track_bpm: 120 });
+    for (const [id, bpm] of [[ids[1], 80], [ids[2], 130]] as const) {
+      assert.deepEqual(sql.prepare('SELECT bpm,track_bpm FROM tracks WHERE id=?').get(id), { bpm, track_bpm: null });
+      assert.equal(await review.prepareQueuedBpmRecovery([id], () => 120), 'idle');
+    }
+    const batch = sql.prepare('SELECT batch FROM bpm_upgrade WHERE track_id=?').pluck().get(ids[0]) as string;
+    assert.equal(review.undoBpmScan(batch), 1);
+    assert.equal(review.undoBpmScan(operator.batch), 1);
+  } finally {
+    for (const id of ids) removeFixture(id);
+    removeFixture(operatorId);
+  }
+});
 async function run(mode: 'preview' | 'upgrade' | 'apply', ids: string[] | null, limit = 0, status = 'complete', guarded = false, failures = 0) {
   const token = mode === 'apply' ? review.bpmApprovalBatch(limit, ids).token : undefined;
   assert.equal(review.startBpmReview(mode, limit, ids, () => false, undefined, token, guarded), true);
@@ -97,6 +204,7 @@ async function run(mode: 'preview' | 'upgrade' | 'apply', ids: string[] | null, 
 }
 
 test('late grids use a shared limit and cache decisions without changing readings or Apply', async () => {
+  calls.length = 0;
   const cases = { up: 105, double: 60, down: 150, same: 120, weak: 90, unsupported: 95 };
   for (const [id, basic] of Object.entries(cases)) addBasic(id, basic);
   assert.equal((await run('upgrade', null)).total, 0);

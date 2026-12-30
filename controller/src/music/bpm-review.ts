@@ -22,7 +22,17 @@ import { BPM_READINGS, edgeCorrection, SUSPICIOUS_BPM, categoryFor, trustLevel, 
 
 // Recheck on every read and inside each write transaction, including previews
 // saved before a grid was applied. Legacy manual choices also take precedence.
-const protectedGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
+// A ready grid can arrive before the first Librosa baseline. Permit that
+// initial assessment only when there is no prior measurement or decision.
+const initialGrid = () => `(COALESCE(g.status, '') = 'ready' AND t.track_bpm IS NULL
+  AND t.track_bpm_estimate IS NULL AND NOT EXISTS (SELECT 1 FROM bpm_upgrade x WHERE x.track_id=t.id)
+  AND NOT EXISTS (SELECT 1 FROM bpm_review x WHERE x.track_id=t.id
+    AND NOT coalesce((x.decision IS NULL AND x.origin='librosa' AND x.stamp=${BPM_STAMP_SQL}
+      AND x.grid_revision IS g.revision AND json_valid(x.preview_json)
+      AND json_extract(x.preview_json, '$.initialGrid')=1
+      AND json_extract(x.preview_json, '$.state')=${state}), 0)))`;
+const readyGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
+const protectedGrid = () => `(${readyGrid()} AND NOT ${initialGrid()})`;
 
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 // Basic measurements and retained baselines have no Full pulse score.
@@ -56,6 +66,7 @@ interface Preview {
   exitRefined?: boolean;
   acousticRefinement?: { version: string; previousTrack: number; margin: number };
   freshAssessment?: boolean;
+  initialGrid?: boolean;
   measurement?: { version: 'librosa-refined-v1'; scoring: 'scored' | 'failed'; raw: Values; refined: Values };
 }
 type TempoChoices = BpmTempoChoices;
@@ -64,6 +75,7 @@ interface Snapshot {
   head: number | null; tail: number | null; outro: number | null; state: string;
   edgeTailMs: number | null; decodedDurationMs: number | null;
   protectedGrid: number;
+  initialGrid: number;
   trackBpm: number | null; estimate: string | null;
   id: string; title: string | null; artist: string | null; bpm: number; stamp: string;
   bytes: number | null; headProvenance: string | null; gridJson: string | null; gridBlob: Buffer | null;
@@ -101,7 +113,7 @@ const snapshotSql = () => `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS
   t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
   t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
   g.grid_json AS gridJson, g.grid_blob AS gridBlob, g.encoding_version AS encodingVersion,
-  g.source_bytes AS sourceBytes, g.revision, ${protectedGrid()} AS protectedGrid
+  g.source_bytes AS sourceBytes, g.revision, ${protectedGrid()} AS protectedGrid, ${initialGrid()} AS initialGrid
   FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id`;
 
 function snapshot(id: string) {
@@ -131,6 +143,7 @@ function saveSuggestion(s: Snapshot, result: LibrosaTempos, change: Change) {
   return db.transaction(() => {
     const current = snapshot(s.id);
     if (!matches(s, current)) return false;
+    if (s.initialGrid) change.preview.initialGrid = true;
     db.prepare(`INSERT OR REPLACE INTO bpm_review
       (track_id, stamp, original_bpm, proposed_bpm, raw_bpm, origin, grid_sha, grid_revision, preview_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.id, s.stamp, s.bpm, change.bpm, result.head?.raw ?? null,
@@ -212,7 +225,7 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
     const r = review(id);
     if (!s || !hasDecision(r) || !r || s.bpm !== expected || r.chosen_bpm !== expected || isHeld(id)) return false;
     const preview = checkedPreview(r, s, token);
-    if (s.protectedGrid) return false;
+    if (s.protectedGrid && !(preview && preview.initialGrid && r.grid_revision === s.revision)) return false;
     if (releaseOnly) {
       // A later analysis owns the measurements. Only remove the decision
       // after the operator explicitly chooses to leave those values intact.
@@ -338,6 +351,7 @@ type Job = {
   guardedIncreases?: boolean;
   library?: boolean;
   pickTime?: boolean;
+  recovery?: boolean;
   pickTrackId?: string;
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   batch: string; mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
@@ -386,12 +400,20 @@ function latestHybridPick() {
     ORDER BY s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
 }
 
+function latestRecoveryPick() {
+  return requireDb().prepare(`SELECT s.id FROM bpm_scan s WHERE s.undone IS NULL
+    AND json_extract(s.summary,'$.recovery')=1
+    AND EXISTS (SELECT 1 FROM bpm_upgrade u WHERE u.batch=s.id AND u.prior IS NOT NULL)
+    ORDER BY s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
+}
+
 export function bpmScanHistory() {
   const undoable = latestUndoableBatch();
   const pick = latestHybridPick();
+  const recovery = latestRecoveryPick();
   return requireDb().prepare(`SELECT id, started, summary, undone FROM bpm_scan
-    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id IN (?, ?)
-    ORDER BY rowid DESC`).all(undoable ?? null, pick ?? null).map(row => {
+    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id IN (?, ?, ?)
+    ORDER BY rowid DESC`).all(undoable ?? null, pick ?? null, recovery ?? null).map(row => {
     const r = row as { id: string; started: string; summary: string; undone: number | null };
     const summary = JSON.parse(r.summary) as Job;
     if (job?.batch === r.id) return { ...r, summary: job, canUndo: r.id === undoable || r.id === pick };
@@ -401,7 +423,7 @@ export function bpmScanHistory() {
         count(token) AS manual FROM bpm_upgrade WHERE batch = ?`).get(r.id);
       Object.assign(summary, totals, { status: 'cancelled' });
     }
-    return { ...r, summary, canUndo: r.id === undoable || r.id === pick };
+    return { ...r, summary, canUndo: r.id === undoable || r.id === pick || r.id === recovery };
   });
 }
 
@@ -492,8 +514,9 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
         .run(BPM_VERSION, s.id, s.stamp, s.revision, now.state, now.bpm);
       if (retained.changes) return { changed: false, manual: false };
     }
-    const prior = changed || priorReview ? JSON.stringify({
+    const prior = changed || priorReview || s.initialGrid ? JSON.stringify({
       bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, estimate: s.estimate, review: priorReview ?? null,
+      initialGrid: !!s.initialGrid,
     }) : null;
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
@@ -507,14 +530,16 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
 export function undoBpmScan(batch: string) {
   const db = requireDb();
   const restored = db.transaction(() => {
-    if (bpmReviewBusy() || (latestUndoableBatch() !== batch && latestHybridPick() !== batch)) return null;
+    if (bpmReviewBusy() || (latestUndoableBatch() !== batch && latestHybridPick() !== batch && latestRecoveryPick() !== batch)) return null;
+    let count = undoHybridIncreases({ batch });
     const rows = db.prepare(`SELECT u.track_id AS id, u.prior, u.token FROM bpm_upgrade u
       JOIN tracks t ON t.id = u.track_id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
       LEFT JOIN bpm_review r ON r.track_id = t.id
-      WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade} AND NOT ${protectedGrid()} AND r.decision IS NULL
+      WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade}
+      AND (NOT ${protectedGrid()} OR (json_extract(u.prior, '$.initialGrid') = 1
+        AND u.revision IS g.revision)) AND r.decision IS NULL
       AND (r.track_id IS NULL OR u.token IS NOT NULL)`).all(batch) as
       { id: string; prior: string | null; token: string | null }[];
-    let count = undoHybridIncreases({ batch });
     for (const row of rows) {
       if (isHeld(row.id)) continue;
       const prior = row.prior ? JSON.parse(row.prior) as Values & {
@@ -595,6 +620,13 @@ function newRun(mode: Job['mode']): Job {
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
 }
 
+// Recovery may fill in an unchanged tempo or make a small upward correction.
+// Larger changes and decreases retain the catalogue reading for explicit review.
+function safeRecoveryTempo(stored: number, measured: number | null) {
+  return measured != null && (measured === stored ||
+    (measured > stored && measured <= 180 && measured <= stored * 1.05));
+}
+
 async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath?: string, measuredResult?: LibrosaTempos, stillAllowed?: () => boolean) {
   const id = s.id;
   const db = requireDb();
@@ -627,6 +659,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     // Keep an already qualified Track when the new measurement is weaker.
     if (valid(s.trackBpm) && !s.estimate) return false;
     const basic = valid(result.legacy_head);
+    if (run.recovery && !safeRecoveryTempo(s.bpm, basic)) { run.rejected++; return true; }
     const track = basic ?? valid(s.trackBpm) ?? valid(s.bpm);
     if (track == null) {
       if (s.bpm) return false;
@@ -716,6 +749,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const track = values.track ?? valid(s.trackBpm);
   const after = { track, head: values.head ?? s.head, tail: values.tail ?? s.tail };
   const bpm = track ?? assessment.catalogue;
+  if (run.recovery && !safeRecoveryTempo(s.bpm, track)) { run.rejected++; return; }
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,
@@ -758,6 +792,66 @@ const hybridAttempts = new Map<string, number>();
 let hybridPicking = false;
 // An analyzer image without the check cannot answer for any track.
 let hybridOutdatedUntil = 0;
+const recoveryAttempts = new Map<string, number>();
+
+// Recover first assessments when a ready grid arrived before Librosa.
+// This runs on encounter even when optional Hybrid corrections are off.
+export async function prepareQueuedBpmRecovery(ids: string[], secondsLeft: () => number | null) {
+  const db = getDb();
+  const nonce = getDbNonce();
+  const safe = () => {
+    const audio = settings().audio;
+    const left = secondsLeft();
+    return !!db && db === getDb() && nonce === getDbNonce() && audio.wholeTrackBeatGrids
+      && !audio.beatGridBackgroundPaused && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio)
+      && !bpmReviewBusy() && !analyzerJobWaiting('pick-time-grid')
+      && left != null && Number.isFinite(left) && left >= 90;
+  };
+  if (!db || !ids.length || hybridPicking || anyAnalyzerJobActive() || !safe()) return 'defer' as const;
+  const served = servedFilter();
+  const id = ids.find(id => {
+    if ((recoveryAttempts.get(id) ?? 0) > Date.now() || (served && !served(id)) || isHeld(id)) return false;
+    const s = snapshot(id);
+    return !!s?.initialGrid && !!s.bpm && !review(id) && s.decodedDurationMs != null
+      && s.decodedDurationMs > 0 && s.decodedDurationMs <= 900000 && (s.bytes ?? Infinity) <= 134217728;
+  });
+  if (!id) return 'idle' as const;
+  if (!claimAnalyzerJob('pick-time-grid')) return 'defer' as const;
+  const run = newRun('upgrade');
+  run.pickTime = true;
+  run.recovery = true;
+  run.pickTrackId = id;
+  run.total = 1;
+  hybridPicking = true;
+  try {
+    const s = snapshot(id);
+    if (s?.initialGrid && !review(id) && safe()) {
+      db.prepare('INSERT INTO bpm_scan (id, summary) VALUES (?, ?)').run(run.batch, JSON.stringify(run));
+      try {
+        await measureBpm(s, run, bpmTrustStats(), undefined, undefined, safe);
+        run.processed++;
+        run.status = 'complete';
+      } catch (error) {
+        run.status = 'failed';
+        run.failed++;
+        run.error = error instanceof Error ? error.message : 'BPM recovery failed';
+      }
+      if (db === getDb() && nonce === getDbNonce()) {
+        db.prepare('UPDATE bpm_scan SET summary=? WHERE id=?').run(JSON.stringify(run), run.batch);
+        clearBpmCaches();
+      }
+    }
+  } finally {
+    hybridPicking = false;
+    releaseAnalyzerJob('pick-time-grid');
+    // Retry interrupted work sooner than a completed, inconclusive reading.
+    recoveryAttempts.set(id, Date.now() + (run.status === 'complete' && !run.failed && !run.skipped
+      ? 24 * 60 * 60_000 : 15 * 60_000));
+    if (recoveryAttempts.size > 1000) recoveryAttempts.delete(recoveryAttempts.keys().next().value!);
+  }
+  return 'worked' as const;
+}
+
 export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => number | null) {
   const db = getDb();
   if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid || Date.now() < hybridOutdatedUntil) return;
@@ -778,7 +872,7 @@ export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => numb
   if (!pending.length) return;
   const rows = hybridScanScope(pending);
   const row = pending.map(id => rows.find(r => r.id === id && r.batch)).find(Boolean);
-  if (!row) return;
+  if (!row) return 'idle' as const;
   const run = newRun('upgrade');
   run.pickTime = true;
   run.pickTrackId = row.id;
@@ -1075,6 +1169,17 @@ export function startBpmReview(
           }
           if (!s.bpm && r) { run.skipped++; continue; }
           await measureBpm(s, run, stats);
+          // The first assessment can create a Basic control for a ready grid.
+          // Evaluate it in this guarded scan, using the same undo batch.
+          if (s.initialGrid && guardedIncreases && run.hybrid && run.status === 'running') {
+            const fresh = hybridScanScope([id], true)[0];
+            if (fresh) {
+              const outcome = await assessHybridRow(fresh, () => run.status === 'running'
+                && db === getDb() && nonce === getDbNonce() && !maintenanceBusy(), run.batch);
+              run.hybrid[outcome]++;
+              if (outcome === 'applied') run.applied++;
+            }
+          }
         } catch {
           run.failed++;
         } finally {
