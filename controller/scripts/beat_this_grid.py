@@ -193,6 +193,19 @@ def preload_cudnn_libs():
     return []
 
 
+def preload_cuda_libs(ort):
+    """Loads what onnxruntime's CUDA provider needs beyond what torch loads.
+    Both CUDA images run this at build time too, with no GPU
+    (docker/analyzer/check_cuda_provider.py)."""
+    preload = getattr(ort, "preload_dlls", None)
+    if callable(preload):
+        preload()
+    else:
+        # onnxruntime-gpu 1.20.2 has no preload_dlls(), and its provider needs
+        # cuDNN's sub-libraries, which torch never loads.
+        preload_cudnn_libs()
+
+
 class DownbeatTracker:
     def __init__(self, model_path, threads, device="cpu"):
         self.model_path = model_path
@@ -227,16 +240,11 @@ class DownbeatTracker:
         if self.device == "gpu":
             if "CUDAExecutionProvider" not in ort.get_available_providers():
                 raise RuntimeError("CUDAExecutionProvider is unavailable")
-            preload = getattr(ort, "preload_dlls", None)
-            if callable(preload):
-                preload()
-            elif cuda_available:
-                # onnxruntime-gpu 1.20.2 has no preload_dlls(), and its CUDA
-                # provider needs cuDNN's sub-libraries, which torch never
-                # loads. Only with a visible card: on a host without the
-                # driver, loading them made 1.20.2 segfault instead of
-                # falling back to the CPU.
-                preload_cudnn_libs()
+            # Without preload_dlls(), only with a visible card: on a host with
+            # no driver, 1.20.2's provider segfaults once its cuDNN libraries
+            # resolve, instead of failing over to the CPU.
+            if cuda_available or callable(getattr(ort, "preload_dlls", None)):
+                preload_cuda_libs(ort)
             providers.insert(0, "CUDAExecutionProvider")
         self.session = ort.InferenceSession(self.model_path, so, providers=providers)
         if self.device == "gpu" and "CUDAExecutionProvider" not in self.session.get_providers():

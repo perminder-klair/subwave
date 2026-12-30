@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Build-time check that the analyzer venv's onnxruntime CUDA provider loads.
+"""Build-time check that a CUDA image's Beat This loader makes every library
+onnxruntime's CUDA provider needs available. Needs no GPU.
 
-Runs in a CUDA image with no GPU. `ort.get_available_providers()` lists what
-the wheel was compiled with, so the build passed while cu124's provider failed
-at runtime on `libcudnn_adv.so.9` (#2705). This checks every NEEDED shared
-library of the provider against the venv's nvidia/*/lib and torch/lib
-directories, the ones torch loads and `DownbeatTracker.load()` preloads its
-cuDNN libraries from.
+`ort.get_available_providers()` lists what the wheel was compiled with, so a
+build passed while cu124's provider failed at runtime on `libcudnn_adv.so.9`
+(#2705). The file was in the venv all along: nothing had loaded it, and the
+provider has no path to it. So a library being present proves nothing. This
+runs the loader's own preload (`beat_this_grid.preload_cuda_libs`), then asks
+the dynamic linker whether each library the provider cannot find by itself is
+loaded in this process.
+
+Two orders matter. torch is imported before onnxruntime, because cu128's
+onnxruntime module needs torch's `libcudart.so.12` as soon as it is imported.
+And the provider itself is never loaded: without a driver, 1.20.2's segfaults
+once its libraries resolve.
 
 `libcuda.so.1` is exempt: it comes from the host NVIDIA driver, never bundled.
 """
 
+import ctypes
 import os
 import re
 import subprocess
@@ -21,57 +29,57 @@ from pathlib import Path
 DRIVER_LIBS = ("libcuda.so.1",)
 
 
-def provider_library(site_packages):
-    capi = Path(site_packages) / "onnxruntime" / "capi"
+def provider_library(ort):
+    capi = Path(ort.__file__).resolve().parent / "capi"
     libraries = sorted(capi.glob("libonnxruntime_providers_cuda*.so"))
     return str(libraries[0]) if libraries else None
 
 
-def venv_library_dirs(site_packages, provider=None):
-    """The venv's nvidia/*/lib directories plus torch's own lib directory."""
-    root = Path(site_packages)
-    nvidia = root / "nvidia"
-    dirs = [str(p) for p in sorted(nvidia.glob("*/lib")) if p.is_dir()]
-    torch_lib = root / "torch" / "lib"
-    if torch_lib.is_dir():
-        dirs.append(str(torch_lib))
-    if provider:
-        dirs.append(str(Path(provider).parent))
-    return dirs
-
-
-def missing_libraries(ldd_output, allowed=DRIVER_LIBS):
+def unresolved_libraries(ldd_output, allowed=DRIVER_LIBS):
     """Library names `ldd` reported as not found, except the driver's."""
-    missing = []
-    for match in re.finditer(r"^\s*(\S+)\s*=>\s*not found\s*$", ldd_output, re.MULTILINE):
-        if match.group(1) not in allowed:
-            missing.append(match.group(1))
-    return missing
+    names = re.findall(r"^\s*(\S+)\s*=>\s*not found\s*$", ldd_output, re.MULTILINE)
+    return [name for name in dict.fromkeys(names) if name not in allowed]
+
+
+def is_loaded(name):
+    """Whether this process already holds the library, by the name the provider
+    asks for. RTLD_NOLOAD never loads anything."""
+    try:
+        ctypes.CDLL(name, mode=os.RTLD_NOLOAD | os.RTLD_LAZY)
+    except OSError:
+        return False
+    return True
 
 
 def main():
+    import torch
+
+    torch.cuda.is_available()
     import onnxruntime as ort
 
-    site_packages = Path(ort.__file__).resolve().parent.parent
-    provider = provider_library(site_packages)
+    import beat_this_grid
+
+    provider = provider_library(ort)
     if provider is None:
-        print(f"no onnxruntime CUDA provider library under {site_packages}", file=sys.stderr)
+        print("no onnxruntime CUDA provider library in the wheel", file=sys.stderr)
         return 1
-    env = dict(os.environ)
-    dirs = venv_library_dirs(site_packages, provider)
-    current = env.get("LD_LIBRARY_PATH")
-    env["LD_LIBRARY_PATH"] = os.pathsep.join(dirs + ([current] if current else []))
-    result = subprocess.run(["ldd", provider], capture_output=True, text=True, env=env)
+    # On its own the provider finds none of the venv's CUDA libraries, so what
+    # ldd cannot resolve is what the loader has to have loaded.
+    result = subprocess.run(["ldd", provider], capture_output=True, text=True)
     if result.returncode != 0:
         print(f"ldd failed on {provider}: {result.stderr.strip()}", file=sys.stderr)
         return 1
-    missing = missing_libraries(result.stdout)
+    needed = unresolved_libraries(result.stdout)
+    beat_this_grid.preload_cuda_libs(ort)
+    missing = [name for name in needed if not is_loaded(name)]
     if missing:
         print(
-            f"onnxruntime CUDA provider cannot load {provider}: missing {', '.join(missing)}",
+            f"onnxruntime's CUDA provider would not load: {', '.join(missing)} "
+            "not loaded by torch or beat_this_grid.preload_cuda_libs",
             file=sys.stderr,
         )
         return 1
+    print(f"onnxruntime's CUDA provider: {len(needed)} libraries loaded for it")
     return 0
 
 

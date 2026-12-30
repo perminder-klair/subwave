@@ -290,14 +290,16 @@ flags and the build branch it runs under, must match (the CUDA 12
 otherwise). The AIO once kept the CPU wheel on its CUDA builds, so Beat This
 could not reach the GPU there (#2567). Each CUDA build of either Dockerfile also
 fails unless the wheel offers `CUDAExecutionProvider`, the CPU `onnxruntime`
-wheel is absent, and every NEEDED library of the wheel's CUDA provider resolves
-from the venv's `nvidia/*/lib` and `torch/lib`
-(`docker/analyzer/check_cuda_provider.py`; `libcuda.so.1` is exempt as it comes
-from the host driver). The runtime loader matters too: on cu124 onnxruntime-gpu
-1.20.2 has no `preload_dlls()`, so `DownbeatTracker.load()` preloads
-`nvidia/cudnn/lib/*.so.9` itself, but only when `torch.cuda.is_available()` —
-without a visible card it skips them and falls back to the CPU instead of
-crashing (#2705). Only the
+wheel is absent, and the loader makes every library the CUDA provider needs
+available (`docker/analyzer/check_cuda_provider.py`, no GPU needed). That check
+runs the loader's own `preload_cuda_libs()` and asks the dynamic linker what is
+loaded, because a library sitting in the venv proves nothing: on cu124,
+onnxruntime-gpu 1.20.2 has no `preload_dlls()` and could not find the
+`libcudnn_adv.so.9` installed beside it (#2705). `libcuda.so.1` is exempt, as it
+comes from the host driver. At runtime `DownbeatTracker.load()` preloads cuDNN
+on cu124 only when `torch.cuda.is_available()`: with no driver the provider
+segfaults once cuDNN resolves, where a failed load falls back to the CPU. The
+check shows that the libraries load, not that a card runs. Only the
 primary build takes `:latest`, the plain version tags and the plain `sha-`
 commit tag; another build's commit tag is `sha-<family>-`. A non-primary build
 also sets the metadata-action flavor `latest=false`. The action adds `:latest`
