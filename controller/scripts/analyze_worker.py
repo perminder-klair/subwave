@@ -578,12 +578,15 @@ def capability_loss():
 
 
 # --- Torch device for the heavy models (CLAP / Demucs) ----------------------
-# ANALYZE_DEVICE ∈ auto (default) | cpu | cuda. `auto` picks cuda when torch
-# sees a GPU AND can run a kernel on it (the subwave-analyzer-cuda flavour on
-# an NVIDIA host), and cpu everywhere else — on the cpu-wheel images
-# torch.cuda.is_available() is always False, so existing installs behave
-# exactly as before. Device selection must never fail an analysis pass, so
-# both `auto` and an explicit `cuda` warn and fall back to cpu when the GPU is
+# ANALYZE_DEVICE ∈ auto (default) | cpu | cuda | mps. `auto` picks cuda when
+# torch sees a GPU AND can run a kernel on it (the subwave-analyzer-cuda
+# flavour on an NVIDIA host), then mps on an Apple Silicon host whose PyTorch
+# build offers the MPS backend (a native macOS venv — Docker on macOS cannot
+# pass Metal through to a Linux container), and cpu everywhere else — on the
+# cpu-wheel images torch.cuda.is_available() is always False and
+# torch.backends.mps.is_available() is False on Linux, so existing installs
+# behave exactly as before. Device selection must never fail an analysis pass,
+# so `auto` and an explicit `cuda` warn and fall back to cpu when the GPU is
 # not visible OR fails the self-test below.
 #
 # The self-test is the half `is_available()` cannot answer (#2280): it is True
@@ -751,6 +754,18 @@ def _cuda_fallback_warning(probe, error, kind):
     )
 
 
+def mps_available(torch):
+    """Whether torch's Apple Silicon MPS backend can take work on this host.
+    Guarded: a build without the backend (or a broken probe) answers False,
+    never raises."""
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    is_available = getattr(mps, "is_available", None)
+    try:
+        return bool(is_available is not None and is_available())
+    except Exception:  # noqa: BLE001 — a probe that raises is not usable
+        return False
+
+
 def resolve_device():
     global _DEVICE
     if _DEVICE is not None:
@@ -758,11 +773,11 @@ def resolve_device():
     import torch
 
     want = os.environ.get("ANALYZE_DEVICE", "").strip().lower() or "auto"
-    if want not in ("auto", "cpu", "cuda"):
-        log(f"ANALYZE_DEVICE={want} not recognised (auto|cpu|cuda); using auto")
+    if want not in ("auto", "cpu", "cuda", "mps"):
+        log(f"ANALYZE_DEVICE={want} not recognised (auto|cpu|cuda|mps); using auto")
         want = "auto"
     failed = None
-    if want != "cpu" and torch.cuda.is_available():
+    if want in ("auto", "cuda") and torch.cuda.is_available():
         failed = cuda_self_test(torch)
         if failed is None:
             _DEVICE = "cuda"
@@ -778,6 +793,10 @@ def resolve_device():
             "(cpu-only wheels, no GPU exposed to the container, or missing "
             "nvidia-container-toolkit); falling back to cpu"
         )
+    if want in ("auto", "mps") and mps_available(torch):
+        _DEVICE = "mps"
+        log("analysis device: mps (Apple Silicon GPU via PyTorch MPS backend)")
+        return _DEVICE
     _DEVICE = "cpu"
     log("analysis device: cpu")
     return _DEVICE

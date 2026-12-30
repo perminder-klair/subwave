@@ -1426,10 +1426,12 @@ SITE_URL=
 #                         # an analyzer that comes up after the controller is
 #                         # still found within this window. Lower it if you start
 #                         # analyzers by hand and want them picked up sooner.
-# ANALYZE_DEVICE=    # auto (default) / cpu / cuda — torch device for CLAP/Demucs;
-#                    # only meaningful on the cuda analyzer flavour. auto and
-#                    # cuda both fall back to cpu, with a warning, when the card
-#                    # fails a one-op self-test (no GPU, or no kernels for it)
+# ANALYZE_DEVICE=    # auto (default) / cpu / cuda / mps — torch device for
+#                    # CLAP/Demucs. auto picks cuda when a card passes its
+#                    # one-op self-test, else mps on Apple Silicon (native
+#                    # macOS venv; Docker on macOS cannot pass Metal through).
+#                    # auto and cuda both fall back to cpu, with a warning, when
+#                    # the card is absent or fails the self-test (no kernels).
 # ANALYZE_IDLE_UNLOAD_S=  # seconds of no CLAP/Demucs use before the models are
 #                         # dropped (0 = keep resident). Defaults per device:
 #                         # 300 on cuda (frees the GPU for co-resident TTS/LLM
