@@ -368,29 +368,6 @@ async def test_facet_contract():
     assert worker_calls == [{"id": "1", "path": audio.name, "complete": False, "facets": ["tail"]}], worker_calls
     assert result == {"ok": True, "facets": facet_answer["facets"], "source": facet_answer["source"]}, result
 
-    worker_calls.clear()
-    grid = {"source": {"sha256": "a" * 64}}
-    with tempfile.NamedTemporaryFile() as audio:
-        result = await server.analyze(server.AnalyzeRequest(
-            path=audio.name, facets=["stem_beats_cue_enrichment"],
-            stem_beats_grid=grid, whole_beat_grid_opt_in=True,
-        ))
-    assert worker_calls == [{
-        "id": "1", "path": audio.name, "facets": ["stem_beats_cue_enrichment"],
-        "stem_beats_grid": grid, "whole_beat_grid_opt_in": True,
-    }], worker_calls
-    original_answer = facet_answer
-    facet_answer = {"ok": True, "facets": {"stem_beats_cue_enrichment": {
-        "status": "failed", "code": "recording_decode_failed", "stage": "decode", "exitCode": 183,
-    }}}
-    with tempfile.NamedTemporaryFile() as audio:
-        result = await server.analyze(server.AnalyzeRequest(
-            path=audio.name, facets=["stem_beats_cue_enrichment"], stem_beats_grid=grid,
-            whole_beat_grid_opt_in=True,
-        ))
-    assert result["facets"]["stem_beats_cue_enrichment"] == facet_answer["facets"]["stem_beats_cue_enrichment"]
-    facet_answer = original_answer
-
     # Rendering already extracted windows has no original track to analyze.
     worker_calls.clear()
     render = {"outgoing": {"directory": "/stems/tail"}, "incoming": {"directory": "/stems/head"}}
@@ -544,63 +521,6 @@ def test_whole_file_timeout_env_matches_the_worker():
             os.environ[name] = old
 
 
-async def test_tracked_cue_settlement():
-    original = server.analyzer_pool
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    class Pool:
-        async def request(self, _payload):
-            entered.set()
-            await release.wait()
-            return {"ok": True, "facets": {"beat_grid_source": {"status": "failed"}}}
-
-    server.analyzer_pool = Pool()
-    session = server.cue_boot()
-    request = "1" * 32
-    req = server.AnalyzeRequest(cue_session=session, cue_request=request,
-                                facets=["beat_grid_source"], whole_beat_grid_opt_in=True)
-    status = server.CueStatusRequest(session=session, request=request)
-    try:
-        wrong = server.AnalyzeRequest(cue_session="0" * 32, cue_request=request,
-                                      facets=["beat_grid_source"], whole_beat_grid_opt_in=True)
-        assert (await server.tracked_cue_request(wrong, {}))["cue_receipt"]["state"] == "not-dispatched"
-        assert (await server.cue_status(status))["state"] == "unknown"
-        caller = asyncio.create_task(server.tracked_cue_request(req, {}))
-        await entered.wait()
-        assert (await server.cue_status(status))["state"] == "running"
-        assert not (await server.tracked_cue_request(req, {}))["ok"]
-        caller.cancel()
-        try:
-            await caller
-        except asyncio.CancelledError:
-            pass
-        assert (await server.cue_status(status))["state"] == "running"
-        other = server.CueStatusRequest(session="0" * 32, request=request)
-        assert (await server.cue_status(other))["state"] == "unknown"
-        release.set()
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert (await server.cue_status(status))["state"] == "completed"
-        req.cue_request = "2" * 32
-        result = await server.tracked_cue_request(req, {})
-        assert result["cue_receipt"]["state"] == "completed"
-        assert result["facets"]["beat_grid_source"]["status"] == "failed"
-
-        class BrokenPool:
-            async def request(self, _payload):
-                raise RuntimeError("fixture")
-
-        server.analyzer_pool = BrokenPool()
-        req.cue_request = "3" * 32
-        assert not (await server.tracked_cue_request(req, {}))["ok"]
-        status.request = req.cue_request
-        assert (await server.cue_status(status))["state"] == "unknown"
-    finally:
-        release.set()
-        server.analyzer_pool = original
-        server._cue_requests.clear()
-
-
 async def main():
     test_concurrency_env_validation()
     test_whole_file_timeout_env_matches_the_worker()
@@ -616,7 +536,6 @@ async def main():
     await test_path_contract()
     await test_facet_contract()
     await test_pool_size_contract()
-    await test_tracked_cue_settlement()
 
 
 asyncio.run(main())

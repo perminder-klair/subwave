@@ -5,7 +5,6 @@
 
 import { stemCacheGatePath } from './stem-cache-gate.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, createWriteStream, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
@@ -271,9 +270,7 @@ function localConfigured(): boolean {
 
 // A line of JSON from the stdio worker, or the sidecar's /analyze body — same
 // payload; ready/fatal/id are worker-only.
-type WorkerFacetAnswer = {
-  status?: string; reason?: string; code?: string; stage?: string; exitCode?: number; data?: WorkerMessage;
-};
+type WorkerFacetAnswer = { status?: string; reason?: string; data?: WorkerMessage };
 
 interface WorkerMessage {
   id?: string;
@@ -291,8 +288,6 @@ interface WorkerMessage {
   // Facet protocol (version signal): {"facets": [...]} requests. Absent on
   // workers that predate it.
   facets_capable?: boolean;
-  stem_beats_enrichment_capable?: boolean;
-  cue_receipt?: { session?: string; request?: string; state?: string };
   // Whole-file facets (loudness v2, edges): the worker has ffmpeg. Absent on
   // workers that predate them.
   whole_file_capable?: boolean;
@@ -361,15 +356,10 @@ type Pending = {
   worker: ChildProcessWithoutNullStreams | null;
 };
 
-// A parsed terminal response proves this worker finished the request.
-class AnalyzerCompletedError extends Error {}
-
 let proc: ChildProcessWithoutNullStreams | null = null;
 let ready = false;
 let booting: Promise<void> | null = null;
-const localCueSessions = new WeakMap<ChildProcessWithoutNullStreams, string>();
-const retiredCueSessions = new Set<string>();
-const sidecarCueEndpoints = new Map<string, string>();
+let buffer = '';
 let reqSeq = 0;
 const pending = new Map<string, Pending>();
 
@@ -380,7 +370,6 @@ let _localAudioCapable: boolean | null = null;
 let _localVocalCapable: boolean | null = null;
 let _localTailVocalCapable: boolean | null = null;
 let _localFacetsCapable: boolean | null = null;
-let _localCueEnrichmentCapable = false;
 let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
 let _localFineLevelsCapable: boolean | null = null;
@@ -431,7 +420,6 @@ function startWorker(): Promise<void> {
       env: { ...process.env, ANALYZE_SECONDS: String(config.analyzer.seconds) },
     });
     proc = p;
-    let buffer = '';
     const readyTimer = setTimeout(() => reject(new Error('analyze worker ready timeout')), 60_000);
 
     p.stdout.on('data', (chunk: Buffer) => {
@@ -452,10 +440,8 @@ function startWorker(): Promise<void> {
           reject(new Error('analyze worker stopped before it was ready'));
           continue;
         }
-        if (proc !== p) continue;
         if (msg.ready) {
           ready = true;
-          if (!localCueSessions.has(p)) localCueSessions.set(p, `local-v1:${randomUUID()}`);
           // The ready line overwrites, except where a model was already seen
           // failing to load: a respawned worker announces a clean find_spec
           // probe, and raising the flag back to true re-widens the backfill to
@@ -465,8 +451,6 @@ function startWorker(): Promise<void> {
           if (typeof msg.tail_vocal_capable === 'boolean' && _localVocalError === null) _localTailVocalCapable = msg.tail_vocal_capable;
           if (typeof msg.text_embedding_capable === 'boolean' && _localAudioError === null) _localTextCapable = msg.text_embedding_capable;
           _localFacetsCapable = msg.facets_capable === true;
-          const cueCapable = msg.stem_beats_enrichment_capable === true;
-          _localCueEnrichmentCapable = cueCapable;
           _localWholeFileCapable = typeof msg.whole_file_capable === 'boolean' ? msg.whole_file_capable : null;
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
           _localFineLevelsCapable = typeof msg.fine_levels_capable === 'boolean' ? msg.fine_levels_capable : null;
@@ -485,7 +469,7 @@ function startWorker(): Promise<void> {
         clearTimeout(waiter.timer);
         pending.delete(msg.id!);
         if (msg.ok) waiter.resolve(msg);
-        else waiter.reject(new AnalyzerCompletedError('analyze failed'));
+        else waiter.reject(new Error(msg.error || 'analyze failed'));
       }
     });
     p.stderr.on('data', (c: Buffer) => {
@@ -511,11 +495,6 @@ function startWorker(): Promise<void> {
     // spawn a replacement before the old worker's exit lands, and clearing the
     // module state then orphaned the replacement and failed its requests.
     p.on('exit', (code, signal) => {
-      const session = localCueSessions.get(p);
-      if (session) {
-        retiredCueSessions.add(session);
-        if (retiredCueSessions.size > 128) retiredCueSessions.delete(retiredCueSessions.values().next().value!);
-      }
       clearIfCurrent(p);
       const err = new Error(`analyze worker exited (${code ?? signal})`);
       // A worker gone during its boot (an exit with no fatal line, or
@@ -693,8 +672,6 @@ let _sidecarVocalCapable: boolean | null = null;
 let _sidecarTailVocalCapable: boolean | null = null;
 // Facet protocol (version signal; null on old sidecars).
 let _sidecarFacetsCapable: boolean | null = null;
-let _sidecarCueEnrichmentCapable = false;
-let sidecarCueSession: string | null = null;
 let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
 let _sidecarFineLevelsCapable: boolean | null = null;
@@ -723,8 +700,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_tail_vocal_capable?: boolean | null;
       analyze_text_capable?: boolean | null;
       analyze_facets_capable?: boolean | null;
-      analyze_stem_beats_enrichment_capable?: boolean | null;
-      cue_enrichment_session?: string;
       analyze_whole_file_capable?: boolean | null;
       analyze_loudness_curve_capable?: boolean | null;
       analyze_fine_levels_capable?: boolean | null;
@@ -741,11 +716,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarVocalCapable = typeof body.analyze_vocal_capable === 'boolean' ? body.analyze_vocal_capable : null;
       _sidecarTailVocalCapable = typeof body.analyze_tail_vocal_capable === 'boolean' ? body.analyze_tail_vocal_capable : null;
       _sidecarFacetsCapable = typeof body.analyze_facets_capable === 'boolean' ? body.analyze_facets_capable : null;
-      const cueCapable = body.analyze_stem_beats_enrichment_capable === true;
-      _sidecarCueEnrichmentCapable = cueCapable;
-      sidecarCueSession = typeof body.cue_enrichment_session === 'string'
-        && /^[a-f0-9]{32}$/.test(body.cue_enrichment_session) ? body.cue_enrichment_session : null;
-      if (sidecarCueSession) sidecarCueEndpoints.set(sidecarCueSession, url);
       _sidecarWholeFileCapable = typeof body.analyze_whole_file_capable === 'boolean' ? body.analyze_whole_file_capable : null;
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
       _sidecarFineLevelsCapable = typeof body.analyze_fine_levels_capable === 'boolean' ? body.analyze_fine_levels_capable : null;
@@ -1282,7 +1252,7 @@ const readsWholeFile = (body: Record<string, unknown>) =>
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
 // reach it), so it needs the URL and the whole-file timeout too.
 const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
-  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues' || f === 'stem_beats_cue_enrichment'));
+  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1409,9 +1379,7 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
 
 async function rawFacetRequest(
   body: Record<string, unknown>,
-  { timeoutMs, deadlineMs, retryStaleSocket = true, onDispatch }: {
-    timeoutMs?: number; deadlineMs?: number; retryStaleSocket?: boolean; onDispatch?: () => void;
-  } = {},
+  { timeoutMs, deadlineMs }: { timeoutMs?: number; deadlineMs?: number } = {},
 ): Promise<WorkerMessage> {
   const remainingMs = () => {
     const remaining = deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
@@ -1447,7 +1415,6 @@ async function rawFacetRequest(
     ? analyzeRequestTimeoutMs(body, timeoutMs)
     : Math.min(timeoutMs ?? Infinity, remainingMs());
   let msg: WorkerMessage;
-  onDispatch?.();
   if (backend === 'sidecar') {
     const res = await fetchWithTimeout(`${_sidecarBase}/analyze`, {
       method: 'POST',
@@ -1455,7 +1422,7 @@ async function rawFacetRequest(
       body: JSON.stringify(body),
       timeoutMs: requestTimeoutMs,
       bodyDeadline: true,
-      retryStaleSocket,
+      retryStaleSocket: true,
     });
     if (!res.ok) return sidecarFailure(res);
     msg = (await res.json()) as WorkerMessage;
@@ -1567,94 +1534,6 @@ export async function requestStemBeatsCues(songId: string, grid: WholeTrackBeatG
     whole_beat_grid_opt_in: true, stem_beats_grid: grid,
   }, { deadlineMs });
   return result.facets?.stem_beats_cues;
-}
-
-// Only an already negotiated worker may receive the targeted facet. Older
-// analyzers must never be asked to interpret a new operation as a full fit.
-export function cueEnrichmentCapability(): string | null {
-  if (_backend === 'local' && ready && _localCueEnrichmentCapable && proc) return localCueSessions.get(proc) ?? null;
-  if (_backend === 'sidecar' && _sidecarCueEnrichmentCapable && sidecarCueSession) return `sidecar-v1:${sidecarCueSession}`;
-  return null;
-}
-
-export class CueDispatchError extends Error {
-  constructor(readonly session: string, readonly request: string | null, readonly dispatched: boolean, readonly settled = false) {
-    super(settled ? 'Cue request belongs to a retired session.'
-      : dispatched ? 'Cue request settlement is unknown.' : 'Cue request was not dispatched.');
-  }
-}
-
-export function cueSessionRetired(session: string): boolean {
-  return retiredCueSessions.has(session);
-}
-
-// Only the server which admitted this exact request can acknowledge settlement.
-// A different replica or a new boot ID cannot prove the old work has ended.
-export async function cueSessionSettled(session: string, request: string | null): Promise<boolean> {
-  if (cueSessionRetired(session)) return true;
-  if (!session.startsWith('sidecar-v1:') || !request) return false;
-  const id = session.slice('sidecar-v1:'.length);
-  const base = sidecarCueEndpoints.get(id);
-  if (!base) return false;
-  try {
-    const res = await fetchWithTimeout(`${base}/cue-enrichment/status`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session: id, request }), timeoutMs: 3000, bodyDeadline: true,
-    });
-    if (!res.ok) return false;
-    const receipt = await res.json() as WorkerMessage['cue_receipt'];
-    return receipt?.session === id && receipt.request === request && receipt.state === 'completed';
-  } catch { return false; }
-}
-
-async function cueDispatch(body: Record<string, unknown>, deadlineMs: number): Promise<WorkerMessage> {
-  const session = cueEnrichmentCapability();
-  if (!session) throw new CueDispatchError('', null, false);
-  const sidecar = session.startsWith('sidecar-v1:');
-  const request = sidecar ? randomUUID().replaceAll('-', '') : null;
-  const id = sidecar ? session.slice('sidecar-v1:'.length) : null;
-  let dispatched = false;
-  try {
-    const result = await rawFacetRequest({ ...body, ...(sidecar ? { cue_session: id, cue_request: request } : {}) }, {
-      deadlineMs, retryStaleSocket: false,
-      onDispatch: () => {
-        if (cueEnrichmentCapability() !== session) throw new Error('session changed');
-        dispatched = true;
-      },
-    });
-    if (sidecar) {
-      const receipt = result.cue_receipt;
-      if (receipt?.session !== id || receipt.request !== request
-        || !['completed', 'not-dispatched'].includes(receipt.state ?? '')) throw new Error('missing receipt');
-      if (receipt.state === 'not-dispatched') {
-        throw new CueDispatchError(session, request, false);
-      }
-    }
-    if (cueEnrichmentCapability() !== session) throw new CueDispatchError(session, request, true, true);
-    return result;
-  } catch (error) {
-    if (error instanceof CueDispatchError) throw error;
-    if (error instanceof AnalyzerCompletedError && !sidecar && cueEnrichmentCapability() === session) {
-      const facet = (body.facets as string[])[0];
-      return { ok: true, facets: { [facet]: { status: 'failed', code: 'cue_worker_failed' } } };
-    }
-    throw new CueDispatchError(session, request, dispatched);
-  }
-}
-
-export async function requestCueEnrichment(songId: string, grid: WholeTrackBeatGrid, deadlineMs: number) {
-  const result = await cueDispatch({
-    url: subsonic.getRawStreamUrl(songId), facets: ['stem_beats_cue_enrichment'],
-    whole_beat_grid_opt_in: true, stem_beats_grid: grid,
-  }, deadlineMs);
-  return result.facets?.stem_beats_cue_enrichment;
-}
-
-export async function requestCueSource(songId: string, _facet: 'beat_grid_source', _source?: BeatGridSource,
-  _device?: BeatGridDevice, _path?: string, deadlineMs?: number): Promise<WorkerFacetAnswer | undefined> {
-  const result = await cueDispatch({ url: subsonic.getRawStreamUrl(songId), facets: ['beat_grid_source'],
-    whole_beat_grid_opt_in: true }, deadlineMs ?? Date.now());
-  return result.facets?.beat_grid_source;
 }
 
 export interface StemBeatsWindowRequest {

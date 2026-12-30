@@ -329,8 +329,6 @@ def device_is_final(err):
         sys.modules["torch"] = torch
         sys.modules["librosa"] = types.ModuleType("librosa")
         sys.modules["numpy"] = sys.modules.get("numpy") or types.ModuleType("numpy")
-        if sys.modules["numpy"].__spec__ is None:
-            sys.modules["numpy"].__spec__ = importlib.machinery.ModuleSpec("numpy", None)
         aw.log = lambda _m: None
         aw.time = types.SimpleNamespace(time=tick, sleep=lambda _s: None)
         reset_device_state()

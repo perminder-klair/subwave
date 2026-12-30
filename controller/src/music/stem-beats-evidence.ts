@@ -63,19 +63,16 @@ export function parseStemBeatsEvidence(
   const timing = z.array(stemBeatsCueSchema).max(8).safeParse(rawOutgoing);
   if (!parsed.success || !timing.success) return undefined;
   const e = parsed.data;
-  const indices = timing.data.map((q, i) => q.timingValidated === false ? -1 : i).filter(i => i >= 0);
-  const filteredStored = stored && e.entries.length === indices.length && e.entries.length !== timing.data.length;
   if (e.source.sha256 !== grid.source.sha256 || e.source.bytes !== grid.source.bytes
     || e.source.complete !== grid.source.complete || e.durationMs !== grid.durationMs
-    || (stored && e.gridRevision !== revision) || (!filteredStored && e.entries.length !== timing.data.length)) return undefined;
+    || (stored && e.gridRevision !== revision) || e.entries.length !== timing.data.length) return undefined;
   const seen = new Set<string>();
   const kept: StemBeatsEvidence['entries'] = [];
   for (let i = 0; i < e.entries.length; i++) {
     const v = e.entries[i];
-    const rawIndex = filteredStored ? indices[i] : i;
-    const q = timing.data[rawIndex];
+    const q = timing.data[i];
     const key = JSON.stringify(q);
-    if (v.index !== rawIndex || seen.has(key) || !sameCue(v.timing, q) || q.reason !== 'ending'
+    if (v.index !== i || seen.has(key) || !sameCue(v.timing, q) || q.reason !== 'ending'
       || q.phraseEndSeconds == null || q.sourceSeconds >= q.phraseEndSeconds
       || q.phraseEndSeconds * 1000 > grid.durationMs + 1) return undefined;
     seen.add(key);

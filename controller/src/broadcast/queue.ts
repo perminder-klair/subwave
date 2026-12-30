@@ -15,7 +15,7 @@ import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prepareQueuedCueEnrichment, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
+import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
 import { cancelAnalyzerJobWait } from '../music/analyzer-job-slot.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
@@ -8131,26 +8131,15 @@ class Queue {
     const current = this.current;
     const next = this.upcoming[0];
     const idle = await prepareQueuedWholeBeatGrid(tracks, (kind, message) => this.log(kind, message));
-    if (idle !== 'idle' || !current?.track || !next?.track) return;
-    const { prepareQueuedHybrid, bpmReviewBusy } = await import('../music/bpm-review.js');
+    if (idle !== 'idle' || !audio.pickTimeHybrid || !current?.track || !next?.track) return;
+    const { prepareQueuedHybrid } = await import('../music/bpm-review.js');
     const { beatGridBackfillBusy } = await import('../music/beat-grid-backfill.js');
-    const remaining = () => {
+    await prepareQueuedHybrid(tracks.flatMap(t => t?.id ? [t.id] : []), () => {
       if (this.current !== current || this.upcoming[0] !== next || current.track !== tracks[1] || next.track !== tracks[0]
         || current.pausedAt || programmePaused()
         || tagger.running || bulkPassRunning() || beatGridBackfillBusy()) return null;
-      const seconds = this.remainingSecOnAir();
-      return seconds == null ? null : seconds - Math.max(0, Number(settings.get().crossfadeDuration) || 0);
-    };
-    const hybridEnabled = settings.get().audio.pickTimeHybrid;
-    if (hybridEnabled) {
-      const outcome = await prepareQueuedHybrid(tracks.flatMap(t => t?.id ? [t.id] : []), remaining);
-      if (outcome !== 'idle') return;
-    }
-    await prepareQueuedCueEnrichment(tracks, () => {
-      const left = remaining();
-      return left != null && Number.isFinite(left) && left >= 90
-        && settings.get().audio.pickTimeHybrid === hybridEnabled && !bpmReviewBusy() && !this.senderBusy
-        && !this._backgroundBeats.get(current) && !this._backgroundBeats.get(next) && !this._settlingBeats.size;
+      const remaining = this.remainingSecOnAir();
+      return remaining == null ? null : remaining - Math.max(0, Number(settings.get().crossfadeDuration) || 0);
     });
   }
 

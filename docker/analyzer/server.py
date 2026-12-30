@@ -22,7 +22,6 @@ import logging
 import math
 import os
 import time
-import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable, Literal
 
@@ -611,79 +610,6 @@ analyzer_workers = [
 ]
 analyzer_pool = AnalyzerWorkerPool(analyzer_workers)
 
-# A receipt belongs to one server process and one admitted request. Never evict
-# running requests or infer settlement from a new process's identity.
-_cue_pid = os.getpid()
-_cue_boot = uuid.uuid4().hex
-_cue_requests: dict[str, tuple[str, float]] = {}
-
-
-def cue_boot() -> str:
-    global _cue_pid, _cue_boot, _cue_requests
-    if _cue_pid != os.getpid():
-        _cue_pid, _cue_boot, _cue_requests = os.getpid(), uuid.uuid4().hex, {}
-    return _cue_boot
-
-
-def cue_id(value: str | None) -> bool:
-    return bool(value and len(value) == 32 and all(c in "0123456789abcdef" for c in value))
-
-
-class CueStatusRequest(BaseModel):
-    session: str
-    request: str
-
-
-async def cue_status(req: CueStatusRequest):
-    state = "unknown"
-    if req.session == cue_boot() and cue_id(req.request):
-        entry = _cue_requests.get(req.request)
-        if entry:
-            state = entry[0]
-    return {"session": req.session, "request": req.request, "state": state}
-
-
-async def tracked_cue_request(req, payload):
-    session, request = req.cue_session, req.cue_request
-    facet = req.facets[0]
-    receipt = {"session": session, "request": request, "state": "not-dispatched"}
-    rejected = {"ok": True, "facets": {facet: {"status": "unavailable", "code": "cue_not_dispatched"}},
-                "cue_receipt": receipt}
-    if (session != cue_boot() or not cue_id(request) or not req.whole_beat_grid_opt_in
-            or req.facets not in (["stem_beats_cue_enrichment"], ["beat_grid_source"])):
-        return rejected
-    now = time.monotonic()
-    for key, (state, stamp) in list(_cue_requests.items()):
-        if state == "completed" and now - stamp > 600:
-            del _cue_requests[key]
-    # A duplicate is not a non-dispatch proof for the original request.
-    if request in _cue_requests:
-        return {"ok": False}
-    if len(_cue_requests) >= 256:
-        return rejected
-    _cue_requests[request] = ("running", now)
-    task = asyncio.create_task(analyzer_pool.request(payload))
-
-    def settled(done):
-        # A lost worker response can leave execution uncertain. Keep that entry
-        # quarantined rather than acknowledge an unverified completion.
-        if not done.cancelled() and done.exception() is None:
-            _cue_requests[request] = ("completed", time.monotonic())
-        else:
-            _cue_requests[request] = ("unknown", time.monotonic())
-
-    task.add_done_callback(settled)
-    try:
-        msg = await asyncio.shield(task)
-    except Exception:
-        return {"ok": False}
-    receipt["state"] = "completed"
-    if not msg.get("ok"):
-        return {"ok": True, "facets": {facet: {"status": "failed", "code": "cue_worker_failed"}},
-                "cue_receipt": receipt}
-    return {"ok": True, "facets": msg.get("facets") or {}, "source": msg.get("source"),
-            "cue_receipt": receipt}
-
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -708,7 +634,6 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="subwave-analyzer", lifespan=lifespan)
-app.post("/cue-enrichment/status")(cue_status)
 
 
 # Created lazily inside the running loop (an asyncio primitive must not be
@@ -803,8 +728,6 @@ async def health():
         # older workers never emit the key, so this stays None and the
         # controller keeps sending flat requests to them.
         "analyze_facets_capable": analyzer_pool.capability("facets_capable", "facets"),
-        "analyze_stem_beats_enrichment_capable": analyzer_pool.capability("stem_beats_enrichment_capable", "stem_beats_enrichment"),
-        "cue_enrichment_session": cue_boot(),
         # Whole-file facets (loudness v2 over the whole file, silence edges and
         # the decoded length): needs ffmpeg in the worker image. None on older
         # workers, which never emit the key.
@@ -850,8 +773,6 @@ async def health():
 
 
 class AnalyzeRequest(BaseModel):
-    cue_session: str | None = None
-    cue_request: str | None = None
     # Remote stream url, or a local path on the shared volume the controller
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
@@ -969,11 +890,11 @@ async def analyze(req: AnalyzeRequest):
             payload["beat_grid_device"] = req.beat_grid_device
         if facets == ["stem_beats_window"] and req.stem_beats_window is not None:
             payload["stem_beats_window"] = req.stem_beats_window
-        if facets in (["stem_beats_cues"], ["stem_beats_cue_enrichment"]) and req.stem_beats_grid is not None:
+        if facets == ["stem_beats_cues"] and req.stem_beats_grid is not None:
             payload["stem_beats_grid"] = req.stem_beats_grid
         if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
             payload["stem_beats_audition"] = req.stem_beats_audition
-        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["stem_beats_cue_enrichment"]) and req.whole_beat_grid_opt_in:
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True
@@ -981,10 +902,6 @@ async def analyze(req: AnalyzeRequest):
             payload["stream_url"] = req.stream_url
         if req.stems_device is not None:
             payload["stems_device"] = req.stems_device
-    if req.cue_session is not None or req.cue_request is not None:
-        if facets not in (["stem_beats_cue_enrichment"], ["beat_grid_source"]):
-            raise HTTPException(400, "invalid tracked cue request")
-        return await tracked_cue_request(req, payload)
     if facets and all(f in WHOLE_FILE_FACETS for f in facets):
         msg = await run_whole_file_once(payload)
     else:

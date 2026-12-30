@@ -760,8 +760,7 @@ let hybridPicking = false;
 let hybridOutdatedUntil = 0;
 export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => number | null) {
   const db = getDb();
-  if (!settings().audio.pickTimeHybrid || !ids.length) return 'idle' as const;
-  if (!db || hybridPicking || Date.now() < hybridOutdatedUntil) return 'defer' as const;
+  if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid || Date.now() < hybridOutdatedUntil) return;
   const nonce = getDbNonce();
   const safe = () => {
     const audio = settings().audio;
@@ -771,15 +770,15 @@ export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => numb
     const left = secondsLeft();
     return left != null && Number.isFinite(left) && left >= 90;
   };
-  if (anyAnalyzerJobActive() || !safe()) return 'defer' as const;
+  if (anyAnalyzerJobActive() || !safe()) return;
   for (const id of hybridAttempts.keys()) if (!ids.includes(id)) hybridAttempts.delete(id);
   const served = servedFilter();
   const pending = ids.filter(id => (hybridAttempts.get(id) ?? 0) <= Date.now() && (!served || served(id))
     && db.prepare('SELECT 1 FROM tracks WHERE id=? AND duration_sec > 0 AND duration_sec <= 900 AND file_size <= 134217728').get(id));
-  if (!pending.length) return 'idle' as const;
+  if (!pending.length) return;
   const rows = hybridScanScope(pending);
   const row = pending.map(id => rows.find(r => r.id === id && r.batch)).find(Boolean);
-  if (!row) return 'idle' as const;
+  if (!row) return;
   const run = newRun('upgrade');
   run.pickTime = true;
   run.pickTrackId = row.id;
@@ -798,7 +797,6 @@ export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => numb
     hybridPicking = false;
     hybridAttempts.set(row.id, Date.now() + 15 * 60_000);
   }
-  return 'worked' as const;
 }
 
 // One speculative measurement per watcher tick. Bound retries to the two

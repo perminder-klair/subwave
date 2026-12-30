@@ -4269,15 +4269,6 @@ def _unavailable(reason):
     return {"status": "unavailable", "reason": reason}
 
 
-def _cue_decode_failed(exit_code=None):
-    # Never return subprocess arguments or stderr, which can contain credentials.
-    result = {"status": "failed", "code": "recording_decode_failed",
-              "reason": "The recording could not be decoded completely.", "stage": "decode"}
-    if type(exit_code) is int:
-        result["exitCode"] = exit_code
-    return result
-
-
 def error_text(e):
     """str(e), or the exception's name when it says nothing: audioread's
     NoBackendError has no message, and reached the operator as a bare
@@ -4543,8 +4534,6 @@ def decode_for_grid(path, sr):
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
-    if name == "stem_beats_cue_enrichment" and not opt_in:
-        return _unavailable("Stem Beats enrichment requires whole-track opt-in")
     if DOWNBEATS != "beat-this" and not opt_in:
         return _unavailable("Beat This is off")
     device = req.get("beat_grid_device", "cpu")
@@ -4567,7 +4556,7 @@ def whole_beat_grid_facet(librosa, req, name):
         if name == "beat_grid_source" or req.get("beat_grid_source") == source:
             return _ok({"beat_grid_source": source})
 
-        if name in ("stem_beats_cues", "stem_beats_cue_enrichment"):
+        if name == "stem_beats_cues":
             grid = req.get("stem_beats_grid")
             if not isinstance(grid, dict) or grid.get("source") != source:
                 return _failed("Stem Beats requires a source-matched whole-track grid")
@@ -4587,35 +4576,17 @@ def whole_beat_grid_facet(librosa, req, name):
         import numpy as np
 
         decode_started = time.monotonic()
-        try:
-            pcm = decode_for_grid(path, BT_SR)
-        except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-            if name != "stem_beats_cue_enrichment":
-                raise
-            return _cue_decode_failed(getattr(exc, "returncode", None))
-        except OSError:
-            if name != "stem_beats_cue_enrichment":
-                raise
-            return _unavailable("The recording decoder is unavailable.")
-        if name == "stem_beats_cue_enrichment" and (not pcm or len(pcm) % 4):
-            return _cue_decode_failed()
-        audio = np.frombuffer(pcm, dtype="<f4")
+        audio = np.frombuffer(decode_for_grid(path, BT_SR), dtype="<f4")
         duration_s = len(audio) / BT_SR
         duration_ms = round(duration_s * 1000)
         if duration_ms <= 0 or not np.all(np.isfinite(audio)):
-            if name == "stem_beats_cue_enrichment":
-                return _cue_decode_failed()
             return _failed("no decodable audio")
         if decoded_short_of(probe_audio_format(path).duration_ms, duration_ms):
-            if name == "stem_beats_cue_enrichment":
-                return _cue_decode_failed()
             return _failed("the recording decoded short of its header duration")
-        if name in ("stem_beats_cues", "stem_beats_cue_enrichment"):
-            from stem_beats_cues import cues_from_whole_grid, outgoing_cue_enrichment
+        if name == "stem_beats_cues":
+            from stem_beats_cues import cues_from_whole_grid
 
-            cues = (outgoing_cue_enrichment(grid, source, audio, BT_SR)
-                    if name == "stem_beats_cue_enrichment"
-                    else cues_from_whole_grid(grid, source, audio, BT_SR, with_evidence=True))
+            cues = cues_from_whole_grid(grid, source, audio, BT_SR, with_evidence=True)
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
@@ -4640,8 +4611,6 @@ def whole_beat_grid_facet(librosa, req, name):
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
         }})
     except Exception as e:  # noqa: BLE001 — failed measurements remain retryable
-        if name == "stem_beats_cue_enrichment":
-            return _failed("Stem Beats enrichment failed.")
         return _failed(e)
     finally:
         _remove_owned_download(owned, path)
@@ -4792,7 +4761,7 @@ def analyze_facet_request(librosa, req):
         return {"facets": {"stem_beats_audition": stem_beats_audition_facet(req)}}
     if requested == ["stem_beats_window"]:
         return {"facets": {"stem_beats_window": stem_beats_window_facet(librosa, req)}}
-    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["stem_beats_cue_enrichment"]):
+    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]):
         name = requested[0]
         return {"facets": {name: whole_beat_grid_facet(librosa, req, name)}}
     facets = parse_facets(requested)
@@ -4929,9 +4898,6 @@ def main():
         "text_embedding_capable": text_capable,
         # Version signal: this worker understands {"facets": [...]} requests.
         "facets_capable": True,
-        "stem_beats_enrichment_capable": bool(shutil.which("ffmpeg")) and all(
-            importlib.util.find_spec(m) is not None for m in ("numpy", "scipy", "pyloudnorm")
-        ),
         # The whole-file facets (loudness v2, edges) need an ffmpeg binary;
         # older workers never emit the key.
         "whole_file_capable": shutil.which("ffmpeg") is not None,

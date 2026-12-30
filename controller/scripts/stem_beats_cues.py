@@ -656,7 +656,7 @@ def independent_rhythm_incoming(y, sr, beats, downbeats, duration):
     return candidates or []
 
 
-def cues_from_whole_grid(grid, source, audio, sr, *, with_evidence=False, outgoing_only=False):
+def cues_from_whole_grid(grid, source, audio, sr, *, with_evidence=False):
     """Use the library grid as evidence for this exact recording."""
     from beat_this_grid import grid_model_readable, preprocessing_readable, validate_grid
     import numpy as np
@@ -686,7 +686,7 @@ def cues_from_whole_grid(grid, source, audio, sr, *, with_evidence=False, outgoi
     natural_endings = {}
     fitted = fitted_passages(audio, sr, beats, bars)
     incoming = fitted['incoming'][:8]
-    if not incoming and not outgoing_only:
+    if not incoming:
         incoming = independent_rhythm_incoming(audio, sr, beats, bars, duration)
     outgoing = [cue for cue in fitted["outgoing"]
                 if duration * .5 <= cue["sourceSeconds"] < duration
@@ -735,10 +735,3 @@ def cues_from_whole_grid(grid, source, audio, sr, *, with_evidence=False, outgoi
             'fallback': ending_diagnostics,
         }
     return result
-
-
-def outgoing_cue_enrichment(grid, source, audio, sr):
-    """Replay only outgoing selection on the verified decode. Never replace timing."""
-    result = cues_from_whole_grid(grid, source, audio, sr, with_evidence=True, outgoing_only=True)
-    return {"operation": "stem-beats-outgoing-v1", "outgoing": result["outgoing"],
-            "outgoingEvidence": result.get("outgoingEvidence")}

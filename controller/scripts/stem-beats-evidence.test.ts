@@ -54,6 +54,14 @@ test('Stem Beats evidence remaps raw indices after validation filtering', () => 
   const e = parse(x);
   assert.ok(e);
   assert.deepEqual(e.entries.map(v => v.index), [0, 1]);
-  const persisted = { ...stemBeatsCuesSchema.parse(x), outgoingEvidence: e };
-  assert.ok(parse(persisted, true));
+  // Fresh preparation parses timing and evidence before writing the row.
+  const persisted = JSON.parse(JSON.stringify({ ...stemBeatsCuesSchema.parse(x), outgoingEvidence: e }));
+  const reloaded = parse(persisted, true);
+  assert.ok(reloaded);
+  assert.deepEqual(reloaded.entries.map(v => v.timing), persisted.outgoing);
+  assert.deepEqual(reloaded.entries.map(v => v.index), [0, 1]);
+  assert.deepEqual(reloaded.entries.map(v => v.F), e.entries.map(v => v.F));
+  persisted.outgoing[0].bpm++;
+  assert.equal(parse(persisted, true), undefined);
+  assert.equal(stemBeatsCuesSchema.safeParse(persisted).success, true);
 });
