@@ -169,7 +169,7 @@ The tracker has its **own idle clock**, never `_heavy_last_used`: it runs on eve
 
 **Measured** (`tools/beat-this/README.md`; GTZAN, held out of training, 998 clips): downbeat F 13.9 → 77.2, both blend cues on a real downbeat 11.9% → 69.2%, no genre worse. Cost on this dev box: about 2.1 s per 40 s window on 2 threads (3.9 s on 1), and +225 MB peak RSS per worker over a plain librosa worker, held until the idle release because onnxruntime's arena keeps it (turning the arena off made the peak worse). The +225 MB depends on the export computing the time-direction attention two maps at a time (`export.py --attn-group`); upstream's graph as-is peaks at +1.35 GB, so re-export only through that script.
 
-**Model asset**. Both `docker/Dockerfile.analyzer` and `docker/Dockerfile.aio` pin the CPU ONNX runtime and verify the `small0` checksum from the `beat-this-small0-v1` release. `tools/beat-this/export.py` and the publishing steps in `tools/beat-this/README.md` cover model updates.
+**Model asset**. Both `docker/Dockerfile.analyzer` and `docker/Dockerfile.aio` pin each build's ONNX runtime and verify the `small0` checksum from the `beat-this-small0-v1` release. `tools/beat-this/export.py` and the publishing steps in `tools/beat-this/README.md` cover model updates.
 
 **Existing window grids** gain the learned grid when their head or tail window is next measured. Whole-track preparation stores a separate record. Turning the feature off keeps that record for reuse after re-enabling.
 
@@ -289,11 +289,15 @@ flags and the build branch it runs under, must match (the CUDA 12
 `onnxruntime-gpu` on cu128, `onnxruntime-gpu` 1.20.2 on cu124, the CPU wheel
 otherwise). The AIO once kept the CPU wheel on its CUDA builds, so Beat This
 could not reach the GPU there (#2567). Each CUDA build of either Dockerfile also
-fails unless the wheel offers `CUDAExecutionProvider` and the CPU `onnxruntime`
-wheel is absent. That shows what the wheel was compiled with, not that its
-libraries load: on cu124 Beat This still falls back to the CPU, because
-onnxruntime-gpu 1.20.2 has no `preload_dlls()` and cannot find torch's
-`libcudnn_adv.so.9`. Only the
+fails unless the wheel offers `CUDAExecutionProvider`, the CPU `onnxruntime`
+wheel is absent, and every NEEDED library of the wheel's CUDA provider resolves
+from the venv's `nvidia/*/lib` and `torch/lib`
+(`docker/analyzer/check_cuda_provider.py`; `libcuda.so.1` is exempt as it comes
+from the host driver). The runtime loader matters too: on cu124 onnxruntime-gpu
+1.20.2 has no `preload_dlls()`, so `DownbeatTracker.load()` preloads
+`nvidia/cudnn/lib/*.so.9` itself, but only when `torch.cuda.is_available()` —
+without a visible card it skips them and falls back to the CPU instead of
+crashing (#2705). Only the
 primary build takes `:latest`, the plain version tags and the plain `sha-`
 commit tag; another build's commit tag is `sha-<family>-`. A non-primary build
 also sets the metadata-action flavor `latest=false`. The action adds `:latest`

@@ -51,15 +51,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Chatterbox's separate venv keeps its own upstream torch pin.
 #
 # onnxruntime (Beat This) follows the build: the CUDA 12 onnxruntime-gpu wheel
-# on cu128, onnxruntime-gpu 1.20.2 on cu124, the CPU wheel otherwise, and a
-# CUDA build fails unless CUDAExecutionProvider is there and the CPU wheel is
-# not. `npm run check:publish-matrix` fails when these installs and the AIO's
-# differ (#2567).
+# on cu128, onnxruntime-gpu 1.20.2 on cu124, the CPU wheel otherwise. A CUDA
+# build fails unless CUDAExecutionProvider is there, the CPU wheel is not, and
+# the provider's NEEDED libraries resolve (docker/analyzer/check_cuda_provider.py).
+# `npm run check:publish-matrix` fails when these installs and the AIO's differ
+# (#2567, #2705).
 ARG WITH_CLAP=0
 ARG WITH_DEMUCS=0
 ARG WITH_CUDA=0
 ARG TORCH_CUDA=cu128
 ENV ANALYZER_HF_HOME=/opt/analyzer/hf-cache
+COPY docker/analyzer/check_cuda_provider.py /tmp/check_cuda_provider.py
 RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
     TORCH_VER=2.7.1 && \
     if [ "$WITH_CUDA" = "1" ]; then \
@@ -101,9 +103,10 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
     fi && \
     if [ "$WITH_CUDA" = "1" ]; then \
       /opt/analyzer/venv/bin/python -c "import torch; torch.cuda.is_available(); import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()" && \
-      /opt/analyzer/venv/bin/python -c "import importlib.metadata as m; assert 'onnxruntime' not in {(d.metadata['Name'] or '').lower() for d in m.distributions()}, 'CPU onnxruntime installed beside onnxruntime-gpu'"; \
+      /opt/analyzer/venv/bin/python -c "import importlib.metadata as m; assert 'onnxruntime' not in {(d.metadata['Name'] or '').lower() for d in m.distributions()}, 'CPU onnxruntime installed beside onnxruntime-gpu'" && \
+      /opt/analyzer/venv/bin/python /tmp/check_cuda_provider.py && rm /tmp/check_cuda_provider.py; \
     else \
-      /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"; \
+      /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()" && rm /tmp/check_cuda_provider.py; \
     fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
 

@@ -14,6 +14,9 @@
 #     subset of beats, and the tail window's offset is applied;
 #   - the chunking and peak picking match upstream's semantics on hand cases
 #     (tools/beat-this/parity.py proves them against upstream itself);
+#   - on cu124 (onnxruntime-gpu 1.20.2, no preload_dlls()) the GPU loader
+#     preloads cuDNN only when torch.cuda.is_available(), and the build check
+#     catches a CUDA provider whose NEEDED libraries do not resolve (#2705);
 #   - with onnxruntime, librosa and the model present (the heavy analyzer
 #     image),
 #     a synthetic 4/4 band track whose first downbeat is one beat in gets its
@@ -208,6 +211,126 @@ def t_unloadable_model_is_not_blamed_on_the_image():
         with_state(run, "beat-this", model=__file__)
     finally:
         aw.DownbeatTracker = saved
+
+
+def t_gpu_load_preloads_cudnn_only_with_a_visible_card():
+    """#2705: on cu124 (onnxruntime-gpu 1.20.2, no preload_dlls()) the GPU
+    loader preloads nvidia/cudnn/lib/*.so.9 only when torch.cuda.is_available(),
+    so a driverless host still falls back to the CPU instead of crashing."""
+    saved_ort = sys.modules.get("onnxruntime", "absent")
+    saved_torch = sys.modules.get("torch", "absent")
+    import importlib.metadata as real_metadata
+    created = []
+
+    class Session:
+        def get_providers(self):
+            return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+        def disable_fallback(self):
+            pass
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="spect")]
+
+    def fake_ort(with_preload):
+        ort = types.ModuleType("onnxruntime")
+        ort.SessionOptions = lambda: types.SimpleNamespace(
+            intra_op_num_threads=0, inter_op_num_threads=0)
+        ort.get_available_providers = lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        if with_preload:
+            ort.preload_dlls = lambda: created.append("ort_preload")
+        def inference_session(path, options, providers):
+            created.append(tuple(providers))
+            return Session()
+        ort.InferenceSession = inference_session
+        return ort
+
+    def fake_torch(available):
+        torch = types.ModuleType("torch")
+        torch.cuda = types.SimpleNamespace(is_available=lambda: available)
+        return torch
+
+    def run(cuda_available, preload_calls):
+        created.clear()
+        sys.modules["onnxruntime"] = fake_ort(with_preload=not preload_calls)
+        sys.modules["torch"] = fake_torch(cuda_available)
+        grid.preload_cudnn_libs = lambda: created.append("cudnn_preload")
+        try:
+            grid.DownbeatTracker(__file__, 1, device="gpu").load()
+            return list(created)
+        finally:
+            grid.preload_cudnn_libs = preload_cudnn_libs
+
+    preload_cudnn_libs = grid.preload_cudnn_libs
+    real_version = real_metadata.version
+    try:
+        real_metadata.version = lambda name: "1.20.2" if name == "onnxruntime-gpu" else real_version(name)
+        assert run(True, True) == ["cudnn_preload", ("CUDAExecutionProvider", "CPUExecutionProvider")], run(True, True)
+        assert run(False, True) == [("CUDAExecutionProvider", "CPUExecutionProvider")], run(False, True)
+        # When onnxruntime ships preload_dlls (cu128), it does the job and the
+        # cuDNN glob path stays out of the way.
+        assert run(False, False) == ["ort_preload", ("CUDAExecutionProvider", "CPUExecutionProvider")], run(False, False)
+    finally:
+        real_metadata.version = real_version
+        grid.preload_cudnn_libs = preload_cudnn_libs
+        for name, saved in (("onnxruntime", saved_ort), ("torch", saved_torch)):
+            if saved == "absent":
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = saved
+
+
+def t_cuda_provider_build_check_catches_unresolved_cudnn():
+    """#2705: the build check resolves the CUDA provider's NEEDED libraries
+    from the venv's nvidia/*/lib and torch/lib, without needing a GPU."""
+    path = os.path.normpath(os.path.join(
+        HERE, "..", "..", "docker", "analyzer", "check_cuda_provider.py"))
+    spec = importlib.util.spec_from_file_location("check_cuda_provider", path)
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    assert chk.missing_libraries("\tlibcudnn_adv.so.9 => not found\n") == ["libcudnn_adv.so.9"]
+    assert chk.missing_libraries("\tlibcuda.so.1 => not found\n") == []
+    assert chk.missing_libraries(
+        "\tlibcudnn_adv.so.9 => /x/libcudnn_adv.so.9 (0x1)\n") == []
+
+    with tempfile.TemporaryDirectory() as folder:
+        site = os.path.join(folder, "site-packages")
+        capi = os.path.join(site, "onnxruntime", "capi")
+        os.makedirs(capi)
+        os.makedirs(os.path.join(site, "nvidia", "cudnn", "lib"))
+        os.makedirs(os.path.join(site, "torch", "lib"))
+        open(os.path.join(capi, "libonnxruntime_providers_cuda.so"), "wb").close()
+        ort = types.ModuleType("onnxruntime")
+        ort.__file__ = os.path.join(site, "onnxruntime", "__init__.py")
+        saved_ort = sys.modules.get("onnxruntime", "absent")
+        sys.modules["onnxruntime"] = ort
+        calls = []
+
+        def fake_ldd(stdout):
+            def run(cmd, **kwargs):
+                env = kwargs.get("env") or {}
+                calls.append((cmd, env.get("LD_LIBRARY_PATH", "")))
+                return types.SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+            return run
+
+        real_run = chk.subprocess.run
+        try:
+            chk.subprocess.run = fake_ldd(
+                "\tlibcudnn_adv.so.9 => not found\n\tlibcuda.so.1 => not found\n")
+            assert chk.main() == 1
+            assert len(calls) == 1, calls
+            assert os.path.join(site, "nvidia", "cudnn", "lib") in calls[0][1], calls[0][1]
+            assert os.path.join(site, "torch", "lib") in calls[0][1], calls[0][1]
+            chk.subprocess.run = fake_ldd(
+                "\tlibcudnn_adv.so.9 => /x/libcudnn_adv.so.9 (0x1)\n"
+                "\tlibcuda.so.1 => not found\n")
+            assert chk.main() == 0
+        finally:
+            chk.subprocess.run = real_run
+            if saved_ort == "absent":
+                sys.modules.pop("onnxruntime", None)
+            else:
+                sys.modules["onnxruntime"] = saved_ort
 
 
 def t_inference_failure_falls_back_logged_once():
@@ -576,6 +699,8 @@ test("flag off: today's grid exactly, no tracker constructed", t_off_is_todays_g
 test("missing model: today's grid, dependency named once", t_missing_model_falls_back_logged_once)
 test("missing onnxruntime: today's grid, dependency named", t_missing_onnxruntime_falls_back)
 test("a model that won't load is reported as such, not as a lean image", t_unloadable_model_is_not_blamed_on_the_image)
+test("build check resolves the CUDA provider's NEEDED libraries without a GPU", t_cuda_provider_build_check_catches_unresolved_cudnn)
+test("CUDA preload runs only with a visible card, and never beside preload_dlls", t_gpu_load_preloads_cudnn_only_with_a_visible_card)
 test("failed inference: today's grid, logged once, model kept", t_inference_failure_falls_back_logged_once)
 test("tracker on: beats and bars from it, bars ⊂ beats, offset applied", t_tracker_grid_with_offset)
 test("chunk starts and padding follow upstream's split_piece", t_chunk_starts)

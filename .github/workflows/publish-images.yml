@@ -212,10 +212,10 @@ jobs:
           # device reservation), not by an .env var; its ANALYZER_CUDA_TAG
           # picks the build. CLAP and Demucs run on the GPU. Each build installs
           # the onnxruntime-gpu wheel matching its CUDA, as subwave-aio-cuda
-          # does (#2567), but only cu128's lets Beat This reach the GPU: cu124's
-          # cannot load its cuDNN and falls back to the CPU. Two builds, one
-          # per torch wheel, with the same tag rule as subwave-aio-cuda: cu128
-          # is primary and owns :latest.
+          # does (#2567), and both let Beat This reach the GPU: cu124's loader
+          # preloads cuDNN (#2705). Two builds, one per torch wheel, with the
+          # same tag rule as subwave-aio-cuda: cu128 is primary and owns
+          # :latest.
           - image: subwave-analyzer-cuda
             dockerfile: docker/Dockerfile.analyzer
             platforms: linux/amd64
