@@ -1124,15 +1124,16 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         summary: 'Find a list of tracks in the library',
         description:
           'Which library track each of up to 500 tracks is, by title, artist and ' +
-          'length, in the order sent. It only reads. `sure` is the same title, an ' +
-          'artist in common and lengths within 2 seconds: a featured artist, ' +
-          '"Original Mix", a remaster or a file type in the title makes no ' +
-          'difference, and any other word (a remix, live, instrumental) does. ' +
-          '`copies` counts the library\'s copies of it. `likely` holds up to three ' +
+          'length, in the order sent. It only reads. `sure` is the same title, the ' +
+          'same artists in any order and lengths within 2 seconds: "Original Mix", ' +
+          'a remaster or a file type in the title makes no difference, and any ' +
+          'other word (a remix, live, instrumental) or a featured artist only one ' +
+          'side names does. A title many albums share ("Intro") also needs its ' +
+          'album. `copies` counts the library\'s copies of it. `likely` holds up to three ' +
           'candidates, best first, to be confirmed by a person: `reason` is ' +
-          '`length`, `no-length`, `version`, `title`, `artist` or `explicit`, and ' +
-          '`why` says it in words. `missing` is a track the library does not hold, ' +
-          'or has not read yet: `library` is how many tracks it has read. Tracks ' +
+          '`length`, `no-length`, `version`, `title`, `artist`, `album` or ' +
+          '`explicit`, and `why` says it in words. `missing` is a track the ' +
+          'library does not hold, or has not read yet: `library` is how many tracks it has read. Tracks ' +
           'are Library rows, a never-play track with its `blockedBy`. Only `title` ' +
           'is required, and nothing sent is stored.',
         auth: 'admin',

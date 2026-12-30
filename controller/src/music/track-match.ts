@@ -5,14 +5,22 @@
 // RECORDING. A client saves a sure match without showing it, so any doubt makes
 // it likely, and a likely one is the operator's to confirm.
 //
-// Sure needs the same title, an act in common and lengths within
+// Sure needs the same title, the same acts and lengths within
 // DURATION_SLACK_SEC (the station's one rule for copies of a recording,
 // recording-dedupe.ts). The title is compared as a listener's request is folded
 // (requestName, which keeps the vowel marks source-switch's identityText
-// drops), less what a tag adds without naming another recording: a featured
-// credit, "Original Mix", a remaster, a file type. Every other word counts, so
-// a remix, a live take or an instrumental is never sure against the plain song,
-// however well the lengths agree.
+// drops), less what a tag adds without naming another recording: "Original
+// Mix", a remaster, a file type. Every other word counts, so a remix, a live
+// take or an instrumental is never sure against the plain song, however well
+// the lengths agree.
+//
+// The acts are every one credited, in any order, whether the artist or the
+// title names them. One act in common is not enough: "Levitating" and
+// "Levitating (feat. DaBaby)" are two recordings 0.7 s apart, and "Fire" is not
+// "Earth, Wind & Fire".
+//
+// A title many albums share ("Intro", "Allegro") says too little by itself, so
+// it is sure only on the album named.
 //
 // The asked tracks are indexed and the library is read past them, so the
 // memory used is the crate's and not the library's. The scan reads the first
@@ -27,6 +35,7 @@ import * as blocklist from './blocklist.js';
 import * as subsonic from './subsonic.js';
 import { isReissueTitle } from './album-kind.js';
 import { isVariousArtistsName, nameKey } from './recency.js';
+import { BARE_GUEST_MARK, EDITION_LABEL, GUEST_MARK, NO_ACT } from './name-labels.js';
 import { DURATION_SLACK_SEC } from './recording-dedupe.js';
 import { requestName, requestTextSimilarity, transliterationBridges } from './request-normalize.js';
 import type { TrackMatchAsk } from '../schemas/track-match.js';
@@ -42,32 +51,42 @@ const SLICE_MS = 10;
 // Each stops at a bracket or a dash, so "X (feat. Y) (Remix)" and
 // "X feat. Y - Live" keep the words that name another recording.
 const FEATURED = [
-  /[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^()[\]]+)[)\]]/giu,
-  /\s+(?:[-–—]\s*)?(?:feat\.|ft\.|featuring)\s+((?:(?!\s[-–—]\s)[^()[\]])+)/giu,
+  new RegExp(`[([]\\s*${GUEST_MARK}\\s+([^()[\\]]+)[)\\]]`, 'giu'),
+  new RegExp(`\\s+(?:[-–—]\\s*)?${BARE_GUEST_MARK}\\s+((?:(?!\\s[-–—]\\s)[^()[\\]])+)`, 'giu'),
 ];
 // What a tag adds to a title without naming another recording.
-const SAME_TAKE = '(?:'
-  + 'original(?:\\s+(?:mix|version))?|album\\s+version|single\\s+version|radio\\s+edit|explicit(?:\\s+version)?'
-  + '|(?:\\d{4}\\s+)?(?:digital(?:ly)?\\s+)?remaster(?:ed)?(?:\\s+(?:\\d{4}|version|edition))*'
+const SAME_TAKE = `(?:${EDITION_LABEL}`
+  + '|original(?:\\s+(?:mix|version))?'
+  + '|(?:\\d{4}\\s+)?digital(?:ly)?\\s+remaster(?:ed)?(?:\\s+(?:\\d{4}|version|edition))*'
   + '|\\d{4}|wav|mp3|flac|aiff?|m4a|(?:320|256|192|128)(?:\\s*kbps)?'
   + ')';
 const SAME_TAKE_BRACKET = new RegExp(`[([]\\s*${SAME_TAKE}\\s*[)\\]]`, 'giu');
 // After a dash a bare number is a title's own ("Movement - 1984").
 const SAME_TAKE_TAIL = new RegExp(`\\s[-–—]\\s+(?!\\d+\\s*$)${SAME_TAKE}\\s*$`, 'iu');
 const SAID_EXPLICIT = /[([]\s*explicit(?:\s+version)?\s*[)\]]|\s[-–—]\s+explicit(?:\s+version)?\s*$/iu;
-const FILE_NUMBER = /^\s*\d{1,2}\s*[-.]\s+(?=\S)/u;
+const SAID_RADIO_EDIT = /[([]\s*radio\s+edit\s*[)\]]|\s[-–—]\s+radio\s+edit\s*$/iu;
+const FILE_NUMBER = /^\s*(\d{1,2})\s*[-.]\s+(?=\S)/u;
 const BRACKETS = /\s*[([][^()[\]]*[)\]]/gu;
+const VERSION_WORD = '(?<![\\p{L}\\p{N}])(?:mix|remix|edit|version|live|acoustic|unplugged|instrumental|a ?cappella|acapella|dub|vip|bootleg|rework|extended|clean|demo|session|karaoke|cover)(?![\\p{L}\\p{N}])';
+const NAMES_VERSION = new RegExp(VERSION_WORD, 'iu');
 // A version named after a dash: "Song - Live at the Roxy", "Song - 2012 Mix".
-const VERSION_TAIL = /\s[-–—]\s+[^-–—]*(?<![\p{L}\p{N}])(?:mix|remix|edit|version|live|acoustic|unplugged|instrumental|a ?cappella|acapella|dub|vip|bootleg|rework|extended|clean|demo|session|karaoke|cover)(?![\p{L}\p{N}]).*$/iu;
+const VERSION_TAIL = new RegExp(`\\s[-–—]\\s+[^-–—]*${VERSION_WORD}.*$`, 'iu');
+// Titles an act uses again and again, as keyOf folds them: the parts of an
+// album, a ripper's "Track 01", and a movement named by its tempo alone.
+const SHARED_TITLE = /^(?:(?:\d+|[ivx]+) )?(?:(?:the )?(?:intro(?:duction)?|outro|interlude|skit|untitled|prelude|prologue|epilogue|reprise|overture|finale|opening|ending|credits|(?:(?:audio|hidden|bonus) ?)?track)(?: (?:\d+|[ivx]+))?|(?:allegro|allegretto|adagio|andante|andantino|largo|larghetto|lento|presto|prestissimo|vivace|moderato|menuet|menuetto|minuet|scherzo|rondo)(?: .*)?)$/u;
 const DASH = /^(.+?)\s+[-–—]\s+(.+)$/u;
 const ACT_JOIN = /\s+\/\s+|\s*[,;]\s*|\s+(?:&|\+|x|and|with|vs\.?|feat\.?|featuring|ft\.?|aka)\s+/iu;
 
 const squeeze = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+// A sharp or flat sign on a key's letter: requestName drops both, and "C# Minor"
+// is not "C Minor".
+const KEY_SIGN = /(?<![\p{L}\p{N}])([a-g])\s?([#♯♭])(?![\p{L}\p{N}])/giu;
+
 // A name as it is compared. One with no letters or digits (";)", "!!!") is
 // still a name, compared as it is spelt; the mark keeps it from meeting a word.
 function keyOf(s: string): string {
-  const name = requestName(s.replace(/&/g, ' and '));
+  const name = requestName(s.replace(/&/g, ' and ').replace(KEY_SIGN, (_all, note: string, sign: string) => `${note} ${sign === '♭' ? 'flat' : 'sharp'} `));
   if (name) return name;
   const spelt = nameKey(s);
   return spelt && `\u0001${spelt}`;
@@ -80,43 +99,63 @@ interface Reading {
   /** The same less every bracket and version tail: equal under two titles, they
    *  are versions of one song. */
   song: string;
-  /** Every act credited, and the whole credit. */
+  /** Every act credited, and the whole credit: what finds a track. */
   acts: string[];
+  /** Every act credited, in one order: equal when two tracks credit the same. */
+  lineup: string;
   /** The whole credit alone. */
   credit: string;
+  /** The file number in front of the title, when there is one. */
+  number: number | null;
 }
 
-function actKeys(credit: string): string[] {
-  if (isVariousArtistsName(credit)) return [];
-  return [...new Set([keyOf(credit), ...credit.split(ACT_JOIN).map(keyOf)].filter(Boolean))];
-}
+const namesNobody = (credit: string) => isVariousArtistsName(credit) || NO_ACT.has(requestName(credit));
+const splitActs = (credit: string) => (namesNobody(credit) ? [] : credit.split(ACT_JOIN).filter(act => !namesNobody(act)).map(keyOf).filter(Boolean));
+const actKeys = (credit: string) => (namesNobody(credit) ? [] : [...new Set([keyOf(credit), ...splitActs(credit)].filter(Boolean))]);
 
-function readingOf(rawTitle: string, credit: string): Reading {
+const withoutLabels = (title: string) => title.replace(SAME_TAKE_BRACKET, ' ').replace(SAME_TAKE_TAIL, '');
+
+function readingOf(rawTitle: string, credit: string, number: number | null): Reading {
   const guests: string[] = [];
   let title = rawTitle;
-  for (const pattern of FEATURED) title = title.replace(pattern, (_all, act: string) => { guests.push(act); return ' '; });
-  title = title.replace(SAME_TAKE_BRACKET, ' ').replace(SAME_TAKE_TAIL, '');
+  let alone = rawTitle;
+  for (const pattern of FEATURED) {
+    // "feat. Y Instrumental" names a version as well as a guest, and nothing
+    // says where one ends, so the title keeps all of it.
+    title = title.replace(pattern, (all, act: string) => {
+      if (NAMES_VERSION.test(act)) return all;
+      guests.push(act);
+      return ' ';
+    });
+    alone = alone.replace(pattern, ' ');
+  }
   // Never down to nothing: "(2007)" and "Explicit" are titles too.
-  const kept = squeeze(title) || squeeze(rawTitle);
+  const kept = squeeze(withoutLabels(title)) || squeeze(rawTitle);
+  const song = squeeze(withoutLabels(alone).replace(BRACKETS, ' ').replace(VERSION_TAIL, ''));
   return {
     title: keyOf(kept),
-    song: keyOf(squeeze(kept.replace(BRACKETS, ' ').replace(VERSION_TAIL, '')) || kept),
+    song: keyOf(song || kept),
     acts: [...new Set([...actKeys(credit), ...guests.flatMap(actKeys)])],
+    lineup: [...new Set([...splitActs(credit), ...guests.flatMap(splitActs)])].sort().join('\u0000'),
     credit: keyOf(credit),
+    number,
   };
 }
 
 /** The ways to read one track: as tagged, and "Artist - Title" when the title
  *  holds both and the artist is empty or one of those named. */
 export function readingsOf(track: { title: string; artist: string }): Reading[] {
-  const title = track.title.replace(/_/g, ' ').replace(FILE_NUMBER, '');
-  const out = [readingOf(title, track.artist)];
+  const spaced = track.title.replace(/_/g, ' ');
+  const numbered = spaced.match(FILE_NUMBER);
+  const number = numbered ? Number(numbered[1]) : null;
+  const title = spaced.replace(FILE_NUMBER, '');
+  const out = [readingOf(title, track.artist, number)];
   const both = title.match(DASH);
   if (both) {
     const named = actKeys(both[1]!);
     const tagged = actKeys(track.artist);
     if (!tagged.length || named.some(a => tagged.includes(a))) {
-      out.push(readingOf(both[2]!, track.artist ? `${both[1]} & ${track.artist}` : both[1]!));
+      out.push(readingOf(both[2]!, tagged.length ? `${both[1]} & ${track.artist}` : both[1]!, number));
     }
   }
   return out;
@@ -124,7 +163,7 @@ export function readingsOf(track: { title: string; artist: string }): Reading[] 
 
 // ── Comparing ───────────────────────────────────────────────────────────────
 
-export type LikelyReason = 'length' | 'no-length' | 'version' | 'title' | 'artist' | 'explicit';
+export type LikelyReason = 'length' | 'no-length' | 'version' | 'title' | 'artist' | 'album' | 'explicit';
 
 export interface Candidate {
   row: db.TrackName;
@@ -193,7 +232,10 @@ export class Crate {
   private sameTitle(at: number, ask: Reading, row: db.TrackName, got: Reading): void {
     const gap = gapOf(this.asks[at]!, row);
     if (ask.acts.some(a => got.acts.includes(a))) {
-      if (gap !== null && gap <= DURATION_SLACK_SEC) this.found[at]!.sure.set(row.id, { row, reading: got });
+      if (ask.lineup !== got.lineup) this.likely(at, row, 'artist', 0.95, gap);
+      // "1. Allegro" and "3. Allegro": the numbers may be the titles' own.
+      else if (ask.number !== null && got.number !== null && ask.number !== got.number) this.likely(at, row, 'title', 0.95, gap);
+      else if (gap !== null && gap <= DURATION_SLACK_SEC) this.found[at]!.sure.set(row.id, { row, reading: got });
       else this.likely(at, row, gap === null ? 'no-length' : 'length', 1, gap);
       return;
     }
@@ -262,6 +304,8 @@ export type TrackMatch =
 
 const clock = (sec: number) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
 
+const namesAnAct = (title: string, artist: string) => readingsOf({ title, artist }).some(r => r.acts.length > 0);
+
 function whyOf(reason: LikelyReason, ask: TrackMatchAsk, row: db.TrackName): string {
   switch (reason) {
     case 'length': return `Yours is ${clock(ask.durationSec!)}, the station's is ${clock(row.durationSec!)}`;
@@ -269,9 +313,10 @@ function whyOf(reason: LikelyReason, ask: TrackMatchAsk, row: db.TrackName): str
     case 'version': return 'The titles name different versions';
     case 'title': return 'The titles are written differently';
     case 'artist':
-      if (!ask.artist) return 'Your track has no artist';
-      return row.artist ? 'The artists are written differently' : 'The station has no artist for it';
-    case 'explicit': return 'One is explicit and one is clean';
+      if (!namesAnAct(ask.title, ask.artist)) return 'Your track has no artist';
+      return namesAnAct(row.title ?? '', row.artist ?? '') ? 'The artists are credited differently' : 'The station has no artist for it';
+    case 'album': return "Many albums have a track with this title, and the album doesn't settle which";
+    case 'explicit': return "One is explicit and the other isn't";
   }
 }
 
@@ -311,10 +356,14 @@ export async function matchTracks(asks: readonly TrackMatchAsk[]): Promise<Track
       });
       return candidates.length ? { match: 'likely', candidates } : { match: 'missing' };
     };
-    const copies = found.sure.filter(s => records.has(s.row.id)).sort(copyOrder(ask, bitRates));
+    let copies = found.sure.filter(s => records.has(s.row.id)).sort(copyOrder(ask, bitRates));
     if (!copies.length) return likelyOf(found.likely);
-    const doubt = doubtOf(ask, copies, records);
-    if (doubt) return likelyOf(copies.map(s => ({ row: s.row, reason: doubt })));
+    if (copies.some(s => SHARED_TITLE.test(s.reading.title))) {
+      const onAlbum = copies.filter(s => sameAlbum(ask.album, s.row.album));
+      if (onAlbum.length !== 1) return likelyOf(copies.map(s => ({ row: s.row, reason: 'album' })));
+      copies = onAlbum;
+    }
+    if (advisoriesDiffer(ask, copies, records)) return likelyOf(copies.map(s => ({ row: s.row, reason: 'explicit' })));
     return { match: 'sure', track: trackOf(records.get(copies[0]!.row.id)!), copies: copies.length };
   });
 }
@@ -343,12 +392,18 @@ function copyOrder(ask: TrackMatchAsk, bitRates: ReadonlyMap<string, number>) {
   };
 }
 
-// Why tracks that all pass for the one asked for still need a look: they
-// differ in their advisory tag, or are by acts with nothing in common (a joint
-// credit asked for, and each act has a song of that name and length).
-function doubtOf(ask: TrackMatchAsk, copies: readonly Copy[], records: ReadonlyMap<string, db.TrackRecord>): LikelyReason | null {
-  const tags = new Set(copies.map(c => records.get(c.row.id)!.explicitStatus).filter(Boolean));
-  if (tags.size > 1 || (SAID_EXPLICIT.test(ask.title) && tags.has('clean'))) return 'explicit';
-  const first = copies[0]!.reading.acts;
-  return copies.every(c => c.reading.acts.some(a => first.includes(a))) ? null : 'artist';
+// The same album, whatever edition: "X (Deluxe Edition)" is X.
+function sameAlbum(asked: string, held: string | null): boolean {
+  const plain = (album: string) => keyOf(album.replace(BRACKETS, b => (isReissueTitle(b) ? '' : b)));
+  const key = plain(asked);
+  return key !== '' && key === plain(held ?? '');
+}
+
+// Whether the track asked for and the copies found are not all explicit or all
+// clean. A copy's own tag is believed before its title; a radio edit is the
+// clean one when anything else here is explicit.
+function advisoriesDiffer(ask: TrackMatchAsk, copies: readonly Copy[], records: ReadonlyMap<string, db.TrackRecord>): boolean {
+  const said = (title: string | null) => (SAID_EXPLICIT.test(title ?? '') ? 'explicit' : SAID_RADIO_EDIT.test(title ?? '') ? 'clean' : null);
+  const all = [said(ask.title), ...copies.map(c => records.get(c.row.id)!.explicitStatus ?? said(c.row.title))];
+  return new Set(all.filter(Boolean)).size > 1;
 }

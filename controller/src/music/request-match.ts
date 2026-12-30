@@ -20,6 +20,7 @@ import {
   hasUnspacedNativeScript,
 } from './request-normalize.js';
 import { bpmCompat, keyCompat } from './mix.js';
+import { BARE_GUEST_MARK, EDITION_LABEL, GUEST_MARK, NO_ACT } from './name-labels.js';
 
 // Keep the long-standing request-match exports stable for scripts and route
 // consumers while the shared normalization helpers live in their own module.
@@ -669,12 +670,11 @@ export function requestedTitle(match: RequestMatch, text?: string): string | nul
 // or edit label does only when the listener named one. Live, remix and
 // acoustic recordings stay distinct.
 const FEATURED_CREDIT = [
-  /\s*(?:[-–—]\s*|\(|\[)(?:feat\.?|featuring|ft\.?)\s+[^)\]]+[\])]?\s*$/i,
-  // Bare "Title feat. X" needs the dot, so "The Feat of Clay" keeps its title.
-  /\s+(?:feat\.|ft\.|featuring)\s+[^)\]]+$/i,
+  new RegExp(`\\s*(?:[-–—]\\s*|\\(|\\[)${GUEST_MARK}\\s+[^)\\]]+[\\])]?\\s*$`, 'i'),
+  new RegExp(`\\s+${BARE_GUEST_MARK}\\s+[^)\\]]+$`, 'i'),
 ];
 const EDITION = [
-  /\s*(?:[-–—]\s*|\(|\[)(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version|edition))*|radio\s+edit|single(?:\s+version)?|album\s+version|explicit(?:\s+version)?)[\])]?\s*$/iu,
+  new RegExp(`\\s*(?:[-–—]\\s*|\\(|\\[)${EDITION_LABEL}[\\])]?\\s*$`, 'iu'),
   /\s*(?:\(|\[)\s*from\s+(?:"[^"]+"|“[^”]+”|'[^']+'|[^)\]]+)\s*[\])]?\s*$/iu,
 ];
 
@@ -1270,8 +1270,6 @@ function jointActs(song: RequestSong): string[] {
 //
 // The acts are compared first: they are set lookups, and a title comparison is
 // not cheap enough to run against two hours of plays for every candidate.
-const NO_ACT = new Set(['unknown', 'unknown artist']);
-
 function repeatActs(song: RepeatSong): string[] {
   const credited = { ...song, id: '' } as RequestSong;
   return [...creditKeys(credited), ...jointActs(credited)]
