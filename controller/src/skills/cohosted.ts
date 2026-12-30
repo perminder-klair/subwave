@@ -53,7 +53,7 @@ async function deadlinedObject(runObject: ObjectRunner, args: Record<string, unk
 }
 
 export async function runCohostedCapability({
-  capability, host, guests, context, situation, segmentState, forced = false, onData,
+  capability, host, guests, context, situation, segmentState, forced = false, onData, weather,
   runAgent = djAgent as unknown as AgentRunner,
   runObject = djObject as unknown as ObjectRunner,
 }: {
@@ -67,6 +67,9 @@ export async function runCohostedCapability({
   // Sees every result the skill's tool returns, on both paths (the weather
   // segment records what its tool handed over). Never fatal.
   onData?: (kind: string, data: unknown) => void;
+  // The caller's weather collector, emptied between failover legs with the rest
+  // of the leg's reports so a failed primary's reading never records as aired.
+  weather?: { reset(): void };
   runAgent?: AgentRunner;
   runObject?: ObjectRunner;
 }): Promise<CohostedResult> {
@@ -107,7 +110,7 @@ export async function runCohostedCapability({
     const buildTools = () => {
       undoPreviousLeg?.();
       const leg = segmentLeg({
-        segmentState, grounding,
+        segmentState, grounding, sources: undefined, weather,
         onData: (kind: string, data: unknown) => {
           try { onData?.(kind, data); } catch { /* observation is never fatal */ }
           grounding.onResult(kind, data);

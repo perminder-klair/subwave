@@ -154,18 +154,24 @@ export function journaledState<S extends object>(state: S): StateLeg<S> {
 
 // The fields segmentLeg isolates. `grounding` may be undefined but not missing: a
 // run that leaves it out must say so, not quietly keep the last leg's results.
+// `sources` and `weather` are named for the same reason: what a failed leg's
+// tools reported must not supply the backup's names or weather reading (#2920).
 export interface SegmentLegArgs {
   segmentState: object;
   grounding: { reset(): void } | undefined;
+  sources: { reset(): void } | undefined;
+  weather: { reset(): void } | undefined;
   onData?: (kind: string, data: unknown) => void;
 }
 
 // The args one leg of a skill run builds its tools from, and the undo that ends
 // the leg before the next one builds (defineAgent `legToolState`). What the
 // tools report is per leg like the state they write: the next leg's prompt
-// holds none of this one's results, so they must not ground its line (#2895).
-// The undo empties `grounding` (abstain-policy.ts groundingWatch) and drops
-// whatever a tool call still running reports afterwards.
+// holds none of this one's results, so they must not ground its line (#2895),
+// and its line's names and weather reading come only from its own tools (#2920).
+// The undo empties `grounding` (abstain-policy.ts groundingWatch), drops the
+// leg's `sources` and `weather` reports, and drops whatever a tool call still
+// running reports afterwards.
 export function segmentLeg<A extends SegmentLegArgs>(args: A): { args: A; undo: () => void } {
   const state = journaledState(args.segmentState);
   let over = false;
@@ -179,6 +185,8 @@ export function segmentLeg<A extends SegmentLegArgs>(args: A): { args: A; undo: 
       over = true;
       state.undo();
       args.grounding?.reset();
+      args.sources?.reset();
+      args.weather?.reset();
     },
   };
 }
