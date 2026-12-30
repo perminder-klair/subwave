@@ -1319,6 +1319,22 @@ Pinned by `scripts/next-tracks.test.ts`.
 
 Pinned by `scripts/library-mixes.test.ts`: `keyCompat` for every pair on the wheel and `bpmCompat`'s tiers (both were rewritten over the two measurements, behaviour unchanged), the bands against every score, that a score is `mixCompat`'s own answer for every pair of keys at every tempo and never rises as a pair drifts, the wording, what is left out, the page filled past blocked rows, one row per recording (and `scripts/recording-dedupe.test.ts` for the rule), the like flags, the limits, the unanalysed answers, and the query plan with and without `ANALYZE`. The route is in the Connect catalog (`connect/catalog.ts`, the Library group), so admin → Connect and the OpenAPI export document it.
 
+## Finding a DJ's tracks (`POST /library/match`)
+
+`POST /library/match` (admin, `routes/library/match.ts` over `music/track-match.ts`) takes up to 500 tracks as a DJ's playlist file describes them (`title`, and `artist`, `album` and `durationSec` when known) and answers `{ library, tracks }`: one answer for each, in the order sent. `library` is the mirror's row count, so a client can tell a station that has read nothing from a crate it does not hold. The desktop's CRATES (getsubwave/apps#263) is the client it was made for.
+
+- **A sure match is never the wrong recording.** The client saves a sure match without showing it, so any doubt makes it `likely`: up to three candidates, each with a `reason` and a `why`, for the operator to confirm. Loosening a rule here has to keep that.
+- **Sure is the same title, the same acts, and lengths within `DURATION_SLACK_SEC`** (`recording-dedupe.ts`, the one rule for copies of a recording). An unknown length is never sure.
+- **The same acts means every one credited**, in any order, however joined, and whether the artist or the title names them. One act in common is only `artist`: "Levitating" (203.8 s) and "Levitating (feat. DaBaby)" (203.1 s) are two recordings, and "Fire" is not "Earth, Wind & Fire". The price is a look at a track whose tags leave a collaborator out. "Unknown Artist" and "Various Artists" are nobody.
+- **A title an act uses again and again** (`SHARED_TITLE`: "Intro", "Untitled", "Track 01", a movement named by its tempo) is sure only when the album is named and holds one of them; otherwise it is `album`.
+- **Titles lose only what names no other recording** (`SAME_TAKE`; the label list is shared with request matching in `name-labels.ts`): "Original Mix", "Radio Edit", a remaster, "Explicit", a file type, a bracketed year, a leading file number. Every other word counts, so a remix, live, clean or instrumental title is a `version` of the plain one however well the lengths agree. A featured credit moves from the title to the acts, unless it holds a version word ("feat. Y Instrumental"), when the title keeps it. Two different leading numbers ("1. Allegro", "3. Allegro") are never sure, and "C# Minor" is not "C Minor". "Artist - Title" is read as both when the artist is empty or one of those named.
+- **It folds with `requestName`, not `source-switch.identityText`**, which drops combining marks and so reads different Hindi or Punjabi words as one. A name with no letters or digits (";)") is compared as spelt.
+- **The crate is indexed and the library read past it** (`library.trackNameBatches`), so memory follows the crate. The scan reads the leading columns alone and gives up the thread every 10 ms; the wide row is read only for the tracks answered. `couldBeNear` rules most pairs out before an edit distance.
+- **Several copies are still sure**, and `copies` counts them: the title as written, then the credit, album, length, plain edition and bit rate choose one. When the track asked for and its copies are not all explicit or all clean they are likely instead: a copy's tag counts before its title, and a radio edit is a clean one.
+- Held rows and the station archive are left out; a never-play track is in the library, so it matches, with `blockedBy` set. Nothing is written, no model is called and the music server is not asked, so a file the mirror has not walked comes back missing.
+
+Pinned by `scripts/track-match.test.ts`.
+
 ## The playlist builder (`/admin/playlists`)
 
 The page opens on the crate, every playlist on the music server as a sleeve, and one

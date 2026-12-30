@@ -296,6 +296,13 @@ export async function* candidateFilterTrackBatches() {
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
 }
 
+// Every track's names and length, a page at a time. Held rows are left out, as
+// from candidateFilterTracks; a never-play track is in the library all the same.
+export async function* trackNameBatches() {
+  if (!loaded) return;
+  for await (const batch of db.trackNameBatches()) yield rejectHeld(batch);
+}
+
 export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {
   if (!language || !loaded) return [];
   return blocklist.rejectBlocked(db.songsByLanguage(language));

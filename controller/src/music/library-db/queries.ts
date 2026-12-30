@@ -514,6 +514,40 @@ export async function* candidateFilterTrackBatches(): AsyncGenerator<ReturnType<
   }
 }
 
+export interface TrackName {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  durationSec: number | null;
+}
+
+// Every track's names and length, for POST /library/match (track-match.ts), in
+// pages with a yield between them as candidateFilterTrackBatches reads its own.
+// These columns sit before the analysis JSON, so no overflow page is read.
+export async function* trackNameBatches(): AsyncGenerator<TrackName[]> {
+  const handle = requireDb();
+  const stmt = handle.prepare(`SELECT rowid AS name_rowid, id, title, artist, album, duration_sec AS durationSec
+    FROM tracks WHERE rowid > ? ORDER BY rowid LIMIT ?`);
+  let after = 0;
+  while (true) {
+    if (requireDb() !== handle) throw new Error('library-db reopened during a paged name scan');
+    const rows = stmt.all(after, CANDIDATE_FILTER_PAGE_ROWS) as Array<TrackName & { name_rowid: number }>;
+    if (!rows.length) return;
+    after = rows.at(-1)!.name_rowid;
+    yield rows;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+// The files' bit rates, for the ids that have one.
+export function bitRatesByIds(ids: readonly string[]): Map<string, number> {
+  if (!ids.length) return new Map();
+  const rows = requireDb().prepare('SELECT id, bit_rate FROM tracks WHERE bit_rate IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(ids)) as Array<{ id: string; bit_rate: number }>;
+  return new Map(rows.map((r) => [r.id, r.bit_rate]));
+}
+
 // A prepared artist episode's catalogue as the mirror holds it (#2333): every
 // row artist-credit.creditsArtist keeps (the track artist, or the first album
 // artist), and how much of the artist's albums the mirror covers, so

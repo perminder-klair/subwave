@@ -1119,6 +1119,47 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         },
       },
       {
+        method: 'POST',
+        path: '/library/match',
+        summary: 'Find a list of tracks in the library',
+        description:
+          'Which library track each of up to 500 tracks is, by title, artist and ' +
+          'length, in the order sent. It only reads. `sure` is the same title, the ' +
+          'same artists in any order and lengths within 2 seconds: "Original Mix", ' +
+          'a remaster or a file type in the title makes no difference, and any ' +
+          'other word (a remix, live, instrumental) or a featured artist only one ' +
+          'side names does. A title many albums share ("Intro") also needs its ' +
+          'album. `copies` counts the library\'s copies of it. `likely` holds up to three ' +
+          'candidates, best first, to be confirmed by a person: `reason` is ' +
+          '`length`, `no-length`, `version`, `title`, `artist`, `album` or ' +
+          '`explicit`, and `why` says it in words. `missing` is a track the ' +
+          'library does not hold, or has not read yet: `library` is how many tracks it has read. Tracks ' +
+          'are Library rows, a never-play track with its `blockedBy`. Only `title` ' +
+          'is required, and nothing sent is stored.',
+        auth: 'admin',
+        bodyExample: {
+          tracks: [
+            { title: 'Open Eye Signal (Original Mix)', artist: 'Jon Hopkins', album: 'Immunity', durationSec: 468 },
+            { title: 'Glue', artist: 'Bicep', durationSec: 362 },
+            { title: 'Not On This Station', artist: 'Nobody' },
+          ],
+        },
+        responseExample: {
+          library: 1413,
+          tracks: [
+            { match: 'sure', track: { id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity', duration: 468, blockedBy: null }, copies: 1 },
+            {
+              match: 'likely',
+              candidates: [{
+                track: { id: 'd4e5f6', title: 'Glue', artist: 'Bicep', album: 'Bicep', duration: 269, blockedBy: null },
+                reason: 'length', why: "Yours is 6:02, the station's is 4:29",
+              }],
+            },
+            { match: 'missing' },
+          ],
+        },
+      },
+      {
         method: 'GET',
         path: '/library/mixes',
         summary: 'What mixes after a track',
