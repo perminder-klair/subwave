@@ -676,6 +676,7 @@ export async function agenticTick(ctx) {
       // one (#2435); banter and programme beats keep their ducked delivery.
       const delivery = await queue.deliverExchange(exchange.lines, exchange.kind, {
         castNames: exchange.castNames, pauseTalkEligible: true,
+        streamLines: true, triggeredAtMs: now.getTime(),
       });
       // Losing the boundary is a stand-down, not a render failure (#2259).
       if (!delivery.accepted && delivery.reason === 'boundary-taken') {
@@ -860,8 +861,20 @@ export interface CapabilityRun {
 export async function runCapability(
   which,
   ctx,
-  { brief = null, persona = null, pauseTalkEligible = true, automaticHostSpeech = false, deliveryKind = null, programmeEvidence = null }:
-    { brief?: string | null; persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null; pauseTalkEligible?: boolean; automaticHostSpeech?: boolean; deliveryKind?: string | null; programmeEvidence?: ProgrammeFeatureEvidence | null } = {},
+  {
+    brief = null, persona = null, pauseTalkEligible = true,
+    automaticHostSpeech = false, deliveryKind = null, programmeEvidence = null,
+    deliveryTriggeredAtMs = Date.now(),
+  }:
+    {
+      brief?: string | null;
+      persona?: { id?: string; name?: string; skills?: string[]; tts?: unknown } | null;
+      pauseTalkEligible?: boolean;
+      automaticHostSpeech?: boolean;
+      deliveryKind?: string | null;
+      programmeEvidence?: ProgrammeFeatureEvidence | null;
+      deliveryTriggeredAtMs?: number;
+    } = {},
 ): Promise<CapabilityRun> {
   const cap = allCapabilities().find(c => c.kind === which || c.skill === which);
   if (!cap) throw new Error(`unknown skill: ${which}`);
@@ -935,6 +948,8 @@ export async function runCapability(
       hostSpeech: speechOwner.hostSpeech,
       minLines: programmeDialogue ? 4 : undefined,
       minSpeakers: programmeDialogue ? 2 : undefined,
+      streamLines: true,
+      triggeredAtMs: deliveryTriggeredAtMs,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.

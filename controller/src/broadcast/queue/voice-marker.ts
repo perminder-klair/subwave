@@ -13,7 +13,10 @@ export interface VoiceMarker {
   filename: string | null;
 }
 
-export const VOICE_MARKER_POLL_MS = 500;
+// A co-hosted continuation has only a 180 ms inter-speaker gap and may itself
+// be short. Poll quickly enough that a following turn cannot overwrite its
+// marker before the controller observes it.
+export const VOICE_MARKER_POLL_MS = 50;
 const POLL_MS = VOICE_MARKER_POLL_MS;
 // How long a segment waits for its own marker before giving up and reporting an
 // unknown air time. Generous: the normal lag is well under 2s, but a clip

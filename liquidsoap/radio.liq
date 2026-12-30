@@ -2356,6 +2356,7 @@ sfx_queue = request.queue(id="sfx_queue")
 # subwave_no_leadin="true" queues behind one already playing (an exchange
 # continuation line): the duck is down, so its lead-in would be dead air.
 leadin_path = "/sounds/leadin.wav"
+exchange_gap_path = "#{state_dir}/voice/exchange-gap.wav"
 has_leadin = file.exists(leadin_path)
 if has_leadin then
   log("Voice lead-in enabled: #{leadin_path}")
@@ -2371,6 +2372,9 @@ def poll_voice() =
       log("DJ says: #{contents}")
       if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
         ignore(voice_queue.push(request.create(leadin_path)))
+      end
+      if string.contains(substring='subwave_exchange_gap="true"', contents) and file.exists(exchange_gap_path) then
+        ignore(voice_queue.push(request.create(exchange_gap_path)))
       end
       ignore(voice_queue.push(request.create(contents)))
       write_pause_voice_accepted(contents)
@@ -2414,6 +2418,9 @@ def poll_intro() =
       if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
         leadin = if overlay then "annotate:subwave_jingle_overlay=\"true\",subwave_overlay_epoch=\"#{epoch}\",subwave_overlay_track_at=\"#{song_stamp}\":#{leadin_path}" else leadin_path end
         ignore(intro_queue.push(request.create(leadin)))
+      end
+      if string.contains(substring='subwave_exchange_gap="true"', contents) and file.exists(exchange_gap_path) then
+        ignore(intro_queue.push(request.create(exchange_gap_path)))
       end
       ignore(intro_queue.push(request.create(contents)))
     end

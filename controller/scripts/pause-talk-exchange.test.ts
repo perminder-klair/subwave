@@ -29,7 +29,7 @@ process.env.FAKE_PIPER_WAV = fakePiperWav;
 const { config } = await import('../src/config.js');
 const { PAUSE_TALK_COMMIT_FILE, writePauseTalkCommit, writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { exchangeWindowMs, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
+const { exchangeWindowMs, speechDurationMs, EXCHANGE_GAP_MS, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
 const { silenceDurationMs } = await import('../src/broadcast/pause-talk.js');
 const settings = await import('../src/settings.js');
 const { withTalkAir } = await import('../src/broadcast/talk-air.js');
@@ -222,17 +222,17 @@ test('an exchange is budgeted as its batch lays it out: one lead-in, one tail', 
   // The host's 1.2s line is long enough that the guest follows without a lead-in.
   const both = lines();
   const perLine = speechDurationMs(hostWav, both[0].text) + speechDurationMs(guestWav, both[1].text);
-  assert.equal(exchangeWindowMs(both), perLine - VOICE_LEADIN_MS - 700,
-    'a continuation adds only its clip: no lead-in, and no tail until the last line');
+  assert.equal(exchangeWindowMs(both), perLine - VOICE_LEADIN_MS - 700 + EXCHANGE_GAP_MS,
+    'a continuation adds only its clip and one short gap: one lead-in and one tail');
 
   // After a short line, or one whose length is only estimated, the next line
   // keeps its lead-in, as airVoiceExchange gives it one.
   const afterShort = [{ ...both[0], wavPath: shortWav }, both[1]];
   assert.equal(exchangeWindowMs(afterShort),
-    speechDurationMs(shortWav, '') + speechDurationMs(guestWav, '') - 700);
+    speechDurationMs(shortWav, '') + speechDurationMs(guestWav, '') - VOICE_LEADIN_MS - 700 + EXCHANGE_GAP_MS);
   const afterUnmeasured = [{ ...both[0], wavPath: join(root, 'missing.wav') }, both[1]];
   assert.equal(exchangeWindowMs(afterUnmeasured),
-    speechDurationMs(join(root, 'missing.wav'), both[0].text) + speechDurationMs(guestWav, '') - 700);
+    speechDurationMs(join(root, 'missing.wav'), both[0].text) + speechDurationMs(guestWav, '') - VOICE_LEADIN_MS - 700 + EXCHANGE_GAP_MS);
 });
 
 test('a line reaped before release disarms the break with nothing published', async () => {
@@ -387,6 +387,8 @@ test('a commit naming several clips without being an exchange is discarded', asy
 
 test('only an eligible exchange over the threshold takes a break; banter stays ducked', async () => {
   clearPauseProtocol();
+  const realSpeak = (queue as any)._speak;
+  (queue as any)._speak = async () => fakePiperWav;
   await settings.load();
   const personaId = settings.get().personas[0].id;
   const week: Record<number, string[]> = {};
@@ -449,6 +451,7 @@ test('only an eligible exchange over the threshold takes a break; banter stays d
     assert.equal((queue as any)._pendingVoice.pauseTalk, false, 'a show without pauseTalk stays ducked');
     queue.dropPendingVoice('test cleanup');
   } finally {
+    (queue as any)._speak = realSpeak;
     queue.senderBusy = false;
     queue.pendingForceDrain = false;
   }
@@ -458,7 +461,7 @@ test('only an eligible exchange over the threshold takes a break; banter stays d
 // ids rely on.
 test('the mixer reads a suffixed delivery id and acknowledges a continuation line', () => {
   const liq = readFileSync(new URL('../../liquidsoap/radio.liq', import.meta.url), 'utf8');
-  const extract = liq.match(/def pause_voice_delivery_id\(uri\) =\n\s*matches = string\.extract\(pattern="(.*)", uri\)/);
+  const extract = liq.match(/def pause_voice_delivery_id\(uri\) =\r?\n\s*matches = string\.extract\(pattern="(.*)", uri\)/);
   assert.ok(extract, 'pause_voice_delivery_id reads the id with string.extract');
   // The Liquidsoap string literal unescaped once gives the regex source.
   const pattern = new RegExp(extract[1].replace(/\\\\/g, '\\').replace(/\\"/g, '"'));

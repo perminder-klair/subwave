@@ -409,6 +409,17 @@ function exchangeText(lines: { persona: { id?: string; name?: string }; text: st
     .join('\n');
 }
 
+async function deliverProgrammeExchange(
+  queue: QueueApi,
+  lines: { persona: Persona; text: string }[],
+  kind: string,
+  opts: Parameters<QueueApi['deliverExchange']>[2],
+): Promise<Awaited<ReturnType<QueueApi['deliverExchange']>>> {
+  if (typeof queue.deliverExchange === 'function') return queue.deliverExchange(lines, kind, opts);
+  // Older test doubles expose only the established boolean API.
+  return { accepted: await queue.announceExchange(lines, kind, opts) };
+}
+
 // Gate-free intro core — also the manual /dj/segment runner (via scheduler's
 // wrapper, which re-marks the beat so the autonomous path never repeats it).
 // `deps` is the generator seam for tests, as PlanDeps is for the plan.
@@ -422,6 +433,7 @@ export async function runIntro(
   { automaticHostSpeech = false }: { automaticHostSpeech?: boolean } = {},
   { generateProgrammeIntro = dj.generateProgrammeIntro, generateProgrammeExchange = dj.generateProgrammeExchange }: IntroDeps = {},
 ): Promise<string | null> {
+  const triggeredAtMs = Date.now();
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
   if (!show?.programme) throw new Error('no programme show is on air');
@@ -450,13 +462,17 @@ export async function runIntro(
         // rendered, the rest of the dialog pipelining behind it — the atomic
         // render of a five-line exchange put the first word minutes into the
         // hour (queue.ts deliverExchangeStreaming).
-        if (lines && await queue.announceExchange(lines, 'programme-intro', {
+        const delivery = lines && await deliverProgrammeExchange(queue, lines, 'programme-intro', {
           castNames,
           minLines: episodeBrief ? 4 : undefined,
           minSpeakers: episodeBrief ? 2 : undefined,
-        })) {
+          streamLines: true,
+          triggeredAtMs,
+        });
+        if (delivery?.accepted) {
           return exchangeText(lines, castNames);
         }
+        if (delivery?.reason === 'deadline') return null;
       } catch (err) {
         queue.log('error', `Programme intro exchange failed, falling back solo: ${(err as Error).message}`);
       }
@@ -552,6 +568,7 @@ function programmeFeatureOutcome(
 // with the feature topic as the brief. A source rubric that cannot stand up its
 // external grounding stays silent; unrelated misses may use straight talk.
 export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourIndex = null, now = new Date(), automaticHostSpeech = false }: { hourIndex?: number | null; now?: Date; automaticHostSpeech?: boolean } = {}): Promise<string | null> {
+  const triggeredAtMs = Date.now();
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
   if (!show?.programme) throw new Error('no programme show is on air');
@@ -601,6 +618,7 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           automaticHostSpeech,
           deliveryKind: 'programme-feature',
           programmeEvidence,
+          deliveryTriggeredAtMs: triggeredAtMs,
         });
         if (run.sourceIssue === 'source_failure') {
           programmeFeatureOutcome(queue, {
@@ -727,6 +745,7 @@ export async function outroTick(queue: QueueApi, ctx: SessionContext, now = new 
 
 // Gate-free outro core.
 export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new Date(), { automaticHostSpeech = false }: { automaticHostSpeech?: boolean } = {}): Promise<string | null> {
+  const triggeredAtMs = Date.now();
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
   if (!show?.programme) throw new Error('no programme show is on air');
@@ -754,14 +773,18 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
         const lines = needsCta && spokenLines.length
           ? finalizeEpisodeLines(spokenLines, roster.host)
           : spokenLines;
-        if (lines && await queue.announceExchange(lines, 'programme-outro', {
+        const delivery = lines && await deliverProgrammeExchange(queue, lines, 'programme-outro', {
           castNames,
           minLines: episodeBrief ? 4 : undefined,
           minSpeakers: episodeBrief ? 2 : undefined,
-        })) {
+          streamLines: true,
+          triggeredAtMs,
+        });
+        if (delivery?.accepted) {
           if (needsCta) session.markProgrammeCtaQueued(now);
           return exchangeText(lines, castNames);
         }
+        if (delivery?.reason === 'deadline') return null;
       } catch (err) {
         queue.log('error', `Programme outro exchange failed, falling back solo: ${(err as Error).message}`);
       }

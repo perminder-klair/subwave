@@ -23,12 +23,10 @@
 //   * a prompt written inside a placement never reads the clock.
 //
 // Driven over HTTP against the real router with the mixer and TTS faked.
-// Needs ffmpeg, as voice-drop-placement does.
 //
 // Run: npm test -- placed-line
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -54,6 +52,7 @@ const { PLACED_DIR } = await import('../src/broadcast/voice-drop.js');
 const { newPlacement, placedLineStale, placementRefused, withPlacement, writingForLater } = await import('../src/broadcast/placed-line.js');
 const { buildContextLines } = await import('../src/llm/dj.js');
 const { getClockContext } = await import('../src/context.js');
+const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { default: express } = await import('express');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { router: publicRouter } = await import('../src/routes/public.js');
@@ -65,9 +64,11 @@ q.runPickCycle = () => {};
 q.handOverToCoast = () => {};
 q._considerIdRotationRecovery = async () => {};
 const realAirVoice = q._airVoice;
+const realAirExchange = q._airExchange;
 const realSpeak = q._speak;
 const realPlaySfx = q.playSfx;
 let aired: { wavPath: string; text: string; gainDb: number }[] = [];
+let exchangeAired: string[] = [];
 let sfxPlayed: string[] = [];
 
 const app = express();
@@ -78,6 +79,7 @@ const http = await listen(app);
 
 after(async () => {
   q._airVoice = realAirVoice;
+  q._airExchange = realAirExchange;
   q._speak = realSpeak;
   q.playSfx = realPlaySfx;
   await http.close();
@@ -87,10 +89,7 @@ after(async () => {
 });
 
 const tonePath = join(root, 'tone.wav');
-{
-  const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', tonePath]);
-  assert.equal(r.status, 0, r.stderr?.toString());
-}
+await writeSilentWav(tonePath, 1_000);
 
 type Row = Record<string, any>;
 const row = (id: string, extra: Row = {}): Row => ({
@@ -103,6 +102,14 @@ const post = async (path: string, body: unknown) => {
   const res = await fetch(`${http.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: res.status, body: await res.json() as any };
 };
+q._airExchange = async (
+  _path: string,
+  clips: Array<{ text: string; onQueued?: (q: { voiceId: string; clipMs: number; estimatedAirInMs: number }) => void }>,
+) => clips.map((clip, index) => {
+  exchangeAired.push(clip.text);
+  clip.onQueued?.({ voiceId: `placed-${index}`, clipMs: 1000, estimatedAirInMs: 0 });
+  return { voiceId: `placed-${index}`, clipMs: 1000, aired: Promise.resolve(Date.now()) };
+});
 const state = async () => (await (await fetch(`${http.url}/state`)).json()) as any;
 const rowOf = async (qid: string) => (await state()).upcoming.find((r: any) => r.qid === qid);
 const item = (qid: string) => queue.upcoming.find((i: any) => i.qid === qid) as any;
@@ -116,6 +123,7 @@ const context = () => ({
 let rendered = 0;
 beforeEach(() => {
   aired = [];
+  exchangeAired = [];
   sfxPlayed = [];
   queue.senderBusy = false;
   queue.current = null;
@@ -137,6 +145,19 @@ beforeEach(() => {
   };
   q.playSfx = async (name: string) => { sfxPlayed.push(name); };
   session.start(context());
+});
+
+test('a continuous placed exchange airs as one batch in stored speaker order', async () => {
+  const placement = newPlacement('q-C', 'segment');
+  const outcome = await withPlacement(placement, () => queue.deliverExchange([
+    { persona: { id: 'h', name: 'Host' } as any, text: 'First line.' },
+    { persona: { id: 'g', name: 'Guest' } as any, text: 'Second line.' },
+  ], 'programme-feature', { streamLines: true }));
+  assert.equal(outcome.accepted, true);
+  assert.equal(aired.length, 0);
+  await queue.airIntro(item('q-C'), null);
+  assert.deepEqual(exchangeAired, ['First line.', 'Second line.']);
+  assert.equal(aired.length, 0, 'the exchange never falls through to per-line voice handoffs');
 });
 
 test('a raw say placed before a row shows on it without its words, and nothing airs yet', async () => {
@@ -261,12 +282,13 @@ test('an exchange places every line under one id, shows as one entry, and comes 
   const outcome = await withPlacement(placement, () => queue.deliverExchange([
     { persona: { id: 'h', name: 'Host' } as any, text: 'First line.' },
     { persona: { id: 'g', name: 'Guest' } as any, text: 'Second line.' },
-  ], 'banter'));
+  ], 'banter', { streamLines: true }));
   assert.equal(outcome.accepted, true);
   assert.equal(placement.outcome?.ok, true);
   const drops = item('q-C').drops;
   assert.equal(drops.length, 2);
   assert.ok(drops.every((d: any) => d.id === placement.id));
+  assert.ok(drops.every((d: any) => d.line.continuous), 'the placed press keeps its continuous air contract');
   const shown = (await rowOf('q-C')).drops;
   assert.equal(shown.length, 1);
   assert.equal(shown[0].kind, 'segment');

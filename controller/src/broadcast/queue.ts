@@ -209,6 +209,7 @@ import {
   VOICE_HOLD_MAX_MS,
   airVoice,
   airVoiceExchange,
+  airVoiceExchangeStreaming,
   batchExchangeDelivery,
   voiceBusy,
   measuredClipDurationMs,
@@ -216,6 +217,7 @@ import {
   speechDurationMs,
   paddedSpeechMs,
   exchangeWindowMs,
+  estimatedExchangeWindowMs,
   writeHandoff,
   handoffsLanded,
   jingleAiredAtMs,
@@ -227,6 +229,11 @@ import {
   type QueuedVoice,
   type VoiceHandoff,
 } from './queue/voice-io.js';
+import {
+  exchangeCompletesInTime,
+  exchangeDeliveryDeadline,
+  exchangeFirstVoiceInTime,
+} from './exchange-delivery-policy.js';
 import { awaitIntroRender, IntroRenderTracker } from './queue/intro-render.js';
 import { playSource } from './play-source-policy.js';
 import { notifyQueued, notifySpoken } from './voice-events.js';
@@ -343,6 +350,8 @@ interface PendingVoice {
   /** Whether the clips are lines of one multi-voice exchange, which decides the
    *  attribution they air under and the single webhook they owe. */
   exchange: boolean;
+  /** Programme/co-hosted delivery that must keep one continuous voice chain. */
+  continuous?: boolean;
   /** Enqueue time — the anchor for both the stale drop and the planner's hold. */
   t: number;
   /** A show opted this long skill segment into a real silent break. */
@@ -391,6 +400,8 @@ interface PendingVoice {
   /** Do not air before this instant, even if an estimated final track ends
    * early. Used only by a between-tracks show handoff. */
   notBefore?: number | null;
+  /** Absolute freshness deadline; a late boundary drops rather than airs. */
+  notAfter?: number | null;
   /** Present only for ordinary automatic speech owned by the active show's host. */
   hostSpeech?: HostSpeechStamp | null;
 }
@@ -454,7 +465,7 @@ export interface ExchangeOutcome {
   accepted: boolean;
   /** Why it was not accepted, when the caller acts on the cause: see
    *  Queue.deliverExchange. Absent for a render failure. */
-  reason?: 'boundary-taken' | 'host-stale' | 'shape-invalid';
+  reason?: 'boundary-taken' | 'host-stale' | 'shape-invalid' | 'deadline';
 }
 
 /** Why model-written speech was dropped before TTS: 'stand-in' = the line was a
@@ -670,6 +681,7 @@ class Queue {
   // An exchange airs as one batch so the mixer's voice queue never drains
   // between speakers — see airVoiceExchange.
   _airExchange = airVoiceExchange;
+  _airExchangeStreaming = airVoiceExchangeStreaming;
   _considerIdRotationRecovery = async (track: Track) => {
     // Dynamic import keeps queue <-> tagger ownership acyclic at module init.
     const { considerIdRotationRecovery } = await import('./tagger.js');
@@ -3488,10 +3500,11 @@ class Queue {
     }
   }
 
-  // Air a short multi-voice exchange (guest-show banter): every line renders
-  // to a WAV FIRST — all-or-nothing, so a TTS failure can't strand half a
-  // conversation on air. `djBehaviour.holdDuckBetweenSpeakers` then picks how
-  // the clips are delivered, and the two shapes are the point of the setting.
+  // Air a short multi-voice exchange. The established path renders the whole
+  // conversation first. `streamLines` validates the whole script, renders the
+  // opener, then fans out the remaining speaker voices and hands them to one
+  // continuous mixer reservation. A render that misses its deadline is never
+  // published late.
   //
   // On (and once the mixer writes voice markers, see batchExchangeDelivery):
   // ONE batch on the serialized say.txt voice chain. Each line keeps its own
@@ -3499,8 +3512,8 @@ class Queue {
   // handoff is written as soon as line N is consumed, not when line N finishes
   // playing. The mixer's voice queue therefore never empties, so its duck stays
   // down for the whole conversation, and a continuation line skips the silent
-  // lead-in (airVoiceExchange says when it keeps it): what is left between two
-  // speakers is the clips' own padding.
+  // lead-in; a 180 ms continuation gap keeps the exchange natural without a
+  // second duck ramp.
   //
   // Off (the default): one handoff per line, each waiting for the previous
   // line's playback hold. The queue drains between speakers, the music ramps
@@ -3509,7 +3522,7 @@ class Queue {
   //
   // Each line is booth-logged speaker-prefixed and appended to the session
   // tagged with its speaker, so windowMessages names a guest's words as theirs.
-  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null; minLines?: number; minSpeakers?: number } = {}): Promise<boolean> {
+  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null; minLines?: number; minSpeakers?: number; triggeredAtMs?: number } = {}): Promise<boolean> {
     return (await this.deliverExchange(lines, kind, opts)).accepted;
   }
 
@@ -3527,7 +3540,18 @@ class Queue {
   async deliverExchange(
     lines: { persona: Persona; text: string }[],
     kind = 'banter',
-    { castNames = [], pauseTalkEligible = false, streamLines = false, hostSpeech = null, minLines = 0, minSpeakers = 0 }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean; hostSpeech?: HostSpeechStamp | null; minLines?: number; minSpeakers?: number } = {},
+    {
+      castNames = [], pauseTalkEligible = false, streamLines = false,
+      hostSpeech = null, minLines = 0, minSpeakers = 0, triggeredAtMs = Date.now(),
+    }: {
+      castNames?: readonly string[];
+      pauseTalkEligible?: boolean;
+      streamLines?: boolean;
+      hostSpeech?: HostSpeechStamp | null;
+      minLines?: number;
+      minSpeakers?: number;
+      triggeredAtMs?: number;
+    } = {},
   ): Promise<ExchangeOutcome> {
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
       return { accepted: false, reason: 'host-stale' };
@@ -3535,17 +3559,6 @@ class Queue {
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff has already claimed this boundary`);
       return { accepted: false, reason: 'boundary-taken' };
-    }
-    // The programme intro cannot pay the atomic render's wall clock: every
-    // line rendered through a serializing TTS engine before the first one
-    // aired put the show's opening minutes into the hour. streamLines
-    // pipelines instead — line 1 airs the moment it is rendered, line N+1
-    // renders while line N plays. The cost is the atomic render itself: a
-    // mid-exchange engine failure strands the lines after it, logged at the
-    // line, never on air. Only an immediate-talk context takes it; a
-    // boundary-deferred intro keeps the atomic path.
-    if (streamLines && currentTalkAir() === 'immediate' && !minLines && !minSpeakers) {
-      return this.deliverExchangeStreaming(lines, kind, { castNames, hostSpeech });
     }
     const speakable: { persona: Persona; text: string }[] = [];
     // The whole cast, not just the line's own speaker: a model that prefixes a
@@ -3563,17 +3576,37 @@ class Queue {
         return { accepted: false, reason: 'shape-invalid' };
       }
       if (!speakable.length) return { accepted: false };
-      const rendered: { persona: Persona; text: string; wavPath: string }[] = [];
-      // Each clip owns its speaker's gain, attribution and live-edge marker.
-      // Conversational batching must preserve those before it can air here.
-      for (const l of speakable) {
-        const text = l.text;
-        const wavPath = await this._speak(text, { kind, persona: l.persona });
-        rendered.push({ ...l, text, wavPath });
+      const deadline = exchangeDeliveryDeadline(kind, triggeredAtMs);
+      if (!exchangeFirstVoiceInTime(deadline, HANDOFF_TO_AIR_MS)
+          || !exchangeCompletesInTime(deadline, HANDOFF_TO_AIR_MS + estimatedExchangeWindowMs(speakable))) {
+        this.log('scheduler', `Dropped ${kind} exchange — it cannot meet its voice-delivery deadline`);
+        return { accepted: false, reason: 'deadline' };
+      }
+      if (streamLines && currentTalkAir() === 'immediate' && !currentPlacement()) {
+        return this.deliverExchangeStreaming(speakable, kind, {
+          castNames, hostSpeech, deadline,
+        });
+      }
+      const renderLine = (l: { persona: Persona; text: string }) =>
+        this._speak(l.text, { kind, persona: l.persona })
+          .then(wavPath => ({ ...l, wavPath }));
+      // A boundary-deferred exchange still renders all voices in parallel. It
+      // cannot air early, but it must not pay serial TTS startup for its cast.
+      const rendered = await (streamLines
+        ? Promise.all(speakable.map(renderLine))
+        : (async () => {
+            const out: { persona: Persona; text: string; wavPath: string }[] = [];
+            for (const line of speakable) out.push(await renderLine(line));
+            return out;
+          })());
+      if (!exchangeFirstVoiceInTime(deadline, HANDOFF_TO_AIR_MS)
+          || !exchangeCompletesInTime(deadline, HANDOFF_TO_AIR_MS + exchangeWindowMs(rendered))) {
+        this.log('scheduler', `Dropped ${kind} exchange — TTS completed too late for its delivery deadline`);
+        return { accepted: false, reason: 'deadline' };
       }
       if (!rendered.length) return { accepted: false };
       return this.finishExchangeDelivery(rendered, kind, {
-        pauseTalkEligible, hostSpeech,
+        pauseTalkEligible, hostSpeech, continuous: streamLines, deadline,
       });
     } catch (err) {
       this.log('error', `Exchange render failed: ${(err as Error).message}`);
@@ -3584,7 +3617,15 @@ class Queue {
   async finishExchangeDelivery(
     rendered: { persona: Persona; text: string; wavPath: string }[],
     kind: string,
-    { pauseTalkEligible = false, hostSpeech = null }: { pauseTalkEligible?: boolean; hostSpeech?: HostSpeechStamp | null } = {},
+    {
+      pauseTalkEligible = false, hostSpeech = null, continuous = false,
+      deadline = null,
+    }: {
+      pauseTalkEligible?: boolean;
+      hostSpeech?: HostSpeechStamp | null;
+      continuous?: boolean;
+      deadline?: ReturnType<typeof exchangeDeliveryDeadline> | null;
+    } = {},
   ): Promise<ExchangeOutcome> {
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
       return { accepted: false, reason: 'host-stale' };
@@ -3598,6 +3639,8 @@ class Queue {
         return {
           kind, text: l.text, persona: l.persona, meta: seg.meta, wavPath: l.wavPath,
           gainDb: voiceGainDb(kind, l.persona), logText: seg.logText, legacy: seg.legacy, noClockClaim: false,
+          notAfter: deadline?.completeByMs ?? null,
+          continuous,
         };
       }));
       return { accepted: placed };
@@ -3617,7 +3660,10 @@ class Queue {
       const held = this.holdForNextTrack(
         kind,
         rendered.map(l => ({ text: l.text, wavPath: l.wavPath, persona: l.persona, meta: {} })),
-        { exchange: true, pauseTalk: true, hostSpeech },
+        {
+          exchange: true, pauseTalk: true, hostSpeech,
+          continuous, notAfter: deadline?.completeByMs ?? null,
+        },
       );
       if (!held) return { accepted: false, reason: 'boundary-taken' };
       void this.drainToLiquidsoap();
@@ -3635,7 +3681,13 @@ class Queue {
           meta: {},
           settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
         })),
-        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null, hostSpeech },
+        {
+          exchange: true,
+          notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null,
+          notAfter: deadline?.completeByMs ?? null,
+          hostSpeech,
+          continuous,
+        },
       );
       // rendered is non-empty, so a refusal here is the boundary: a clip
       // already waiting, or a committed pause-and-talk break.
@@ -3647,7 +3699,7 @@ class Queue {
     }));
     // An operator's segment or skill rides the exchange's first line.
     segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
-    if (!batchExchangeDelivery()) {
+    if (!continuous && !batchExchangeDelivery()) {
       for (const [index, l] of rendered.entries()) {
         if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
           return { accepted: false, reason: 'host-stale' };
@@ -3683,6 +3735,7 @@ class Queue {
     }
     let droppedForHandoff = false;
     let staleForHost = false;
+    let staleForDeadline = false;
     let handoffs: (VoiceHandoff | null)[];
     try {
       handoffs = await this._airExchange(
@@ -3697,6 +3750,11 @@ class Queue {
           // The handoff can claim the boundary while the exchange is being
           // written out; the lines that already landed still air and log.
           beforeWrite: () => {
+            if (deadline && !exchangeCompletesInTime(deadline, exchangeWindowMs(rendered))) {
+              staleForDeadline = true;
+              this.log('scheduler', `Dropped ${kind} exchange — it exceeded its completion deadline`);
+              return false;
+            }
             if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
               staleForHost = true;
               return false;
@@ -3718,7 +3776,8 @@ class Queue {
     for (const [index, handoff] of handoffs.entries()) {
       if (handoff) this.onSpoken(handoff, segs[index]);
     }
-    if (staleForHost) return { accepted: false, reason: 'host-stale' };
+    if (staleForDeadline) return { accepted: handoffs.some(Boolean), reason: handoffs.some(Boolean) ? undefined : 'deadline' };
+    if (staleForHost) return { accepted: handoffs.some(Boolean), reason: handoffs.some(Boolean) ? undefined : 'host-stale' };
     if (droppedForHandoff) return { accepted: false, reason: 'boundary-taken' };
     // One webhook for the whole exchange — per-line events would read as five
     // separate segments to a Discord pipe.
@@ -3737,56 +3796,113 @@ class Queue {
   async deliverExchangeStreaming(
     lines: { persona: Persona; text: string }[],
     kind: string,
-    { castNames = [], hostSpeech = null }: { castNames?: readonly string[]; hostSpeech?: HostSpeechStamp | null } = {},
+    {
+      castNames = [], hostSpeech = null,
+      deadline = exchangeDeliveryDeadline(kind),
+    }: {
+      castNames?: readonly string[];
+      hostSpeech?: HostSpeechStamp | null;
+      deadline?: ReturnType<typeof exchangeDeliveryDeadline>;
+    } = {},
   ): Promise<ExchangeOutcome> {
     if (!lines.length) return { accepted: false };
     const knownNames = [...castNames, ...lines.map(l => l.persona?.name).filter(Boolean) as string[]];
-    const renderLine = (l: { persona: Persona; text: string }): Promise<{ text: string; wavPath: string }> => {
+    const renderLine = (l: { persona: Persona; text: string }): Promise<{ persona: Persona; text: string; wavPath: string }> => {
       const text = this.speakable(stripSpeakerLabel(l.text || '', knownNames), kind, { persona: l.persona, cast: lines.map(c => c.persona) });
       if (!text) return Promise.reject(new Error('nothing speakable in the line'));
-      return this._speak(text, { kind, persona: l.persona }).then(wavPath => ({ text, wavPath }));
+      return this._speak(text, { kind, persona: l.persona })
+        .then(wavPath => ({ persona: l.persona, text, wavPath }));
     };
-    // Line 1's render is already running; each aired line kicks the next one
-    // off first, so the engine works through the conversation while the booth
-    // plays it.
-    let next = renderLine(lines[0]);
+    let first: Awaited<ReturnType<typeof renderLine>>;
+    try {
+      first = await renderLine(lines[0]);
+    } catch (err) {
+      this.log('error', `Exchange opening failed to render: ${(err as Error).message}`);
+      return { accepted: false };
+    }
+    if (!exchangeFirstVoiceInTime(deadline, HANDOFF_TO_AIR_MS)
+        || !exchangeCompletesInTime(deadline, HANDOFF_TO_AIR_MS + estimatedExchangeWindowMs(lines))) {
+      this.log('scheduler', `Dropped ${kind} exchange — the opening render missed its delivery deadline`);
+      return { accepted: false, reason: 'deadline' };
+    }
+    // The first rendered turn is the only serial cost. Every remaining voice
+    // renders concurrently while that line is handed to the mixer.
+    const rendered = [
+      Promise.resolve(first),
+      ...lines.slice(1).map(renderLine),
+    ];
+    const segs = lines.map(line => exchangeSegment(line, kind));
+    let stopReason: ExchangeOutcome['reason'];
+    let prepareIndex = 0;
+    let writeIndex = 0;
+    const clips = rendered.map((pending, index) => pending.then(clip => ({
+      ...clip,
+      gainDb: voiceGainDb(kind, clip.persona),
+      onQueued: (q: QueuedVoice) => this.onQueued(q, segs[index]),
+    })));
+    let handoffs: (VoiceHandoff | null)[];
+    try {
+      handoffs = await this._airExchangeStreaming(
+        config.liquidsoap.sayFile,
+        clips,
+        {
+          beforePrepare: (_index, clip) => {
+            prepareIndex++;
+            if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
+              stopReason = 'host-stale';
+              return false;
+            }
+            if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
+              stopReason = 'boundary-taken';
+              return false;
+            }
+            const remaining = clipDurationMs(clip.wavPath, clip.text)
+              + estimatedExchangeWindowMs(lines.slice(prepareIndex));
+            if (!exchangeCompletesInTime(deadline, remaining)) {
+              stopReason = 'deadline';
+              this.log('scheduler', `Stopped ${kind} exchange — turn ${prepareIndex} would complete after its deadline`);
+              return false;
+            }
+            return true;
+          },
+          beforeWrite: () => {
+            const index = writeIndex++;
+            if (index === 0 && !exchangeFirstVoiceInTime(deadline, HANDOFF_TO_AIR_MS)) {
+              stopReason = 'deadline';
+              return false;
+            }
+            if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
+              stopReason = 'host-stale';
+              return false;
+            }
+            if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
+              stopReason = 'boundary-taken';
+              return false;
+            }
+            return true;
+          },
+          onWriteError: err => this.log('error', `Exchange line failed to air: ${(err as Error).message}`),
+        },
+      );
+    } catch (err) {
+      this.log('error', `Streaming exchange failed: ${(err as Error).message}`);
+      return { accepted: false };
+    }
     const aired: { persona: Persona; text: string }[] = [];
-    for (const [index, l] of lines.entries()) {
-      let clip: { text: string; wavPath: string };
-      try {
-        if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
-          return { accepted: false, reason: 'host-stale' };
-        }
-        clip = await next;
-      } catch (err) {
-        this.log('error', `Exchange line ${index + 1}/${lines.length} failed to render — earlier lines stay aired, the rest of the dialog is cut: ${(err as Error).message}`);
-        break;
-      }
-      if (index + 1 < lines.length) next = renderLine(lines[index + 1]);
-      if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
-        this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
-        return { accepted: false, reason: 'boundary-taken' };
-      }
-      if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
-        return { accepted: false, reason: 'host-stale' };
-      }
-      const seg: SegmentDesc = exchangeSegment({ ...l, text: clip.text }, kind);
-      try {
-        const handoff = await this._airVoice(config.liquidsoap.sayFile, clip.wavPath, clip.text, voiceGainDb(kind, l.persona), {
-          onQueued: q => this.onQueued(q, seg),
-        });
-        this.onSpoken(handoff, seg);
-        aired.push({ persona: l.persona, text: clip.text });
-      } catch (err) {
-        this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
+    for (const [index, handoff] of handoffs.entries()) {
+      if (!handoff) continue;
+      const line = await rendered[index].catch(() => null);
+      if (line) {
+        this.onSpoken(handoff, segs[index]);
+        aired.push({ persona: line.persona, text: line.text });
       }
     }
-    if (!aired.length) return { accepted: false };
+    if (!aired.length) return { accepted: false, reason: stopReason };
     webhooks.notify('dj.say', {
       text: aired.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
       kind,
     });
-    return { accepted: true };
+    return stopReason ? { accepted: true, reason: stopReason } : { accepted: true };
   }
 
   // Defer a spoken segment to the NEXT track boundary. Used for station idents:
@@ -3868,7 +3984,9 @@ class Queue {
       sfx: selectedSfx = null,
       onCompleted,
       notBefore = null,
+      notAfter = null,
       hostSpeech = null,
+      continuous = false,
     }: {
       exchange?: boolean;
       daypart?: string | null;
@@ -3877,7 +3995,9 @@ class Queue {
       sfx?: string | null;
       onCompleted?: (aired: boolean) => void;
       notBefore?: number | null;
+      notAfter?: number | null;
       hostSpeech?: HostSpeechStamp | null;
+      continuous?: boolean;
     } = {},
   ): boolean {
     if (!clips.length) return false;
@@ -3920,7 +4040,9 @@ class Queue {
       sfx: selectedSfx,
       onCompleted,
       notBefore,
+      notAfter,
       hostSpeech,
+      continuous,
     };
     if (kind === 'handoff' && notBefore != null) {
       this.armHandoffBoundaryFallback(this._pendingVoice);
@@ -4161,6 +4283,10 @@ class Queue {
       this.log('scheduler', `Holding ${p.kind} — the show boundary has not arrived`);
       return;
     }
+    if (p.notAfter != null && Date.now() >= p.notAfter) {
+      this.dropPendingVoice('the exchange missed its completion deadline');
+      return;
+    }
     // Staleness first: a clip too old to air is dropped outright rather than
     // held again below, so a busy stretch can't keep re-deferring a dead ident.
     if (pendingVoiceStale(p.t, Date.now())) {
@@ -4257,7 +4383,9 @@ class Queue {
       // segment and airs back-to-back, so what has to fit the runway is the sum.
       // speechDurationMs (clip + lead-in + duck tail) is the same figure the bed
       // decision budgets a link at, so the two agree about one clip.
-      const clipMs = p.clips.reduce((sum, c) => sum + speechDurationMs(c.wavPath, c.text), 0);
+      const clipMs = p.exchange
+        ? exchangeWindowMs(p.clips)
+        : p.clips.reduce((sum, c) => sum + speechDurationMs(c.wavPath, c.text), 0);
       if (!segmentFitsRunway(clipMs, runwayMs)) {
         this.log('scheduler',
           // runwayMs is necessarily finite here — null (unknown) and Infinity
@@ -4307,7 +4435,7 @@ class Queue {
         }
       : { kind: p.kind, channel: 'intro', text: clip.text, meta: clip.meta, persona: clip.persona };
     const segs = clips.map(segFor);
-    if (p.exchange && batchExchangeDelivery()) {
+    if (p.exchange && (p.continuous || batchExchangeDelivery())) {
       // One batch for the conversation, so the intro queue never drains between
       // speakers and the light duck stays down for the whole exchange. A
       // per-line handoff after the playback hold let the music ramp up and back
@@ -4537,7 +4665,71 @@ class Queue {
     const liveDaypart = getClockContext().spokenDaypart;
     const liveSessionId = session.getSession()?.id ?? null;
     const skipped = new Set<string>();
-    for (const drop of item.drops ?? []) {
+    const drops = item.drops ?? [];
+    for (let cursor = 0; cursor < drops.length;) {
+      const drop = drops[cursor];
+      const pressDrops: PlacedDrop[] = [drop];
+      if (drop.line?.continuous) {
+        for (let next = cursor + 1; next < drops.length; next++) {
+          if (drops[next].id !== drop.id || !drops[next].line?.continuous) break;
+          pressDrops.push(drops[next]);
+        }
+      }
+      cursor += pressDrops.length;
+      if (skipped.has(drop.id)) continue;
+      if (pressDrops.length > 1) {
+        if (pressDrops.some(candidate => !existsSync(candidate.wavPath))) {
+          skipped.add(drop.id);
+          this.log('error', `A line placed before "${item.track?.title}" lost its file, so the exchange did not air`);
+          continue;
+        }
+        const stale = pressDrops.map(candidate => candidate.line
+          ? placedLineStale(candidate.line, {
+              daypart: liveDaypart,
+              sessionId: liveSessionId,
+              hostCurrent: session.isHostSpeechCurrent(candidate.line.hostSpeech),
+              nowMs: Date.now(),
+            })
+          : null).find(Boolean);
+        if (stale) {
+          skipped.add(drop.id);
+          this.log('scheduler', `A line placed before "${item.track?.title}" did not air: ${stale}`);
+          continue;
+        }
+        const first = pressDrops[0].line!;
+        const kind = first.kind;
+        const channel = voiceChannelFor(kind, { overBed });
+        const targetFile = channel === 'intro' ? config.liquidsoap.introFile : config.liquidsoap.sayFile;
+        const segs: SegmentDesc[] = pressDrops.map(candidate => {
+          const line = candidate.line!;
+          return {
+            kind, channel, text: line.text, meta: line.meta, persona: line.persona as Persona | null,
+            ...(line.logText ? { logText: line.logText } : {}),
+            ...(line.legacy === false ? { legacy: false } : {}),
+          };
+        });
+        try {
+          const handoffs = await this._airExchange(
+            targetFile,
+            pressDrops.map((candidate, index) => ({
+              wavPath: candidate.wavPath,
+              text: candidate.line!.text,
+              gainDb: candidate.line!.gainDb,
+              onQueued: q => this.onQueued(q, segs[index]),
+            })),
+          );
+          for (const [index, handoff] of handoffs.entries()) {
+            if (handoff) void this.onSpoken(handoff, segs[index]);
+          }
+          if (first.sfx) {
+            void this.playSfx(first.sfx, { underVoice: true })
+              .catch(err => this.log('error', `Sound effect under a placed line failed: ${(err as Error).message}`));
+          }
+        } catch (err) {
+          this.log('error', `Air placed exchange failed: ${(err as Error).message}`);
+        }
+        continue;
+      }
       const line = drop.line;
       const what = line ? 'A line' : 'A voice drop';
       if (skipped.has(drop.id)) continue;
@@ -4546,7 +4738,12 @@ class Queue {
         continue;
       }
       const stale = line
-        ? placedLineStale(line, { daypart: liveDaypart, sessionId: liveSessionId, hostCurrent: session.isHostSpeechCurrent(line.hostSpeech) })
+        ? placedLineStale(line, {
+            daypart: liveDaypart,
+            sessionId: liveSessionId,
+            hostCurrent: session.isHostSpeechCurrent(line.hostSpeech),
+            nowMs: Date.now(),
+          })
         : null;
       if (stale) {
         // The whole press goes: half an exchange is not a line.
@@ -4816,6 +5013,8 @@ class Queue {
     lines: {
       kind: string; text: string; persona: { id?: string; name?: string } | null; meta: Record<string, unknown>;
       wavPath: string; gainDb: number; sfx?: string | null; logText?: string | null; legacy?: boolean; noClockClaim: boolean;
+      notAfter?: number | null;
+      continuous?: boolean;
     }[],
   ): Promise<boolean> {
     if (placing.outcome && !placing.outcome.ok) return false;
@@ -4849,6 +5048,8 @@ class Queue {
           daypart: l.noClockClaim ? null : liveDaypart,
           sessionId,
           hostSpeech,
+          notAfter: l.notAfter ?? null,
+          ...(l.continuous ? { continuous: true } : {}),
         };
         drops.push({
           id: placing.id, wavPath, durationSec: clipDurationMs(wavPath, l.text) / 1000,

@@ -902,6 +902,7 @@ export async function runLink() {
 // one-person exchange can't exist.
 export async function runBanter() {
   return withTrace({ kind: 'banter' }, async () => {
+    const triggeredAtMs = Date.now();
     const { host, guests, show } = settings.getOnAirRoster();
     if (!host || !guests.length) {
       throw new Error('banter needs a show with guest co-hosts on air');
@@ -923,6 +924,8 @@ export async function runBanter() {
       castNames,
       minLines: episodeBrief ? 4 : undefined,
       minSpeakers: episodeBrief ? 2 : undefined,
+      streamLines: true,
+      triggeredAtMs,
     });
     const spoken = withoutStandIns(lines as { persona: { name: string }; text: string }[], castNames);
     // Every line was a stand-in: the gate dropped them and the booth log says

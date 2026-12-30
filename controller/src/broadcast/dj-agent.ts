@@ -2464,6 +2464,7 @@ export interface HandoffDeps {
 const handoffRuns = new Set<string>();
 
 export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps = {}): Promise<void> {
+  const triggeredAtMs = Date.now();
   const generateSignoff = deps.generateSignoff ?? dj.generateSignoff;
   const generateHandoffGreeting = deps.generateHandoffGreeting ?? dj.generateHandoffGreeting;
   const pending = session.pendingHandoff();
@@ -2606,7 +2607,7 @@ export async function runPersonaHandoff(queue: any, ctx: any, deps: HandoffDeps 
       aired = await queue.announceExchange([
         { persona: personaOut, text: signoffText },
         { persona: personaIn, text: greeting },
-      ], 'handoff');
+      ], 'handoff', { streamLines: true, triggeredAtMs });
     } else if (signoffText) {
       const outcome = await queue.announce(signoffText, 'handoff', {
         persona: personaOut, meta: { personaId: personaOut.id, personaName: personaOut.name },

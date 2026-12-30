@@ -18,7 +18,7 @@ const { withTalkAir } = await import('../src/broadcast/talk-air.js');
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 
 const wav = join(root, 'provider.wav');
-await writeSilentWav(wav, 30_000);
+await writeSilentWav(wav, 15_000);
 const data = readFileSync(wav).toString('base64');
 const template = settings.get().personas[0];
 const outgoing = { ...template, id: 'p_outgoing', name: 'Outgoing', tts: { ...template.tts, engine: 'gemini', voice: 'Puck', gainDb: 0 } };
@@ -61,8 +61,8 @@ test('two Gemini speakers retain gain and attribution, and only the final marker
     return clips.map((clip, index) => {
       const voiceId = `line-${index}`;
       deliveries.push({ path: clip.wavPath, text: clip.text, gain: clip.gainDb, voiceId });
-      clip.onQueued?.({ voiceId, clipMs: 30_000, estimatedAirInMs: 0 });
-      return { voiceId, clipMs: 30_000, aired: awaitVoiceAir(voiceId) };
+      clip.onQueued?.({ voiceId, clipMs: 15_000, estimatedAirInMs: 0 });
+      return { voiceId, clipMs: 15_000, aired: awaitVoiceAir(voiceId) };
     });
   });
   assert.equal(await queue.announceExchange(lines, 'handoff'), true);
@@ -77,16 +77,16 @@ test('two Gemini speakers retain gain and attribution, and only the final marker
   pollVoiceMarker();
   assert.equal(await completed[0], true);
   assert.equal(session.getSession()?.handoffAired, undefined, 'outgoing start cannot settle the incoming greeting');
-  writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: deliveries[1].voiceId, startedAt: (at + 30_000) / 1000 }));
+  writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: deliveries[1].voiceId, startedAt: (at + 15_000) / 1000 }));
   pollVoiceMarker();
   assert.equal(await completed[1], true);
   assert.equal(session.getSession()?.handoffAired, true);
   const turns = session.getSession()!.messages.filter(m => m.role === 'segment');
   assert.deepEqual(turns.map(m => m.meta?.personaId), [outgoing.id, incoming.id]);
   assert.deepEqual(turns.map(m => m.text), ['Goodbye.', 'Hello.']);
-  assert.deepEqual(turns.map(m => m.meta?.airedAt), [new Date(at).toISOString(), new Date(at + 30_000).toISOString()]);
+  assert.deepEqual(turns.map(m => m.meta?.airedAt), [new Date(at).toISOString(), new Date(at + 15_000).toISOString()]);
   // The clip length rides on the turn so a player knows when the words end (#1848).
-  assert.deepEqual(turns.map(m => m.meta?.durationMs), [30_000, 30_000]);
+  assert.deepEqual(turns.map(m => m.meta?.durationMs), [15_000, 15_000]);
 });
 
 test('a deferred Gemini handoff holds individual speakers and final-line settlement', async t => {

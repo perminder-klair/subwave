@@ -387,4 +387,8 @@ export interface PlacedLine {
   /** The show and host epoch the words were written in, or null outside a
    *  scheduled show. A host change at air: dropped. */
   hostSpeech?: HostSpeechStamp | null;
+  /** Absolute freshness deadline for a generated exchange, if one applies. */
+  notAfter?: number | null;
+  /** This placed turn belongs to one continuous multi-speaker exchange. */
+  continuous?: boolean;
 }

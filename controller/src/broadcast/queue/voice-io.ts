@@ -9,9 +9,10 @@ import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
 import * as settings from '../../settings.js';
 import { sleep, type Interposed, type JingleSeamMarker } from './pure.js';
-import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS, VOICE_MARKER_POLL_MS } from './voice-marker.js';
+import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS } from './voice-marker.js';
 import { mpegLayer3Frame, mp3FrameOffset } from '../../audio/mp3-frames.js';
 import { levelledGainDb, voiceLevellingEnabled } from '../../audio/clip-level.js';
+import { writeSilentWav } from '../../audio/wav-silence.js';
 
 const _handoffChains: Map<string, Promise<void>> = new Map();
 
@@ -79,6 +80,8 @@ export function voiceBusy(): boolean { return _voiceHolders > 0; }
 // continuation line (subwave_no_leadin, see airVoiceExchange).
 export const VOICE_LEADIN_MS = 800;
 const VOICE_TAIL_MS = 700;     // duck ramp-back + poll/scheduling slack
+export const EXCHANGE_GAP_MS = 180;
+export const EXCHANGE_GAP_FILE = `${config.stateDir}/voice/exchange-gap.wav`;
 // Forecast-only delay covers mixer polling and the silent lead-in. Actual air time comes
 // from the marker. #1382.
 export const HANDOFF_TO_AIR_MS = 250 + VOICE_LEADIN_MS;
@@ -296,36 +299,31 @@ export function batchExchangeDelivery(): boolean {
 // it exists only to complete the duck ramp before the FIRST word, and theirs is
 // already down, so the gap between two speakers is just the clips' own padding.
 //
-// One exception keeps a continuation's lead-in: a line after a SHORT one. With
-// no lead-in, line N's voice marker is on voice-playing.json only while N's own
-// WAV plays (line N+1's marker replaces it the moment N ends), and the reader
-// polls that one file every VOICE_MARKER_POLL_MS. A shorter window can fall
-// between two polls, and the line then waits out its whole air timeout and
-// appends its session turn after the speakers who followed it. The lead-in
-// keeps N's marker up for another VOICE_LEADIN_MS, which no poll can miss, so a
-// line skips it only when the line before it has a MEASURED length of at least
-// CONTINUATION_MIN_PREV_MS (two polls, one spare for a busy event loop). An
-// estimated length keeps the lead-in: the safe direction is 800 ms of air.
-const CONTINUATION_MIN_PREV_MS = 2 * VOICE_MARKER_POLL_MS;
-
-// The lead-in a batched exchange gives line `index`: none after a line long
-// enough to be a continuation, as above. The one rule airVoiceExchange lays the
-// lines out by and exchangeWindowMs budgets them by.
+// The lead-in belongs to the exchange, not every turn. A fast marker poll
+// observes short turns, while Liquidsoap inserts one small, measured gap before
+// each continuation.
 function exchangeLeadinMs(clips: readonly { wavPath: string }[], index: number): number {
-  const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
-  return prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS ? 0 : VOICE_LEADIN_MS;
+  return clips.length && index === 0 ? VOICE_LEADIN_MS : 0;
 }
 
-// How long a batched exchange holds the air, laid out as airVoiceExchange lays
-// it: each line's clip and its own lead-in (none for a continuation), then one
-// duck tail after the last line, because the voice queue never empties between
-// them. One clip gives speechDurationMs exactly. Per-line speechDurationMs
-// would count a lead-in and a tail for every line, ~1.5s each that a silence
-// sized on it airs as dead air at the end of a pause-and-talk break (#2435).
+function exchangeGapMs(index: number): number {
+  return index > 0 ? EXCHANGE_GAP_MS : 0;
+}
+
+// How long a batched exchange holds the air: one opening lead-in, one small
+// inter-speaker gap per continuation and one duck tail after the last line.
 export function exchangeWindowMs(clips: readonly { wavPath: string; text: string }[]): number {
   if (!clips.length) return 0;
   return clips.reduce((sum, clip, index) =>
-    sum + clipDurationMs(clip.wavPath, clip.text) + exchangeLeadinMs(clips, index), 0) + VOICE_TAIL_MS;
+    sum + clipDurationMs(clip.wavPath, clip.text) + exchangeLeadinMs(clips, index) + exchangeGapMs(index), 0)
+    + VOICE_TAIL_MS;
+}
+
+export function estimatedExchangeWindowMs(lines: readonly { text: string }[]): number {
+  if (!lines.length) return 0;
+  return lines.reduce((sum, line, index) =>
+    sum + estimateSpeechMs(line.text) + (index === 0 ? VOICE_LEADIN_MS : EXCHANGE_GAP_MS), 0)
+    + VOICE_TAIL_MS;
 }
 
 export async function airVoiceExchange(
@@ -336,18 +334,21 @@ export async function airVoiceExchange(
   const prepared = clips.map((clip, index) => {
     const clipMs = clipDurationMs(clip.wavPath, clip.text);
     const leadinMs = exchangeLeadinMs(clips, index);
-    const continuation = leadinMs === 0;
-    const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + VOICE_TAIL_MS);
+    const gapMs = exchangeGapMs(index);
+    const continuation = index > 0;
+    const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + gapMs);
     const voiceId = clip.voiceId || mintVoiceId();
     const pauseDeliveryId = clip.pauseDeliveryId ?? null;
     const gain = annotatedGainDb(clip.wavPath, clip.gainDb);
     return {
-      clip, clipMs, leadinMs, holdMs, voiceId,
-      uri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, { noLeadin: continuation }),
-      leadinUri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId),
+      clip, clipMs, leadinMs, gapMs, holdMs, voiceId,
+      uri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, {
+        noLeadin: continuation,
+        exchangeGap: continuation,
+      }),
     };
   });
-  const totalHoldMs = prepared.reduce((sum, p) => sum + p.holdMs, 0);
+  const totalHoldMs = prepared.reduce((sum, p) => sum + p.holdMs, 0) + VOICE_TAIL_MS;
   const now = Date.now();
   const jingle = jingleWindow();
   const { waitMs, estimatedAirInMs } = airInEstimate({
@@ -360,12 +361,11 @@ export async function airVoiceExchange(
   _voiceHolders++;
   // Every line is announced up front on its own forecast. Preceding lines are
   // queued rather than airing. The first line's lead-in is already in
-  // estimatedAirInMs; a continuation starts the moment the previous clip ends,
-  // because the queue never drains, and a line after a short one waits for its
-  // own lead-in too.
+  // estimatedAirInMs; a continuation follows the previous clip after one
+  // measured inter-speaker gap because the mixer queue never drains.
   let precedingMs = 0;
   for (const [index, p] of prepared.entries()) {
-    if (index > 0) precedingMs += p.leadinMs;
+    if (index > 0) precedingMs += p.gapMs;
     if (p.clip.onQueued) {
       // A misbehaving consumer must not take the air path down with it.
       try {
@@ -386,29 +386,28 @@ export async function airVoiceExchange(
     .then(async () => {
       await waitForJingleClear();
       for (const [index, p] of prepared.entries()) {
+        if (index > 0) await ensureExchangeGapWav();
         let written: boolean;
-        let restoredLeadinMs = 0;
         try {
           // The gate rides writeHandoff so it is asked again after the wait for
           // Liquidsoap to consume the previous line, where the boundary can be
           // claimed. Checking it out here would leave that window open.
           //
-          // The URI is chosen at write time, after that wait. A handoff file
-          // still on disk means the mixer never took the previous line and
-          // writeHandoff is about to replace it: this line then reaches an
-          // EMPTY voice queue with the music still up, so it must keep the
-          // lead-in that completes the duck before its first word.
+          // A handoff file still on disk after the bounded consumption wait
+          // means replacing it would lose the previous ordered turn. Stop the
+          // exchange instead; the existing line remains available to the mixer.
           written = await writeHandoff(path, () => {
-            if (p.leadinMs > 0 || !existsSync(path)) return p.uri;
-            restoredLeadinMs = VOICE_LEADIN_MS;
-            return p.leadinUri;
+            if (index > 0 && existsSync(path)) {
+              throw new Error(`exchange line ${index + 1} never reached the mixer`);
+            }
+            return p.uri;
           }, { beforeWrite });
         } catch (err) {
           onWriteError?.(err, index);
           break;
         }
         if (!written) break;
-        landedMs += p.holdMs + restoredLeadinMs;
+        landedMs += p.holdMs;
         // Registered before this line can air: the mixer plays queued lines in
         // order, so the last one may wait a whole conversation. A marker that
         // still arrives early is buffered briefly by the reader.
@@ -423,10 +422,161 @@ export async function airVoiceExchange(
     });
   // Same hold shape as airVoice, over the conversation that actually landed: the
   // shared lock stays until the last written line's speech and duck tail are done.
-  _voiceChain = turn.then(anyWritten => anyWritten ? holdSleep(landedMs) : undefined)
+  _voiceChain = turn.then(anyWritten => anyWritten ? holdSleep(landedMs + VOICE_TAIL_MS) : undefined)
     .then(() => {}, () => {}).finally(() => { _voiceHolders--; });
   await turn;
   return handoffs;
+}
+
+interface StreamingAirExchangeOptions extends AirExchangeOptions {
+  // Every render promise exists before the first clip is written. The caller
+  // owns the pacing; this transport only preserves order and the one air unit.
+  beforePrepare?: (index: number, clip: ExchangeClip) => boolean;
+}
+
+/**
+ * Start an exchange as soon as its opening TTS result exists, while the
+ * remaining turns render concurrently. Each result retains its own voice id,
+ * gain and air marker, but all writes share one reservation on the voice
+ * chain. A render or freshness failure stops later lines; it never queues a
+ * late fragment.
+ */
+export async function airVoiceExchangeStreaming(
+  path: string,
+  clips: readonly Promise<ExchangeClip>[],
+  {
+    beforeWrite = () => true,
+    beforePrepare = () => true,
+    onFirstWritten,
+    onWriteError,
+  }: StreamingAirExchangeOptions = {},
+): Promise<(VoiceHandoff | null)[]> {
+  if (!clips.length) return [];
+  const startedAt = Date.now();
+  const pendingClips = clips.map(pending => pending.then(
+    clip => ({ ok: true as const, clip }),
+    error => ({ ok: false as const, error }),
+  ));
+  const handoffs: (VoiceHandoff | null)[] = clips.map(() => null);
+  let landedMs = 0;
+  let lastHandoff: VoiceHandoff | null = null;
+  let lastClipMs = 0;
+  let queuedThroughMs = 0;
+  _voiceHolders++;
+  const reservationAt = Math.max(_chainFreeAt, startedAt + 45_000);
+  _chainFreeAt = reservationAt;
+  const turn = _voiceChain
+    .catch(() => undefined)
+    .then(async () => {
+      await waitForJingleClear();
+      for (const index of clips.keys()) {
+        const settled = await pendingClips[index];
+        if (!settled.ok) {
+          onWriteError?.(settled.error, index);
+          break;
+        }
+        const clip = settled.clip;
+        // The next handoff must reach the mixer's 0.5 s poll while the
+        // preceding clip is still feeding the queue. Missing that window is a
+        // render-latency failure, not permission to create a 1–2 second air gap.
+        if (index > 0 && Date.now() + 500 > queuedThroughMs) {
+          onWriteError?.(
+            new Error(`exchange line ${index + 1} rendered after the voice queue drained`),
+            index,
+          );
+          break;
+        }
+        if (!beforePrepare(index, clip)) break;
+        if (index > 0) await ensureExchangeGapWav();
+        const clipMs = clipDurationMs(clip.wavPath, clip.text);
+        const leadinMs = exchangeLeadinMs([{ wavPath: clip.wavPath }], index);
+        const gapMs = exchangeGapMs(index);
+        const voiceId = clip.voiceId || mintVoiceId();
+        const pauseDeliveryId = clip.pauseDeliveryId ?? null;
+        const gain = annotatedGainDb(clip.wavPath, clip.gainDb);
+        const uri = voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, {
+          noLeadin: index > 0,
+          exchangeGap: index > 0,
+        });
+        let written = false;
+        try {
+          written = await writeHandoff(path, () => {
+            if (index > 0) {
+              if (Date.now() + 500 > queuedThroughMs) {
+                throw new Error(`exchange line ${index + 1} rendered after the voice queue drained`);
+              }
+              if (existsSync(path)) {
+                throw new Error(`exchange line ${index + 1} never reached the mixer`);
+              }
+            }
+            return uri;
+          }, { beforeWrite });
+        } catch (err) {
+          onWriteError?.(err, index);
+          break;
+        }
+        if (!written) break;
+        queuedThroughMs = index === 0
+          ? Date.now() + HANDOFF_TO_AIR_MS + clipMs
+          : queuedThroughMs + gapMs + clipMs;
+        const preRollMs = leadinMs + gapMs;
+        landedMs += clipMs + preRollMs;
+        if (clip.onQueued) {
+          try {
+            clip.onQueued({
+              voiceId,
+              clipMs,
+              estimatedAirInMs: Math.max(0, Date.now() - startedAt) + HANDOFF_TO_AIR_MS,
+            });
+          } catch { /* observation is never fatal */ }
+        }
+        const aired = clip.awaitAir?.() ?? awaitVoiceAir(voiceId, VOICE_AIR_TIMEOUT_MS + landedMs);
+        const handoff = { voiceId, clipMs, aired };
+        handoffs[index] = handoff;
+        lastHandoff = handoff;
+        lastClipMs = clipMs;
+        if (index === 0) {
+          try { onFirstWritten?.(); } catch { /* observation is never fatal */ }
+        }
+        _chainFreeAt = Math.max(_chainFreeAt, Date.now() + landedMs + VOICE_TAIL_MS);
+      }
+      return lastHandoff;
+    });
+  _voiceChain = turn
+    .then(async handoff => {
+      if (!handoff) return;
+      const airedAt = await handoff.aired;
+      if (airedAt != null) {
+        await holdSleep(Math.max(0, airedAt + lastClipMs + VOICE_TAIL_MS - Date.now()));
+      } else {
+        await holdSleep(landedMs + VOICE_TAIL_MS);
+      }
+    })
+    .then(() => {}, () => {})
+    .finally(() => {
+      _voiceHolders--;
+      // The 45 s ceiling reserves unknown future render time while the opener
+      // is live. If another caller joined behind it, preserve that caller's
+      // own remaining hold but release the conservative part that this
+      // exchange did not use.
+      const unusedReservationMs = Math.max(0, reservationAt - Date.now());
+      _chainFreeAt = Math.max(Date.now(), _chainFreeAt - unusedReservationMs);
+    });
+  await turn;
+  return handoffs;
+}
+
+let exchangeGapReady: Promise<void> | null = null;
+
+function ensureExchangeGapWav(): Promise<void> {
+  if (!exchangeGapReady) {
+    exchangeGapReady = writeSilentWav(EXCHANGE_GAP_FILE, EXCHANGE_GAP_MS)
+      .catch(err => {
+        exchangeGapReady = null;
+        throw err;
+      });
+  }
+  return exchangeGapReady;
 }
 
 // Short, URI-safe, and unique per clip — the whole job is telling one segment's
@@ -592,6 +742,7 @@ interface VoiceUriFlags {
   jingleOverlay?: boolean;
   jingleOverlayTrackAt?: number;
   noLeadin?: boolean;
+  exchangeGap?: boolean;
 }
 
 // Annotate every voice clip with liq_amplify for gain and subwave_voice for marker matching.
@@ -603,10 +754,11 @@ export function voiceUri(
   gainDb: number,
   voiceId: string,
   pauseDeliveryId: string | null = null,
-  { jingleOverlay = false, jingleOverlayTrackAt, noLeadin = false }: VoiceUriFlags = {},
+  { jingleOverlay = false, jingleOverlayTrackAt, noLeadin = false, exchangeGap = false }: VoiceUriFlags = {},
 ): string {
   const meta = [`subwave_voice="${voiceId}"`];
   if (noLeadin) meta.push('subwave_no_leadin="true"');
+  if (exchangeGap) meta.push('subwave_exchange_gap="true"');
   if (jingleOverlay) meta.push('subwave_jingle_overlay="true"');
   if (jingleOverlayTrackAt != null) meta.push(`subwave_overlay_track_at="${Math.floor(jingleOverlayTrackAt / 1000)}"`);
   if (pauseDeliveryId) meta.push(`subwave_pause_delivery="${pauseDeliveryId}"`);

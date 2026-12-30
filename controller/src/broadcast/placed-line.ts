@@ -104,6 +104,8 @@ export interface PlacedLineStamp {
   daypart: string | null;
   /** The DJ session it was written in. */
   sessionId: string | null;
+  /** Absolute freshness deadline, for a time-bounded generated exchange. */
+  notAfter?: number | null;
 }
 
 /** Why a placed line must not air at its change, or null when it may. `now`
@@ -112,8 +114,11 @@ export interface PlacedLineStamp {
  *  a line placed before the stamp existed has none. */
 export function placedLineStale(
   line: Partial<PlacedLineStamp>,
-  now: { daypart: string | null; sessionId: string | null; hostCurrent: boolean },
+  now: { daypart: string | null; sessionId: string | null; hostCurrent: boolean; nowMs?: number },
 ): string | null {
+  if (line.notAfter != null && (now.nowMs ?? Date.now()) >= line.notAfter) {
+    return 'it missed its voice-delivery deadline';
+  }
   if (line.sessionId && now.sessionId && line.sessionId !== now.sessionId) {
     return 'it was written for a DJ session that has since ended';
   }
