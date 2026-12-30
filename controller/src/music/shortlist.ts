@@ -356,7 +356,13 @@ export async function executeShortlistPlan(
 // Native entry point: build the same source-owned registry the agent used,
 // plan only from sources it actually exposed, then reuse the shared filtered
 // accumulator for execution. No LLM calls, choice, or queue writes occur here.
-export async function buildShortlist(context: ShortlistPlanningContext, offers: CandidateOffers = shortlistOffers): Promise<ShortlistResult> {
+// `limits` is for a caller with someone waiting on the answer: a shorter
+// deadline per source, and a signal that ends the run with what it has found.
+export async function buildShortlist(
+  context: ShortlistPlanningContext,
+  offers: CandidateOffers = shortlistOffers,
+  limits: { sourceTimeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<ShortlistResult> {
   const { tools, seen } = buildPickerTools(context.scope);
   const plan = planShortlistSources(context, new Set(Object.keys(tools)));
   const topUps: ShortlistSourceCall[] = ['starredSongs', 'randomSongs']
@@ -368,6 +374,7 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     avoidArtist: shortlistAvoidArtist(context),
     recentArtistRoots: context.scope.episodeSource ? undefined : context.recentArtistRoots,
     offers,
+    ...limits,
   });
   if (!context.transitionTarget) return result;
   return {

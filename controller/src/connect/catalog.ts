@@ -851,6 +851,48 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       },
       {
         method: 'GET',
+        path: '/dj/next-tracks',
+        summary: 'What could play next',
+        description:
+          'The best few tracks to follow the end of the queue, from the DJ\'s own ' +
+          'shortlist and guards: never-play, recent plays, the show\'s filters and ' +
+          'playlists, artist spacing and the album cooldown all apply, for the show ' +
+          'on air when the track would start. It makes no model call and changes ' +
+          'nothing; queue one with POST /dj/queue-track. `after` is the track they ' +
+          'follow, the last in the queue or the one on air (`from`), and `airsAt` ' +
+          'when a track queued now would start, null when a length ahead of it is ' +
+          'unknown. `status` is "ready", "nothing" (no track passed, the music server ' +
+          'did not answer in time, or the library has not read its tracks yet) or ' +
+          '"empty" (nothing on air or queued to follow). Rows are Library rows, best first, ' +
+          'one per artist before any second. `reasons` are facts, never a model\'s ' +
+          'words: `mix` (tempo and key), `source` (how it was found) and `airing` ' +
+          '(when it last played); `why` joins the first two. `fit` is the ' +
+          '/library/mixes fit, 5 best, and null when either track is not analysed. ' +
+          'One answer is kept for each track they follow, so asking again gives the ' +
+          'same rows, less any queued, played or blocked since.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'limit', description: 'Rows to answer (1–12, default 3)', example: 3 },
+        ],
+        responseExample: {
+          status: 'ready',
+          after: { id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', from: 'queue' },
+          airsAt: '2026-12-30T21:14:05.000Z',
+          show: { id: 's_night', name: 'Night Drive' },
+          rows: [{
+            id: 'd4e5f6', title: 'Tape Loop', artist: 'Morcheeba', album: 'Big Calm', year: 1998, duration: 263,
+            bpm: 124, musicalKey: '9A', blockedBy: null, likeCount: 2, likedByOperator: false, fit: 4,
+            reasons: [
+              { kind: 'mix', text: '+2 BPM · 8A to 9A' },
+              { kind: 'source', text: 'Sounds like the last track' },
+              { kind: 'airing', text: 'Last played 40 days ago' },
+            ],
+            why: '+2 BPM · 8A to 9A · Sounds like the last track',
+          }],
+        },
+      },
+      {
+        method: 'GET',
         path: '/dj/recent',
         summary: 'Recently added tracks',
         description:

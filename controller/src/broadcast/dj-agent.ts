@@ -352,8 +352,13 @@ async function steerAwayCandidates<T>(
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
 // `pickAnchor` is the track the pick will follow.
-export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
-  const preparedContext = context ? await prepareEpisodeContext(context) : null;
+// `readOnly` is for a read that must leave no trace (broadcast/next-tracks.ts):
+// an episode is used as far as it is already prepared, never prepared here
+// (that can run a skill and writes the session), nothing reaches the booth
+// log, and a once-only genre warning is left for the pick that can print it.
+export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor = null, readOnly = false }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any; readOnly?: boolean } = {}) {
+  if (readOnly) queue = Object.create(queue, { log: { value: () => {} } });
+  const preparedContext = context && !readOnly ? await prepareEpisodeContext(context) : context;
   // A steered playlist sets the prepared episode aside, with its brief.
   const { episodeSource, context: pickContext } = preparedContext
     ? episodeUnderSteer(preparedContext, settings.activeSteer((showAt ?? new Date()).getTime()),
@@ -408,7 +413,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     for (const g of activeShow.genres) {
       try {
         const r = await subsonic.resolveGenreName(g);
-        const warning = genreResolutionWarningOnce(g, r);
+        const warning = readOnly ? null : genreResolutionWarningOnce(g, r);
         if (warning) queue.log('picker', `Show "${activeShow?.name ?? 'auto'}": ${warning}`);
         if (r) resolved.push(r);
       } catch {}
