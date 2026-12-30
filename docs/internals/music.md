@@ -1279,6 +1279,19 @@ A **Basic** Track BPM (`track_bpm_estimate = 'legacy-head'`) is the opening's te
 - **An undo follows the track to a new id.** An id adoption moves the observation and rewrites the ids inside the undo record (`id-adoption.ts` `undoRecordFor`), since undo refuses a record that names another track. An undone increase is marked, so no scan or pick saves the same evidence again.
 - **An analyzer image from before this check is reported as `outdated`**, once per scan: a current one always answers `hybrid_sections`, with null when it could not measure.
 
+## Next tracks: the DJ's shortlist, for an operator
+
+`GET /dj/next-tracks?limit=` (admin, `read` for a paired client; `broadcast/next-tracks.ts`) answers the best few tracks to follow the end of the queue, for an operator who is choosing by hand (the Studio's NEXT UP). It is the Track Shortlist's own scope and source plan (`livePickerScope`, `buildShortlist`), whichever route `llm.trackSelection` picks, so a suggestion passes the guards a pick passes. Mixes answers another question: the whole library on tempo and key alone, with no show, recency or spacing.
+
+- **It changes nothing the next pick sees.** No model call: the searches a live Shortlist has a model prepare are left empty. `livePickerScope`'s `readOnly` reads an episode as far as it is prepared (`prepareEpisodeContext` can run a skill, and writes the session), silences the booth log, and leaves a once-only genre warning unspent. `advanceRun` moves a DJ-mode run on, so it isn't called and the target is the tail track's own tempo and ending key. No "offered" penalty is recorded or read: the rows show their fit, so the order must be the fit's.
+- **The show is the one on air when the track would start**, any steer applied (`pickShowDate` over `secondsUntilQueuedTail`). Without the stop at the next show change a pick has, because an operator's queue can run past two shows.
+- **Two guards are applied here** because a pick applies the first after its model has chosen: the album cooldown (yielding when every candidate is off a recent album) and one row per recording. One track per artist comes before any second, except in an episode or a strict playlist.
+- **One answer is kept per tail track and show** for 10 minutes (30 seconds when it is under three rows), shared by callers who ask together. The sources shuffle, so without this the rows would change on every read. Each read checks them again for never-play, queued and just played.
+- **It is bounded for someone waiting**: 4 s a source and 8 s in all (`buildShortlist`'s `limits`), then it answers with what it has.
+- **Reasons are facts** (`music/next-track-reasons.ts`): the Mixes wording for tempo and key, the source that first found the track, and when it last aired. A missing one is left out.
+
+Pinned by `scripts/next-tracks.test.ts`.
+
 ## Mixes (Library): what plays well after a track
 
 `GET /library/mixes?after=<trackId>&limit=` (admin, `routes/library/mixes.ts`) ranks the library by how well each track plays after one, for a client that lists them (the desktop player's Mixes, which by default follows the last track in the on-air queue). It answers `{ target, analysed, missing, against, rows }`: the target and each row are Library rows (`library.adminRow`, with `blockedBy`, and `likeCount` and `likedByOperator` stamped in the route by `likes.annotate`), each row plus `fit`, `closeEnough`, `compat`, `deltaBpm`, `factor`, `keySteps` and `why`. `limit` is 40 by default and 200 at most, the browse page's most.
