@@ -149,7 +149,7 @@ test('where a playlist goes when nobody says', async () => {
   assert.equal(await where(), 'server', 'direct Navidrome saves where it always did');
 
   const viaRouter = musicSelectionSchema.parse({ mode: 'router', sources: [{ plugin: 'jellyfin', config: {} }] });
-  await musicSource.writeRouterConfig(viaRouter); // the credentials the controller calls it with
+  await musicSource.writeRouterConfig(viaRouter, { url: '', user: '', password: '' }); // the credentials the controller calls it with
   musicSource.setCurrentSelection(viaRouter);
   serving = { sources: 1, playlists: true };
   assert.equal(await where(), 'server');

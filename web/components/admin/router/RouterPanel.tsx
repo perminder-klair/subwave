@@ -119,10 +119,11 @@ function readoutCells(view: RouterView | undefined, linkError: boolean, checkedA
   }
   const r = view.router;
   const direct = view.mode === 'navidrome';
-  const serving = direct ? 'Navidrome' : r?.serving ? r.serving.label : 'Nothing';
+  const failedOver = Boolean(view.failover?.active);
+  const serving = direct || failedOver ? 'Navidrome (direct)' : r?.serving ? r.serving.label : 'Nothing';
   const cells: Cell[] = [
-    { label: 'Mode', value: direct ? 'Direct' : view.merge ? 'Routed, merged' : 'Routed', tone: direct ? 'idle' : 'ok' },
-    { label: 'Station plays', value: serving, tone: !direct && !r?.serving ? 'error' : undefined, wide: true },
+    { label: 'Mode', value: direct ? 'Direct' : failedOver ? 'Failover' : view.merge ? 'Routed, merged' : 'Routed', tone: direct ? 'idle' : failedOver ? 'error' : 'ok' },
+    { label: 'Station plays', value: serving, tone: !direct && !failedOver && !r?.serving ? 'error' : undefined, wide: true },
   ];
   if (!r) {
     cells.push({ label: 'Router', value: 'Unreachable', tone: 'error' });
@@ -191,7 +192,7 @@ export default function RouterPanel() {
   const channels = useMemo(() => (view ? buildChannels(view) : []), [view]);
   const backends = channels.filter((c) => c.kind === 'source');
 
-  const lamp = statusQuery.isError || view?.routerError || view?.router?.configError ? 'error' : view?.mode === 'navidrome' ? 'idle' : 'ok';
+  const lamp = statusQuery.isError || view?.routerError || view?.router?.configError ? 'error' : view?.mode === 'navidrome' || view?.failover?.active ? 'idle' : 'ok';
   const statusError = statusQuery.isError ? errorMessage(statusQuery.error) : null;
 
   return (
@@ -239,6 +240,11 @@ export default function RouterPanel() {
         <V3Alert tone="error" title="the router kept its previous source">{view.router.configError}</V3Alert>
       )}
 
+      {view?.failover?.active && (
+        <V3Alert tone="error" title="music router down — playing Navidrome directly">
+          The station fell over to its own Navidrome ({view.failover.reason ?? 'router unreachable'}) and moves back on its own once the router answers.
+        </V3Alert>
+      )}
       {view?.mode === 'navidrome' && tab !== 'source' && <StandbyStrip onChoose={() => selectTab('source')} />}
 
       {/* SectionTabs draws only its top rule; the rack card gives it a ground. */}

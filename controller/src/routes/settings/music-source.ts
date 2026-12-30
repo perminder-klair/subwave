@@ -1,6 +1,6 @@
-// Admin → Music source (#692): choose between the direct Navidrome
-// connection and the SUB/WAVE music router, pick and configure the router's
-// source plugins, test a draft, and rescan installed plugins.
+// Admin → Music source (#692): the SUB/WAVE music router serving the station's
+// music, pick and configure its source plugins, test a draft, and rescan
+// installed plugins. Direct Navidrome stays as an escape hatch and the failover.
 //
 // The router owns the plugin inventory (manifests, load errors, health); this
 // module validates a draft against those manifests before anything is saved,
@@ -11,7 +11,8 @@ import path from 'node:path';
 import { currentActor } from '../../access/actor.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { queue } from '../../broadcast/queue.js';
-import { loadSetupConfig } from '../../setup/config.js';
+import { loadSetupConfig, storedNavidromeView } from '../../setup/config.js';
+import { failoverState } from '../../music/source-failover.js';
 import {
   ROUTER_DIR,
   ROUTER_URL,
@@ -33,6 +34,7 @@ import {
   musicPluginInstallSchema,
   musicSourceTestSchema,
   type MusicPluginInstallView,
+  type MusicSelection,
   type RouterStatus,
 } from '../../schemas/music-source.js';
 import {
@@ -49,6 +51,17 @@ import {
 
 export const router = express.Router();
 
+// Dev-only plugins (the demo library) are for development and tests; an
+// operator sees one only when it is already selected, or with
+// SUBWAVE_DEV_PLUGINS=1. Presentation only: a save may still name one.
+const SHOW_DEV_PLUGINS = process.env.SUBWAVE_DEV_PLUGINS === '1';
+
+function forOperator(status: RouterStatus | null, sel: MusicSelection): RouterStatus | null {
+  if (!status || SHOW_DEV_PLUGINS) return status;
+  const selected = new Set(sel.sources.map((s) => s.plugin));
+  return { ...status, plugins: status.plugins.filter((p) => !p.devOnly || selected.has(p.name)) };
+}
+
 async function statusOrError(): Promise<{ status: RouterStatus | null; error: string | null }> {
   try {
     return { status: await routerStatus(), error: null };
@@ -64,8 +77,12 @@ router.get('/settings/music-source', requireAdmin, async (_req, res) => {
   res.json({
     ...maskSelection(selection, status?.plugins ?? []),
     routerUrl: ROUTER_URL,
-    router: status,
+    router: forOperator(status, selection),
     routerError: error,
+    // The station's own Navidrome connection: what the navidrome source plays,
+    // what direct mode uses, and what the failover falls back to.
+    navidrome: await storedNavidromeView(),
+    failover: failoverState(),
   });
 });
 
@@ -84,7 +101,7 @@ router.post('/settings/music-source', requireAdmin, async (req, res) => {
       reconcile: result.reconcile,
       // A refused save changed nothing, so it reports what is still stored.
       ...maskSelection(result.routerError ? prev : prepared.selection, plugins),
-      router: result.router,
+      router: forOperator(result.router, result.routerError ? prev : prepared.selection),
     });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err?.message || 'save failed' });
@@ -102,9 +119,15 @@ router.post('/settings/music-source/test', requireAdmin, async (req, res) => {
   try {
     const prev = readSelection(await loadSetupConfig());
     const status = await routerStatus();
-    const stored = withDirectNavidrome(storedSources(prev), await directNavidrome());
+    const nav = await directNavidrome();
+    const stored = withDirectNavidrome(storedSources(prev), nav);
     const [entry] = keepStoredSecrets([parsed.data], stored, status.plugins);
-    res.json(await routerTest(entry!));
+    // The built-in navidrome source has no settings of its own: it tests the
+    // station's connection.
+    const tested = entry!.plugin === 'navidrome'
+      ? { ...entry!, config: { url: nav.url, user: nav.user, password: nav.password } }
+      : entry!;
+    res.json(await routerTest(tested));
   } catch (err: any) {
     const code = err instanceof RouterUnavailableError ? 503 : 500;
     res.status(code).json({ ok: false, state: 'error', error: err?.message || 'test failed' });
@@ -115,7 +138,7 @@ router.post('/settings/music-source/test', requireAdmin, async (req, res) => {
 router.post('/settings/music-source/rescan', requireAdmin, async (_req, res) => {
   try {
     const status = await routerReload();
-    res.json({ ok: true, router: status });
+    res.json({ ok: true, router: forOperator(status, readSelection(await loadSetupConfig())) });
   } catch (err: any) {
     res.status(503).json({ ok: false, error: err?.message || 'the music router is not reachable' });
   }

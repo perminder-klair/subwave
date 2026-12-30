@@ -18,16 +18,17 @@ export default function MusicSources() {
           setup wizard) and choose a card:
         </p>
         <ul className="bs-list">
-          <li><strong>Navidrome</strong> — the recommended source: the station talks to it directly over the Subsonic API, as it always has. Any Subsonic-compatible server works the same way.</li>
+          <li><strong>Navidrome</strong> — the recommended source: the station plays your Navidrome through the music router, keeping every track id, and falls over to talking to it directly on its own while the router is down. Any Subsonic-compatible server works the same way.</li>
           <li><strong>Jellyfin</strong> — favourites become stars, playlists are shared both ways. Needs the server URL and an API key (Dashboard → API Keys).</li>
           <li><strong>Plex</strong> — a 10-star rating is a star, playlists are shared both ways; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
           <li><strong>Installed plugins</strong> — any other backend, such as the example <em>Music folder</em> plugin that plays files straight from disk. One with no playlists of its own still gets them: the station keeps those itself.</li>
           <li><strong>Demo library</strong> — generated tones, no server. Hear the DJ, jingles and mixer working, then connect your real library.</li>
         </ul>
         <p>
-          Everything but direct Navidrome is served by the <strong>music router</strong>, a small
-          service in the stack (<code className="bs-code-inline">router</code>) that speaks the same
-          API from a <em>source plugin</em>. On a Navidrome station it sits idle.
+          Every source is served by the <strong>music router</strong>, a small service in the stack
+          (<code className="bs-code-inline">router</code>) that speaks the same API from a <em>source
+          plugin</em>. The station&rsquo;s own Navidrome is one of them, so the router is on by default;
+          the direct Navidrome connection stays as an Advanced option and the automatic failover.
         </p>
         <p>
           Choosing a card changes nothing on air. The station keeps playing from its current

@@ -42,18 +42,26 @@ test('a combined station is kept by going through, and left by picking one sourc
   });
 });
 
-test('Navidrome through the router is not the Navidrome card, which is the direct connection', () => {
-  const m = musicFromSaved({ mode: 'router', merge: false, sources: [nd] }, null);
-  assert.equal(hasOwnCard(m.saved), true);
-  assert.deepEqual(musicSaveBody(m, blank, null), {});
+test('the default routed Navidrome opens on the Navidrome card, and going through sends nothing', () => {
+  const m = musicFromSaved({ mode: 'router', merge: false, sources: [{ ...nd, rawIds: true }] }, null);
+  assert.equal(m.mode, 'navidrome');
+  assert.deepEqual(m.sources, []);
+  assert.equal(hasOwnCard(m.saved), false);
+  assert.deepEqual(musicSaveBody(m, blank, null), { navidrome: blank });
+  assert.deepEqual(musicSaveBody(m, { ...onFile, pass: '' }, onFile), {});
 });
 
-test('choosing Navidrome on a router station switches it back', () => {
+test('choosing Navidrome on a router station goes back to the default, behind the router', () => {
   const m = musicFromSaved({ mode: 'router', merge: false, sources: [jf] }, null);
   const chosen: WizardMusic = { ...m, mode: 'navidrome', label: '', secretKeys: [] };
-  assert.deepEqual(musicSaveBody(chosen, creds, null), { navidrome: creds, music: { mode: 'navidrome' } });
+  assert.deepEqual(musicSaveBody(chosen, creds, null), {
+    navidrome: creds,
+    music: { mode: 'router', merge: false, sources: [{ plugin: 'navidrome', config: {} }] },
+  });
   // On the login already on file, only the switch is news.
-  assert.deepEqual(musicSaveBody(chosen, { ...onFile, pass: '' }, onFile), { music: { mode: 'navidrome' } });
+  assert.deepEqual(musicSaveBody(chosen, { ...onFile, pass: '' }, onFile), {
+    music: { mode: 'router', merge: false, sources: [{ plugin: 'navidrome', config: {} }] },
+  });
 });
 
 test('a Navidrome station sends its credentials only when they changed', () => {

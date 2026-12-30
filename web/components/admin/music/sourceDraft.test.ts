@@ -36,6 +36,7 @@ const jellyfin: MusicPluginInfo = {
   envLocked: [],
   error: null,
   capabilities: null,
+  devOnly: false,
   config: [
     { key: 'url', label: 'Server URL', type: 'url', required: true },
     { key: 'apiKey', label: 'API key', type: 'secret', required: true },
@@ -163,15 +164,13 @@ test('routing the station\'s own Navidrome starts from its connection and keeps 
   assert.deepEqual(draft.config, { url: 'http://nd:4533', user: 'dj' });
   assert.deepEqual(draft.secretsSet, ['password']);
   assert.equal(selectionLabel({ mode: 'router', sources: [draft, blankSource(jellyfin)] }, [navidrome, jellyfin]), 'Navidrome + Jellyfin', 'a merge names its parts');
-  assert.deepEqual(missingFields(draft, navidrome), [], 'the stored password counts');
+  assert.deepEqual(missingFields(draft, navidrome), [], 'the Navidrome source plays the station connection, so the draft asks nothing of it');
   // The draft never sets rawIds, and the warning used to read that as new ids.
   const onAir: SavedSelectionView = { mode: 'navidrome', merge: false, sources: [] };
   assert.equal(changesTrackIds(onAir, 'router', [draft], [navidrome], direct.url), false, 'no re-link warning');
   assert.equal(changesTrackIds(onAir, 'router', [{ ...draft, rawIds: false }], [navidrome], direct.url), true, 'prefixed ids are new ids');
-  // Pointed at another server, the borrowed password no longer applies.
-  const moved = { ...draft, config: { ...draft.config, url: 'http://elsewhere:4533' } };
-  assert.deepEqual(missingFields(moved, navidrome).map((f) => f.key), ['password']);
-  assert.equal(changesTrackIds(onAir, 'router', [moved], [navidrome], direct.url), true);
+  // The Navidrome source has no settings of its own: its connection is the station's.
+  assert.deepEqual(missingFields({ plugin: 'navidrome', config: {}, secretsSet: [] }, navidrome), []);
   // Nothing on file: an empty form, as before.
   assert.deepEqual(navidromeFromDirect(navidrome, null), blankSource(navidrome));
   assert.deepEqual(navidromeFromDirect(navidrome, { url: 'http://nd:4533', user: 'dj', passSet: false }).secretsSet, []);

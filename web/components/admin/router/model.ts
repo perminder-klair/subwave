@@ -24,6 +24,8 @@ export interface RouterView {
   sources: SavedSource[];
   router: RouterStatus | null;
   routerError: string | null;
+  /** The router is down and the station plays its Navidrome directly. */
+  failover?: { active: boolean; since?: string | null; reason?: string | null; eligible?: boolean };
 }
 
 export interface Stats {

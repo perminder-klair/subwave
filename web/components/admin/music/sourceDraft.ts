@@ -7,7 +7,7 @@
 // secret keys are on file (`secretsSet`), and a blank secret in the draft
 // means "keep the stored one".
 
-import { missingMusicFields, musicSelectionIdentity, type MusicConfigField, type MusicMode, type MusicPluginInfo } from '../../../lib/schemas.generated';
+import { STATION_NAVIDROME_PLUGIN, isStationNavidromeOnly, missingMusicFields, musicSelectionIdentity, type MusicConfigField, type MusicMode, type MusicPluginInfo } from '../../../lib/schemas.generated';
 
 export type ConfigValue = string | number | boolean | null;
 
@@ -115,7 +115,9 @@ export function storedSecretKeys(source: DraftSource, plugin: MusicPluginInfo | 
  * schema mirror), returned as fields so the form can name them.
  */
 export function missingFields(source: DraftSource, plugin: MusicPluginInfo | undefined): MusicConfigField[] {
-  if (!plugin) return [];
+  // The Navidrome source plays the station's Navidrome connection, which is
+  // checked as a whole (it has its own card), never through the draft.
+  if (!plugin || source.plugin === STATION_NAVIDROME_PLUGIN) return [];
   const stored = storedSecretKeys(source, plugin);
   const missing = missingMusicFields(source, plugin, stored);
   return plugin.config.filter((f) => missing.includes(f.key));
@@ -229,7 +231,7 @@ const ORDER = ['jellyfin', 'plex'];
 export function sourceOptions(plugins: readonly MusicPluginInfo[] | null, routerError: string | null): SourceOption[] {
   const down = plugins ? undefined : `the music router is not answering${routerError ? ` (${routerError})` : ''}`;
   const known: MusicPluginInfo[] = plugins
-    ? selectablePlugins(plugins).filter((p) => p.name !== DIRECT_NAVIDROME)
+    ? selectablePlugins(plugins).filter((p) => p.name !== DIRECT_NAVIDROME && !p.devOnly)
     : (['jellyfin', 'plex', DEMO].map((name) => ({ name, label: name === DEMO ? 'Demo library' : name[0]!.toUpperCase() + name.slice(1), builtin: true }) as MusicPluginInfo));
   const rank = (p: MusicPluginInfo) => (p.name === DEMO ? 3 : ORDER.includes(p.name) ? 0 : p.builtin ? 1 : 2);
   const sorted = [...known].sort((a, b) => rank(a) - rank(b) || ORDER.indexOf(a.name) - ORDER.indexOf(b.name) || a.label.localeCompare(b.label));
@@ -253,6 +255,11 @@ export function choiceOf(sel: { mode: MusicMode; merge: boolean; sources: readon
   if (sel.mode !== 'router') return DIRECT_NAVIDROME;
   if (!sel.merge && sel.sources.length === 1 && sel.sources[0]!.plugin) return sel.sources[0]!.plugin;
   return ADVANCED;
+}
+
+/** The station's own Navidrome alone behind the router, raw ids: the default, and what the Navidrome card edits. */
+export function isDefaultNavidrome(sel: { mode: MusicMode; merge?: boolean; sources: readonly DraftSource[] }): boolean {
+  return isStationNavidromeOnly(sel) && !sel.merge;
 }
 
 /** Navidrome alone, served through the router: same server, same ids, one extra hop. */

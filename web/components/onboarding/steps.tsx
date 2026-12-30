@@ -119,9 +119,10 @@ const navidromeStepSchema = z.object({
 });
 
 // Step 1 is "where is your music?" (#692): the same source cards as Admin →
-// Music source. Navidrome is the direct connection (the form below); the rest
-// are served by the SUB/WAVE music router. The demo library needs no setup, so
-// a newcomer without a server is never stuck here.
+// Music source. Navidrome (the form below) is the station's own Navidrome,
+// played through the SUB/WAVE music router by default; the rest are other
+// router sources. The demo library needs no setup, so a newcomer without a
+// server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
   const { adminFetch } = w.auth;
   const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
@@ -311,7 +312,9 @@ function NavidromeForm({ w }: { w: WizardController }) {
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
   const gate = useTestGate(JSON.stringify(values));
-  const direct: WizardMusic = { ...music, mode: 'navidrome', label: '', secretKeys: [] };
+  // The Navidrome card: the station's own Navidrome, behind the router by
+  // default (musicSaveBody picks the default unless the station was direct).
+  const direct: WizardMusic = { ...music, mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [] };
   const complete = hasMusic(direct, values, saved.navidrome);
 
   const onNext = form.handleSubmit(async (vals) => {

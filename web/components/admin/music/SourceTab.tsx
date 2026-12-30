@@ -200,6 +200,7 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
         ? 'Choose a source'
         : (() => {
             const m = d.sources.flatMap((s) => missingFields(s, plugins.find((p) => p.name === s.plugin)).map((f) => f.label));
+            if (d.sources.some((s) => s.plugin === DIRECT_NAVIDROME)) m.unshift(...(nav.missing() ? [nav.missing()!] : []));
             return m.length ? `Still needed: ${m.join(', ')}` : null;
           })();
     return {
@@ -209,7 +210,9 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
       idsChange,
       missing,
       label: selectionLabel({ mode: d.mode, sources: d.sources }, plugins),
-      dirty: navTarget ? view.mode !== 'navidrome' || nav.dirty : draftDirty(view, 'router', merge, d.sources),
+      dirty: navTarget
+        ? view.mode !== 'navidrome' || nav.dirty
+        : draftDirty(view, 'router', merge, d.sources) || (d.sources.some((s) => s.plugin === DIRECT_NAVIDROME) && nav.dirty),
       isSwitch: view.mode !== d.mode || choice !== savedChoice || idsChange,
     };
   };
@@ -236,10 +239,15 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
     if (id === DIRECT_NAVIDROME) {
       setCombined(false);
       // The card is Navidrome either way; it opens on the connection in use.
+      // Another source picked here goes to the default — its Navidrome behind
+      // the router; direct Navidrome stays the Advanced escape hatch.
       if (isRoutedNavidrome(view)) {
         setMode('router');
         setSources(view.sources);
-      } else setMode('navidrome');
+      } else {
+        setMode('router');
+        setSources([blankSource(navidromePlugin)]);
+      }
       return;
     }
     setMode('router');
@@ -310,6 +318,10 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
           notify.ok('Navidrome connection saved');
         }
       } else {
+        if (d.sources.some((s) => s.plugin === DIRECT_NAVIDROME) && nav.dirty && !nav.allEnv) {
+          const r = await nav.persist();
+          if (!r.ok) return setProblem(r.error ?? 'Could not save the Navidrome connection');
+        }
         const res = await adminJson<MusicSaveResponse>(adminFetch, '/settings/music-source', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -417,8 +429,8 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
         </div>
         <div className="field-hint">
           The same server and the same track ids either way, so tags, likes and the blocklist stay put and nothing
-          re-links. The direct connection is one hop shorter; the router is what lets Navidrome share the station
-          with another library.
+          re-links. Through the router is the default, and lets Navidrome share the station with another library;
+          the station falls over to the direct connection on its own while the router is down.
         </div>
       </div>
     </details>
@@ -511,13 +523,18 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
         <CombinedSources plugins={plugins} sources={sources} setSources={setSources} sourceFor={sourceFor} adminFetch={adminFetch} />
       ) : sources[0] ? (
         <>
-          <PluginSourceCard
-            plugins={plugins}
-            source={sources[0]}
-            sub={routedNavidrome ? 'through the music router' : undefined}
-            onChange={(s) => setSources([s])}
-            adminFetch={adminFetch}
-          />
+          {routedNavidrome ? (
+            <Card title="Navidrome" sub="the station's connection · url · credentials">
+              <NavidromeFields draft={nav} />
+            </Card>
+          ) : (
+            <PluginSourceCard
+              plugins={plugins}
+              source={sources[0]}
+              onChange={(s) => setSources([s])}
+              adminFetch={adminFetch}
+            />
+          )}
           {routedNavidrome && routingToggle}
         </>
       ) : null}

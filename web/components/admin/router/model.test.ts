@@ -35,6 +35,7 @@ const plugin = (name: string, over: Partial<MusicPluginInfo> = {}): MusicPluginI
   envLocked: [],
   error: null,
   capabilities: null,
+  devOnly: false,
   ...over,
 });
 

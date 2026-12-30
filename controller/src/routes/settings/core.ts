@@ -8,10 +8,9 @@ import { config, NAVIDROME_ENV_ENABLED } from '../../config.js';
 import * as subsonic from '../../music/subsonic.js';
 import { passiveRealPathStatus, realPathOptedIn, realPathStatus } from '../../music/navidrome-players.js';
 import type { RealPathStatus } from '../../music/navidrome-players-policy.js';
-import { clearPoolCache } from '../../music/picker.js';
-import { clearNavidromeCache } from '../../doctor.js';
 import { refreshAutoPlaylist } from '../../broadcast/scheduler.js';
-import { applyNavidromeToLiveConfig, saveSetupConfig, storedNavidrome } from '../../setup/config.js';
+import { saveSetupConfig, storedNavidrome, storedNavidromeView } from '../../setup/config.js';
+import { applyNavidromeConnection } from '../../setup/music-source-save.js';
 import { currentSelection } from '../../setup/music-source.js';
 import * as library from '../../music/library.js';
 import * as jingles from '../../broadcast/jingles.js';
@@ -45,11 +44,6 @@ import { recentCalls } from '../../llm/log.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
-
-async function storedNavidromeView() {
-  const nv = await storedNavidrome();
-  return { url: nv.url, user: nv.user, passSet: !!nv.password };
-}
 
 // Everything the /settings UI needs, in one response.
 router.get('/settings', requireAdmin, async (req, res) => {
@@ -463,16 +457,11 @@ router.post('/settings/navidrome', requireAdmin, async (req, res) => {
     }
 
     await saveSetupConfig({ navidrome: submitted });
-    // In music-router mode the router is the live connection; the Navidrome
-    // credentials are kept for switching back and must not hijack it.
-    if (currentSelection().mode === 'router') {
-      return res.json({ ok: true, live: false });
-    }
-    applyNavidromeToLiveConfig(submitted);
-    // Both caches describe the OLD server; drop them so the picker can't draw
-    // song ids that no longer resolve.
-    clearNavidromeCache();
-    clearPoolCache();
+    // Live wherever the station plays it: directly, or as the router's
+    // navidrome source (the default). A station playing other sources keeps it
+    // on file for the direct escape hatch and the failover.
+    const live = await applyNavidromeConnection(submitted);
+    if (!live) return res.json({ ok: true, live: false });
     queue.log('scheduler', `Navidrome connection updated → ${merged.url} (user ${merged.user})`);
     // auto.m3u URIs carry auth tokens derived from the old password; rebuild.
     // Fire-and-forget so the save isn't held up by Navidrome round-trips.

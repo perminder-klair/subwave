@@ -9,6 +9,10 @@ export interface MusicSourceView extends SavedSelectionView {
   routerUrl: string;
   router: RouterStatus | null;
   routerError: string | null;
+  /** The router is down and the station plays its Navidrome directly. */
+  failover?: { active: boolean; since?: string | null; reason?: string | null; eligible?: boolean };
+  /** The station's Navidrome connection: what the navidrome source plays. */
+  navidrome?: { url: string; user: string; passSet: boolean; env?: { url: boolean; user: boolean; pass?: boolean } };
 }
 
 export interface MusicSaveResponse {

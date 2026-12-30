@@ -7,9 +7,9 @@
 // combined station to Navidrome alone, because the wizard has no form for a
 // combination. Pure, so the rules are tested without a browser.
 
-import type { MusicMode, MusicPluginInfo } from '@/lib/schemas.generated';
+import { STATION_NAVIDROME_PLUGIN, type MusicMode, type MusicPluginInfo } from '@/lib/schemas.generated';
 import {
-  ADVANCED, DIRECT_NAVIDROME, choiceOf, draftDirty, selectionLabel, selectionPayload, type DraftSource, type SavedSelectionView,
+  ADVANCED, choiceOf, draftDirty, isDefaultNavidrome, selectionLabel, selectionPayload, type DraftSource, type SavedSelectionView,
 } from '../admin/music/sourceDraft';
 
 export interface WizardMusic {
@@ -30,21 +30,27 @@ export interface NavidromeLogin {
   pass: string;
 }
 
-/** The wizard opens on what the station plays from. */
+/**
+ * The wizard opens on what the station plays from. The station's own Navidrome
+ * (behind the router by default, or direct) is the Navidrome card: its form
+ * edits the station connection.
+ */
 export function musicFromSaved(saved: SavedSelectionView, plugins: readonly MusicPluginInfo[] | null): WizardMusic {
+  if (saved.mode === 'router' && isDefaultNavidrome(saved)) {
+    const label = selectionLabel(saved, plugins);
+    return { mode: 'navidrome', merge: false, sources: [], label: '', secretKeys: [], saved: { ...saved, label } };
+  }
   const label = saved.mode === 'router' ? selectionLabel(saved, plugins) : '';
   return { mode: saved.mode, merge: saved.merge, sources: saved.sources, label, secretKeys: [], saved: { ...saved, label } };
 }
 
 /**
  * The station plays from something no card here stands for: several sources
- * combined, or Navidrome through the router (the Navidrome card is the direct
- * connection). It gets a card of its own, so Next can keep it.
+ * combined. It gets a card of its own, so Next can keep it.
  */
 export function hasOwnCard(saved: WizardMusic['saved']): boolean {
   if (saved?.mode !== 'router' || saved.sources.length === 0) return false;
-  const choice = choiceOf(saved);
-  return choice === ADVANCED || choice === DIRECT_NAVIDROME;
+  return choiceOf(saved) === ADVANCED;
 }
 
 /** Whether the station will have a library to play once this is saved. A blank
@@ -61,11 +67,16 @@ export function musicSaveBody(music: WizardMusic, navidrome: NavidromeLogin, onF
     return { music: selectionPayload('router', music.merge, music.sources) };
   }
   const sameLogin = !!onFile && !navidrome.pass && navidrome.url === onFile.url && navidrome.user === onFile.user;
+  // A station already on its own Navidrome keeps its mode (routed default or
+  // direct): credentials alone are enough, and they apply live. A station on
+  // another source choosing Navidrome goes back to the default — its
+  // Navidrome through the music router — never the direct escape hatch.
+  const otherSource = music.saved?.mode === 'router' && !isDefaultNavidrome(music.saved);
   return {
     ...(sameLogin ? {} : { navidrome }),
-    // Credentials alone are stored without switching a router station back;
-    // choosing Navidrome here has to say so.
-    ...(music.saved?.mode === 'router' ? { music: { mode: 'navidrome' as const } } : {}),
+    ...(otherSource
+      ? { music: { mode: 'router' as const, merge: false, sources: [{ plugin: STATION_NAVIDROME_PLUGIN, config: {} }] } }
+      : {}),
   };
 }
 

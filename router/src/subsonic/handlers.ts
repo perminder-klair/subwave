@@ -285,7 +285,7 @@ export const handlers: Record<string, Handler> = {
     }
     const id = qs(req, 'id');
     if (!id) return respondError(req, res, src.name, 10, "Required parameter 'id' is missing");
-    const [songs, withStar] = await starring(src, src.similarSongs(id, cap(qi(req, 'count', 20))));
+    const [songs, withStar] = await starring(src, src.sonicSimilar(id, cap(qi(req, 'count', 20))));
     // The plugin returns neighbours in order; the extension wants a score per
     // match, so a descending one is synthesised from the rank. Nothing in the
     // controller thresholds on it.

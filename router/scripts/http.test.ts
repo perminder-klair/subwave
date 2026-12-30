@@ -52,6 +52,16 @@ test('the internal API needs the router credentials', async () => {
   assert.match((byName.get('old-api') as any).error, /plugin API v99/);
 });
 
+test('the demo library is reported devOnly, and is still selectable and served', async () => {
+  r.writeConfig(configWith([{ plugin: 'mock' }]));
+  const status = await reload();
+  const listed = status.plugins.filter((p: any) => !p.error);
+  const devOnly = Object.fromEntries(listed.map((p: any) => [p.name, p.devOnly]));
+  assert.equal(devOnly.mock, true);
+  for (const name of ['navidrome', 'jellyfin', 'plex', 'good']) assert.equal(devOnly[name], false, `${name} is not devOnly`);
+  assert.deepEqual(status.active.map((a: any) => a.plugin), ['mock']);
+});
+
 test('GET /internal/serving says what is served, and needs the credentials', async () => {
   r.writeConfig(configWith([{ plugin: 'mock' }]));
   await reload();

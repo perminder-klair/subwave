@@ -1,6 +1,6 @@
 # Writing a music-source plugin
 
-SUB/WAVE plays from Navidrome directly, or from anything the **music router** can reach: Jellyfin, Plex, Navidrome, a demo library, and any plugin you install. A plugin is one folder with a manifest and a JavaScript module. This page is the whole contract.
+SUB/WAVE plays through the **music router**, which reaches the station's own Navidrome, Jellyfin, Plex, a demo library, and any plugin you install. A station can also talk to its Navidrome directly as an escape hatch (and automatic failover). A plugin is one folder with a manifest and a JavaScript module. This page is the whole contract.
 
 A complete, working example lives in [`docs/examples/sources/folder`](./examples/sources/folder) — a music folder on disk, in about 200 lines with no dependencies. Read it alongside this page.
 
@@ -55,6 +55,7 @@ A plugin that reads files from the host (like the folder example) also needs the
 | `idPrefix` | `^[a-z][a-z0-9]{1,5}$`. Unique. Your ids are published as `<idPrefix>-<native id>`. |
 | `entry` | Relative path inside the folder. Defaults to `index.mjs`. |
 | `config[]` | The settings form. `type` is `url`, `string`, `secret`, `number`, `boolean` or `select` (`select` needs `options: [{ value, label }]`). `secret` values are write-only in the UI. `env` names a variable that overrides the field and locks it in the form. Give the server address the `url` type: a stored secret is reused only while every `url` field is unchanged, so it is never sent to a new host. `affectsIds: true` marks a setting that changes the ids you publish (a server address, a library section); `affectsIds: false` one that does not (a display toggle). Changing a marked setting makes the station re-link its library (tags, likes, the blocklist) by metadata; mark at least one field either way, or every non-secret field counts. |
+| `devOnly` | Optional boolean, for development and tests only (the demo library sets it). The router still loads, lists and serves it; the controller hides it from the operator unless it is already selected or `SUBWAVE_DEV_PLUGINS=1`. |
 
 ## The module
 
@@ -121,6 +122,7 @@ Leave any of these out and the station degrades instead of failing — the admin
 | `artists()` | the artist list (episode shows, artist spotlights) |
 | `artistInfo(id, count)` | bios, similar artists, tags |
 | `similarSongs(id, count)` | the "more like this" picker signal; `id` may be a song or an artist |
+| `sonicSimilar(id, count)` | audio-based neighbours, most similar first (the OpenSubsonic `sonicSimilarity` extension / `getSonicSimilarTracks`); a separate picker signal from `similarSongs`, never answer one from the other. Leave it out when your backend cannot measure sound |
 | `topSongs(artistName, count)` | an artist's most-played tracks |
 | `lyrics(id)` | `{ lines }`, `null` for "no lyrics", `undefined` for "no such song" |
 | `starred()` / `starredSongs()` / `star(ids)` / `unstar(ids)` | favourites both ways |
@@ -128,7 +130,7 @@ Leave any of these out and the station degrades instead of failing — the admin
 | `scrobble(id, { submission, time })` | play counts on your backend |
 | `scanStatus()` | `{ scanning, count? }` — the station holds library pruning while your backend rescans. If your first read of a library can take longer than ten seconds (a long playlist, a slow index), report `scanning: true` and the tracks read so far as `count` while it runs: the admin's connection test then waits and shows the progress instead of reporting no answer. Share that read across instances (a module-level map), because every press of Test builds a new one |
 | `stats()` | library counts, and the router's health probe |
-| `capabilities.sonicSimilarity` | advertise the OpenSubsonic `sonicSimilarity` extension (served by `similarSongs`) |
+| `capabilities.sonicSimilarity` | advertise the OpenSubsonic `sonicSimilarity` extension (served by `similarSongs`). Kept for older plugins; read only when `sonicSimilar` is absent — implement that instead |
 
 ## Test it
 

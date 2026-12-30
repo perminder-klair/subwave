@@ -76,8 +76,8 @@ import { router as accessRoutes } from './routes/access.js';
 import { attachMicSocket, router as micRoutes } from './routes/mic.js';
 import { router as mixingDeskRoutes } from './routes/mixing-desk.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
-import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
-import { readSelection, writeRouterConfig } from './setup/music-source.js';
+import { loadNavidromeConfig, syncRouterConfig } from './setup/config.js';
+import { startFailoverMonitor } from './music/source-failover.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
 import { runPendingDbMaintenance } from './music/db-maintenance-state.js';
@@ -237,12 +237,12 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.error('[secrets] load failed:', err.message);
   }
 
-  // The music router's config.json — its credentials and this station's
-  // source selection (#692). Written before the connection load below, which
-  // reads the credentials back in router mode. The router idles in navidrome
-  // mode, so on a default install this only provisions its credentials.
+  // The music router's config.json — its credentials, this station's source
+  // selection and the station's Navidrome connection its navidrome source
+  // plays (#692). Written before the connection load below, which reads the
+  // credentials back. The router is the default path; in direct mode it idles.
   try {
-    await writeRouterConfig(readSelection(await loadSetupConfig()));
+    await syncRouterConfig();
   } catch (err: any) {
     console.error('[music-source] router config write failed:', err.message);
   }
@@ -474,6 +474,8 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Up front so the sync readers see data from the first pick.
   await likes.load().catch(err => console.error('[likes] init failed:', err.message));
   startScheduler();
+  // Behind the router by default: play Navidrome directly while it is down.
+  startFailoverMonitor();
   // The mixer's rotate draws from the on-air show's jingle list (#2367): set it
   // before the boot rewrite below, then follow every roll and settings change.
   initJingleShowList();
