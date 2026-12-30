@@ -47,7 +47,7 @@ import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
-import { journaledState } from './segment-state-journal.js';
+import { segmentLeg, type SegmentLegArgs } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -207,15 +207,6 @@ const segmentState: SegmentState = {
   lastSearchedArtist: null,
   lastAnySegment: 0,
 };
-
-// Each failover leg's tools write the shared segment state through their own
-// journaled view, so a backup rerun of the director finds none of a timed-out
-// primary's lookups stamped or feed items burned, and a segment that aired
-// meanwhile keeps what it wrote (segment-state-journal.ts).
-function segmentStateLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
-  const leg = journaledState(args.segmentState as SegmentState);
-  return { args: { ...args, segmentState: leg.view }, undo: leg.undo };
-}
 
 // Whether the weather is news this tick: the sky or its outlook changed since
 // the last aired weather segment. Both gates below ask this, and the weather
@@ -415,9 +406,13 @@ function segmentDeadline(): number {
   return settings.get().llm?.agentTimeoutMs ?? 45000;
 }
 
+// What a segment agent runs on. The per-leg fields are named, so a run that
+// leaves `grounding` out is a type error, not a leg that is never reset (#2895).
+type SegmentAgentArgs = SegmentLegArgs & Record<string, any>;
+
 // The autonomous segment director. Schema, prompt and tool builder bundled
 // here; agenticTick only feeds the dynamic per-tick state.
-export const directorAgent = defineAgent({
+export const directorAgent = defineAgent<SegmentAgentArgs>({
   kind: 'djAgentSegment',
   schema: () => segmentSchema(),
   // Discovery (step 0) + exactly one committed done-tool attempt (step 1), same
@@ -442,7 +437,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
-  legToolState: segmentStateLeg,
+  legToolState: segmentLeg,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -740,7 +735,7 @@ export async function agenticTick(ctx) {
       const { object } = await directorAgent.run({
         messages: [{ role: 'user', content: situation }],
         persona: speaker, caps, freq, sfxCatalog,
-        ctx, segmentState, onData,
+        ctx, segmentState, onData, grounding,
       });
       // `air: false` is the explicit silence signal; a missing segment despite
       // air=true degrades to silence rather than erroring.
@@ -925,7 +920,7 @@ ${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the
 // from" check would exist only in the prompt. Optional: it must not be
 // load-bearing for a run that doesn't pass one.
 function defineForcedAgent(mayAbstain: boolean) {
-  return defineAgent({
+  return defineAgent<SegmentAgentArgs>({
     kind: 'djAgentSegment',
     schema: () => forcedSchema({ mayAbstain }),
     // djAgent's default cap (8) leaves seven tool rounds open, so the last
@@ -934,7 +929,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     answerOnLastStep: true,
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
-    legToolState: segmentStateLeg,
+    legToolState: segmentLeg,
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({
@@ -1104,7 +1099,7 @@ export async function runCapability(
     ({ object } = await (mayAbstain ? groundedDirectorAgent : forcedDirectorAgent).run({
       messages: [{ role: 'user', content: situation }],
       persona: speaker, cap, sfxCatalog,
-      ctx, segmentState,
+      ctx, segmentState, grounding,
       onData: (kind: string, data: unknown) => {
         weather.onData(kind, data);
         sources.add(data);

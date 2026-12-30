@@ -23,7 +23,7 @@
 // Run: `npm test -- skill-abstain`.
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
@@ -51,11 +51,18 @@ export default async () => {
 };
 `);
 writeSkill('own-material', 'export const requiresData = false;\nexport default async () => ({ available: false });\n');
+// For the failover runs, which swap in their own tool.
+for (const slug of ['leg-automatic', 'leg-automatic-late', 'leg-forced', 'leg-forced-late']) {
+  writeSkill(slug, 'export default async () => ({ available: false });\n');
+}
 
 const { requiresGrounding, unusableDataReason, standDownReason, groundingWatch, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
 const { agenticTick, forcedSchema, forcedSystem, runCapability } = await import('../src/skills/_agent.js');
+const { runCohostedCapability } = await import('../src/skills/cohosted.js');
+const { loadSkills, loadedCapabilities } = await import('../src/skills/loader.js');
 const { buildSegmentTools } = await import('../src/llm/segment-tools.js');
+const settings = await import('../src/settings.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const webSearch = (await import('../src/skills/builtins/web-search/tool.mjs')).default;
 const nowPlayingDig = (await import('../src/skills/builtins/now-playing-dig/tool.mjs')).default;
@@ -212,6 +219,9 @@ test('weather may be written from the reading in the prompt, and only then', () 
   const refused = groundingWatch(reading);
   refused.onResult('weather', { available: false });
   assert.equal(typeof refused.standDown(weather), 'string');
+  // For its own failover leg only: the next one starts over (#2895).
+  refused.reset();
+  assert.equal(refused.standDown(weather), null);
 });
 
 // --- 3. the schema and the prompt ------------------------------------------
@@ -366,4 +376,132 @@ test("a skill's own requiresData export survives the loader", async () => {
   assert.ok(dry && own, 'both fixture skills loaded');
   assert.equal(requiresGrounding(dry), true);
   assert.equal(requiresGrounding(own), false);
+});
+
+// --- 6. a failover: a line is judged on its own leg --------------------------
+
+// The primary calls the skill's tool, then never answers again, so its deadline
+// hands the run to the backup, whose own search finds nothing and which writes
+// the line anyway (#2895). Only the provider is faked, as a fetch speaking the
+// chat-completions shape: the legs, the deadline, the agent loop and the
+// runners are the real code.
+const LEG_BUDGET_MS = 1000;
+const FOUND = { answer: 'It samples "The Roof Is on Fire".' };
+const EMPTY = { available: false };
+const LINE = 'It is built on a sample from "The Great Gig in the Sky".';
+const HOST = { id: 'p_host', name: 'Host' };
+const GUEST = { id: 'p_guest', name: 'Guest' };
+
+type Tool = (ctx: unknown, state: any) => Promise<unknown>;
+type LegRun = { answer: (kind: string) => unknown; aired: (kind: string, toolFn: Tool, segmentState?: object) => Promise<boolean> };
+
+let spoken: string[] = [];
+const swapTool = (kind: string, toolFn: Tool) => {
+  loadedCapabilities().find((cap) => cap.kind === kind).toolFn = toolFn;
+};
+const RUNS: Record<string, LegRun> = {
+  automatic: {
+    answer: (kind) => ({ reason: 'tests', air: true, segment: { kind, text: LINE, sfx: null } }),
+    aired: async (kind, toolFn) => {
+      swapTool(kind, toolFn);
+      await agenticTick({ time: {}, clock: {} });
+      return spoken.length > 0;
+    },
+  },
+  forced: {
+    answer: () => ({ reason: 'tests', air: true, text: LINE, sfx: null }),
+    aired: async (kind, toolFn) => {
+      swapTool(kind, toolFn);
+      return (await runCapability(kind, { time: {}, clock: {} })).aired;
+    },
+  },
+  'co-hosted': {
+    answer: () => ({ reason: 'tests', air: true, lines: [{ speaker: HOST.id, text: LINE }, { speaker: GUEST.id, text: LINE }] }),
+    aired: async (kind, toolFn, segmentState = {}) => (await runCohostedCapability({
+      capability: { kind, desc: 'Dig.', toolName: `skill_${kind}`, toolDesc: 'Dig.', toolFn, config: {} },
+      host: HOST, guests: [GUEST], context: {}, situation: 'Now.', segmentState,
+    })).aired,
+  },
+};
+
+// Points the station at a primary that answers once, with a tool call, and a
+// backup that calls the tool, then writes `answer`. Returns the backup's requests.
+async function failingOver(t: TestContext, kind: string, answer: unknown, beforeAnswer = async () => {}) {
+  const leg = (name: string) => ({ provider: 'openai-compatible', model: name, baseUrl: `http://${name}.invalid/v1`, compatibleMode: 'hosted' });
+  await settings.load();
+  await settings.update({
+    personas: [{ ...settings.get().personas[0], frequency: 'aggressive', djMode: false, skills: [kind] }],
+    skills: { enabled: { [kind]: true } },
+    tts: { enabled: true }, sfx: { enabled: false },
+    llm: { ...leg('primary'), segmentRuntime: 'agent', fallback: { enabled: true, ...leg('backup') } },
+  } as never);
+  settings.get().llm.agentTimeoutMs = LEG_BUDGET_MS;
+  await loadSkills();
+
+  spoken = [];
+  queue.senderBusy = true;
+  t.mock.method(queue as any, '_speak', async (text: string) => { spoken.push(text); return 'clip.wav'; });
+  t.mock.method(queue as any, '_airVoice', async () => ({ voiceId: 'v', clipMs: 1000, aired: Promise.resolve(null) }));
+
+  const sent: Record<string, any[]> = { primary: [], backup: [] };
+  t.mock.method(globalThis, 'fetch', (async (url: unknown, init: RequestInit) => {
+    const name = String(url).includes('primary.invalid') ? 'primary' : 'backup';
+    const body = JSON.parse(String(init.body));
+    sent[name].push(body);
+    let message: Record<string, unknown>;
+    if (sent[name].length === 1) {
+      message = { content: null, tool_calls: [{ id: `${name}-1`, type: 'function', function: { name: body.tools[0].function.name, arguments: '{}' } }] };
+    } else if (name === 'primary') {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    } else {
+      await beforeAnswer();
+      message = { content: JSON.stringify(answer) };
+    }
+    return Response.json({
+      id: 'x', object: 'chat.completion', created: 1, model: body.model,
+      choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }) as typeof fetch);
+  return sent.backup;
+}
+
+for (const [name, { answer, aired }] of Object.entries(RUNS)) {
+  test(`${name}: a backup that found nothing airs nothing, whatever the primary found`, async (t) => {
+    const kind = `leg-${name}`;
+    await failingOver(t, kind, answer(kind));
+    let calls = 0;
+    assert.equal(await aired(kind, async () => (++calls === 1 ? FOUND : EMPTY)), false);
+    assert.equal(calls, 2, 'each leg searched once');
+  });
+
+  test(`${name}: a primary search that ends during the backup's run does not count for it`, async (t) => {
+    const kind = `leg-${name}-late`;
+    let finishPrimary = (_data: unknown) => {};
+    const late = new Promise((resolve) => { finishPrimary = resolve; });
+    await failingOver(t, kind, answer(kind), async () => {
+      finishPrimary(FOUND);
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    let calls = 0;
+    assert.equal(await aired(kind, async () => (++calls === 1 ? late : EMPTY)), false);
+    assert.equal(calls, 2, 'each leg searched once');
+  });
+}
+
+test('a co-hosted backup starts from the state the primary started from', async (t) => {
+  // A feed skill burns the items it reads, so on the state a failed primary
+  // left behind the backup would find nothing fresh.
+  const { answer, aired } = RUNS['co-hosted'];
+  const backup = await failingOver(t, 'leg-state', answer('leg-state'));
+  const segmentState: { burned?: boolean } = {};
+  assert.equal(await aired('leg-state', async (_ctx, state) => {
+    if (state.burned) return EMPTY;
+    state.burned = true;
+    return FOUND;
+  }, segmentState), true);
+  assert.match(JSON.stringify(backup.at(-1).messages), /The Roof Is on Fire/, 'the backup found it for itself');
+  assert.equal(segmentState.burned, true, 'what the answering leg read stays burned');
 });

@@ -17,6 +17,9 @@
 // Set membership carries no writer: an item this leg added that another
 // writer also added meanwhile (their add was a no-op) is removed by the undo.
 //
+// `segmentLeg` below ends what the leg's tools REPORTED along with what they
+// wrote.
+//
 // Tracked shapes: top-level keys (set and delete), and Sets and Maps reached
 // through the view, one level of Map values included (feedSeen's per-kind
 // Sets), the shapes the tools keep. A plain object or array a tool mutates in
@@ -145,6 +148,37 @@ export function journaledState<S extends object>(state: S): StateLeg<S> {
       sealed = true;
       for (let i = journal.length - 1; i >= 0; i--) journal[i]();
       journal.length = 0;
+    },
+  };
+}
+
+// The fields segmentLeg isolates. `grounding` may be undefined but not missing: a
+// run that leaves it out must say so, not quietly keep the last leg's results.
+export interface SegmentLegArgs {
+  segmentState: object;
+  grounding: { reset(): void } | undefined;
+  onData?: (kind: string, data: unknown) => void;
+}
+
+// The args one leg of a skill run builds its tools from, and the undo that ends
+// the leg before the next one builds (defineAgent `legToolState`). What the
+// tools report is per leg like the state they write: the next leg's prompt
+// holds none of this one's results, so they must not ground its line (#2895).
+// The undo empties `grounding` (abstain-policy.ts groundingWatch) and drops
+// whatever a tool call still running reports afterwards.
+export function segmentLeg<A extends SegmentLegArgs>(args: A): { args: A; undo: () => void } {
+  const state = journaledState(args.segmentState);
+  let over = false;
+  return {
+    args: {
+      ...args,
+      segmentState: state.view,
+      onData: (kind: string, data: unknown) => { if (!over) args.onData?.(kind, data); },
+    },
+    undo: () => {
+      over = true;
+      state.undo();
+      args.grounding?.reset();
     },
   };
 }

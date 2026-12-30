@@ -8,6 +8,7 @@ import * as settings from '../settings.js';
 import { cohostedSkillSchema, cohostedSkillSystem } from '../llm/internal/prompts/cohosted-skill.js';
 import { withoutStandIns } from '../broadcast/stand-in-policy.js';
 import { groundingWatch, requiresGrounding, standDownReason } from './abstain-policy.js';
+import { segmentLeg } from './segment-state-journal.js';
 
 interface Persona {
   id: string;
@@ -100,17 +101,26 @@ export async function runCohostedCapability({
     // check runs on what the tool reported back rather than on what the prompt
     // asked for.
     const grounding = groundingWatch(context);
-    const tools = buildSegmentTools(context, segmentState, [capability], {
-      onResult: (kind, data) => {
-        try { onData?.(kind, data); } catch { /* observation is never fatal */ }
-        grounding.onResult(kind, data);
-      },
-    });
+    // Built once per failover leg, each on its own state and reports, as
+    // defineAgent does for the solo agents (segment-state-journal.ts segmentLeg).
+    let undoPreviousLeg: (() => void) | null = null;
+    const buildTools = () => {
+      undoPreviousLeg?.();
+      const leg = segmentLeg({
+        segmentState, grounding,
+        onData: (kind: string, data: unknown) => {
+          try { onData?.(kind, data); } catch { /* observation is never fatal */ }
+          grounding.onResult(kind, data);
+        },
+      });
+      undoPreviousLeg = leg.undo;
+      return { tools: buildSegmentTools(context, leg.args.segmentState, [capability], { onResult: leg.args.onData }) };
+    };
 
     const { object } = await runAgent({
       system,
       messages: [{ role: 'user', content: `${situation}\n\n${ask}` }],
-      tools,
+      buildTools,
       schema,
       // Discovery (step 0) + exactly one committed done-tool attempt (step 1),
       // pinned for the same reason as directorAgent's cap in _agent.ts: djAgent's
