@@ -4989,6 +4989,11 @@ export const SEARCH_PROVIDER_CATALOG = [
     keyName: 'SpecStream', keyPlaceholder: 'ss_live_…', keyUrl: 'https://specstream.ai/signup',
     hint: 'SpecStream web search: real web results for artist queries. Needs an API key; a paid API at $1 per 1,000 searches. SUB/WAVE caches every search for 30 minutes.',
   },
+  {
+    id: 'context', group: 'keyed', label: 'Context.dev (API key)', key: 'required',
+    keyName: 'Context.dev', keyPlaceholder: 'ctxt_secret_…', keyUrl: 'https://www.context.dev/dashboard/api-keys',
+    hint: 'Find recent artist news with passages that match the query. Searches and key tests use Context.dev credits. Date filters omit pages without a known publication date.',
+  },
 ] as const satisfies readonly SearchProviderEntry[];
 
 export const SETTINGS_SEARCH_PROVIDERS = SEARCH_PROVIDER_CATALOG.map((p) => p.id);

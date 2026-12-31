@@ -12,7 +12,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway } from '../../schem
 import { applyCustomHeadersPatch } from '../../settings/vocab.js';
 import type { EmbeddingCfg } from '../../llm/provider.js';
 import { listenbrainzApiBase } from '../../broadcast/scrobble.js';
-import { buildOutcrawlRequest, buildSpecStreamRequest, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
+import { buildContextRequest, buildOutcrawlRequest, buildSpecStreamRequest, contextRequestFailed, contextStatusMessage, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
 import { searchKeyMismatch } from '../../skills/search-key-policy.js';
 import { generateText, createGateway } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -63,7 +63,7 @@ function briefLlmError(err: unknown, target?: { url: string; name: string }): st
 
 // Non-mutating probe of one secret; builds a one-off client and never writes
 // process.env or secrets.env. `hint` disambiguates a key shared by several
-// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl or SpecStream;
+// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl, SpecStream or Context.dev;
 // DuckDuckGo, Parallel and SearXNG take none) because the UI tests before
 // saving, so the stored provider can't be trusted mid-edit; it falls back to
 // the saved provider, then Tavily. maxOutputTokens stays at 32: OpenAI's
@@ -239,6 +239,15 @@ async function probeKey(
           return { ok: false, message: `Request failed (${r.status})` };
         }
         return { ok: true, message: '✓ Outcrawl key valid' };
+      }
+      if (provider === 'context') {
+        const refusal = refused('context');
+        if (refusal) return refusal;
+        // A one-result search, the cheapest call that proves the key.
+        const { url, init } = buildContextRequest({ query: 'test', apiKey: value, probe: true });
+        const r = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) }).catch(contextRequestFailed);
+        if (!r.ok) return { ok: false, message: contextStatusMessage(r.status) };
+        return { ok: true, message: '✓ Context.dev key valid' };
       }
       if (provider === 'specstream') {
         // SpecStream searches refuse anything but an ss_ key, so the probe does too.

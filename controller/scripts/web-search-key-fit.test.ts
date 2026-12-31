@@ -144,12 +144,12 @@ test('withIndefiniteArticle and searchProviderEntry read the catalogue', () => {
 });
 
 test('searchProvidersRefusing lists the keyed providers that would refuse a key', () => {
-  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('BSAabc'), ['firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl']);
+  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream', 'context']);
+  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'context']);
+  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream', 'context']);
+  assert.deepEqual(searchProvidersRefusing('BSAabc'), ['firecrawl', 'outcrawl', 'specstream', 'context']);
+  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream', 'context']);
+  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'context']);
   assert.deepEqual(searchProvidersRefusing(''), []);
   assert.equal(searchKeyRequired('tavily'), true);
   assert.equal(searchKeyRequired('keenable'), false);
@@ -251,9 +251,9 @@ test('searchKeyRefusedBy follows the key on file, saved or env', async (t) => {
   await settings.update({ search: { provider: 'duckduckgo', apiKey: '' } });
   assert.deepEqual(searchKeyRefusedBy(), []);
   process.env.SEARCH_API_KEY = 'fc-env';
-  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream', 'context']);
   await settings.update({ search: { apiKey: 'tvly-saved' } });
-  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'context']);
 });
 
 test('GET /settings serves keyRefusedBy', async (t) => {
@@ -268,5 +268,72 @@ test('GET /settings serves keyRefusedBy', async (t) => {
   const { server, url } = await listenHttp(app);
   server.unref();
   const body = await (await fetch(`${url}/settings`)).json() as { search: { keyRefusedBy: unknown } };
-  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream', 'context']);
+});
+
+test('Context.dev: saved selection survives reload, filters by date and sends only its own key', async (t) => {
+  const { setCache } = await import('../src/settings/store.js');
+  const original = structuredClone(settings.get().search);
+  t.after(async () => {
+    delete process.env.SEARCH_API_KEY;
+    await settings.update({ search: original });
+  });
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    calls++;
+    assert.equal(String(url), 'https://api.context.dev/v1/search');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ctxt_secret_fixture');
+    assert.equal(init?.redirect, 'error');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.query, 'artist news');
+    assert.equal(body.index.id, 'web');
+    assert.ok(body.index.highlights);
+    assert.ok(Math.abs(Date.parse(body.index.date.from) - (Date.now() - 7 * 86400000)) < 5000);
+    assert.doesNotMatch(String(init?.body), /private objective/);
+    return Response.json({ results: [
+      null,
+      { title: 'Tour   news', url: 'https://example.org/tour', highlights: ['[Tour news &gt; Dates] <b>Dates</b> &amp; tickets'], description: 'ignored' },
+      { title: 'Venue', description: 'New show' },
+    ] });
+  });
+  process.env.SEARCH_API_KEY = 'ctxt_secret_fixture';
+  await settings.update({ search: { provider: 'context', apiKey: 'tvly-saved' } });
+  assert.equal(searchReady(), false);
+  await assert.rejects(searchWeb('wrong provider'), /not a Context.dev key/);
+  assert.equal(calls, 0);
+  await settings.update({ search: { apiKey: '' } });
+  setCache(null);
+  await settings.load();
+  assert.equal(searchReady(), true);
+  const opts = { recency: 'week', objective: 'private objective' } as const;
+  assert.deepEqual(await searchWeb('artist news', opts), { answer: '', results: [
+    { title: 'Tour news', content: 'Dates & tickets', url: 'https://example.org/tour' }, { title: 'Venue', content: 'New show' },
+  ] });
+  await searchWeb('artist news', opts);
+  for (const provider of ['tavily', 'brave'] as const) {
+    await settings.update({ search: { provider } });
+    await assert.rejects(searchWeb('artist news'), /Context.dev key/);
+  }
+  assert.equal(calls, 1);
+});
+
+test('Context.dev: a malformed body or transport error cannot expose the key through searchWeb', async (t) => {
+  const original = structuredClone(settings.get().search);
+  t.after(async () => { await settings.update({ search: original }); });
+  const apiKey = 'ctxt_secret_fixture';
+  await settings.update({ search: { provider: 'context', apiKey } });
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 1) return new Response(apiKey);
+    throw new TypeError('Invalid header: Bearer ' + apiKey);
+  });
+  for (const reason of ['malformed', 'unavailable']) {
+    await assert.rejects(searchWeb('failure ' + reason), (err: Error & { reason?: string }) => {
+      assert.equal(err.reason, reason);
+      assert.equal(err.message.includes(apiKey), false);
+      assert.equal(err.cause, undefined);
+      return true;
+    });
+  }
+  assert.equal(calls, 2);
 });

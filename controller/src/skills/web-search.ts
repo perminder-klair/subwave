@@ -1,7 +1,7 @@
 // All providers return { answer, results: [{ title, content }] } behind a 30-minute memo.
 // DDG instant answers may be empty; Tavily/Brave need keys; SearXNG needs a base URL;
 // Keenable is keyless, with an optional key that raises its rate limit; Firecrawl,
-// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search.
+// Outcrawl, SpecStream and Context.dev need a key. Parallel uses anonymous MCP search.
 // Brave supports artist-name queries (#623); searxngEngines pins only these calls (#1353).
 
 import { parallelSearch } from './parallel-search.js';
@@ -22,6 +22,7 @@ const KEENABLE_ENDPOINT = 'https://api.keenable.ai/v1/search';
 const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/search';
 const OUTCRAWL_ENDPOINT = 'https://api.outcrawl.ai/v1/search';
 const SPECSTREAM_ENDPOINT = 'https://api.specstream.ai/v1/web-search';
+const CONTEXT_ENDPOINT = 'https://api.context.dev/v1/search';
 
 export type WebSearchFailureReason = 'timeout' | 'rate-limit' | 'captcha' | 'malformed' | 'unavailable';
 
@@ -723,6 +724,111 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
   return { answer: '', results };
 }
 
+// Context.dev backend. Keyed via the shared settings.search.apiKey /
+// SEARCH_API_KEY slot, like Outcrawl. Anything but a `ctxt_secret_` key is
+// refused here and reads as not ready in searchReady(). The statuses an operator
+// can act on are named; the response's own text is never repeated.
+export async function contextSearch(
+  query: string,
+  recency?: 'day' | 'week' | 'month',
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const apiKey = searchKeySlot().key;
+  if (!apiKey) throw new Error('Context.dev API key not configured');
+  const refusal = keyOnFileRefusal('context', apiKey);
+  if (refusal) throw new Error(refusal);
+  const { url, init } = buildContextRequest({ query, apiKey, recency });
+  const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true })
+    .catch((error) => contextRequestFailed(error, signal));
+  if (!res.ok) throw new Error(contextStatusMessage(res.status));
+  const data = await res.json().catch((error) => contextRequestFailed(error, signal));
+  return parseContextResponse(data);
+}
+
+// Transport and JSON errors can include headers or response text. Keep the category without the cause.
+export function contextRequestFailed(error: unknown, signal?: AbortSignal): never {
+  if (signal?.aborted) throw new DOMException('Context.dev search aborted', 'AbortError');
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    throw new WebSearchProviderError('context', 'timeout', 'Context.dev search timed out');
+  }
+  if (error instanceof SyntaxError) {
+    throw new WebSearchProviderError('context', 'malformed', 'Context.dev returned malformed JSON');
+  }
+  throw new WebSearchProviderError('context', 'unavailable', 'Context.dev search unavailable');
+}
+
+// What a refused search means, shared with the admin "Test key" probe.
+export function contextStatusMessage(status: number): string {
+  if (status === 401) return 'Context.dev rejected the API key (401)';
+  if (status === 402) return 'Check your Context.dev credit balance (402)';
+  if (status === 403) return 'Context.dev denied access to this search (403)';
+  if (status === 429) return 'Context.dev rate limit reached (429)';
+  return `Context.dev HTTP ${status}`;
+}
+
+// Pure request builder for a Context.dev search, exported so endpoint, headers
+// and body can be pinned without mocking fetch. A search costs 1 credit per 10
+// results and 1 more for highlights, so it asks for 10 at the price of 5: rows
+// without usable text are dropped and the first 5 left are kept. Highlights may
+// run to 600 characters because each opens with a page title that is taken off
+// again before the 300-character cap. `probe` is the admin "Test key" call: one
+// result and no highlights, for 1 credit.
+export function buildContextRequest(opts: {
+  query: string;
+  apiKey: string;
+  recency?: 'day' | 'week' | 'month';
+  probe?: boolean;
+}): { url: string; init: RequestInit } {
+  const days = opts.recency && { day: 1, week: 7, month: 30 }[opts.recency];
+  const date = days ? { from: new Date(Date.now() - days * 86_400_000).toISOString() } : undefined;
+  return {
+    url: CONTEXT_ENDPOINT,
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey.trim()}` },
+      body: JSON.stringify(opts.probe
+        ? { query: opts.query, limit: 1, index: { id: 'web' } }
+        : { query: opts.query, limit: 10, index: { id: 'web', date, highlights: { maxCharacters: 600 } } }),
+      redirect: 'error',
+    },
+  };
+}
+
+// Pure parser for Context.dev's search JSON (results[] of url/title/description/
+// highlights). A highlight is "[page title > section] passage"; the bracket
+// repeats the title, so it is dropped. The first highlight with text wins, then
+// the description. Any shape mismatch yields { answer: '', results: [] }.
+export function parseContextResponse(data: unknown): SearchResponse {
+  if (!data || typeof data !== 'object') return { answer: '', results: [] };
+  const raw = (data as Record<string, unknown>).results;
+
+  const text = (v: unknown): string => cleanSnippet(v).replace(/\s+/g, ' ').trim();
+  const results: SearchResult[] = [];
+  for (const r of Array.isArray(raw) ? raw : []) {
+    if (!r || typeof r !== 'object') continue;
+    const rec = r as Record<string, unknown>;
+    const title = text(rec.title);
+    const passage = (Array.isArray(rec.highlights) ? rec.highlights : [])
+      .map((h) => withoutPageTitle(text(h), title)).find(Boolean);
+    const content = (passage || text(rec.description)).slice(0, 300);
+    if (!title || !content) continue;
+    const url = typeof rec.url === 'string' ? rec.url.trim() : '';
+    results.push({ title, content, ...(/^https?:\/\//i.test(url) ? { url } : {}) });
+    if (results.length >= 5) break;
+  }
+
+  return { answer: '', results };
+}
+
+// The title can hold brackets of its own ("Song [Live]"), so it is matched
+// whole before the header is read to its closing bracket.
+function withoutPageTitle(highlight: string, title: string): string {
+  const named = title && highlight.startsWith(`[${title}`) ? title.length + 1 : 0;
+  if (!named && !highlight.startsWith('[')) return highlight;
+  const end = highlight.indexOf(']', named);
+  return end < 0 ? highlight : highlight.slice(end + 1).trim();
+}
+
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
 // 30-min memo. Cache key includes the provider, recency and objective so two
@@ -747,6 +853,7 @@ export async function searchWeb(
       if (provider === 'parallel') return parallelSearch(query, recency);
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
+      if (provider === 'context') return contextSearch(query, recency, opts?.signal);
       if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
       return duckduckgoSearch(query, opts?.signal);
     });
@@ -765,12 +872,13 @@ export async function searchWeb(
 //   firecrawl:    the same, and it has to be an fc- key
 //   outcrawl:     the same, and it has to be an ock_ key
 //   specstream:   the same, and it has to be an ss_ key
+//   context:      the same, and it has to be a ctxt_secret_ key
 //   searxng:      needs settings.search.baseUrl (no env fallback by design)
 export function searchReady(): boolean {
   const s = settings.get().search;
   const provider = s?.provider || 'duckduckgo';
   if (provider === 'duckduckgo' || provider === 'keenable' || provider === 'parallel') return true;
   if (provider === 'searxng') return !!(s?.baseUrl && s.baseUrl.trim());
-  // tavily / brave / firecrawl / outcrawl / specstream (and any future keyed provider)
+  // tavily / brave / firecrawl / outcrawl / specstream / context (and any future keyed provider)
   return searchKeyFits(provider, searchKeySlot().key);
 }
