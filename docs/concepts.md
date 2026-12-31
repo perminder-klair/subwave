@@ -273,7 +273,7 @@ radios and the apps once a password is on:
 
 The station divides the day into eight named periods:
 
-| Period | Hours (station timezone) |
+| Period | Default hours (station timezone) |
 | --- | --- |
 | early-morning | 05:00–09:00 |
 | morning | 09:00–12:00 |
@@ -284,8 +284,14 @@ The station divides the day into eight named periods:
 | late-evening | 22:00–01:00 |
 | after-hours | 01:00–05:00 |
 
-These boundaries are **fixed wall-clock hours in the station's timezone**. They
-are not derived from sunrise or sunset, and they are not configurable.
+Under **Hours of the day** you can move when each one starts, to the minute. A
+period runs until the next one begins, so the eight always cover the whole day;
+they only have to stay in this order around the clock. If your listeners are up
+and moving by half past six, start *morning* at 06:30 and the DJ drops the
+gentle-waking mood and pace from then on.
+
+These boundaries are **wall-clock hours in the station's timezone**. They are
+not derived from sunrise or sunset.
 
 That reads oddly above roughly 55°N or below 55°S, where "evening" is full
 daylight in June and pitch dark in December. It's a deliberate trade, for two

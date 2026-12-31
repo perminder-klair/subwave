@@ -635,7 +635,8 @@ export const MOOD_DEFAULTS: Array<{ name: string; clapPrompt: string }> = [
 export const SHOW_MOODS = MOOD_DEFAULTS.map((m) => m.name);
 
 // The 8 fixed day-periods (context.ts getTimeContext) and their seed moods.
-// Operators re-point the mood; hour ranges and labels stay in code.
+// Operators re-point the mood and move the hours (settings.periodStarts, #2410);
+// the names stay in code.
 export const MOOD_PERIODS = [
   'early-morning', 'morning', 'midday', 'afternoon',
   'drive-time', 'evening', 'late-evening', 'after-hours',

@@ -145,6 +145,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         festivals: s.festivals,
         moods: s.moods,
         moodSchedule: s.moodSchedule,
+        periodStarts: s.periodStarts,
         weatherMoods: s.weatherMoods,
         weather: s.weather,
         djPrompt: s.djPrompt,

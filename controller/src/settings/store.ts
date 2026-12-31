@@ -7,6 +7,7 @@
 
 import { MOOD_DEFAULTS, PERIOD_MOOD_DEFAULTS, WEATHER_MOOD_DEFAULTS } from './vocab.js';
 import { DEFAULTS } from './defaults.js';
+import type { SettingsPeriodStarts } from '../schemas/settings.js';
 
 // The loaded settings. Null until load() has run. Only settings.ts writes it,
 // and only through setCache() — everything else reads via get()/peek().
@@ -67,6 +68,9 @@ export function moodPromptFor(name: string): string {
 export function moodScheduleFor(period: string): string {
   const s = get().moodSchedule || {};
   return s[period] ?? PERIOD_MOOD_DEFAULTS[period] ?? '';
+}
+export function periodStarts(): SettingsPeriodStarts {
+  return get().periodStarts ?? DEFAULTS.periodStarts;
 }
 export function weatherMoodFor(condition: string): string {
   const w = get().weatherMoods || {};

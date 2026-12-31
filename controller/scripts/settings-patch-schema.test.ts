@@ -564,7 +564,7 @@ test('the converted keys are exactly the ones with schemas', () => {
     'handover', 'jinglePlacement', 'jingleRatio', 'jingleRotate', 'likes',
     'locale', 'loudness', 'lyrics', 'maxTrackLengthMode', 'maxTrackSeconds', 'mic', 'moodSchedule', 'moods',
     'musicSource',
-    'pauseTalkMinSeconds', 'personas',
+    'pauseTalkMinSeconds', 'periodStarts', 'personas',
     'picker',
     'privacy', 'requests', 'schedule', 'scheduleOverride', 'scrobble', 'search',
     'sfx', 'shows', 'silenceTrim', 'station', 'stationDescription', 'steer', 'stream',
