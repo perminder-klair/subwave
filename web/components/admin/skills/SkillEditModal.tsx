@@ -966,7 +966,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
             </div>
 
             <section className="sw-section" aria-labelledby={`${uid}-special-guest-heading`}>
-              <h3 id={`${uid}-special-guest-heading`} style={{ ...sectionLabel, margin: 0 }}>SPECIAL GUEST</h3>
+              <h3 id={`${uid}-special-guest-heading`} className="sw-head">SPECIAL GUEST</h3>
               <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
                 <p className="mt-0 mb-2">Enable Co-Hosted Discussion, then add this line on its own in the skill prompt, using an existing persona&apos;s exact name:</p>
                 <code className="block break-words text-ink">{'Special guest: <Full Persona Name>'}</code>

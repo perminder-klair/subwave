@@ -127,7 +127,7 @@ export async function resolvePlaylistMemberSets(ids: string[]): Promise<Map<stri
 // playlist (agent tools, pool picker, coast, journeys, episodes, playlist
 // order) also honours an excluded album KIND (Library → Era, e.g. 'dj-mix').
 // Track ids to suppress before the LLM sees the pool; null when none are excluded.
-export async function resolveExcludedPlaylistIds(show: any, { includeBlocked = false }: { includeBlocked?: boolean } = {}): Promise<Set<string> | null> {
+export async function resolveExcludedPlaylistIds(show: any, { includeBlocked = true }: { includeBlocked?: boolean } = {}): Promise<Set<string> | null> {
   const ids = Array.isArray(show?.excludedPlaylistIds) ? show.excludedPlaylistIds.filter(Boolean) : [];
   const kinds = Array.isArray(show?.excludedAlbumKinds) ? show.excludedAlbumKinds.filter(Boolean) : [];
   if (!ids.length && !kinds.length) return null;

@@ -128,10 +128,11 @@ export function currentShowList(): readonly string[] | undefined {
 // nothing and sends nothing, so a station without lists sees no new traffic.
 // Resolves to whether it wrote.
 export async function applyShowList(list: readonly string[] | null | undefined): Promise<boolean> {
+  const requestedList = normalizeList(list);
   setShowList(list);
   return serialWrite(async () => {
     const library = Object.keys((await loadMeta()).items);
-    const text = rotatePlaylistText(DIR, rotatePlaylistFilenames(library, showList));
+    const text = rotatePlaylistText(DIR, rotatePlaylistFilenames(library, requestedList));
     const onDisk = await readFile(PLAYLIST, 'utf8').catch(() => null);
     if (onDisk === text) return false;
     await writeFileAtomic(PLAYLIST, text);
