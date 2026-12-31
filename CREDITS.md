@@ -176,6 +176,7 @@ when a skill or feature they enable needs them.
 [OpenAI](https://openai.com), [Google Gemini](https://ai.google.dev),
 [DeepSeek](https://www.deepseek.com), [OpenRouter](https://openrouter.ai),
 [Requesty](https://www.requesty.ai), [Cheaper Inference](https://cheaperinference.com),
+[Hopscotch](https://hopscotchlabs.ai),
 [Vercel AI Gateway](https://vercel.com/ai-gateway),
 and any OpenAI-compatible server.
 
