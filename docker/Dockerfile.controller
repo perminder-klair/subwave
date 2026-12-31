@@ -85,6 +85,16 @@ ENV KOKORO_MODEL=/opt/kokoro/models/kokoro-v1.0.onnx \
     KOKORO_VOICES=/opt/kokoro/models/voices-v1.0.bin \
     KOKORO_PYTHON=/opt/kokoro/venv/bin/python
 
+# --- WebRouter (the keyless 'webrouter' web-search provider) ---------------
+# Its own venv, pinned. Only used when Settings → Web search selects WebRouter;
+# the controller then runs this command line with PATH as its whole
+# environment, so no API key reaches it (controller/src/skills/webrouter-search.ts).
+ARG WEBROUTER_VERSION=0.19.0
+RUN python3 -m venv /opt/webrouter/venv && \
+    /opt/webrouter/venv/bin/pip install --no-cache-dir "webrouter==${WEBROUTER_VERSION}" && \
+    /opt/webrouter/venv/bin/webrouter --version
+ENV WEBROUTER_BIN=/opt/webrouter/venv/bin/webrouter
+
 # --- Chatterbox (opt-in, --build-arg WITH_CHATTERBOX=1) ---------------------
 # Resemble AI's Chatterbox Turbo: zero-shot voice cloning + paralinguistic tags.
 # PyTorch-only (~2-3GB + slow CPU inference), so deliberately NOT in the default

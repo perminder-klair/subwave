@@ -1,10 +1,12 @@
 // All providers return { answer, results: [{ title, content }] } behind a 30-minute memo.
 // DDG instant answers may be empty; Tavily/Brave need keys; SearXNG needs a base URL;
 // Keenable is keyless, with an optional key that raises its rate limit; Firecrawl,
-// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search.
+// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search. WebRouter
+// runs its keyless command line with no key in its environment.
 // Brave supports artist-name queries (#623); searxngEngines pins only these calls (#1353).
 
 import { parallelSearch } from './parallel-search.js';
+import { webrouterInstalled, webrouterSearch } from './webrouter-search.js';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -748,6 +750,7 @@ export async function searchWeb(
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
       if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
+      if (provider === 'webrouter') return webrouterSearch(query, recency, opts?.signal);
       return duckduckgoSearch(query, opts?.signal);
     });
   } catch (error) {
@@ -760,6 +763,7 @@ export async function searchWeb(
 //   duckduckgo:   always ready (no key, no URL)
 //   parallel:     always ready (anonymous MCP; no shared key is sent)
 //   keenable:     always ready (keyless; a key only raises the rate limit)
+//   webrouter:    ready when its command line is installed (WEBROUTER_BIN); keyless
 //   tavily/brave: needs settings.search.apiKey, or SEARCH_API_KEY env, that
 //                 isn't another provider's (search-key-policy.ts)
 //   firecrawl:    the same, and it has to be an fc- key
@@ -771,6 +775,7 @@ export function searchReady(): boolean {
   const provider = s?.provider || 'duckduckgo';
   if (provider === 'duckduckgo' || provider === 'keenable' || provider === 'parallel') return true;
   if (provider === 'searxng') return !!(s?.baseUrl && s.baseUrl.trim());
+  if (provider === 'webrouter') return webrouterInstalled();
   // tavily / brave / firecrawl / outcrawl / specstream (and any future keyed provider)
   return searchKeyFits(provider, searchKeySlot().key);
 }
