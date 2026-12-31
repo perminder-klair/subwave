@@ -8,7 +8,7 @@ import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
 import * as library from '../../../music/library.js';
 import { crowdTagGroups } from '../../../music/crowd-tags-policy.js';
-import { soundDescriptors, trackAcoustics } from '../../../music/sound-line.js';
+import { soundWords, trackAcoustics } from '../../../music/sound-line.js';
 
 export const RELEASE_YEAR_MENTION_FREQUENCIES = ['regular', 'occasional', 'rare'] as const;
 export type ReleaseYearMentionFrequency = (typeof RELEASE_YEAR_MENTION_FREQUENCIES)[number];
@@ -120,14 +120,19 @@ export function releaseYearMentionEligible(
 }
 
 // Verified musical facts about the recording itself: library genre tags, the
-// crowd tags (Discogs / Last.fm), measured acoustics (sound-line.ts) and the
-// station's own mood/energy tags. The link writer used to receive none of this
-// (#2934), so once factual grounding ruled out model memory and the rules ruled
-// out unreceived audio properties, the only safe subjects left were the clock,
-// the day, the show and the release age — every link converged on that filler.
-// Deterministic library/analysis data only: never the picker's note, candidates
-// or reasoning (#1633). Empty when the library has nothing on the track, so an
-// unknown track builds the same prompt it always did.
+// crowd tags (Discogs / Last.fm) and the measured non-mood acoustics
+// (sound-line.ts `soundWords().measured`: tempo band, key mode, instrumental).
+// The link writer used to receive none of this (#2934), so once factual
+// grounding ruled out model memory and the rules ruled out unreceived audio
+// properties, the only safe subjects left were the clock, the day, the show and
+// the release age — every link converged on that filler.
+//
+// Mood and energy labels are deliberately EXCLUDED: the verified-facts writer
+// exists to stop the DJ leaning on mood/energy phrasing (#1633, #2934), and a
+// model handed them treats them as copy. Deterministic library/analysis data
+// only — never the picker's note, candidates or reasoning (#1633). Empty when
+// the library has nothing on the track, so an unknown track builds the same
+// prompt it always did.
 export function musicalFactsFor(track: any): string[] {
   if (!track) return [];
   let rec: any = null;
@@ -162,22 +167,15 @@ export function musicalFactsFor(track: any): string[] {
     if (tags.length) facts.push(`${group.label} tags: ${tags.join(', ')}.`);
   }
 
-  const acoustics = trackAcoustics({
+  const sound = soundWords(trackAcoustics({
     bpm: read('bpm', null),
     musicalKey: read('musicalKey', null),
-    audioMoods: read<string[]>('audioMoods', []),
     vocalRanges: track?.vocalRanges ?? rec?.vocalRanges ?? null,
     vocalRangesInvalid: track?.vocalRangesInvalid ?? rec?.vocalRangesInvalid,
     tailVocalRanges: track?.tailVocalRanges ?? rec?.tailVocalRanges ?? null,
     tailVocalRangesInvalid: track?.tailVocalRangesInvalid ?? rec?.tailVocalRangesInvalid,
-  });
-  const sound = soundDescriptors(acoustics);
+  })).measured;
   if (sound.length) facts.push(`Measured sound: ${sound.join(', ')}.`);
-
-  const moodList = pickList('moods').slice(0, 5);
-  const energy = text(read<string | null>('energy', null), 20);
-  const stationTags = [moodList.length ? `moods ${moodList.join(', ')}` : '', energy ? `energy ${energy}` : ''].filter(Boolean);
-  if (stationTags.length) facts.push(`Station tags: ${stationTags.join('; ')}.`);
 
   return facts;
 }

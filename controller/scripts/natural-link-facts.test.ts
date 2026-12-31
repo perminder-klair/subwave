@@ -31,13 +31,16 @@ test('musical facts come from the library row and its measured acoustics', async
   const track = { id: 'natural-facts-1', title: 'Sunset', artist: 'Act', album: 'Record', year: 1998 };
   const facts = musicalFactsFor(track);
   assert.ok(facts.some((f) => f === 'Genre tags: Trip-Hop, Downtempo.'), facts.join('\n'));
-  assert.ok(facts.some((f) => /^Measured sound: calm, reflective, mid-tempo, minor key, instrumental\.$/.test(f)), facts.join('\n'));
-  assert.ok(facts.some((f) => f === 'Station tags: moods night; energy low.'), facts.join('\n'));
+  assert.ok(facts.some((f) => f === 'Measured sound: mid-tempo, minor key, instrumental.'), facts.join('\n'));
+  // Mood and energy labels stay out of the link writer: the DJ treating them
+  // as copy is what verified facts exists to stop (#1633, #2934).
+  assert.ok(!facts.some((f) => /mood|energy|calm|reflective|night/i.test(f)), facts.join('\n'));
   assert.ok(!facts.some((f) => /Last\.fm|Discogs/.test(f)), 'no crowd tags when none stored');
 
   const prompt = linkPrompt({ current: track, context: { date: { dayLabel: 'Thursday', iso: '2026-09-10' } } });
   assert.match(prompt, /Track features \(verified library and audio-analysis data\):/);
   assert.match(prompt, /- Genre tags: Trip-Hop, Downtempo\./);
+  assert.doesNotMatch(prompt, /Station tags|calm|reflective/);
   assert.match(prompt, /Track on air:\n- Sunset by Act\./);
 });
 
