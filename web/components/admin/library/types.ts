@@ -33,8 +33,9 @@ export interface Track {
   instrumental?: boolean | null;
   // Cosine match vs the query — only on sounds-like search results.
   similarity?: number | null;
-  // Likes (#1253). Only /library/liked rows carry these inline; every other listing
-  // takes its heart state from the shared LikeIndex.
+  // Likes (#1253). The admin listings stamp these inline in their routes
+  // (likes.annotate); a row without them takes its heart state from the shared
+  // LikeIndex. queries.ts applyLikeChange keeps both current after a press.
   likeCount?: number;
   likedByOperator?: boolean;
   lastLikedAt?: string;
@@ -198,6 +199,8 @@ export interface SettingsResponse {
     audio?: {
       embeddings?: boolean;
       vocalActivity?: boolean;
+      // The whole-file lane's saved toggle; absent on an older controller.
+      wholeFile?: boolean;
       analyzeQuietOnly?: boolean;
       analyzeQuietMinutes?: number;
     };
@@ -213,11 +216,16 @@ export interface SettingsResponse {
   };
   // Absent on an old controller → treated as 'normal'.
   budget?: { mode: BudgetMode };
-  // The music server's address from Settings → Navidrome (the Music server tile's link).
+  // The whole-file lane as it runs: `env` means ANALYZE_WHOLE_FILE decides and
+  // the toggle is locked. Absent on an older controller, which has no toggle.
+  wholeFileLane?: { on: boolean; source: 'env' | 'setting' | 'default' };
+  // The music server's address from Settings → Navidrome (the Music server figure's link).
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'era' | 'history' | 'blocked';
+// The tools behind the one Tidy up tab (Tabs.tsx).
+export type TidyTab = 'suspect-bpm' | 'era' | 'genres' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'history' | TidyTab;
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';
@@ -233,15 +241,17 @@ export type SearchMode = 'library' | 'sound';
 export const PAGE_SIZE = 50;
 export const SEARCH_PAGE = 30;
 
-export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'era', 'history', 'blocked'];
+export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'suspect-bpm', 'era', 'genres', 'history', 'blocked'];
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
-// One row of GET /dj/playlists — the Navidrome playlist index the Add-to-playlist
-// bar offers.
+// One row of GET /playlists, the music server's and the station's own, that the
+// Add-to-playlist bar offers.
 export interface PlaylistSummary {
   id: string;
   name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: string;
   songCount: number;
   durationSec: number;
   owner: string;

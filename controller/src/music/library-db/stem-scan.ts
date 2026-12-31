@@ -2,7 +2,6 @@
 // scores row for row. #1622 FR 14, scripts/stem-priority.test.ts.
 
 import { requireDb } from './handle.js';
-import { analysisFailureExclusion } from './tracks.js';
 import {
   STEM_PRIORITY_WEIGHTS as W,
   stemPriorityWindows,
@@ -103,20 +102,6 @@ function buildPriority(opts: StemScanOpts, t = 't', p = 'p'): BuiltPriority {
 function dedupe(ids: readonly string[] | undefined): string[] {
   if (!ids || ids.length === 0) return [];
   return [...new Set(ids.map(String).filter(Boolean))];
-}
-
-// Scan tracks with no stems_at attempt, independent of other analysis scopes. Disk absence is
-// not eligibility because eviction would otherwise cause endless re-separation. Rank by stem
-// priority and randomize ties; attempt stamps make resumption independent of order. #1622.
-export function needsStemsIds(limit?: number, opts: StemScanOpts = {}): string[] {
-  const { expr, join, params } = buildPriority(opts);
-  const sql =
-    `SELECT t.id FROM tracks t${join}
-      WHERE t.stems_at IS NULL AND ${analysisFailureExclusion('t')}
-      ORDER BY ${expr} DESC, RANDOM()` +
-    (limit && limit > 0 ? ` LIMIT ${Math.floor(limit)}` : '');
-  const rows = requireDb().prepare(sql).all(params) as Array<{ id: string }>;
-  return rows.map(r => r.id);
 }
 
 // The same score for ids that are ALREADY cached — what the byte-budget sweep

@@ -24,7 +24,8 @@ export interface TaggerProgress {
   round?: number;
   // Cumulative failures within the current phase.
   errors?: number;
-  // Per-leg tagged counts when dual-LLM mode is draining the batch queue.
+  // Tagged counts by the model that answered: one per leg in dual-LLM mode,
+  // and the backup beside the primary when a one-worker run failed over (#2929).
   llm?: { legs: Record<string, number> };
   // Cumulative wall-clock per phase in ms. Attached to the terminal 'done' event
   // only; absent on in-flight events.
@@ -52,9 +53,12 @@ export interface TaggerEvent {
   // replaced-file clear). Kept once the run ends (broadcast/tagger.ts `holds`),
   // because such a run still exits 0 and nothing else would say so.
   hold?: boolean;
+  // A replaced-file hold's candidates by signal (#2549), so a client can
+  // recommend an answer without parsing `text` (broadcast/tagger.ts `replacedHold`).
+  replaced?: { bySize: number; byChangeTime: number };
 }
 
-export function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
+function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
   console.log(EVENT_PREFIX + JSON.stringify({ ...e, at: new Date().toISOString() }));
 }
 
@@ -102,7 +106,7 @@ export function reportCatalogueReady(walked: number): void {
 // sentinel, so call sites stay one line. Both go to stdout back-to-back so the
 // capture side can drop the plain echo and keep only the structured entry.
 export function makeEventLogger(prefix: string) {
-  return (kind: TaggerEventKind, text: string, opts: { hold?: boolean } = {}): void => {
+  return (kind: TaggerEventKind, text: string, opts: Pick<TaggerEvent, 'hold' | 'replaced'> = {}): void => {
     // Collapse newlines: a multi-line echo defeats the controller's de-dup.
     const line = text.replace(/\s*\n\s*/g, ' ');
     console.log(`[${prefix}] ${line}`);

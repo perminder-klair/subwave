@@ -12,11 +12,13 @@ import {
   startProbeLoop,
 } from './ttsHeavyClient.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { envInt } from '../util/env.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 const READY_TIMEOUT_MS = 120_000;        // first call may include model + weights load
 // 350M params: a sentence takes 1-3s on CPU, ~75ms on GPU. The 180s ceiling
 // matches Kokoro's; CHATTERBOX_REQUEST_TIMEOUT_MS overrides it.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.CHATTERBOX_REQUEST_TIMEOUT_MS || '180000', 10);
+const REQUEST_TIMEOUT_MS = envInt('CHATTERBOX_REQUEST_TIMEOUT_MS', 180_000);
 
 type PendingRequest = {
   resolve: (msg: any) => void;
@@ -72,6 +74,7 @@ class ChatterboxWorker {
       this.failReady(err);
     });
 
+    stopWorkerOnStdinError(this.proc, 'chatterbox');
     this.proc.stdout.on('data', (chunk: Buffer) => this.onStdout(chunk));
     this.proc.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trimEnd();
@@ -175,7 +178,7 @@ export function stop(): void {
 // built-in voice). The folder is shared with PocketTTS (#213): canonical
 // `state/voices/` wins on a filename clash with legacy
 // `state/chatterbox-voices/`, which is still probed for older installs.
-export function resolveReferenceWav(voice?: string): string {
+function resolveReferenceWav(voice?: string): string {
   if (!voice) return '';
   if (path.isAbsolute(voice)) return voice;
   const primary = path.join(config.voices.dir, voice);

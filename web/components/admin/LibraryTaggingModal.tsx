@@ -42,7 +42,7 @@ interface Props {
   llmLabel: string | null;
   embedLabel: string | null;
   // When set, the modal opens straight to the matching tab/selection.
-  intent: 'reembed' | 'beat-grids' | 'maintenance' | null;
+  intent: 'reembed' | 'redo' | 'beat-grids' | 'maintenance' | 'reset' | null;
   onStart: (steps?: TagSteps) => void;
   onReconcile: () => void;
   onRescan: (opts: RescanOpts) => void;
@@ -55,12 +55,11 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'rescan', label: 'Re-scan' },
 ];
 
-function BeatGridDialogControls({ onDone, analysisOff, busy, fixedRefresh }: {
-  onDone: () => void; analysisOff: boolean; busy: boolean; fixedRefresh?: boolean;
+function BeatGridDialogControls({ onDone, analysisOff, busy }: {
+  onDone?: () => void; analysisOff: boolean; busy: boolean;
 }) {
   const { adminFetch, ready } = useLibrary();
-  return <BeatGridAdvanced adminFetch={adminFetch} ready={ready} onDone={onDone} analysisOff={analysisOff} busy={busy}
-    fixedRefresh={fixedRefresh} />;
+  return <BeatGridAdvanced adminFetch={adminFetch} ready={ready} onDone={onDone} analysisOff={analysisOff} busy={busy} />;
 }
 
 export default function LibraryTaggingModal(p: Props) {
@@ -103,8 +102,11 @@ export default function LibraryTaggingModal(p: Props) {
 
   useEffect(() => {
     if (!p.open) return;
-    if (p.intent === 'maintenance') {
+    if (p.intent === 'maintenance' || p.intent === 'reset') {
       setTab('reset');
+    } else if (p.intent === 'redo') {
+      setTab('rescan');
+      setThenTag(false);
     } else if (p.intent === 'reembed') {
       setTab('rescan');
       setPasses({ reseed: true, reEnrich: false, reAnalyze: false, upgrade: false });
@@ -189,24 +191,9 @@ export default function LibraryTaggingModal(p: Props) {
   const jobsHint = <p className="text-[12px] text-muted">
     After starting, find progress, results and <b>Cancel job</b> under <b>Library jobs</b> on the Library page.
   </p>;
-  const beatGridOptions = (refresh: boolean) => (
-    <details key={refresh ? 'rescan-grids' : 'run-grids'} className="border-t border-dashed border-separator-strong pt-3">
-      <summary className="cursor-pointer text-[11px] font-bold text-ink">Advanced · Beat grids</summary>
-      <p className="mt-2 text-[11px] text-muted">
-        Measure beat and bar timing for smoother transitions. Grids can prepare as tracks play, and a batch gets the station ready sooner.
-      </p>
-      <p className="mt-1 text-[11px] text-muted">
-        {refresh ? 'Touches tracks with a saved whole-track result.' : 'Touches tracks with missing or outdated whole-track grids.'}
-        {' '}Starts a separate job with its own track limit. It uses no LLM.
-      </p>
-      <BeatGridDialogControls onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy}
-        fixedRefresh={refresh} />
-    </details>
-  );
-
   if (p.intent === 'beat-grids') {
     return (
-      <Modal open={p.open} onOpenChange={p.onOpenChange} title="Library Tagger · Advanced" width={620}>
+      <Modal open={p.open} onOpenChange={p.onOpenChange} title="Library Tagger · Beat grids" width={620}>
         {p.open && <BeatGridDialogControls onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy} />}
       </Modal>
     );
@@ -293,7 +280,6 @@ export default function LibraryTaggingModal(p: Props) {
                 </div>
               )}
             </div>
-            {beatGridOptions(false)}
             <div className="text-[12px] text-ink" aria-live="polite">
               {anyStep ? <><b>Selected work:</b> {runWork}. The catalogue check covers all of Navidrome.{' '}
                 {!onlyReconcile && (p.batch === 'all' ? 'Other steps process all eligible tracks.' :
@@ -384,7 +370,6 @@ export default function LibraryTaggingModal(p: Props) {
                 </div>
               )}
             </div>
-            {beatGridOptions(true)}
             <div className="text-[12px] text-ink" aria-live="polite">
               {anyPass ? <><b>Selected work:</b> {rescanWork}. {' '}
                 The catalogue check covers all of Navidrome. {passes.reseed && 'Track similarity rebuilds across the whole library. '}

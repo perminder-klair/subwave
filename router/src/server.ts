@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { HOST, PORT, POLL_MS, configStamp } from './config.js';
 import { markRequestFailed, trackRequest } from './host/activity.js';
-import { configError, configStampSeen, getSource, refreshIfChanged, reloadConfig, rescan } from './host/registry.js';
+import { configError, configStampSeen, getSource, holdSource, refreshIfChanged, reloadConfig, rescan } from './host/registry.js';
 import { internalRoutes } from './internal/routes.js';
 import { checkAuth } from './subsonic/auth.js';
 import { BINARY_ENDPOINTS, describeError, handlers } from './subsonic/handlers.js';
@@ -18,7 +18,7 @@ import { ROUTER_VERSION, respondError } from './subsonic/respond.js';
 const AUTH_PARAMS = new Set(['u', 't', 's', 'p', 'v', 'c', 'f']);
 const LOG_REQUESTS = process.env.ROUTER_LOG_REQUESTS === '1';
 
-export function createApp(): express.Express {
+function createApp(): express.Express {
   const app = express();
   app.disable('etag');
   app.disable('x-powered-by');
@@ -68,6 +68,7 @@ async function serveRest(req: express.Request, res: express.Response, endpoint: 
     console.log(`[rest] ${endpoint}${shown ? ` ${shown}` : ''}`);
   }
   if (!handler) return respondError(req, res, src.name, 0, `Endpoint '${endpoint}' is not implemented by the SUB/WAVE router`);
+  const release = holdSource(src);
   try {
     await handler(req, res, src);
   } catch (err) {
@@ -81,6 +82,8 @@ async function serveRest(req: express.Request, res: express.Response, endpoint: 
       markRequestFailed(message);
       res.destroy();
     }
+  } finally {
+    release();
   }
 }
 
@@ -117,6 +120,11 @@ export async function start(port = PORT, host = HOST): Promise<Server> {
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1]!)).href;
 if (isMain) {
+  // A promise a plugin forgot to catch (a background index, say) must not end
+  // the process: every source goes down with it, and the station's music too.
+  process.on('unhandledRejection', (err) => {
+    console.error('[router] unhandled rejection, most likely in a source plugin:', err);
+  });
   start().catch((err) => {
     console.error('[router] failed to start:', err);
     process.exit(1);

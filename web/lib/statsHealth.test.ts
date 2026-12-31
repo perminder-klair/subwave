@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import {
   llmHealth,
-  loadHealth,
   memoryHealth,
   requestsHealth,
   voiceFailureHealth,
@@ -59,13 +58,6 @@ test('a failure in a small sample is worth a look, never needs attention', () =>
   assert.equal(llmHealth({ count: 9, failed: 5 }).health, 'warn');
   assert.equal(voiceFailureHealth({ count: 3, failed: 2 }).health, 'warn');
   assert.equal(requestsHealth({ count: 4, failed: 4, successRate: 0 }).health, 'warn');
-});
-
-test('host load: bad past one per core, warn past 70%', () => {
-  assert.equal(loadHealth(null).health, 'idle');
-  assert.equal(loadHealth({ cpus: 4, loadavg: [4.5, 1, 1] }).health, 'bad');
-  assert.equal(loadHealth({ cpus: 4, loadavg: [3, 1, 1] }).health, 'warn');
-  assert.equal(loadHealth({ cpus: 4, loadavg: [1, 1, 1] }).health, 'ok');
 });
 
 test('host memory: warn from the 80% red zone, bad at 95%', () => {

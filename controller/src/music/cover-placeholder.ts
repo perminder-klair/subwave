@@ -32,7 +32,7 @@ interface Print { hash: string | null; at: number }
 const prints = new Map<number, Print>();
 const inflight = new Map<number, Promise<void>>();
 
-export function hashOf(buf: Buffer): string {
+function hashOf(buf: Buffer): string {
   return createHash('sha1').update(buf).digest('hex');
 }
 
@@ -43,7 +43,7 @@ async function learn(size: number): Promise<void> {
       const url = new URL(subsonic.getCoverArtUrl('x', size));
       url.searchParams.set('id', '');
       recordHttpAttempt('getCoverArt', 'cover');
-      const r = await fetchWithTimeout(url.toString(), { timeoutMs: 5000 });
+      const r = await fetchWithTimeout(url.toString(), { timeoutMs: 5000, bodyDeadline: true });
       if (r.ok && isImageType(r.headers.get('content-type'))) {
         return hashOf(Buffer.from(await r.arrayBuffer()));
       }

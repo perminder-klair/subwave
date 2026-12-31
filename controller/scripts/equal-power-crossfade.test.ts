@@ -1,6 +1,6 @@
 // settings.transitions.equalPowerCrossfade — the boolean that selects the fade
-// curve PLAIN song-to-song crossfades use. false = linear (today's behaviour,
-// byte-identical on upgrade); true = equal-power (cos out, sin^1.5 in), which removes
+// curve PLAIN song-to-song crossfades use. false = linear; true = equal-power
+// (cos out, sin^1.5 in, the default since settings/defaults-upgrade.ts), which removes
 // the ~3 dB dip mid-crossfade. Effects, stem-blend clip seams, jingles, beds
 // and pause breaks always keep their own curves.
 //
@@ -10,17 +10,18 @@
 //
 // Four halves are pinned, because each fails silently:
 //
-//   1. The DEFAULT is false. An upgrade must not flip the curve on every
-//      station, so the absent-key case IS the upgrade case.
+//   1. The DEFAULT is true, and a station's stored false stays false once the
+//      one-time upgrade has reached it (`defaultsRevision`: 1, which every
+//      fixture here carries; defaults-upgrade.test.ts pins the switch-on).
 //
 //   2. The setting survives a controller restart. settings.load() composes each
 //      block explicitly rather than spreading DEFAULTS, so a field missing from
 //      load() saves fine within one process and then vanishes on the next cold
 //      start. (Same class as duck-depth #1485.)
 //
-//   3. Non-boolean stored values load as false. The mixer side only accepts the
-//      literal "true"; the controller side coerces === true. A stored "yes" or 1
-//      must not silently select equal-power.
+//   3. Non-boolean stored values load as the default. The mixer side only
+//      accepts the literal "true", so the controller writes the composed
+//      boolean, never the stored value.
 //
 //   4. The restart flag is gated per-field. The panel posts the whole block on
 //      every save, so an idempotent write must NOT raise a restart banner, and a
@@ -50,19 +51,20 @@ const settings = await import('../src/settings.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 const { LIQ_EQUAL_POWER_CROSSFADE_PATH } = await import('../src/settings/liquidsoap.js');
 
-// Load a hand-written settings.json the way a controller restart would.
+// Load a hand-written settings.json the way a controller restart would, from a
+// station the recommended-defaults upgrade has already reached.
 async function coldLoad(transitions: Record<string, unknown> | undefined) {
-  return (await coldLoadSettings(transitions === undefined ? {} : { transitions })).transitions;
+  return (await coldLoadSettings(transitions === undefined ? { defaultsRevision: 1 } : { defaultsRevision: 1, transitions })).transitions;
 }
 
 // ---------------------------------------------------------------------------
-// 1. The default is linear (false)
+// 1. The default is equal-power (true)
 // ---------------------------------------------------------------------------
 
-test('an absent block coerces to linear', async () => {
+test('an absent block coerces to equal-power', async () => {
   const t = await coldLoad(undefined);
-  assert.equal(t.equalPowerCrossfade, false);
-  assert.equal(DEFAULTS.transitions.equalPowerCrossfade, false);
+  assert.equal(t.equalPowerCrossfade, true);
+  assert.equal(DEFAULTS.transitions.equalPowerCrossfade, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -80,16 +82,16 @@ test('a stored false survives a cold load', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Non-boolean values load as false (absent/malformed = linear)
+// 3. Non-boolean values load as the default (absent/malformed = equal-power)
 // ---------------------------------------------------------------------------
 
-test('a non-boolean stored value loads as linear', async () => {
+test('a non-boolean stored value loads as the default', async () => {
   for (const bad of ['yes', 1, 'true', 'false', null, {}, []]) {
     const t = await coldLoad({ equalPowerCrossfade: bad });
     assert.equal(
       t.equalPowerCrossfade,
-      false,
-      `stored transitions.equalPowerCrossfade=${JSON.stringify(bad)} should fall back to false`,
+      true,
+      `stored transitions.equalPowerCrossfade=${JSON.stringify(bad)} should fall back to the default`,
     );
   }
 });
@@ -143,11 +145,11 @@ test('the handoff file contains "false" after disabling', async () => {
   assert.equal(readFileSync(LIQ_EQUAL_POWER_CROSSFADE_PATH, 'utf8'), 'false');
 });
 
-test('the default station writes "false", not an empty file', async () => {
-  // The upgrade path: a station that never touches this setting still has the
-  // file rewritten on its next unrelated save, and radio.liq's string
-  // comparison must find "false" rather than '' or 'undefined'.
+test('the default station writes "true", not an empty file', async () => {
+  // A station that never touches this setting still has the file rewritten on
+  // its next unrelated save, and radio.liq's string comparison must find
+  // "true" rather than '' or 'undefined'.
   await coldLoad(undefined);
   await settings.update({ station: 'SUB/WAVE test' });
-  assert.equal(readFileSync(LIQ_EQUAL_POWER_CROSSFADE_PATH, 'utf8'), 'false');
+  assert.equal(readFileSync(LIQ_EQUAL_POWER_CROSSFADE_PATH, 'utf8'), 'true');
 });

@@ -30,9 +30,9 @@
 //     and as a user turn in windowMessages() the agent would read a skip as an
 //     instruction. So nothing the AI is handed changes.
 //   * `meta.action` says which press it was, for a console that wants its own
-//     words or an icon. `meta.airedAt` rides on a skip (the cut is the moment
-//     it landed) and on a spoken press (the spoken line's own stamp, absent
-//     when the mixer did not measure it), so a listener surface holds the line
+//     words or an icon. `meta.airedAt` rides on a skip or a stopped line (the
+//     cut is the moment it landed) and on a spoken press (the spoken line's own
+//     stamp, absent when the mixer did not measure it), so a listener surface holds the line
 //     until its buffer reaches the moment, as it does for spoken lines. A
 //     jingle, an effect or a takeover has no such moment and shows at once.
 //   * Carried across a show roll like the host's lines (booth-carry.ts), so a
@@ -62,13 +62,12 @@ import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
 import type { DjSegmentType, SkipRefusalReason } from '../schemas/dj.js';
 
-export const OPERATOR_TURN_KIND = 'operator';
+const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'drop', 'mic', 'segment', 'skill', 'takeover-start', 'takeover-end',
-  'play-next', 'move', 'remove', 'clear', 'fade', 'queue', 'transition',
+  'play-next', 'move', 'remove', 'clear', 'fade', 'queue', 'transition', 'stop-speech',
 ] as const;
-export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
 /** POST /dj/segment's types, in a listener's words. Keyed on the one list
  *  (schemas/dj.ts DJ_SEGMENT_TYPES), so a new type without a label does not
@@ -83,12 +82,13 @@ export const SEGMENT_LABELS: Record<DjSegmentType, string> = {
   'programme-outro': 'Programme outro',
 };
 
-/** Why a targeted skip did not land, in a listener's words. */
+/** Why a skip did not land, in a listener's words. */
 const SKIP_REFUSED_LINES: Record<SkipRefusalReason, string> = {
   'track-changed': 'A skip from the operator arrived after that track had ended, so nothing was skipped',
   'jingle-on-air': 'A skip from the operator arrived as a jingle took over, so nothing was skipped',
   'bed-on-air': 'A skip from the operator arrived as the track ended into a bed, so nothing was skipped',
   'break-on-air': 'A skip from the operator arrived as the track ended into a break, so nothing was skipped',
+  'programme-paused': 'A skip from the operator arrived while the programme was paused, so nothing was skipped',
 };
 
 const quoted = (track: { title?: string | null; artist?: string | null } | null | undefined): string => {
@@ -115,6 +115,7 @@ export type OperatorPress =
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
   | { action: 'takeover-end' }
+  | { action: 'stop-speech'; midLine: boolean }
   | { action: 'play-next'; track?: TrackName | null }
   | { action: 'move'; direction: 'up' | 'down'; track?: TrackName | null }
   | { action: 'remove'; track?: TrackName | null }
@@ -155,6 +156,7 @@ export function operatorLineText(press: OperatorPress): string {
     case 'play-next': return withTrack('Moved to play next by the operator', press.track);
     case 'move': return withTrack(`Moved ${press.direction} the queue by the operator`, press.track);
     case 'remove': return withTrack('Removed from the queue by the operator', press.track);
+    case 'stop-speech': return press.midLine ? 'The DJ was stopped mid-line by the operator' : 'The DJ was stopped by the operator';
     case 'fade': return withTrack('Faded out by the operator', press.track);
     case 'transition': {
       const into = press.side === 'entry' ? 'into' : 'out of';
@@ -188,9 +190,9 @@ export function recordOperatorPress(press: OperatorPress & { by?: string }, { ai
     // it; the line's own words never do.
     const by = press.by ?? actorName();
     if (by) meta.by = by;
-    // A skip, and a fade's start, land at the moment they are written: the
-    // mixer acts at the live edge.
-    const at = press.action === 'skip' || press.action === 'fade' ? Date.now() : airedAt;
+    // A skip, a fade's start and a stopped line land at the moment they are
+    // written: the mixer acts at the live edge.
+    const at = press.action === 'skip' || press.action === 'fade' || press.action === 'stop-speech' ? Date.now() : airedAt;
     if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
     if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove' || press.action === 'queue' || press.action === 'transition') {
       if (press.track?.title) meta.title = press.track.title;
@@ -246,6 +248,12 @@ export function claimOperatorPress(): Record<string, unknown> {
   return { [OPERATOR_PRESS_META]: scope.press };
 }
 
+/** Whether this code runs inside an operator's spoken press, claimed or not:
+ *  its speech is exempt from the automatic gates. */
+export function inOperatorPress(): boolean {
+  return pressScope.getStore()?.open === true;
+}
+
 /** queue.onSpoken(), after the spoken turn: write the press that line carried,
  *  with the line's own airedAt (null when unmeasured, so the line shows at once
  *  rather than at an invented moment). */
@@ -253,9 +261,4 @@ export function recordSpokenPress(meta: Record<string, unknown> | null | undefin
   const press = meta?.[OPERATOR_PRESS_META] as SpokenPress | undefined;
   if (!press || typeof press !== 'object' || typeof press.action !== 'string') return;
   recordOperatorPress(press, { airedAt });
-}
-
-/** Is this turn an operator's press? */
-export function isOperatorTurn(turn: { role?: unknown; kind?: unknown } | null | undefined): boolean {
-  return turn?.role === 'event' && turn?.kind === OPERATOR_TURN_KIND;
 }

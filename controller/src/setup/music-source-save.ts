@@ -14,6 +14,7 @@ import { loadSetupConfig, saveSetupConfig } from './config.js';
 import { resolveNavidrome } from './navidrome-policy.js';
 import {
   keepStoredSecrets,
+  keptAcrossSwitch,
   keptSecretKeys,
   markSourceSwitch,
   readRouterAuth,
@@ -22,6 +23,7 @@ import {
   routerStatus,
   selectionIdentity,
   setCurrentSelection,
+  storedSources,
   withDirectNavidrome,
   writeRouterConfig,
 } from './music-source.js';
@@ -46,7 +48,8 @@ export async function prepareSelection(
   const draft = parsed.data;
   if (draft.mode === 'navidrome') {
     // Switching back keeps the router sources on file for next time.
-    return { ok: true, selection: { mode: 'navidrome', merge: prev.merge, sources: prev.sources }, status: null };
+    const next = { mode: 'navidrome' as const, merge: prev.merge, sources: prev.sources };
+    return { ok: true, selection: { ...next, ...keptAcrossSwitch(next, prev) }, status: null };
   }
   let status: RouterStatus;
   try {
@@ -55,7 +58,9 @@ export async function prepareSelection(
     return { ok: false, code: 503, error: err?.message || 'the music router is not reachable' };
   }
   const sources = draft.sources.map((s) => ({ ...s, rawIds: musicSourceRawIds(s) }));
-  const stored = withDirectNavidrome(prev.sources, await directNavidrome());
+  // A source the station switched away from keeps its settings on file, so
+  // its blank secrets fall back to them like a live source's do.
+  const stored = withDirectNavidrome(storedSources(prev), await directNavidrome());
   for (const entry of sources) {
     const plugin = status.plugins.find((p) => p.name === entry.plugin);
     if (!plugin) return { ok: false, code: 400, error: `no music-source plugin named '${entry.plugin}' is installed in the router` };
@@ -66,11 +71,8 @@ export async function prepareSelection(
       return { ok: false, code: 400, error: `${plugin.label} needs: ${labels.join(', ')}` };
     }
   }
-  return {
-    ok: true,
-    selection: { mode: 'router', merge: draft.merge, sources: keepStoredSecrets(sources, stored, status.plugins) },
-    status,
-  };
+  const next = { mode: 'router' as const, merge: draft.merge, sources: keepStoredSecrets(sources, stored, status.plugins) };
+  return { ok: true, selection: { ...next, ...keptAcrossSwitch(next, prev) }, status };
 }
 
 /**

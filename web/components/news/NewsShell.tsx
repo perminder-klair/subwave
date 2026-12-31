@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 
 // Shared chrome for every /news page: the broadsheet masthead, the page body
 // in a single full-width column (the wire is a front page, not a TOC), and the
@@ -12,8 +12,8 @@ export default function NewsShell({ children }: { children: ReactNode }) {
       <Masthead />
       <main className="bs-paper">
         {children}
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }

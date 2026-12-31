@@ -27,9 +27,6 @@ export const LIQ_ARCHIVE_BITRATE_PATH = `${STATE_DIR}/liquidsoap_archive_bitrate
 export const LIQ_OPUS_ENABLED_PATH = `${STATE_DIR}/liquidsoap_opus_enabled.txt`;
 const LIQ_OPUS_BITRATE_PATH = `${STATE_DIR}/liquidsoap_opus_bitrate.txt`;
 const LIQ_FLAC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_flac_enabled.txt`;
-// Legacy Opus ICY compatibility handoff. FLAC ignores it and always uses
-// native chained Ogg tags in radio.liq; retain the file for upgrade compatibility.
-const LIQ_OGG_ICY_METADATA_PATH = `${STATE_DIR}/liquidsoap_ogg_icy_metadata.txt`;
 const LIQ_AAC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_aac_enabled.txt`;
 const LIQ_AAC_BITRATE_PATH = `${STATE_DIR}/liquidsoap_aac_bitrate.txt`;
 export const LIQ_STREAM_BITRATE_PATH = `${STATE_DIR}/liquidsoap_stream_bitrate.txt`;
@@ -43,7 +40,7 @@ const LIQ_STATION_NAME_PATH = `${STATE_DIR}/liquidsoap_station_name.txt`;
 // the controller connects with. The password is made once and never shown:
 // only the controller and the mixer read it, and the harbor port is never
 // published outside the station's own network.
-export const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
+const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
 export const LIQ_MIC_PASSWORD_PATH = `${STATE_DIR}/liquidsoap_mic_password.txt`;
 
 /** The harbor password the mixer was started with, or null when there is none.
@@ -130,7 +127,6 @@ export async function writeLiquidsoapSettings(s) {
   await writeFile(LIQ_ARCHIVE_BITRATE_PATH, String(s.archive.bitrate));
   // The listener-facing mounts, under a hosted station's bitrate ceiling.
   for (const [path, contents] of streamMountFiles(s.stream)) await writeFile(path, contents);
-  await writeFile(LIQ_OGG_ICY_METADATA_PATH, s.stream.oggIcyMetadata ? 'true' : 'false');
   await writeFile(LIQ_STREAM_BUFFER_SECONDS_PATH, String(s.stream.bufferSeconds));
   await writeFile(LIQ_ICECAST_MAX_CLIENTS_PATH, String(s.stream.maxListeners));
   await writeFile(LIQ_STATION_NAME_PATH, s.station || DEFAULTS.station);

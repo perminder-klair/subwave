@@ -279,6 +279,7 @@ export function normPlaylist(raw: unknown, codec: IdCodec, warn: Warn): SubPlayl
     return undefined;
   }
   const created = iso(r.created);
+  const songs = list(r.songs, (s) => normSong(s, codec, warn));
   return {
     id,
     name: str(r.name),
@@ -287,7 +288,10 @@ export function normPlaylist(raw: unknown, codec: IdCodec, warn: Warn): SubPlayl
     owner: str(r.owner),
     created,
     changed: r.changed ? iso(r.changed) : created,
-    songs: list(r.songs, (s) => normSong(s, codec, warn)),
+    // The songs outrank the plugin's own totals: they are what will be served.
+    songCount: songs.length || Math.max(0, int(r.songCount)),
+    duration: songs.length ? songs.reduce((n, s) => n + s.duration, 0) : Math.max(0, int(r.duration)),
+    songs,
   };
 }
 

@@ -21,3 +21,5 @@ export interface MusicSaveResponse {
 export const MUSIC_SOURCE_KEY = ['music-source'] as const;
 /** The tagger snapshot, read here for the re-link progress after a switch. */
 export const MUSIC_RELINK_KEY = [...MUSIC_SOURCE_KEY, 'relink'] as const;
+/** What can be installed, what is waiting for review and what is installed (GET …/plugins). */
+export const MUSIC_PLUGINS_KEY = [...MUSIC_SOURCE_KEY, 'plugins'] as const;

@@ -160,6 +160,7 @@ export type RemoteSpeakRequest = {
   out: string;
   voice?: string;
   referenceWav?: string;
+  modelLanguage?: string;
 };
 
 export async function speakRemote(req: RemoteSpeakRequest): Promise<string> {
@@ -175,9 +176,13 @@ export async function speakRemote(req: RemoteSpeakRequest): Promise<string> {
       text: req.text.trim(),
       voice: req.voice ?? '',
       reference_wav: req.referenceWav ?? '',
+      ...(req.engine === 'pocket-tts'
+        ? { model_language: req.modelLanguage ?? 'english' }
+        : {}),
       out: req.out,
     }),
     timeoutMs: config.ttsHeavy.requestTimeoutMs,
+    bodyDeadline: true,
   });
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');

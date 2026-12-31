@@ -1,7 +1,7 @@
 'use client';
 
 
-import { SHOW_ENERGY } from '@/lib/schemas.generated';
+import { SHOW_ENERGY, type PlaylistStore } from '@/lib/schemas.generated';
 
 export const API = (process.env.NEXT_PUBLIC_API_URL as string | undefined) || '/api';
 
@@ -35,6 +35,7 @@ export const EN_MED_BG = 'bg-[color-mix(in_oklab,var(--ink)_80%,var(--bg))]';
 export const EN_HIGH_BG = 'bg-[var(--accent)]';
 
 export type View = 'result' | 'empty' | 'generating' | 'nomatch' | 'error';
+export type Screen = 'crate' | 'editor';
 export type GenMode = 'fresh' | 'regenerate' | 'more';
 
 export interface DraftTrack {
@@ -48,9 +49,39 @@ export interface DraftTrack {
   energy?: string | null;
   moods?: string[];
   instrumental?: boolean | null;
+  bpm?: number | null;
+  key?: string | null;
+  // Set when the never-play list holds this track: it stays in the deck (the
+  // saved playlist holds it too) but the station will not air it.
+  blocked?: string | null;
+  // A station playlist's track the music source does not serve now. It stays in
+  // the deck so a save keeps its place.
+  missing?: boolean;
 }
+
+// How one deck track mixes into the next: the station's own five-step fit
+// (controller music/mix-fit.ts) and its words for the pair.
+export interface Seam { fit: number; why: string }
+
+export interface SyncRun { added: number; at: string }
+export interface ShowRef { id: string; name: string }
+
 export interface SeedChip { id: string; title: string; artist: string }
-export interface PlaylistSummary { id: string; name: string; songCount: number; synced?: boolean; lastSyncedAt?: string | null }
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: PlaylistStore;
+  songCount: number;
+  durationSec?: number;
+  public?: boolean;
+  comment?: string;
+  changedAt?: string | null;
+  synced?: boolean;
+  lastSyncedAt?: string | null;
+  lastAdded?: number | null;
+  usedBy?: ShowRef[];
+}
 
 // Loose: the controller returns Subsonic-derived fields with varying key names
 // across endpoints.
@@ -65,6 +96,11 @@ export interface RawTrackRow {
   genre?: string | null;
   energy?: string | null;
   moods?: string[];
+  instrumental?: boolean | null;
+  bpm?: number | null;
+  key?: string | null;
+  blockedBy?: { kind?: string; name?: string | null; label?: string } | null;
+  missing?: boolean;
 }
 
 export function rowToDraft(s: RawTrackRow): DraftTrack {
@@ -78,7 +114,11 @@ export function rowToDraft(s: RawTrackRow): DraftTrack {
     genre: s.genre ?? null,
     energy: s.energy ?? null,
     moods: s.moods || [],
-    instrumental: null,
+    instrumental: s.instrumental ?? null,
+    bpm: typeof s.bpm === 'number' && s.bpm > 0 ? s.bpm : null,
+    key: s.key ?? null,
+    blocked: s.blockedBy ? (s.blockedBy.label || s.blockedBy.name || 'never-play list') : null,
+    missing: s.missing === true,
   };
 }
 
@@ -106,3 +146,7 @@ export function relTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
+/** Seconds as a clock position in the set: 0:00, 12:40, 1:02:15. */
+export function fmtAt(sec: number): string {
+  return fmtDur(sec);
+}

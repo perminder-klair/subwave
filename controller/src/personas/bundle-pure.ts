@@ -92,7 +92,7 @@ export const MAX_BUNDLE_JINGLES = 24;
 export const JINGLE_TEXT_MAX = 300;
 
 /** The engines that read `tts.voice` as a reference-WAV basename (#213). */
-export const CLONE_VOICE_ENGINES = ['chatterbox', 'pocket-tts'] as const;
+const CLONE_VOICE_ENGINES = ['chatterbox', 'pocket-tts'] as const;
 
 /**
  * Does this persona's voice slot name a reference WAV we should carry?
@@ -193,7 +193,7 @@ export function jinglesNamingPersona<T extends { text?: unknown; builtin?: unkno
   return jingles.filter(j => !j.builtin && textNamesPersona(String(j.text ?? ''), personaName));
 }
 
-/** Reject absolute paths and `..` traversal — same guard as routes/backup.ts's isSafeEntry. */
+/** Reject absolute paths and `..` traversal — same guard as util/zip-entry.ts's isSafeZipEntry. */
 export function isSafeBundleEntry(entryName: string): boolean {
   const n = String(entryName).replace(/\\/g, '/');
   if (!n || n.startsWith('/') || /^[a-zA-Z]:/.test(n)) return false;

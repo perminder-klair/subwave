@@ -42,8 +42,17 @@ export const navidromeProbeSchema = z
     'url, user, and pass are required',
   );
 
+// The station name the wizard's LLM test may carry, as it goes into the test
+// prompt: one line, no quotes, bounded.
+export const LLM_PROBE_STATION_MAX = 80;
+export function probeStationName(raw: unknown): string {
+  return String(raw ?? '').replace(/["\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LLM_PROBE_STATION_MAX);
+}
+
 // POST /onboarding/test-llm. The openai-compatible rule lives here rather than
-// in the probe so it also holds the wizard's button shut.
+// in the probe so it also holds the wizard's button shut. `station` is
+// optional: with it the test asks for the DJ's first line on that station
+// instead of the single word OK, so the wizard can show (and speak) it.
 export const llmProbeSchema = z
   .unknown()
   .transform((raw) => {
@@ -54,6 +63,7 @@ export const llmProbeSchema = z
       apiKey: String(r.apiKey ?? '').trim(),
       baseUrl: String(r.baseUrl ?? '').trim(),
       ollamaUrl: String(r.ollamaUrl ?? '').trim(),
+      station: probeStationName(r.station),
     };
   })
   .refine((c) => Boolean(c.provider && c.model), 'provider and model are required')
@@ -62,6 +72,10 @@ export const llmProbeSchema = z
     'baseUrl is required for openai-compatible',
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
+
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
 
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
@@ -73,9 +87,27 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
+
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts). The session is
+// the control plane's own token, passed through: bounded and one line, since
+// it goes into an Authorization header.
+const cloudSessionSchema = z.string().trim().min(8).max(256).regex(/^[\x21-\x7e]+$/, 'session is malformed');
+const cloudEmailSchema = z.string().trim().toLowerCase().min(3).max(254).regex(/^\S+@\S+\.\S+$/, 'a valid email is required');
+
+export const cloudCodeRequestSchema = z.object({ email: cloudEmailSchema });
+export const cloudCodeVerifySchema = z.object({
+  email: cloudEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits'),
+});
+export const cloudBrainSchema = z.object({ session: cloudSessionSchema });
+export const cloudCheckoutSchema = z.object({
+  session: cloudSessionSchema,
+  tier: z.enum(['brain', 'brain-voice']),
+  interval: z.enum(['month', 'year']),
+});

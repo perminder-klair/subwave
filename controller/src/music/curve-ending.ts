@@ -38,7 +38,7 @@ import type { LoudnessCurve } from './loudness-curve.js';
 import type { LoudnessSeries, WholeLoudnessCurve } from './whole-loudness-curve.js';
 
 export const OUTRO_WINDOW_MS = 20_000;
-export const SHORT_TERM_WINDOW_MS = 3_000;
+const SHORT_TERM_WINDOW_MS = 3_000;
 export const FADE_DROP_DB = 9;
 export const WIND_DOWN_DB = 6;
 export const WIND_DOWN_LAG_MS = 2_000;

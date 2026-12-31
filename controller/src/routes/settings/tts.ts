@@ -7,6 +7,7 @@ import { extname } from 'node:path';
 import * as settings from '../../settings.js';
 import * as tts from '../../audio/tts.js';
 import * as speech from '../../llm/speech.js';
+import { withHoldBypass } from '../../llm/sdk.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { ensureFacets, listLibraryVoices } from '../../audio/gemini-library.js';
 
@@ -34,7 +35,9 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
   res.once('close', abortOnDisconnect);
   let filePath: string | null = null;
   try {
-    filePath = await tts.synthesizeSample({
+    // A preview is an operator's press: it goes through a paused cloud voice
+    // (llm/sdk withHoldBypass), and its success lifts the pause.
+    filePath = await withHoldBypass(() => tts.synthesizeSample({
       engine,
       voice: typeof body.voice === 'string' ? body.voice : '',
       cloudProvider: typeof body.cloudProvider === 'string' ? body.cloudProvider : 'openai',
@@ -55,7 +58,7 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
         ? body.fishSettings
         : undefined,
       signal: previewAbort.signal,
-    });
+    }));
     const buf = await readFile(filePath);
     // Local engines render WAV, cloud renders MP3; take the MIME from the file.
     res.type(extname(filePath) || '.wav').send(buf);

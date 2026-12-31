@@ -13,8 +13,8 @@ import {
 } from '../compose-sync.ts';
 import { banner, header, ok, warn, info, muted, pc, pauseForEnter } from '../ui.ts';
 
-export interface SyncOptions {
-  check?: boolean; // dry-run: report drift, write nothing, non-zero exit if drifted
+interface SyncOptions {
+  check?: boolean;
 }
 
 export async function runSyncCommand(opts: SyncOptions = {}): Promise<void> {
@@ -22,7 +22,6 @@ export async function runSyncCommand(opts: SyncOptions = {}): Promise<void> {
 
   const { home } = requireSubwaveHome();
 
-  // A clone gets its compose from the repo — nothing to materialise.
   if (isCloneMode(home)) {
     header('Clone install');
     info('This is a git clone — its compose files come from the repo, not the CLI.');
@@ -67,7 +66,7 @@ export async function runSyncCommand(opts: SyncOptions = {}): Promise<void> {
     ok(`${r.action} ${r.name}${b}`);
   }
   console.log();
-  muted('→ run `subwave update` to apply the files and pull the new images  (or `subwave restart` to keep the current images).');
+  muted('→ run `subwave update` to apply the files and pull the new images  (or `subwave restart all` to keep the current images).');
   await pauseForEnter();
 }
 

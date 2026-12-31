@@ -1,30 +1,32 @@
-// Render cache-hit stem transitions and return outgoing/incoming cue points shifted by the
-// seam overlap. Any miss or failure returns null for the normal pair-aware crossfade.
+// Render stem transitions and return cue points shifted by the seam overlap.
+// Any miss or failure leaves the normal pair-aware crossfade available.
 // docs/stem-transitions-research.md.
 
 import path from 'node:path';
-import { readdir, stat, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
+import { regularStemBlendsEnabled } from './regular-stem-mode.js';
 import * as analyzer from '../music/analyzer.js';
 import * as db from '../music/library-db.js';
 import * as library from '../music/library.js';
-import * as mix from '../music/mix.js';
 import * as loudness from '../music/loudness.js';
-import * as stemCache from '../music/stem-cache.js';
+import { stemPreparationTiming, withVerifiedStemWindows, type StemBeatsPreview, type StemPreparationTiming } from '../music/stem-beats-extraction.js';
+import { blendOutro, planRegularStemBlend, tempoGapText, type Refused, type RegularStemBlendStyle } from './regular-stem-plan.js';
+import { handoverAffordable, spanning } from './stem-handover-plan.js';
+import { cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
-import { separationInFlight } from './pick-stems.js';
-import { renderStandsDown } from './pick-stems-policy.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { CLIP_SEAM_CROSS_SEC, clipSeamCues, type ClipSeamCues } from './stem-seam.js';
+import { analyzerJobActive, claimAnalyzerJobBy, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
+import { gridBpm } from '../music/bar-metre.js';
+import { z } from 'zod';
+import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // Cross length at the two clip seams (X→clip, clip→Y); the overlap arithmetic
 // lives with it in broadcast/stem-seam.ts.
 export { CLIP_SEAM_CROSS_SEC };
-
-// bpmCompat floor: the beat-carry loop is retriggered on the incoming grid, so
-// only near-locked (or clean half/double) tempos read as intentional.
-const BPM_COMPAT_MIN = 0.7;
 
 // Only identity fields and loudness inputs are read here.
 export type BlendTrack = loudness.LoudnessTrack & {
@@ -32,9 +34,65 @@ export type BlendTrack = loudness.LoudnessTrack & {
   gainDb?: number;
 };
 
+export type RegularStemPlayback = {
+  id: string;
+  style: RegularStemBlendStyle;
+  gainsDb: [number, number];
+  outgoingStartSec: number;
+  incomingStartSec: number;
+  /** The outgoing window's time map, in seconds from its start (source, clip).
+   *  Absent: it plays at its own tempo. */
+  stretch?: [number, number][];
+  /** Clip second the outgoing singer hands over at. Absent: the vocals crossfade. */
+  vocalSwapSec?: number;
+  /** Clip second the outgoing bassline hands over at. Absent: the basses crossfade. */
+  bassSwapSec?: number;
+  /** The blend hands over between two lines instead of crossfading; `stretch`
+   *  and the two start seconds are then only where each side's audio begins. */
+  handover?: StemHandover;
+};
+
+/** A handover as the renderer chose it, in clip seconds. */
+export type StemHandover = {
+  beats: number;
+  lineEndsSec: number;
+  voiceInSec: number;
+  arrivesSec: number;
+  /** Outgoing source seconds that pass in one clip second. */
+  outgoingRate: number;
+  /** Where each side's music is read from: (clip second, source second). */
+  outgoingFrom: [number, number][];
+  incomingFrom: [number, number][];
+};
+
+const seconds = z.number().finite().nonnegative();
+const HandoverAnswer = z.object({
+  outgoing_start_sample: z.number().int().nonnegative(),
+  incoming_end_sample: z.number().int().positive(),
+  beats: z.number().int().positive(),
+  line_ends_sec: seconds,
+  voice_in_sec: seconds,
+  arrives_sec: seconds,
+  outgoing_rate: z.number().finite().positive(),
+  outgoing_from: z.array(z.tuple([seconds, seconds])).min(1).max(32),
+  incoming_from: z.array(z.tuple([seconds, seconds])).min(1).max(32),
+});
+
+// What a second of music last cost this process to separate, in seconds; null
+// until a run has been measured. One restored from the cache says nothing.
+let separationCost: number | null = null;
+
 interface BlendPlan extends ClipSeamCues {
   clipPath: string;
+  /** A handover's clip again in two parts, split where the incoming song enters. */
+  leadPath?: string;
+  entryPath?: string;
   clipSec: number;
+  regular?: RegularStemPlayback;
+  preview?: StemBeatsPreview;
+  prepTiming?: StemPreparationTiming;
+  /** The clip verifier's reading (#2636 step 1, log only); absent: not measured. */
+  qa?: ClipQa;
 }
 
 function transitionsDir(): string {
@@ -51,119 +109,243 @@ export function blendSides(outId: string, inId: string) {
   const out = db.getTrack(outId);
   const inn = db.getTrack(inId);
   if (!out || !inn) return null;
-  return { out: { ...out, outro: library.get(outId)?.outro ?? out.outro }, inn };
+  return { out: { ...out, outro: blendOutro(out.outro, library.get(outId)?.outro) }, inn };
+}
+
+type BlendOptions = {
+  outCapped?: boolean;
+  outTrimEndSec?: number | null;
+  inHeadTrimmed?: boolean;
+  pairStillAdjacent?: () => boolean;
+  log?: (message: string) => void;
+};
+
+// The Stem Blend this pair would get from what is measured now, or null.
+function regularBlendPlan(outTrack: BlendTrack, inTrack: BlendTrack, outTrimEndSec: number | null | undefined, refused?: Refused) {
+  const sides = blendSides(outTrack.id!, inTrack.id!);
+  const outGrid = cachedWholeBeatGridEvidence(outTrack.id);
+  const inGrid = cachedWholeBeatGridEvidence(inTrack.id);
+  if (!sides || !outGrid || !inGrid) {
+    const missing = !sides ? 'library analysis is missing' : !outGrid && !inGrid ? 'neither track has a usable beat grid'
+      : `the ${outGrid ? 'incoming' : 'outgoing'} track has no usable beat grid`;
+    refused?.(missing);
+    return null;
+  }
+  // The pair's overall tempos follow every reason, whatever it was: most
+  // pairs are simply too far apart, and the log should show that at a glance.
+  const plan = planRegularStemBlend(sides.out, sides.inn, outGrid.grid, inGrid.grid, outTrimEndSec,
+    refused && (why => refused(
+      `${why} · overall ${tempoGapText(gridBpm(outGrid.grid), gridBpm(inGrid.grid))}`)));
+  return plan && {
+    ...plan,
+    outgoing: { ...plan.outgoing, revision: outGrid?.revision },
+    incoming: { ...plan.incoming, revision: inGrid?.revision },
+  };
+}
+
+/** Whether Stem Blend can mix this pair, asked without rendering it. Which mix
+ *  such a pair gets is stem-beats-prep-policy.ts `stemBeatsGoFirst`. True says
+ *  nothing about whether a render would finish in time. */
+export function stemBlendSuits(
+  outTrack: BlendTrack, inTrack: BlendTrack, opts: Pick<BlendOptions, 'outTrimEndSec'> = {},
+): boolean {
+  return regularStemBlendsEnabled() && !!outTrack.id && !!inTrack.id
+    && regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec) != null;
+}
+
+// A grid or cue job holds the analyzer for seconds, and the blend is usually
+// asked for minutes before it airs, so a busy slot is waited for. Never into the
+// last minute of the render's own time: a separation and a render take half of it.
+const SLOT_WAIT_MS = 30_000;
+const SLOT_WAIT_LEAVES_MS = 60_000;
+
+async function renderRegularBlend(
+  outTrack: BlendTrack,
+  inTrack: BlendTrack,
+  deadlineMs: number,
+  opts: BlendOptions,
+): Promise<BlendPlan | null> {
+  const readPlan = (refused?: Refused) => regularBlendPlan(outTrack, inTrack, opts.outTrimEndSec, refused);
+  const refused: Refused = why => opts.log?.(
+    `Regular Stem Blend fallback: "${outTrack.title ?? outTrack.id}" → "${inTrack.title ?? inTrack.id}": ${why}`);
+  if (!readPlan(refused)) return null;
+  const asked = Date.now();
+  const adjacent = () => opts.pairStillAdjacent?.() !== false;
+  if (!await claimAnalyzerJobBy('pick-time-stems', Math.min(asked + SLOT_WAIT_MS, deadlineMs - SLOT_WAIT_LEAVES_MS), adjacent)) {
+    opts.log?.(`Regular Stem Blend fallback: ${adjacent() ? 'the analyzer slot is busy' : 'the pair changed while waiting for the analyzer'}`);
+    return null;
+  }
+  try {
+    const waitedMs = Date.now() - asked;
+    if (waitedMs >= 100) opts.log?.(`Regular Stem Blend: waited ${(waitedMs / 1000).toFixed(1)}s for the analyzer`);
+    // Read again: the job waited for may have measured one of these two.
+    const plan = readPlan(refused);
+    return plan && await renderClaimedBlend(plan, readPlan, outTrack, inTrack, deadlineMs, opts);
+  } finally {
+    releaseAnalyzerJob('pick-time-stems');
+  }
+}
+
+// The render itself, with the analyzer slot held by the caller.
+async function renderClaimedBlend(
+  plan: NonNullable<ReturnType<typeof regularBlendPlan>>,
+  readPlan: () => ReturnType<typeof regularBlendPlan>,
+  outTrack: BlendTrack,
+  inTrack: BlendTrack,
+  deadlineMs: number,
+  opts: BlendOptions,
+): Promise<BlendPlan | null> {
+  const outId = outTrack.id!;
+  const inId = inTrack.id!;
+  const { stretch } = plan;
+  // Room to hear more of both songs, so the renderer can hand over between two
+  // lines? Without it the plain blend is still made, from its own windows.
+  const lengthSec = (window: { startSample: number; endSample: number }) => (window.endSample - window.startSample) / plan.sampleRate;
+  const wide = plan.handover && {
+    outgoing: spanning(plan.outgoing, plan.handover.outgoing), incoming: spanning(plan.incoming, plan.handover.incoming),
+  };
+  const heard = wide && Math.max(lengthSec(wide.outgoing), lengthSec(wide.incoming)) <= 120
+    && handoverAffordable(deadlineMs - Date.now(), lengthSec(wide.outgoing) + lengthSec(wide.incoming), separationCost) ? wide : null;
+  const evidence = JSON.stringify(plan);
+  const stillCurrent = () => opts.pairStillAdjacent?.() !== false
+    && regularStemBlendsEnabled()
+    && JSON.stringify(readPlan()) === evidence;
+
+  const clipPath = path.join(transitionsDir(), `stemblend-${randomUUID()}.wav`);
+  const stagedPath = `${clipPath}.tmp`;
+  const leadPath = clipPath.replace(/\.wav$/, '-lead.wav');
+  const entryPath = clipPath.replace(/\.wav$/, '-entry.wav');
+  try {
+    const outGainDb = outTrack.gainDb ?? (await loudness.resolveGainDb(outTrack) ?? 0);
+    const inGainDb = await loudness.resolveGainDb(inTrack) ?? 0;
+    await mkdir(transitionsDir(), { recursive: true, mode: 0o777 });
+    const started = performance.now();
+    return await withVerifiedStemWindows<BlendPlan>(heard ?? plan, deadlineMs, stillCurrent, async (windows, evidenceCurrent) => {
+      const extractedSec = (performance.now() - started) / 1000;
+      const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
+      const extractionMs = (windows.outgoing.extractionMs ?? 0) + (windows.incoming.extractionMs ?? 0);
+      if (windows.outgoing.extractionMs && windows.incoming.extractionMs) {
+        const { outgoing, incoming } = heard ?? plan;
+        separationCost = extractionMs / 1000 / (lengthSec(outgoing) + lengthSec(incoming));
+      }
+      const renderStarted = performance.now();
+      const answer = await analyzer.requestStemBeatsAudition({
+        ...windows, regular_style: plan.style, output,
+        out_gain_db: outGainDb, in_gain_db: inGainDb,
+        incoming_grid: plan.incomingGrid, stretch,
+        ...(heard && plan.handover ? {
+          blend: {
+            outgoing: { startSample: plan.outgoing.startSample, endSample: plan.outgoing.endSample },
+            incoming: { startSample: plan.incoming.startSample, endSample: plan.incoming.endSample },
+          },
+          handover: { outgoingLines: plan.handover.outgoingLines, incomingLines: plan.handover.incomingLines,
+            outgoingGoesOn: plan.handover.outgoingGoesOn, ...(plan.handover.doubled ? { doubled: true } : {}) },
+        } : {}),
+      }, deadlineMs);
+      const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown; kick_shift_ms?: unknown; vocal_swap_sec?: unknown; bass_swap_sec?: unknown; handover?: unknown; no_handover?: unknown } | undefined;
+      // The plain clip lasts as long as its incoming bars. An analyzer older
+      // than the stretch renders the outgoing length instead, one older than
+      // the handover the whole of what it was given, and the length check
+      // below turns either into the normal transition.
+      const parsed = heard && clip?.handover != null ? HandoverAnswer.safeParse(clip.handover) : null;
+      const handover = parsed?.success ? parsed.data : null;
+      const outStart = handover?.outgoing_start_sample ?? plan.outgoing.startSample;
+      const inEnd = handover?.incoming_end_sample ?? plan.incoming.endSample;
+      const clipSec = handover ? clip?.clip_sec : (inEnd - plan.incoming.startSample) / plan.sampleRate;
+      if (answer?.status !== 'ok' || clip?.path !== output || typeof clipSec !== 'number' || clip.clip_sec !== clipSec
+        || (parsed && !parsed.success)
+        // A handover plays only what was separated for it, and in its own order.
+        || (handover && heard && (outStart < heard.outgoing.startSample || inEnd > heard.incoming.endSample
+          || !(handover.line_ends_sec < handover.arrives_sec && handover.voice_in_sec <= handover.arrives_sec
+            && handover.arrives_sec < clipSec && clipSec <= 120)))) {
+        throw new Error(answer?.reason ?? 'the analyzer returned an invalid regular blend');
+      }
+      const cues = clipSeamCues({ blendStartSec: outStart / plan.sampleRate, inCueSec: inEnd / plan.sampleRate });
+      await copyFile(output, stagedPath);
+      if ((await stat(stagedPath)).size < 44) throw new Error('the rendered clip is empty');
+      if (handover) {
+        await copyFile(path.join(path.dirname(output), 'lead.wav'), leadPath);
+        await copyFile(path.join(path.dirname(output), 'entry.wav'), entryPath);
+      }
+      if (!evidenceCurrent()) throw new Error('the pair or its evidence changed during preparation');
+      await rename(stagedPath, clipPath);
+      if (!evidenceCurrent()) throw new Error('the pair or its evidence changed before arming');
+      // Absent: nothing to correct, no clear kicks, or an older analyzer.
+      const kickShift = clip.kick_shift_ms;
+      const aligned = typeof kickShift === 'number' && Number.isFinite(kickShift)
+        ? `, kicks moved ${kickShift > 0 ? '+' : '−'}${Math.abs(kickShift).toFixed(1)} ms` : '';
+      // Absent: the two sides barely meet, or an older analyzer.
+      const swapAt = (at: unknown) => typeof at === 'number' && at > 0 && at < clipSec ? at : undefined;
+      const vocalSwapSec = swapAt(clip.vocal_swap_sec);
+      const bassSwapSec = swapAt(clip.bass_swap_sec);
+      // The renderer's own words where it listened; an older one gives none.
+      const why = !wide ? 'its bars cannot be counted for a handover'
+        : !heard ? 'too little time to listen for the singers'
+          : typeof clip.no_handover === 'string' ? clip.no_handover.slice(0, 160) : 'the renderer gave no reason';
+      const swapped = (handover ? `, next singer ${handover.beats} beats after the last line at ${handover.arrives_sec.toFixed(1)}s` : '')
+        + (vocalSwapSec === undefined ? '' : `, singers swap at ${vocalSwapSec.toFixed(1)}s`)
+        + (bassSwapSec === undefined ? '' : `, bass swaps at ${bassSwapSec.toFixed(1)}s`)
+        + (handover ? '' : `, plain blend: ${why}`);
+      opts.log?.(`Regular Stem Blend ready (${plan.style}, tempo matched${aligned}${swapped}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      const qa = clipQaFromWire(clip.qa);
+      return {
+        ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
+        // The outgoing song plays its last line alone, under its own name.
+        ...(handover ? { leadPath, entryPath } : {}),
+        regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
+          outgoingStartSec: outStart / plan.sampleRate,
+          ...(handover ? {
+            incomingStartSec: inEnd / plan.sampleRate - clipSec,
+            handover: { beats: handover.beats, lineEndsSec: handover.line_ends_sec, voiceInSec: handover.voice_in_sec,
+              arrivesSec: handover.arrives_sec, outgoingRate: handover.outgoing_rate,
+              outgoingFrom: handover.outgoing_from, incomingFrom: handover.incoming_from },
+          } : {
+            incomingStartSec: plan.incoming.startSample / plan.sampleRate,
+            stretch: stretch.map(([source, at]): [number, number] => [source / plan.sampleRate, at / plan.sampleRate]),
+          }),
+          ...(vocalSwapSec === undefined ? {} : { vocalSwapSec }),
+          ...(bassSwapSec === undefined ? {} : { bassSwapSec }) },
+        preview: { ...windows, directory: path.dirname(windows.outgoing.directory),
+          outgoingTrackId: outId, incomingTrackId: inId },
+      };
+    }, { retainOnSuccess: true, cacheFeature: 'stem-blend' });
+  } catch (err) {
+    await unlink(stagedPath).catch(() => {});
+    await Promise.all([clipPath, leadPath, entryPath].map(file => unlink(file).catch(() => {})));
+    opts.log?.(`Regular Stem Blend fallback: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 export async function maybeRenderBlend(
   outTrack: BlendTrack,
   inTrack: BlendTrack,
   remainingSec: number | null,
-  opts: { outCapped?: boolean; outTrimEndSec?: number | null; inHeadTrimmed?: boolean } = {},
+  opts: BlendOptions = {},
 ): Promise<BlendPlan | null> {
-  const s = settings.get();
-  if (s?.transitions?.stemBlends !== true) return null;
-  if (s?.transitions?.pairDrain === false) return null; // blends ride pair drains
-  if (!settings.getEffectivePersona()?.djMode) return null;
-  if (!outTrack?.id || !inTrack?.id) return null;
-  if (opts.outCapped) return null;      // a capped exit already owns that ending
+  const miss = (reason: string): null => {
+    opts.log?.(`Regular Stem Blend fallback: ${reason}`);
+    return null;
+  };
+  if (!regularStemBlendsEnabled()) return null;
+  if (!settings.getEffectivePersona()?.djMode) return miss('DJ mode is disabled');
+  if (!outTrack?.id || !inTrack?.id) return miss('track identity is missing');
+  if (opts.outCapped) return miss('the outgoing track is capped or cut at a show boundary');
   // Dead-air trim veto (music/silence-trim.ts). The incoming head is
   // unconditional: the clip is rendered from the successor's head window starting
   // at zero, so a trimmed leading blank would be baked into the seam.
-  if (opts.inHeadTrimmed) return null;
+  if (opts.inHeadTrimmed) return miss('the incoming head has a silence trim');
   // A bulk pass holds the single-flight analyzer worker for minutes; a render would
   // only time out behind it. The pidfile is that pass's own lock.
-  if (bulkPassRunning()) return null;
+  if (bulkPassRunning()) return miss('a library analysis pass is running');
 
-  const sides = blendSides(outTrack.id, inTrack.id);
-  if (!sides) return null;
-  const { out, inn } = sides;
-  // Alignment data both sides. The render re-checks all of it; these gates only
-  // avoid pointless round-trips.
-  if (!out.outro?.bars?.length || !out.durationSec || !inn.bars?.length) return null;
-  // A blend always starts at or after the outro wind-down, so a trimmed end
-  // at/before it can only cut the clip's source region. Exact test post-render.
-  if (opts.outTrimEndSec != null && opts.outTrimEndSec <= (out.outro.startMs ?? 0) / 1000) return null;
-  // Tempo gate: near-locked or clean half/double only.
-  if (mix.bpmCompat(out.outro.bpm ?? out.bpm, inn.bpm) < BPM_COMPAT_MIN) return null;
-  // Cache-hit-only: both windows must already be separated.
-  const [haveTail, haveHead] = await Promise.all([
-    stemCache.hasWindow(outTrack.id, 'tail'),
-    stemCache.hasWindow(inTrack.id, 'head'),
-  ]);
-  if (!haveTail || !haveHead) return null;
-  // A pick-time separation (broadcast/pick-stems.ts) holds a worker for a
-  // minute or more. Only a cache hit gets this far, so this costs exactly the
-  // seams that would have blended; with one worker the render would lose the
-  // blend anyway, after holding the sender for its whole budget, and a spare
-  // pool member serves it at once (pick-stems-policy.ts renderStandsDown).
-  if (renderStandsDown({
-    separating: separationInFlight(),
-    backend: analyzer.backendLabel(),
-    concurrency: config.analyzer.concurrency,
-    sidecarConcurrency: analyzer.sidecarConcurrency(),
-  })) return null;
-
-  // The render must lose the race to the drain's hard fallback, so it gets the
-  // window to the hard deadline minus a write/stamp margin, capped by the render
-  // budget. An unknown clock vetoes outright: the sender is blocked while it runs.
-  if (remainingSec == null) return null;
+  if (remainingSec == null) return miss('the handoff clock is unknown');
   const windowMs = Math.floor((remainingSec - HARD_DEADLINE_SEC - 5) * 1000);
-  if (windowMs < 3000) return null; // too late to even try
-  const timeoutMs = Math.min(config.analyzer.renderTimeoutMs, windowMs);
-
-  // Level match (#1240). The clip carries no liq_amplify of its own, so the render
-  // bakes in the same dB the station would apply to each side — resolved through
-  // music/loudness.ts, never re-derived from the analyzer's LUFS (which ignores
-  // ReplayGain tags and both caps). Resolving the incoming side here also caches
-  // its ReplayGain answer onto the track object for its own drain.
-  const outGainDb = typeof outTrack.gainDb === 'number'
-    ? outTrack.gainDb
-    : await loudness.resolveGainDb(outTrack);
-  const inGainDb = await loudness.resolveGainDb(inTrack);
-
-  const result = await analyzer.renderTransition({
-    out: {
-      stems_dir: stemCache.dirFor(outTrack.id),
-      // Advisory only: the worker aligns the tail window from the stems' own
-      // tail-meta.json, and treats stems without that sidecar as a cache miss.
-      duration_s: out.durationSec,
-      outro: {
-        start_ms: out.outro.startMs,
-        bars: out.outro.bars,
-        lufs: out.outro.lufs ?? null,
-      },
-      // gain_db is what the worker uses; lufs stays on the wire so an older
-      // analyzer image still renders.
-      gain_db: outGainDb,
-      lufs: out.loudnessLufs ?? null,
-    },
-    in: {
-      stems_dir: stemCache.dirFor(inTrack.id),
-      bars: inn.bars,
-      gain_db: inGainDb,
-      lufs: inn.loudnessLufs ?? null,
-    },
-    out_dir: transitionsDir(),
-    clip_name: `${path.basename(String(outTrack.id))}-${path.basename(String(inTrack.id))}.wav`,
-    target_lufs: s?.loudness?.targetLufs ?? -14,
-  }, { timeoutMs });
-  if (!result) return null;
-
-  // The worker's points are where the clip starts and ends; the stamped cues
-  // sit one seam overlap outside them so each crossfade mixes the same instant
-  // of the music on both sides (broadcast/stem-seam.ts).
-  const cues = clipSeamCues(result);
-  // Cue points must sit inside their tracks and leave real audio either side.
-  if (!(result.blendStartSec > 10 && cues.outCueSec < out.durationSec)) return null;
-  if (!(result.inCueSec > 1 && result.clipSec > 2)) return null;
-  // cue_outs arbitrate as earliest-wins, so a trimmed end before the extended
-  // cue would cut X before the seam overlap (or the clip's source region) plays.
-  if (opts.outTrimEndSec != null && opts.outTrimEndSec < cues.outCueSec) return null;
-  return {
-    clipPath: result.path,
-    ...cues,
-    clipSec: result.clipSec,
-  };
+  if (windowMs < 20_000) return miss('the render deadline is too close');
+  if (analyzerJobActive('pick-time-stems')) return miss('another stem render is using the analyzer');
+  return renderRegularBlend(outTrack, inTrack,
+    Date.now() + Math.min(windowMs, 240_000), opts);
 }
 
 // Age sweep for orphaned clips. Age alone is not proof: a clip can out-age the

@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'react';
 import type { NowPlayingTrack } from '../../lib/types';
 import { Btn } from './ui';
 import { latencyZone } from './dash/latency-gauge';
+import { springStep, type Spring } from './dash/gauge-spring';
+import { StopSpeechButton } from './dash/StopSpeechButton';
 
 export interface HealthMetrics {
   /** current listeners */
@@ -68,15 +70,10 @@ function arcPath(cx: number, cy: number, r: number, d0: number, d1: number): str
 // gauge canvas constants (shared by the listeners + latency needles)
 const G = { W: 150, H: 64, cx: 75, cy: 60, rArc: 52, rTickIn: 44, rTickOut: 52, needleLen: 46, tailLen: 10 };
 
-// Critically-damped spring (zeta = 1): eases, settles, NO overshoot.
-interface Spring {
-  x: number;
-  v: number;
-}
-function springStep(s: Spring, target: number, dt: number, omega: number): void {
-  const a = omega * omega * (target - s.x) - 2 * omega * s.v;
-  s.v += a * dt;
-  s.x += s.v * dt;
+// Setting textContent swaps the text node even for the same words, and a node
+// coming or going has the page's `:has()` rules restyle the whole console.
+function setText(node: HTMLElement | null, text: string): void {
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function el<K extends keyof SVGElementTagNameMap>(
@@ -163,6 +160,8 @@ export interface StationHeaderProps {
   busy: string | null;
   /** Opens the Skip dialog, which also offers the never-play blocks. */
   onSkip: () => void;
+  /** Stops what the DJ is saying; the song plays on. */
+  onStopSpeech: () => void;
   /** The playing file's own format line ("FLAC · 44.1 kHz · 16-bit"),
    *  shown after the artist in the caption style of the album · DJ line
    *  below it; null while unknown, so nothing renders. */
@@ -178,6 +177,7 @@ export default function StationHeader({
   pickerBusy,
   busy,
   onSkip,
+  onStopSpeech,
   fileFormat,
 }: StationHeaderProps) {
   // Latest targets, read by the animation loop without re-subscribing.
@@ -194,6 +194,7 @@ export default function StationHeader({
   const ttsV = useRef<HTMLSpanElement>(null);
   const ttsRead = useRef<HTMLDivElement>(null);
   const fill = useRef<HTMLDivElement>(null);
+  const wake = useRef<() => void>(() => {});
 
   useEffect(() => {
     const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -210,15 +211,15 @@ export default function StationHeader({
     const sPeak: Spring = { x: 0, v: 0 };
 
     let raf = 0;
-    let last = performance.now();
+    let last = 0;
 
     const render = () => {
       const t = targets.current;
 
       lG?.setNeedle(sListeners.x / SCALE.listenersMax);
       lG?.setPeak(sPeak.x / SCALE.listenersMax);
-      if (listenersV.current) listenersV.current.textContent = String(Math.round(sListeners.x));
-      if (peakV.current) peakV.current.textContent = String(Math.round(sPeak.x));
+      setText(listenersV.current, String(Math.round(sListeners.x)));
+      setText(peakV.current, String(Math.round(sPeak.x)));
 
       // Redline and full-scale track the live agent deadline.
       const { redline: latRedline, max: latMax } = latencyScale(t.latencyDeadlineMs);
@@ -229,9 +230,9 @@ export default function StationHeader({
         redlineMs: latRedline,
         fallbacks: t.latencyFallbacks === true,
       });
-      if (latencyV.current) latencyV.current.textContent = t.latencyMs == null ? '—' : String(Math.round(sLatency.x));
+      setText(latencyV.current, t.latencyMs == null ? '—' : String(Math.round(sLatency.x)));
       latencyRead.current?.classList.toggle('warn', latZone.warn);
-      if (zone.current) zone.current.textContent = latZone.zone;
+      setText(zone.current, latZone.zone);
 
       const ttsPct = sTts.x;
       if (fill.current) {
@@ -239,34 +240,45 @@ export default function StationHeader({
           ttsPct >= SCALE.ttsBadPct ? 'hs-fill bad' : ttsPct >= SCALE.ttsMidPct ? 'hs-fill mid' : 'hs-fill';
         fill.current.style.width = clamp(ttsPct, 0, 100) + '%';
       }
-      if (ttsV.current)
-        ttsV.current.textContent = t.ttsFallbackPct == null ? '—' : ttsPct.toFixed(ttsPct < 10 ? 1 : 0);
+      setText(ttsV.current, t.ttsFallbackPct == null ? '—' : ttsPct.toFixed(ttsPct < 10 ? 1 : 0));
       ttsRead.current?.classList.toggle('warn', t.ttsFallbackPct != null && ttsPct >= SCALE.ttsBadPct);
     };
 
     const loop = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      raf = 0;
+      const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
       last = now;
       const t = targets.current;
       const lat = t.latencyMs ?? 0;
       const tts = t.ttsFallbackPct ?? 0;
+      let moving = false;
       if (reduceMotion) {
         sListeners.x = t.listeners;
         sLatency.x = lat;
         sTts.x = tts;
         sPeak.x = t.listenersPeak;
       } else {
-        springStep(sListeners, t.listeners, dt, 7);
-        springStep(sLatency, lat, dt, 6);
-        springStep(sTts, tts, dt, 7);
-        springStep(sPeak, t.listenersPeak, dt, 9);
+        moving = [
+          springStep(sListeners, t.listeners, dt, 7, 0.01),
+          springStep(sLatency, lat, dt, 6, 1),
+          springStep(sTts, tts, dt, 7, 0.01),
+          springStep(sPeak, t.listenersPeak, dt, 9, 0.01),
+        ].some(Boolean);
       }
       render();
-      raf = requestAnimationFrame(loop);
+      if (moving) raf = requestAnimationFrame(loop);
+      else last = 0;
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    wake.current = () => { if (!raf) raf = requestAnimationFrame(loop); };
+    wake.current();
+    return () => {
+      cancelAnimationFrame(raf);
+      wake.current = () => {};
+    };
   }, []);
+
+  // The needles rest once they arrive; a render may have moved a target.
+  useEffect(() => { wake.current(); });
 
   const online = metrics.online === true;
   const offline = metrics.online === false;
@@ -293,7 +305,8 @@ export default function StationHeader({
             <div className="text-[22px] font-bold text-muted">nothing reported playing</div>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <StopSpeechButton np={np} busy={busy} onStop={onStopSpeech} />
           <Btn
             lg
             tone="danger"

@@ -19,6 +19,8 @@ import { Thumb } from '../bits';
 import { useLibrary } from '../LibraryContext';
 import { libraryKeys } from '../queries';
 import { useAdminQuery } from '../useAdminQuery';
+import { AdminResponseError } from '../../../../lib/admin-query';
+import { errorMessage } from '../../../../lib/notify';
 import { defaultMixTarget, fitPips, missingText, parseMixes } from '../catalogue';
 import type { CatalogueTrack, MixesPage } from '../types';
 
@@ -43,11 +45,19 @@ export default function MixesTab() {
     key: libraryKeys.mixes(targetId),
     path: () => `/library/mixes?${new URLSearchParams({ after: targetId, limit: String(LIMIT) })}`,
     enabled: !!targetId,
-    toastOnError: true,
+    // Shown in the tab, not toasted: the default target comes from the queue,
+    // and a track on air that the library has not mirrored (a request played
+    // straight from the music server) is an ordinary state here, asked about
+    // again on every queue change.
+    toastOnError: false,
     parse: parseMixes,
   });
-  const mixes = mixesQuery.data;
-  const target = mixes?.target ?? chosen;
+  // A failed read leaves the last target's rows in the cache entry of ITS key,
+  // not this one, so `data` is already undefined for a new failing target.
+  const mixes = mixesQuery.isError ? undefined : mixesQuery.data;
+  const notInLibrary = mixesQuery.error instanceof AdminResponseError && mixesQuery.error.status === 404;
+  // Unknown to the library: still name it, from the queue's own title.
+  const target = mixes?.target ?? chosen ?? (mixesQuery.isError && following ? following : null);
 
   return (
     <div className="grid gap-3">
@@ -78,6 +88,15 @@ export default function MixesTab() {
           </span>
         )}
       </Card>
+
+      {mixesQuery.isError ? (
+        notInLibrary ? (
+          <EmptyState compact title="This track isn’t in the library"
+            description="It is playing from the music server but hasn’t been mirrored yet, so there is nothing measured to rank against. The next tagging run walks it in. Until then, choose “mix after this” on a track in another tab’s list, or wait for the next track." />
+        ) : (
+          <EmptyState compact title="Couldn’t load the mixes" description={errorMessage(mixesQuery.error)} />
+        )
+      ) : null}
 
       {mixes && !mixes.analysed ? (
         <EmptyState compact title="Can't rank against this track" description={missingText(mixes.missing)} />

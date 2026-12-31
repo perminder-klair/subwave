@@ -317,13 +317,11 @@ export function SearchSection({ data, form, setForm, busy, saveSettings, adminFe
                   className="max-w-[360px]"
                 />
                 <div className="field-hint">
-                  Comma-separated list restricting which engines SearXNG queries for
-                  SUB/WAVE&apos;s calls only — your browser traffic keeps the instance
-                  defaults. Leave blank to use the full default engine set. Names must
-                  match the <code>name:</code> field in SearXNG&apos;s{' '}
-                  <code>settings.yml</code> exactly (e.g. <code>duckduckgo web</code>,
-                  not the internal <code>engine:</code> module id): SearXNG silently
-                  ignores a name it doesn&apos;t recognise rather than erroring.
+                  Comma-separated engines SearXNG may query for SUB/WAVE&apos;s calls; your browser traffic
+                  keeps the instance defaults. Blank uses the default set. Names must match the{' '}
+                  <code>name:</code> field in SearXNG&apos;s <code>settings.yml</code> exactly
+                  (<code>duckduckgo web</code>, not the <code>engine:</code> module id): SearXNG ignores a name
+                  it doesn&apos;t recognise without an error.
                 </div>
               </div>
             </>

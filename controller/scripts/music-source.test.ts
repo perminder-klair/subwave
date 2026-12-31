@@ -224,6 +224,71 @@ test('router config.json: generated credentials, 0600, kept across writes, idle 
   assert.equal(statSync(file).mtimeMs, stamp, 'an unchanged selection does not touch the file the router polls');
 });
 
+// A switch used to forget the source it left: its settings (and its API key)
+// were gone, and the page had no way back but typing them again.
+test('a switch keeps the settings of the source it leaves, and what was on air', () => {
+  const jf = { plugin: 'jellyfin', config: { url: 'http://jf', apiKey: 'SECRET' } };
+  const nd = { plugin: 'navidrome', config: { url: 'http://nd', user: 'me', password: 'PW' }, rawIds: true };
+  const onNavidrome = { mode: 'router' as const, merge: false, sources: [nd] };
+
+  const toJellyfin = { mode: 'router' as const, merge: false, sources: [jf] };
+  const kept = ms.keptAcrossSwitch(toJellyfin, onNavidrome);
+  assert.deepEqual(kept.remembered, [nd]);
+  assert.deepEqual(kept.previous, { mode: 'router', merge: false, plugins: ['navidrome'] });
+
+  // Editing the live source's settings is not a switch: nothing moves.
+  const onJellyfin = { ...toJellyfin, ...kept };
+  const edited = ms.keptAcrossSwitch({ ...toJellyfin, sources: [{ ...jf, config: { ...jf.config, user: 'x' } }] }, onJellyfin);
+  assert.deepEqual(edited, kept);
+
+  // Coming back takes the source out of the remembered list and records the way back again.
+  const back = ms.keptAcrossSwitch(onNavidrome, onJellyfin);
+  assert.deepEqual(back.remembered, [jf]);
+  assert.deepEqual(back.previous, { mode: 'router', merge: false, plugins: ['jellyfin'] });
+
+  // Direct Navidrome keeps the router sources in `sources`, and remembers the mode it left.
+  const direct = ms.keptAcrossSwitch({ mode: 'navidrome', merge: false, sources: [jf] }, onJellyfin);
+  assert.deepEqual(direct.previous, { mode: 'router', merge: false, plugins: ['jellyfin'] });
+  assert.deepEqual(direct.remembered, [nd]);
+  // A router selection that never had a source was never on air.
+  assert.equal(ms.keptAcrossSwitch(toJellyfin, { mode: 'router', merge: false, sources: [] }).previous, undefined);
+  // Nothing kept leaves the block as it was before these fields existed.
+  assert.deepEqual(ms.keptAcrossSwitch({ mode: 'navidrome', merge: false, sources: [] }, { mode: 'navidrome', merge: false, sources: [] }), {});
+});
+
+test('remembered settings are masked like live ones, never reach the router, and lend their secrets to the same server only', async () => {
+  const jf = { plugin: 'jellyfin', config: { url: 'http://jf', apiKey: 'SECRET' } };
+  const sel = {
+    mode: 'router' as const,
+    merge: false,
+    sources: [{ plugin: 'mock', config: {} }],
+    remembered: [jf],
+    previous: { mode: 'router' as const, merge: false, plugins: ['jellyfin'] },
+  };
+  const masked = ms.maskSelection(sel, [jellyfin]);
+  assert.deepEqual(masked.remembered, [{ plugin: 'jellyfin', config: { url: 'http://jf' }, secretsSet: ['apiKey'] }]);
+  assert.deepEqual(masked.previous, sel.previous);
+  assert.ok(!JSON.stringify(masked).includes('SECRET'));
+  assert.deepEqual(ms.maskSelection({ mode: 'navidrome', merge: false, sources: [] }, []).remembered, []);
+  assert.equal(ms.maskSelection({ mode: 'navidrome', merge: false, sources: [] }, []).previous, null);
+
+  await ms.writeRouterConfig(sel);
+  assert.ok(!readFileSync(join(stateRoot, 'router', 'config.json'), 'utf8').includes('SECRET'), 'the router is handed only the live sources');
+
+  const stored = ms.storedSources(sel);
+  const again = { plugin: 'jellyfin', config: { url: 'http://jf', apiKey: '' } };
+  assert.equal(ms.keepStoredSecrets([again], stored, [jellyfin])[0]!.config.apiKey, 'SECRET');
+  const elsewhere = { plugin: 'jellyfin', config: { url: 'http://other', apiKey: '' } };
+  assert.equal(ms.keepStoredSecrets([elsewhere], stored, [jellyfin])[0]!.config.apiKey, '');
+
+  // Read back leniently: a damaged list is dropped, the selection stands.
+  const read = ms.readSelection({ music: { ...sel, remembered: 'garbage', previous: { mode: 'tape' } } });
+  assert.equal(read.mode, 'router');
+  assert.equal(read.remembered, undefined);
+  assert.equal(read.previous, undefined);
+  assert.deepEqual(ms.readSelection({ music: sel }).remembered, [jf]);
+});
+
 test('the live connection and the first-run gate follow the mode', async () => {
   // Fresh station, no music at all.
   assert.equal((await firstRun.getSetupStatus()).needsSetup, true);

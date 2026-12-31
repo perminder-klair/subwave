@@ -10,6 +10,7 @@ import { djSystem, lengthPhrase } from './system.js';
 import { buildContextLines, decoratePrompt, randomSeed } from './context.js';
 import { clipText } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
+import { NO_INVENTED_REQUESTER_CLAUSE } from './requester-grounding.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
@@ -217,7 +218,7 @@ export function introTask({ show, plan = null, speaker = null, episodeSubject = 
   // A chosen but ungrounded subject, while the plan is still pending (#2321).
   const subject = episodeSubject && !plan?.angle ? `\n${namedSubjectLine(String(episodeSubject))}` : '';
   return `Task: open your show "${show.name}" on air — this is the top of the programme.${brief}${planClause(plan, plan?.introNote)}${subject}\n` +
-    `Welcome listeners in, set up what this hour is about, and tease what's coming without over-promising. ${lengthPhrase('link', speaker)}. Warm and in character — a host starting their show, not a announcer reading a rundown. You may nod to the time of day loosely, never exact minutes. ${PROGRAMME_GROUNDING_RULE}`;
+    `Welcome listeners in, set up what this hour is about, and tease what's coming without over-promising. ${lengthPhrase('link', speaker)}. Warm and in character — a host starting their show, not a announcer reading a rundown. You may nod to the time of day loosely, never exact minutes. ${PROGRAMME_GROUNDING_RULE} ${NO_INVENTED_REQUESTER_CLAUSE}`;
 }
 
 export async function generateProgrammeIntro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, episodeSubject = null }: any) {
@@ -236,7 +237,7 @@ export async function generateProgrammeIntro({ show, plan = null, persona = null
 export function outroTask({ show, plan = null, speaker = null, nextShowName = null }: any): string {
   const teaseClause = nextShowName ? ` "${nextShowName}" is up next — give it a quick nod.` : '';
   return `Task: your show "${show.name}" is wrapping up in the next few minutes — sign the episode off.${planClause(plan, plan?.outroNote)}\n` +
-    `Wrap the hour like a host who was actually here for it — a callback to what the episode was about lands better than a generic goodbye.${teaseClause} ${lengthPhrase('link', speaker)}. Music keeps playing after you — you're closing the show, not the station. ${PROGRAMME_GROUNDING_RULE}`;
+    `Wrap the hour like a host who was actually here for it — a callback to what the episode was about lands better than a generic goodbye.${teaseClause} ${lengthPhrase('link', speaker)}. Music keeps playing after you — you're closing the show, not the station. ${PROGRAMME_GROUNDING_RULE} ${NO_INVENTED_REQUESTER_CLAUSE}`;
 }
 
 export async function generateProgrammeOutro({ show, plan = null, persona = null, context = null, recap = null, recentOpeners = null, nextShowName = null }: any) {

@@ -47,3 +47,7 @@ export { generationHealthSnapshot } from './internal/core/generation.js';
 // (any failover, sticky or one-off), for /debug's "routed to backup" line.
 // Read-only; null = normal routing.
 export { failoverRoutingSnapshot } from './internal/core/failover.js';
+
+// LLM and cloud-voice targets whose calls are paused after a refusal or
+// repeated failures (core/hold.ts). Read-only; [] = nothing paused.
+export { holdsSnapshot } from './internal/core/hold.js';

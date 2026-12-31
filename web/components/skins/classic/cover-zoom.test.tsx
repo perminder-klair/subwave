@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import CoverZoom from './CoverZoom';
-import { coverPressAction, coverZoomDismissed, skinShortcutsDisabled, zoomFrom, zoomTransform } from './coverZoom';
+import { coverPressAction, coverZoomDismissed, skinShortcutsDisabled, zoomFrom, zoomTransform } from './coverZoomPolicy';
 
 test('a press on the cover enlarges it when there is art, and opens the timeline when there is none', () => {
   assert.equal(coverPressAction(true), 'zoom');

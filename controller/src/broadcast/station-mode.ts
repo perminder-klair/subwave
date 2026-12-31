@@ -42,7 +42,7 @@ import { writeFileAtomic } from '../util/atomic-file.js';
 export const STATION_MODE_FILE = join(STATE_DIR, 'station-mode.json');
 
 /** Until Assist exists (subwave-pro#103), `assist` runs as Manual. */
-export const ASSIST_AVAILABLE = false;
+const ASSIST_AVAILABLE = false;
 
 interface ModeRecord {
   mode: StationMode;
@@ -71,7 +71,7 @@ const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined 
 
 /** Lenient read of the file's contents: an unknown mode is no record at all
  *  (Auto), and an unknown reason or surface is dropped rather than guessed. */
-export function parseModeRecord(raw: string): ModeRecord {
+function parseModeRecord(raw: string): ModeRecord {
   let m: Record<string, unknown>;
   try {
     m = JSON.parse(raw);

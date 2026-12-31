@@ -105,7 +105,7 @@ export default function PluginsIndex() {
             .
           </>,
           <>
-            In <strong>Admin → Music source</strong>, open <em>Don&rsquo;t see your server?</em>,
+            In <strong>Admin → Music source</strong>, open <em>Install a plugin</em>,
             press <strong>Rescan plugins</strong>, and pick its card.
           </>,
         ]}

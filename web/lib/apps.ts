@@ -8,7 +8,7 @@ import { fetchCommunityCatalog } from './communityCatalog';
  *  last for that reason. `skin` is a player face from the COMPILE-TIME registry
  *  (components/skins/index.ts) with no runtime install path, so a listed skin
  *  is source an operator builds into their own deployment. */
-export const APP_TYPES = [
+const APP_TYPES = [
   'mobile',
   'web',
   'desktop',

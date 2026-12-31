@@ -42,3 +42,25 @@ test('queue recovery renames legacy stem cues without applying the overlap twice
     queue.senderBusy = false;
   }
 });
+
+test('queue snapshot labels the incoming row of a Stem Beats transition', () => {
+  const queuedAt = new Date().toISOString();
+  const incoming = { track: { id: 'in', title: 'Incoming' }, queuedAt, stemSeam: true };
+  const outgoing = {
+    track: { id: 'out', title: 'Outgoing' }, queuedAt,
+    stemBlend: { kind: 'stem-beats' as const, incomingTrackId: 'in', clipPath: '/clip.wav', outCueSec: 175, inCueSec: 60 },
+  };
+  queue.current = outgoing;
+  queue.upcoming = [incoming];
+  assert.equal(queue.snapshot().upcoming[0].stemBeatsIn, true);
+  assert.equal(queue.snapshot().current?.stemBeatsIn, undefined);
+
+  queue.current = incoming;
+  queue.upcoming = [];
+  queue.history = [outgoing];
+  assert.equal(queue.snapshot().current?.stemBeatsIn, true);
+  assert.equal(queue.snapshot().history[0].stemBeats, true);
+
+  outgoing.stemBlend.incomingTrackId = 'other';
+  assert.equal(queue.snapshot().current?.stemBeatsIn, undefined);
+});

@@ -295,7 +295,7 @@ def t_both_facets_share_one_decode():
     assert calls == [("http://navi/stream", True, True)], calls
     assert out["loudness"] == {"status": "ok", "data": {
         "loudness_lufs": -12.3, "peak_db": 0.3, "sample_peak_db": -0.4, "lra_lu": 6.1,
-        "loudness_curve_unavailable": "no-frames", "loudness_version": aw.WHOLE_FILE_LOUDNESS_VERSION}}, out
+        "loudness_curve_unavailable": "no-frames", "fine_levels_unavailable": "not-measured", "loudness_version": aw.WHOLE_FILE_LOUDNESS_VERSION}}, out
     assert out["edges"] == {"status": "ok", "data": {
         "edge_lead_ms": 500, "edge_tail_ms": 1000, "decoded_duration_ms": 200000}}, out
 
@@ -454,6 +454,117 @@ def t_real_ffmpeg_judges_a_mono_files_edges_as_it_airs():
     assert edges(aw.SILENCE_DBFS + 1.5, 2) == (None, None, 4000)
     upmixed = edges(aw.SILENCE_DBFS + 4.5, 2)
     assert upmixed[2] == 4000 and abs(upmixed[0] - lead) <= 1 and abs(upmixed[1] - tail) <= 1, (upmixed, lead, tail)
+
+
+# ── the fine levels (25 ms RMS, loudness v3) ────────────────────────────────
+
+def fine_of(buf, sr, chunk=None):
+    f = aw.FineLevels(sr)
+    for i in range(0, len(buf), chunk or max(1, len(buf))):
+        f.feed(buf[i:i + (chunk or len(buf))])
+    return f.result()
+
+
+def bytes_of(fine):
+    import base64
+    return base64.b64decode(fine["data"])
+
+
+def level_byte(dbfs):
+    return int(np.clip(round((dbfs + 80) * 255 / 80), 0, 255))
+
+
+def t_fine_levels_read_known_signals():
+    sr = 48000
+    n = sr // 40
+    # A square wave's RMS is its amplitude; one frame at each level.
+    sq = np.where(np.arange(n) % 2 == 0, 1.0, -1.0)
+    levels = [0.0, -6.0, -20.0, -41.0, -79.0]
+    parts = [np.repeat(sq * amp_db(v), 2) for v in levels]
+    parts += [np.zeros(2 * n), np.repeat(sq * amp_db(-95.0), 2), np.repeat(sq * 2.0, 2)]
+    got = fine_of(np.concatenate(parts).astype(np.float32), sr)
+    assert got["frameMs"] == 25 and got["encoding"] == "rms-u8" and got["floorDb"] == -80, got
+    assert list(bytes_of(got)) == [level_byte(v) for v in levels] + [0, 0, 255], list(bytes_of(got))
+
+
+def t_fine_levels_take_both_channels():
+    # One side silent is half the power: 3.01 dB under the same tone in both.
+    one = np.zeros(2 * 1200, dtype=np.float32)
+    one[0::2] = 0.5
+    both = np.full(2 * 1200, 0.5, dtype=np.float32)
+    # Out of phase is as loud as in phase: the channels are never summed first.
+    anti = both.copy()
+    anti[1::2] *= -1
+    db = 20 * math.log10(0.5)
+    assert list(bytes_of(fine_of(one, 48000))) == [level_byte(db - 3.0103)]
+    assert bytes_of(fine_of(both, 48000)) == bytes_of(fine_of(anti, 48000)) == bytes([level_byte(db)])
+
+
+def t_fine_levels_do_not_depend_on_the_chunks_or_drift():
+    # 44.1 kHz does not divide by 25 ms (1102.5 samples).
+    sr = 44100
+    rng = np.random.default_rng(7)
+    buf = (rng.standard_normal(2 * sr * 10) * np.repeat(rng.random(sr * 10 // 441), 882)).astype(np.float32) * 0.3
+    whole = fine_of(buf, sr)
+    assert len(bytes_of(whole)) == 400, len(bytes_of(whole))
+    for chunk in (3, 1001, 2205, 131072):
+        assert fine_of(buf[:2 * sr] if chunk == 3 else buf, sr, chunk) == \
+            (fine_of(buf[:2 * sr], sr) if chunk == 3 else whole), chunk
+    # A click late in the file sits in the frame its time names.
+    late = np.zeros(2 * sr * 100, dtype=np.float32)
+    late[2 * int(99.9875 * sr)] = 1.0
+    b = bytes_of(fine_of(late, sr, 65536))
+    assert [i for i, v in enumerate(b) if v] == [3999], [i for i, v in enumerate(b) if v]
+
+
+def t_fine_levels_edges_and_damage():
+    # A short last frame is measured over what it holds; nothing gives nothing.
+    b = bytes_of(fine_of(np.full(2 * 1300, 0.5, dtype=np.float32), 48000))
+    assert list(b) == [level_byte(20 * math.log10(0.5))] * 2, list(b)
+    assert fine_of(np.zeros(0, dtype=np.float32), 48000) is None
+    bad = np.zeros(2 * 2400, dtype=np.float32)
+    bad[10], bad[2500] = np.nan, np.inf
+    assert list(bytes_of(fine_of(bad, 48000))) == [0, 255]
+
+
+def t_fine_levels_stop_past_a_day():
+    with Patched(_FINE_MAX_FRAMES=10):
+        f = aw.FineLevels(1000)
+        for _ in range(5):
+            f.feed(np.full(2 * 100, 0.5, dtype=np.float32))
+        assert f.too_long and f.result() is None and not f._levels
+
+
+def t_a_missing_fine_series_is_said():
+    loud = {"loudness_lufs": -12.3, "lra_lu": 6.1, "sample_peak_db": -0.4, "true_peak_db": 0.3,
+            "fine_levels": None, "fine_levels_unavailable": "too-long"}
+    with Patched(measure_whole_file=fake_measure([], loud=loud)):
+        data = aw.whole_file_facets("/x.flac", ["loudness"])["loudness"]["data"]
+    assert data["fine_levels_unavailable"] == "too-long" and "fine_levels" not in data, data
+
+
+def t_real_ffmpeg_gives_the_levels_with_or_without_the_edges():
+    # A loudness-only request streams the PCM too, and neither choice moves a
+    # loudness figure. Mono is read at the level it airs (0.707 a side).
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        print("      (skipped: no ffmpeg/ffprobe on PATH)")
+        return
+    sr = 44100
+    t = np.arange(4 * sr, dtype=np.float64) / sr
+    tone = 0.5 * np.sin(2 * np.pi * 440.0 * t) * (np.mod(t, 0.5) < 0.1)
+    with tempfile.TemporaryDirectory() as d:
+        for channels, rms_db in ((1, -9.03 - 3.01), (2, -9.03), (6, None)):
+            path = os.path.join(d, f"{channels}.wav")
+            write_wav(path, np.repeat(tone, channels), sr, channels=channels)
+            both = aw.measure_whole_file(path, loudness=True, edges_wanted=True, timeout_s=60)
+            alone = aw.measure_whole_file(path, loudness=True, edges_wanted=False, timeout_s=60)
+            assert alone["loudness"] == both["loudness"], (channels, alone, both)
+            assert alone["edges"] is None and both["edges"][2] == 4000, both["edges"]
+            b = bytes_of(alone["loudness"]["fine_levels"])
+            assert len(b) == 160 and "fine_levels_unavailable" not in alone["loudness"], len(b)
+            assert b[10] == 0 and b[1] > 150, list(b[:20])
+            if rms_db is not None:
+                assert abs(b[1] - level_byte(rms_db)) <= 1, (channels, b[1], level_byte(rms_db))
 
 
 # ── the loudness curve (ebur128 per-frame short-term) ──────────────────────
@@ -919,6 +1030,130 @@ def t_one_shot_answers_in_the_facet_shape():
     assert got["facets"]["edges"]["data"]["decoded_duration_ms"] == 3500, got
     assert "whole" in got["facets"]["loudness"]["data"]["loudness_curve"], got
     assert got["source"]["kind"] == "whole-file", got
+
+
+def ffmpeg_file(d, name, seconds=12):
+    """A tone encoded to `name`, for the grid decode cases below."""
+    import subprocess
+    path = os.path.join(d, name)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=440:d={seconds}", path], check=True)
+    return path
+
+
+def append(path, data):
+    with open(path, "ab") as f:
+        f.write(data)
+
+
+ID3V1 = b"TAG" + bytes(125)
+
+
+def lyrics3():
+    body = b"LYRICSBEGIN" + b"IND0000210" + b"LYR00300" + b"a" * 300
+    return body + b"%06d" % len(body) + b"LYRICS200"
+
+
+def t_grid_decode_takes_a_file_with_a_tag_after_its_last_frame():
+    # Under -xerror ffmpeg stops on these, and such files play normally: every
+    # track of a library tagged this way failed its grid (#2567).
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        for name, tail in (("lyrics.mp3", lyrics3() + ID3V1), ("id3v1.flac", ID3V1), ("clean.mp3", b"")):
+            path = ffmpeg_file(d, name)
+            want = len(aw.decode_for_grid(path, 22050))
+            append(path, tail)
+            strict = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", path, "-f", "null", "-"],
+                                    capture_output=True)
+            # ffmpeg 5.1 takes the FLAC's tag and 7.1 does not; both stop on the MP3's.
+            assert name != "lyrics.mp3" or strict.returncode != 0, "the tag no longer stops a strict decode"
+            got = len(aw.decode_for_grid(path, 22050))
+            assert abs(got - want) / 4 / 22050 <= aw.GRID_TRAILING_ERROR_S, (name, want, got)
+            assert abs(got / 4 / 22050 - 12) < 0.2, (name, got)
+
+
+def t_grid_decode_refuses_a_file_damaged_before_its_end():
+    # Every beat past a skipped frame would sit early against what airs.
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = ffmpeg_file(d, "x.mp3")
+        with open(path, "r+b") as f:
+            f.seek(os.path.getsize(path) // 2)
+            f.write(bytes(600))
+        try:
+            aw.decode_for_grid(path, 22050)
+        except RuntimeError as e:
+            assert "damaged 6s in" in str(e) or "damaged 5s in" in str(e), e
+        else:
+            raise AssertionError("a file damaged halfway got a grid decode")
+
+
+def t_grid_decode_failure_says_what_ffmpeg_said():
+    if not shutil.which("ffmpeg"):
+        print("      (skipped: no ffmpeg on PATH)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "x.audio")
+        append(path, b"not audio at all" * 64)
+        try:
+            aw.decode_for_grid(path, 22050)
+        except RuntimeError as e:
+            assert "could not decode" in str(e) and "nvalid data" in str(e), e
+            assert "-xerror" not in str(e), e
+        else:
+            raise AssertionError("garbage decoded")
+
+
+def t_an_error_page_is_never_saved_as_audio():
+    import http.server
+    import threading
+    xml = b'<?xml version="1.0"?><subsonic-response status="failed"><error code="70" message="data not found"/></subsonic-response>'
+    js = b'{"subsonic-response":{"status":"failed","error":{"code":70,"message":"data not found"}}}'
+    answers = {
+        "/xml": ("application/xml", xml), "/json": ("application/json; charset=utf-8", js),
+        "/html": ("text/html", b"<html>" + b"x" * 5000), "/mislabelled": ("audio/mpeg", xml),
+        "/untyped": (None, js), "/audio": ("audio/mpeg", b"\xff\xfb" + bytes(4000)),
+        "/octets": ("application/octet-stream", b"fLaC" + bytes(4000)),
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — http.server's name
+            kind, body = answers[self.path.split("?")[0]]
+            self.send_response(200)
+            if kind:
+                self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        for whole in (True, False):
+            for at in ("/xml", "/json", "/html", "/mislabelled", "/untyped"):
+                try:
+                    path, _ = aw.fetch_audio(f"{base}{at}?u=dj&t=secret", whole=whole)
+                except ValueError as e:
+                    assert "secret" not in str(e), e
+                    assert at == "/html" or "data not found" in str(e), (at, e)
+                else:
+                    os.remove(path)
+                    raise AssertionError(f"{at} was saved as audio")
+            for at in ("/audio", "/octets"):
+                path, complete = aw.fetch_audio(f"{base}{at}", whole=whole)
+                assert complete and os.path.getsize(path) == len(answers[at][1]), at
+                os.remove(path)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def t_one_shot_redacts_a_failing_url():

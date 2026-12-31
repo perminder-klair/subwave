@@ -67,7 +67,6 @@ export function dangerSavePayload(form: FormState) {
       opusEnabled: form.stream.opusEnabled,
       opusBitrate: n.int('stream.opusBitrate', form.stream.opusBitrate),
       flacEnabled: form.stream.flacEnabled,
-      oggIcyMetadata: form.stream.oggIcyMetadata,
       aacEnabled: form.stream.aacEnabled,
       aacBitrate: n.int('stream.aacBitrate', form.stream.aacBitrate),
       bitrate: n.int('stream.bitrate', form.stream.bitrate),
@@ -87,12 +86,13 @@ export function stemsSavePayload(form: FormState) {
   const n = numberFields();
   const patch = {
     transitions: {
+      stemMixes: form.transitions.stemMixes,
+      stemMixFirst: form.transitions.stemMixFirst,
       pairDrain: form.transitions.pairDrain,
-      stemBlends: form.transitions.stemBlends,
-      pickTimeStems: form.transitions.pickTimeStems,
+      cacheNewStyleStems: form.transitions.cacheNewStyleStems,
     },
     audio: {
-      stemCache: form.transitions.stemCache,
+      beatGridPickTimeDevice: form.transitions.beatGridPickTimeDevice,
       stemCacheGb: n.num('audio.stemCacheGb', form.transitions.stemCacheGb),
     },
   };

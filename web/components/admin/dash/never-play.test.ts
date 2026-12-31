@@ -467,12 +467,14 @@ test('targeted skip: the request names the blocked track', async () => {
 // Each refusal reason, through the request, the outcome, the toast and the
 // new entry's Undo. Three mean the blocked track is not what the mixer is
 // playing; `jingle-on-air` means it is next or has only just started, so the
-// operator is told to skip again, not that it left.
+// operator is told to skip again, not that it left; `programme-paused` means it
+// is frozen and plays on later.
 const REFUSALS = [
   { reason: 'track-changed', error: 'that track is no longer on air — nothing skipped', outcome: 'moot', copy: 'no longer on air, nothing skipped' },
   { reason: 'bed-on-air', error: 'a bed is on air after that track — nothing skipped', outcome: 'moot', copy: 'no longer on air, nothing skipped' },
   { reason: 'break-on-air', error: 'a pause-and-talk break is on air after that track — nothing skipped', outcome: 'moot', copy: 'no longer on air, nothing skipped' },
   { reason: 'jingle-on-air', error: 'a jingle is on air, about to air or just ended — nothing skipped', outcome: 'behind-jingle', copy: 'a jingle is on air or just ended, nothing skipped — skip again in a few seconds' },
+  { reason: 'programme-paused', error: 'the programme is paused (nobody is listening, or the station is off air) — nothing skipped', outcome: 'paused', copy: 'the programme is paused, nothing skipped — it finishes when the station resumes' },
 ] as const;
 
 for (const r of REFUSALS) {

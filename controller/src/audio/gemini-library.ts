@@ -125,6 +125,7 @@ export async function listLibraryVoices(f: LibraryFilters = {}): Promise<Library
   try {
     const res = await fetchWithTimeout(`${API_BASE}/voices?${q}`, {
       timeoutMs: LIST_TIMEOUT_MS,
+      bodyDeadline: true,
       signal: f.signal,
       headers: { 'x-goog-api-key': key },
     });

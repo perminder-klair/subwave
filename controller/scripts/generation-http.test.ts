@@ -114,9 +114,13 @@ test('object timeout skips semantic recovery, while fallback and pinned requests
   resetFailoverStickyForTest();
   await assert.rejects(djObject({ prompt: 'test', schema }), { code: 'PROVIDER_REQUEST_TIMEOUT' });
   assert.deepEqual(f.counts(), [3, 3]);
+  // Repeated timeouts hold the primary (core/hold.ts); clear that too, so
+  // each call below still measures the provider's own bound.
+  resetFailoverStickyForTest();
   settings.get().llm.fallback.enabled = false;
   await assert.rejects(djText({ prompt: 'test' }), { code: 'PROVIDER_REQUEST_TIMEOUT' });
   assert.deepEqual(f.counts(), [4, 3]);
+  resetFailoverStickyForTest();
   settings.get().llm.fallback.enabled = true;
   settings.get().llm.fallback.provider = 'openai';
   settings.get().llm.fallback.model = '';

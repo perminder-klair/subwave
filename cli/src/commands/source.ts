@@ -30,7 +30,6 @@ interface PluginInfo {
   name: string;
   label?: string;
   version?: string;
-  apiVersion?: number;
   builtin?: boolean;
   error?: string | null;
 }
@@ -73,8 +72,6 @@ function selectedPlugins(state: MusicSourceState | null): string[] {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
-// ---- list -----------------------------------------------------------------------
-
 export async function runSourceList(): Promise<void> {
   header('Music-source plugins');
   const station = await readStation();
@@ -112,9 +109,7 @@ export async function runSourceList(): Promise<void> {
   muted(`Plugins folder: ${hostPluginsDir()}`);
 }
 
-// ---- add --------------------------------------------------------------------------
-
-export interface SourceAddOpts {
+interface SourceAddOpts {
   source: string;
   ref?: string;
   path?: string;
@@ -214,9 +209,7 @@ export async function runSourceAdd(opts: SourceAddOpts): Promise<void> {
   }
 }
 
-// ---- remove -------------------------------------------------------------------------
-
-export interface SourceRemoveOpts {
+interface SourceRemoveOpts {
   name: string;
   yes?: boolean;
   force?: boolean;
@@ -275,8 +268,6 @@ export async function runSourceRemove(opts: SourceRemoveOpts): Promise<void> {
     process.exitCode = 1;
   }
 }
-
-// ---- the interactive menu's entry -------------------------------------------------
 
 export async function runSourceMenu(): Promise<void> {
   const installed = installedFolders();

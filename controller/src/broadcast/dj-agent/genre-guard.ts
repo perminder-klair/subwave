@@ -155,8 +155,8 @@ export async function runGenreGuard<T extends CandidateLike>(deps: GenreGuardDep
       `The ${window} tracks before this pick all carry these genre labels: ${JSON.stringify(names)}. Your pick carries at least one of them and would extend that run. Choose a track carrying none of those labels from the candidates above, keeping the transition smooth.${journey ? JOURNEY_CLAUSE : ''}`);
     const altSong = repicked?.id ? alt.get(repicked.id) : null;
     if (altSong && repicked) {
-      logEvent('pick.genreGuard', { relaxed: false, genres, window, from: song.title, to: altSong.title, candidates: alt.size, steered, journey });
-      log(`genre run "${label}" avoided — re-picked "${altSong.title}" by ${altSong.artist} after ${window} same-genre tracks${steered ? ' (from one steer-away search)' : ''}`);
+      logEvent('pick.genreGuard', { relaxed: false, genres, window, from: song.title, to: altSong.title, candidates: alt.size, steered, journey, ...(repicked.soleCandidate ? { modelCall: false } : {}) });
+      log(`genre run "${label}" avoided — re-picked "${altSong.title}" by ${altSong.artist} after ${window} same-genre tracks${repicked.soleCandidate ? ' (the only one, taken without a model call)' : ''}${steered ? ' (from one steer-away search)' : ''}`);
       return { kind: 'repicked', object: repicked, song: altSong };
     }
   }

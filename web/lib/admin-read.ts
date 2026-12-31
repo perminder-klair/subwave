@@ -1,4 +1,4 @@
-export const ADMIN_READ_TIMEOUT_MS = 15_000;
+const ADMIN_READ_TIMEOUT_MS = 15_000;
 
 export class AdminReadTimeoutError extends Error {
   constructor() {

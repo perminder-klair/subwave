@@ -57,6 +57,7 @@ router.post('/shows/candidates', requireAdmin, validateBodyAsync(showPostContext
 const savedEpisodeId = (id: string) => `s_episode_${createHash('sha256').update(id).digest('hex').slice(0, 20)}`;
 const occurrenceBody = z.object({ occurrenceId: z.string().min(1).max(200) });
 const pendingEpisodeSaves = new Map<string, Promise<unknown>>();
+let episodeWrites: Promise<unknown> = Promise.resolve();
 
 router.post('/shows/generated/save-draft', requireAdmin, validateBody(occurrenceBody), async (req, res) => {
   try {
@@ -111,7 +112,8 @@ router.post('/shows/generated/save', requireAdmin, validateBodyAsync(async () =>
     };
     let operation = pendingEpisodeSaves.get(id);
     if (!operation) {
-      operation = save().finally(() => pendingEpisodeSaves.delete(id));
+      operation = episodeWrites.catch(() => {}).then(save).finally(() => pendingEpisodeSaves.delete(id));
+      episodeWrites = operation;
       pendingEpisodeSaves.set(id, operation);
     }
     res.json(await operation);

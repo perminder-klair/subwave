@@ -53,7 +53,7 @@ export interface CompiledSql {
 }
 
 // SQLite caps an expression tree at 1000 deep; a search box never needs this much.
-export const QUERY_MAX = 500;
+const QUERY_MAX = 500;
 // A field name (as liqe spells one) and its `:` right before the offset liqe
 // stopped at, and every one that starts a term.
 const FIELD_BEFORE = /([$A-Z_a-z][\w$.-]*):$/;

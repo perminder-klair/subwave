@@ -49,6 +49,9 @@ await db.open({ embeddingDim: 4 });
 await coldLoadSettings({
   llm: { provider: 'openrouter', model: 'm', reasoning: false, keys: { openrouter: 'sk-or-test' } },
 });
+// The tagging leg's label: a run's worker asks as it, and every answer is
+// stored under it, the label of the leg that gave it (#2929).
+const LABEL = 'openrouter:m';
 
 // Every chat call's user prompt, answered with one tag per numbered entry, or
 // with the "cannot tell" answer while `answerEmpty` is set.
@@ -231,7 +234,7 @@ test('processBatch builds the line from the row it loads and stamps each row mea
   seed('measured', { bpm: 74, key: '8A', vocal: SUNG, tags: ['blues rock'] });
   seed('tags-only', { tags: ['shoegaze'] });
   seed('bare');
-  const out = await llmTagInBatches(['measured', 'tags-only', 'bare'], 25, 'hash', 'llm', [{ label: 'm' }], { phase: 'seed' });
+  const out = await llmTagInBatches(['measured', 'tags-only', 'bare'], 25, 'hash', 'llm', [{ label: LABEL }], { phase: 'seed' });
   assert.equal(out.tagged, 3);
   const prompt = prompts.at(-1)!;
   assert.match(prompt, /^1\. Title: measured \|.*\n {3}Sound: slow tempo, minor key, vocals \| Last\.fm: blues rock$/m);
@@ -288,7 +291,7 @@ test('a blind Re-decide run moves its rows out of the blind scope', async () => 
   db.upsertTrackTags('a', { moods: ['calm'], energy: 'low', source: 'llm', taggedMeasured: false });
   const ids = db.blindTaggedIds();
   assert.deepEqual(ids, ['a']);
-  await llmTagInBatches(ids, 25, 'hash', 'llm', [{ label: 'm' }], { phase: 'seed' });
+  await llmTagInBatches(ids, 25, 'hash', 'llm', [{ label: LABEL }], { phase: 'seed' });
   assert.match(prompts.at(-1)!, /Sound: slow tempo/);
   assert.equal(db.getTrack('a')!.taggedMeasured, true);
   assert.deepEqual(db.blindTaggedIds(), []);
@@ -300,12 +303,12 @@ test('a blind Re-decide run moves its rows out of the blind scope', async () => 
 // stamp and model label rememberedUntaggable is asked with below.
 async function markedUntaggable(ids: string[]) {
   answerEmpty = true;
-  const out = await llmTagInBatches(ids, 25, 'hash', 'llm', [{ label: 'm' }], { phase: 'seed' });
+  const out = await llmTagInBatches(ids, 25, 'hash', 'llm', [{ label: LABEL }], { phase: 'seed' });
   answerEmpty = false;
   assert.equal(out.tagged, 0);
-  assert.deepEqual([...rememberedUntaggable('hash', ['m'])].sort(), [...ids].sort());
+  assert.deepEqual([...rememberedUntaggable('hash', [LABEL])].sort(), [...ids].sort());
 }
-const remembered = () => [...rememberedUntaggable('hash', ['m'])].sort();
+const remembered = () => [...rememberedUntaggable('hash', [LABEL])].sort();
 
 test('an untaggable track is asked again once its measurements change what it would hear', async () => {
   seed('blind', { tags: ['ambient'] });
@@ -321,7 +324,7 @@ test('an untaggable track is asked again once its measurements change what it wo
   assert.deepEqual(remembered(), ['banded', 'same']);
 
   // And the next run does ask it, with the measurements in the prompt.
-  await llmTagInBatches(['blind'], 25, 'hash', 'llm', [{ label: 'm' }], { phase: 'seed' });
+  await llmTagInBatches(['blind'], 25, 'hash', 'llm', [{ label: LABEL }], { phase: 'seed' });
   assert.match(prompts.at(-1)!, /Sound: slow tempo, minor key, vocals \| Last\.fm: ambient/);
   assert.equal(db.getTrack('blind')!.taggedMeasured, true);
 });
@@ -337,7 +340,7 @@ test('an untaggable track is asked again once its Last.fm tags change, not while
 
 test('an empty answer stamps nothing, and leaves no stamp from an earlier tag', async () => {
   seed('was-measured', { bpm: 74 });
-  await llmTagInBatches(['was-measured'], 25, 'hash', 'llm', [{ label: 'm' }], { phase: 'seed' });
+  await llmTagInBatches(['was-measured'], 25, 'hash', 'llm', [{ label: LABEL }], { phase: 'seed' });
   assert.equal(db.getTrack('was-measured')!.taggedMeasured, true);
   seed('fresh', { bpm: 74 });
   await markedUntaggable(['was-measured', 'fresh']);

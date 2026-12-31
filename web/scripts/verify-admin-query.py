@@ -576,9 +576,9 @@ def discovery_voice_refresh_is_immediate(page):
     refresh_button.scroll_into_view_if_needed()
     page.get_by_role("radiogroup", name="Cloud TTS provider").get_by_role("radio", name="ElevenLabs").click()
     # ElevenLabs has curated choices, so the picker remains rendered while its
-    # fresh discovery request is pending. Rachel proves the new provider input
+    # fresh discovery request is pending. Talia proves the new provider input
     # is committed before the refresh handler reads it.
-    page.get_by_role("button", name="Rachel").wait_for(state="visible")
+    page.get_by_role("button", name="Talia").wait_for(state="visible")
     refresh_button.click()
     page.wait_for_timeout(0)
     refresh_hits = [hit for hit in voice_hits if "provider=elevenlabs" in hit]
@@ -655,7 +655,7 @@ def discovery_stale_response_isolated(page):
     assert page.get_by_text("Old voice", exact=True).is_visible()
     page.keyboard.press("Escape")
     page.get_by_role("radiogroup", name="Cloud TTS provider").get_by_role("radio", name="ElevenLabs").click()
-    voice_picker = page.get_by_role("button", name="Rachel")
+    voice_picker = page.get_by_role("button", name="Talia")
     voice_picker.scroll_into_view_if_needed()
     voice_picker.click()
     assert not page.get_by_text("Old voice", exact=True).is_visible()
@@ -774,9 +774,8 @@ def page_query_401_tears_down_shell_cache(page):
     page.get_by_label("Username").fill("test")
     page.get_by_label("Password").fill("test")
     page.get_by_role("button", name="sign in").click()
-    page.wait_for_url("**/admin/dash")
-    click_admin_link(page, "Debug", "/admin/debug")
     page.get_by_text("cold-marker", exact=True).wait_for(state="visible")
+    assert urllib.parse.urlparse(page.url).path == "/admin/debug", page.url
     assert root_hits >= 3, root_hits
     assert request_count(page, "/stations", authenticated=True) == 2, page.request_log
 
@@ -1613,10 +1612,6 @@ def audit_rejects_direct_cacheable_reads(_page):
         "connect/Playground.tsx": """export async function run(adminFetch, relPath, endpoint) {
   // admin-query-imperative: operator-api-command
   return adminResponse(adminFetch, relPath, { method: endpoint.method });
-}\n""",
-        "personas/helpers.ts": """export async function run(style, seed, size) {
-  // admin-query-imperative: random-avatar-download
-  return fetch(`https://api.dicebear.com/9.x/${style}/png?seed=${seed}&size=${size}`);
 }\n""",
         "playlist-builder/generate.ts": """export async function run(fetcher, id) {
   const init = { method: 'POST' };
@@ -3191,7 +3186,7 @@ def shows_cache_reuse(page):
     page.get_by_text("Build your shows here.", exact=False).wait_for(state="visible")
     page.get_by_role("link", name="Open the schedule →").click()
     page.wait_for_url("**/admin/shows/schedule")
-    page.get_by_text("Empty hours run autonomously", exact=False).wait_for(state="visible")
+    page.get_by_text("Write an order", exact=True).wait_for(state="visible")
     assert 2 <= request_count(page, "/settings", authenticated=True) <= 3, page.request_log
 
 
@@ -3484,7 +3479,7 @@ def schedule_dashboard_override_reconciliation(page):
     page.route("http://localhost:7791/schedule", schedule_route)
     page.route("http://localhost:7791/schedule/override", schedule_route)
     page.goto(f"{WEB}/admin/shows/schedule", wait_until="domcontentloaded")
-    page.get_by_text("Empty hours run autonomously", exact=False).wait_for(state="visible")
+    page.get_by_text("Write an order", exact=True).wait_for(state="visible")
     initial_reads = settle_reads(page, "/schedule", authenticated=True)
 
     click_admin_link(page, "Dash", "/admin/dash")
@@ -3806,7 +3801,8 @@ def playlist_show_catalogue_refresh(page):
         page.get_by_label("select Task 5 Three").click()
         page.get_by_label("Target playlist").wait_for(state="visible")
         assert cached_catalogue(["library", "playlists"]) == expected
-        page.locator(".lib-tab", has_text="Blocked").click()
+        page.locator(".lib-tab", has_text="Tidy up").click()
+        page.get_by_role("radio", name="Blocked").click()
         page.get_by_text("Blocking rules", exact=True).wait_for(state="visible")
         assert cached_catalogue(["library", "rule-playlists"]) == expected
 
@@ -3815,7 +3811,8 @@ def playlist_show_catalogue_refresh(page):
     page.get_by_text("Task 5 Three", exact=True).wait_for(state="visible")
     page.get_by_label("select Task 5 Three").click()
     page.get_by_label("Target playlist").wait_for(state="visible")
-    page.locator(".lib-tab", has_text="Blocked").click()
+    page.locator(".lib-tab", has_text="Tidy up").click()
+    page.get_by_role("radio", name="Blocked").click()
     page.get_by_text("Blocking rules", exact=True).wait_for(state="visible")
     return_to_shows()
     open_show_catalogue([("Task 5 Source", 1)])

@@ -234,12 +234,12 @@ test('paging advances past a row whose score JSON is corrupt', () => {
   assert.equal(end.lastId, null, 'an exhausted walk reports done');
 });
 
-test('with both options off (the default) the pass only corrects propagated rows', async () => {
+test('with both options off the pass only corrects propagated rows', async () => {
   db.upsertTrackMeta('offBlank', { title: 'offBlank', artist: 'N', album: 'O', duration: 300 });
   db.upsertTrackTags('offBlank', { moods: ['night'], energy: null, source: 'llm', confidence: 0.8 });
   db.setTrackAudioMoodScoresBulk([{ id: 'offBlank', scores: LOUD }]);
-  const off = runAudioEnergyPass();
-  assert.equal(db.getTrack('offBlank')!.energy, null, 'no fill unless the operator opted in');
+  const off = runAudioEnergyPass({ fillEmpty: false, overruleLlm: false });
+  assert.equal(db.getTrack('offBlank')!.energy, null, 'no fill with fillEmpty off');
   assert.equal(db.getTrack('judged')!.energy, 'low', 'no overrule unless the operator opted in');
   assert.deepEqual(
     Object.keys(off).sort(),
@@ -247,7 +247,8 @@ test('with both options off (the default) the pass only corrects propagated rows
     "with both switches off the result is the correction's alone, as before the switches existed",
   );
   const { DEFAULTS } = await import('../src/settings/defaults.js');
-  assert.deepEqual(audioEnergyOptions(DEFAULTS), { fillEmpty: false, overruleLlm: false }, 'off unless the operator opted in');
+  // fillEmpty is on by default (settings/defaults-upgrade.ts); overruleLlm stays opt-in.
+  assert.deepEqual(audioEnergyOptions(DEFAULTS), { fillEmpty: true, overruleLlm: false });
 });
 
 test('the overrule replaces an LLM energy only where the audio is strongly decisive', () => {

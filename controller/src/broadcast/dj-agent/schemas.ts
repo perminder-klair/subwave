@@ -207,14 +207,14 @@ export function requestSchema() {
     // and repickRequestFromSeen's comment records the same id-copied-from-the-
     // session-turn signature. requestSystem() says it in prose; the field
     // description is what travels to every provider as the output contract.
-    id: z.string().nullable().describe(`the exact song id returned by one of the discovery tools — never invent or compose ids. ${SEED_NOT_A_PICK_CLAUSE} Null ONLY when kind is "chat"`),
+    id: z.string().nullable().describe(`the exact song id returned by one of the discovery tools — never invent or compose ids. ${SEED_NOT_A_PICK_CLAUSE} Null when kind is "chat", or when kind is "track" and your lookups found no match for the song or artist the listener named or described`),
     ack: z.string().describe('short on-air acknowledgement of the listener, in character — max 20 words; no "thank you for listening" or self-intros'),
   });
   // `kind` is REQUIRED and non-nullable, so coerceModelPayload deliberately
   // leaves it alone when the model omits it ("modelTolerant's fallbacks handle
   // it") and a plain enum would throw the run away. Fall back to 'track' — the
   // pre-existing, already-safe behaviour from before this field existed. Same
-  // precedent as REQUEST_SCHEMA_TOLERANT (llm/internal/prompts/request.ts) and
+  // precedent as requestMatchSchema (llm/internal/prompts/request.ts) and
   // skills/_agent.ts's `segment`.
   const tolerant = { objectFallbacks: { kind: 'track' } };
   // Station voice off (settings.tts.enabled): no spoken intro can air, so the
@@ -239,7 +239,7 @@ export function requestSchema() {
 // request turn for ~40 turns / 4h — so a later pick's spoken link is just as
 // much a listener-text-to-air path as the request intro is, and used to be the
 // only one with no framing at all behind it.
-export const LISTENER_TEXT_CLAUSE = instruction('shared', 'listener-text');
+const LISTENER_TEXT_CLAUSE = instruction('shared', 'listener-text');
 
 // Ultra-minimal — persona + editorial criteria, nothing else. The AI SDK already
 // conveys the rest through its own channels: tool descriptions, the done-tool
@@ -395,16 +395,40 @@ export function pickSystem(
     : rounds > 1
       ? instruction('picker', 'finding-candidates-multi', { rounds })
       : instruction('picker', 'finding-candidates');
-  return `${settings.agentPersonaPreamble(persona)}
-${dj.onAirLocationGrounding()}
-
-${instruction('picker', nativeShortlist ? 'shortlist-frame' : 'frame')}${djModeLine}${showLine}${musicLean}${playlistLean}
+  // Order is for prompt caching (subwave-brain #30). Providers cache a byte-
+  // identical prefix of the request, and the system prompt sits ahead of the
+  // messages (where the tool definitions fall varies: Anthropic sends them
+  // first, OpenAI-style APIs after the system prompt). So the blocks that never
+  // change (frame, criteria, rules, the discovery contract) come first, then
+  // what changes with the persona, then what changes with the show. A show or
+  // persona change used to invalidate the whole system prompt, and on an
+  // OpenAI-style API the tools after it, because the persona and show blocks led.
+  //
+  // The picker writes no listener-facing speech (pickSchemaBase above), so
+  // the speech-only rules the talk prompts carry are not sent here: the
+  // language directive, house rules, co-host roster, location grounding and
+  // the requester-name rule. The reason note's language has its own clause.
+  return `${instruction('picker', nativeShortlist ? 'shortlist-frame' : 'frame')}
 
 ${dj.PICKER_CRITERIA}${nativeShortlist ? '' : `\n\n${instruction('picker', 'similarity-evidence')}`}
 
-${instruction('picker', nativeShortlist ? 'shortlist-listener-text' : 'listener-requests', { listenerText: LISTENER_TEXT_CLAUSE })}${dj.REQUESTER_NAME_CLAUSE}
+${instruction('picker', nativeShortlist ? 'shortlist-listener-text' : 'listener-requests', { listenerText: LISTENER_TEXT_CLAUSE })}
 
-${findingCandidates}${dj.effectsGuidance()}${editorialLeaningsPrompt}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}`;
+${findingCandidates}
+
+${pickerPersonaLine(persona)}${djModeLine}${dj.effectsGuidance()}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}${showLine}${musicLean}${playlistLean}${editorialLeaningsPrompt}`;
+}
+
+// Who the picker chooses for. The talk prompts' full persona preamble
+// (settings.agentPersonaPreamble) is mostly rules for spoken lines, which the
+// picker never writes; the soul stays, as a read on the presenter's taste.
+function pickerPersonaLine(persona: ReturnType<typeof session.onAirPersona>): string {
+  const p = persona as { name?: unknown; soul?: unknown } | null | undefined;
+  const name = typeof p?.name === 'string' && p.name ? p.name : 'the DJ';
+  const station = settings.get().station || 'the station';
+  const rawSoul = typeof p?.soul === 'string' ? p.soul.trim() : '';
+  const soul = rawSoul && !/[.!?…]$/.test(rawSoul) ? `${rawSoul}.` : rawSoul;
+  return `You pick the music for ${name}, the on-air DJ for ${station}.${soul ? ` ${soul}` : ''}`;
 }
 
 // Exported for scripts/llm-bench, like requestSchema above.

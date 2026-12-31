@@ -155,7 +155,7 @@ function HistoryRows({
             {day !== prevDay && (
               <div className="caption border-b border-dashed border-[var(--separator-strong)] px-4 py-1.5 text-muted">{day}</div>
             )}
-            <div className="flex items-center gap-3 border-b border-dashed border-[var(--separator-strong)] px-4 py-2.5 last:border-b-0">
+            <div className="flex flex-wrap items-center gap-3 border-b border-dashed border-[var(--separator-strong)] px-4 py-2.5 last:border-b-0 sm:flex-nowrap">
               <span className="mono-num w-11 shrink-0 text-[11px] text-muted" title={new Date(p.playedAt).toLocaleString('en-GB')}>
                 {time}
               </span>
@@ -179,7 +179,10 @@ function HistoryRows({
                 )}
               </div>
               {p.showName && (
-                <span className="lib-mtag hidden shrink-0 md:inline-block" title="show on air">{p.showName}</span>
+                // The wrapper hides it: .lib-mtag sets its own display and would win.
+                <span className="hidden shrink-0 md:block">
+                  <span className="lib-mtag" title="show on air">{p.showName}</span>
+                </span>
               )}
               <span className="hidden w-24 shrink-0 text-right text-[11px] text-muted sm:block" title="how it was picked">
                 {playSourceLabel(p)}
@@ -187,14 +190,12 @@ function HistoryRows({
               {!p.trackId ? (
                 /* Says WHY the row is action-less. Without it an operator
                    cannot tell a play with no id from buttons that failed to
-                   render — which is the work the old disabled Queue button's
-                   tooltip was doing. */
+                   render. */
                 <span className="shrink-0 text-[11px] text-muted" title="no track id recorded for this play">—</span>
               ) : (
-                /* Three buttons where there was one, so Queue drops to its icon
-                   below sm: — the row still has to leave the title readable on a
-                   phone. */
-                <span className="flex shrink-0 items-center gap-1.5">
+                /* Below sm: the buttons take a line of their own. Beside the
+                   title they left it some 30px wide. */
+                <span className="flex shrink-0 items-center gap-1.5 max-sm:w-full max-sm:justify-end">
                   <HeartButton
                     track={track}
                     like={likeStateFor(track, likeIndex)}
@@ -214,7 +215,7 @@ function HistoryRows({
                     title="queue this track again"
                   >
                     {queuing === track.id ? '…' : (
-                      <><ListPlus size={12} /><span className="hidden sm:inline"> Queue</span></>
+                      <><ListPlus size={12} /> Queue</>
                     )}
                   </Btn>
                 </span>

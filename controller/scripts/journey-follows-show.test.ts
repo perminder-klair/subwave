@@ -31,6 +31,7 @@ const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 const runs = await import('../src/broadcast/dj-agent/runs.js');
 const { showDestinationPool, destinationOrder, journeyDestinationIds } = await import('../src/music/journey-destination.js');
+const byIds = (ids: string[]) => library.candidateFilterTracksByIds(ids);
 const { energyForDaypart } = await import('../src/context.js');
 
 after(() => removeTempDir(stateDir));
@@ -187,29 +188,29 @@ test('with no show on air the destination is still the daypart energy bucket', a
 test('excluded playlists drop out of a show destination; a fully excluded show has none', () => {
   const rows = library.candidateFilterTracks();
   const show = { eras: [{ fromYear: 1950, toYear: 1969 }] };
-  const all = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, resolvedGenres: [], excludedIds: null })!;
+  const all = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null })!;
   assert.deepEqual(all.map(r => r.id).sort(), Array.from({ length: 10 }, (_, i) => `jazz${i}`).sort());
-  const some = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, resolvedGenres: [], excludedIds: new Set(['jazz0', 'jazz1']) })!;
+  const some = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: new Set(['jazz0', 'jazz1']) })!;
   assert.equal(some.length, 8);
   assert.ok(!some.some(r => r.id === 'jazz0' || r.id === 'jazz1'));
-  const none = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, resolvedGenres: [], excludedIds: new Set(all.map(r => r.id!)) });
+  const none = showDestinationPool({ show, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: new Set(all.map(r => r.id!)) });
   assert.equal(none, null);
 });
 
 test('soft and strict shows are both placed by their filters, applied hard', () => {
   const rows = library.candidateFilterTracks();
   for (const filtersStrict of [false, true]) {
-    const byGenre = showDestinationPool({ show: { genres: ['jazz'], filtersStrict }, playlistTracks: null, libraryRows: () => rows, resolvedGenres: ['Jazz'], excludedIds: null })!;
+    const byGenre = showDestinationPool({ show: { genres: ['jazz'], filtersStrict }, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: ['Jazz'], excludedIds: null })!;
     assert.ok(byGenre.length && byGenre.every(r => r.id!.startsWith('jazz')), `genre lock, strict=${filtersStrict}`);
-    const byMood = showDestinationPool({ show: { moods: ['energetic'], filtersStrict }, playlistTracks: null, libraryRows: () => rows, resolvedGenres: [], excludedIds: null })!;
+    const byMood = showDestinationPool({ show: { moods: ['energetic'], filtersStrict }, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null })!;
     assert.ok(byMood.length && byMood.every(r => r.id!.startsWith('rock')), `mood lock, strict=${filtersStrict}`);
   }
   // A genre that resolved to no library tag is OFF, as on the pick paths, so a
   // genre-only show with nothing resolved is a show that cannot be placed.
-  assert.equal(showDestinationPool({ show: { genres: ['Polka'] }, playlistTracks: null, libraryRows: () => rows, resolvedGenres: [], excludedIds: null }), null);
+  assert.equal(showDestinationPool({ show: { genres: ['Polka'] }, playlistTracks: null, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null }), null);
   // No filters at all (a brief alone): no destination, and no library read.
   let read = false;
-  assert.equal(showDestinationPool({ show: {}, playlistTracks: null, libraryRows: () => { read = true; return rows; }, resolvedGenres: [], excludedIds: null }), null);
+  assert.equal(showDestinationPool({ show: {}, playlistTracks: null, libraryRows: () => { read = true; return rows; }, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null }), null);
   assert.equal(read, false);
 });
 
@@ -217,8 +218,8 @@ test('a dimension the library has no data for is not a lock', () => {
   // Same rows with the mood tags stripped: a mood-only show would otherwise
   // read as "nothing in this show" rather than "this show cannot be placed".
   const untagged = library.candidateFilterTracks().map(r => ({ ...r, moods: [], audioMoods: [] }));
-  assert.equal(showDestinationPool({ show: { moods: ['calm'] }, playlistTracks: null, libraryRows: () => untagged, resolvedGenres: [], excludedIds: null }), null);
-  const withEra = showDestinationPool({ show: { moods: ['calm'], eras: [{ fromYear: 1980, toYear: 1989 }] }, playlistTracks: null, libraryRows: () => untagged, resolvedGenres: [], excludedIds: null })!;
+  assert.equal(showDestinationPool({ show: { moods: ['calm'] }, playlistTracks: null, libraryRows: () => untagged, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null }), null);
+  const withEra = showDestinationPool({ show: { moods: ['calm'], eras: [{ fromYear: 1980, toYear: 1989 }] }, playlistTracks: null, libraryRows: () => untagged, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null })!;
   assert.ok(withEra.length && withEra.every(r => r.id!.startsWith('rock')), 'the covered dimension still places it');
 });
 
@@ -230,6 +231,7 @@ test('a resolved playlist anchor is the show\'s sound, minus exclusions', () => 
     show: { playlistIds: ['pl1'], eras: [{ fromYear: 1950, toYear: 1969 }] },
     playlistTracks: playlist,
     libraryRows: () => { read = true; return rows; },
+    libraryRowsByIds: byIds,
     resolvedGenres: [],
     excludedIds: new Set(['jazz5']),
   })!;
@@ -239,7 +241,7 @@ test('a resolved playlist anchor is the show\'s sound, minus exclusions', () => 
   assert.equal(read, false, 'the full-library projection is never read when the anchor answers');
   const strict = showDestinationPool({
     show: { playlistIds: ['pl1'], filtersStrict: true, eras: [{ fromYear: 1950, toYear: 1969 }] },
-    playlistTracks: playlist, libraryRows: () => rows, resolvedGenres: [], excludedIds: null,
+    playlistTracks: playlist, libraryRows: () => rows, libraryRowsByIds: byIds, resolvedGenres: [], excludedIds: null,
   })!;
   assert.deepEqual(strict.map(r => r.id).sort(), ['jazz4', 'jazz5']);
 });

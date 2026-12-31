@@ -6,7 +6,7 @@
   "description": "SUB/WAVE music router: serves the Subsonic API the controller speaks, answered by pluggable music-source plugins.",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": "^22.24.0 || ^24.24.0 || >=26.5.0"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",

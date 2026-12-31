@@ -63,8 +63,6 @@ test('every pickStats field agrees with the dashboard stats()', () => {
     distinctArtists: full.distinctArtists,
     withEmbedding: full.withEmbedding,
     withAudioEmbedding: full.withAudioEmbedding,
-    hasMoodCoverage: Object.keys(full.byMood).length > 0,
-    hasEnergyCoverage: Object.keys(full.byEnergy).length > 0,
     byMood: full.byMood,
   });
   assert.deepEqual(Object.keys(p.byMood).sort(), ['calm', 'dark', 'warm'], 'per-mood counts, for the mood tools');
@@ -88,7 +86,7 @@ test('a warm picker context never recomputes expired dashboard stats', (t) => {
   assert.equal(prepare.mock.callCount(), 0, 'warm pick preparation must not query the database');
 });
 
-test('an empty library reports no coverage', () => {
+test('an empty library reports no moods', () => {
   // Empty the tracks inside a savepoint and roll back, so later tests keep the fixture.
   const d = db.requireDb();
   d.exec('SAVEPOINT empty');
@@ -96,8 +94,7 @@ test('an empty library reports no coverage', () => {
   db.invalidateStats();
   const p = db.pickStats();
   assert.equal(p.mirrorTotal, 0);
-  assert.equal(p.hasMoodCoverage, false);
-  assert.equal(p.hasEnergyCoverage, false);
+  assert.deepEqual(p.byMood, {});
   d.exec('ROLLBACK TO empty');
   d.exec('RELEASE empty');
   db.invalidateStats();
@@ -165,8 +162,7 @@ test('idsByEnergy matches songsByEnergy, in order', () => {
 
 test('an energy on an untagged row counts nowhere, as in stats() (#1732)', async () => {
   // A row with an energy but no moods is outside the tagged population:
-  // songsByEnergy and stats().byEnergy skip it, so idsByEnergy and
-  // hasEnergyCoverage must skip it too.
+  // songsByEnergy and stats().byEnergy skip it, so idsByEnergy must skip it too.
   const d = db.requireDb();
   d.exec('SAVEPOINT untagged');
   d.prepare(`UPDATE tracks SET energy = NULL`).run();
@@ -175,10 +171,7 @@ test('an energy on an untagged row counts nowhere, as in stats() (#1732)', async
   await library.load();
   assert.deepEqual(library.idsByEnergy('high'), []);
   assert.deepEqual(library.songsByEnergy('high').map((s: any) => s.id), []);
-  const full = db.stats();
-  db.invalidateStats();
-  assert.equal(db.pickStats().hasEnergyCoverage, Object.keys(full.byEnergy).length > 0);
-  assert.equal(db.pickStats().hasEnergyCoverage, false);
+  assert.deepEqual(db.stats().byEnergy, {});
   d.exec('ROLLBACK TO untagged');
   d.exec('RELEASE untagged');
   db.invalidateStats();

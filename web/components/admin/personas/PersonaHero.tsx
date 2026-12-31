@@ -34,7 +34,7 @@ export function PersonaHero({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 bg-[var(--ink-softer)] p-3.5">
+      <div className="flex flex-wrap items-center gap-3 bg-bar p-3.5">
         <span className="caption text-vermilion">● on air</span>
         <span className="text-[13px] font-bold">
           {onAirPersona ? (onAirPersona.name.trim() || 'Persona') : '—'}
@@ -45,6 +45,7 @@ export function PersonaHero({
         <span className="caption sm:ml-4">
           frequency · {onAirPersona ? onAirPersona.frequency : '—'}
         </span>
+        <span className="caption">DJ mode · {onAirPersona ? (onAirPersona.djMode ? 'on' : 'off') : '—'}</span>
         <span className="caption">voice · {onAirPersona ? engineLabel(onAirPersona, data) : '—'}</span>
         {onAirCloudIssue && (
           <span className="caption text-[var(--danger)]">

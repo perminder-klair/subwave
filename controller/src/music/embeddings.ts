@@ -50,7 +50,7 @@ export interface TrackEnrichment {
 // The Sound: line's words live in sound-line.ts, which library-db reads too.
 export {
   soundDescriptors, soundWords, trackAcoustics,
-  type SoundWords, type TrackAcoustics,
+  type TrackAcoustics,
 } from './sound-line.js';
 
 // Bump when formatTrackText's output shape moves vectors. Recorded in
@@ -62,7 +62,7 @@ export const EMBED_TEXT_VERSION = 3;
 
 // The Era line's decade word ('1990s'). Input is the resolved era year, never
 // raw `year`. Sub-millennium years are junk tags, not ancient recordings.
-export function decadeWord(eraYear?: number | null): string | null {
+function decadeWord(eraYear?: number | null): string | null {
   const y = Number(eraYear);
   if (!Number.isFinite(y) || y < 1000) return null;
   return `${Math.floor(y / 10) * 10}s`;

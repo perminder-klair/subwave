@@ -132,8 +132,7 @@
   color: var(--muted);
 }
 
-.powerLamp,
-.scopeLamp {
+.powerLamp {
   width: 11px;
   height: 11px;
   flex: none;

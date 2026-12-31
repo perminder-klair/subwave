@@ -7,8 +7,6 @@ import type { LYRICS_SOURCES, PublicLyricsPayload } from '../schemas/lyrics.js';
 
 export type LyricsSource = (typeof LYRICS_SOURCES)[number];
 
-export type { PublicLyricLine, PublicLyricsPayload } from '../schemas/lyrics.js';
-
 export interface StructuredLyricsInput {
   synced: boolean;
   lines: Array<{ startMs: number; text: string }>;

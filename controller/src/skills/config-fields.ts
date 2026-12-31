@@ -19,11 +19,11 @@ export const OWNED_FRONTMATTER_KEYS = new Set<string>([
 // `toolDescription` (the loader reads it for the agent-facing tool blurb) and
 // `brief` (the admin form always sends one, which the legacy top-level body
 // shape in routes/dj.ts would otherwise capture into a frontmatter line).
-export const RESERVED_CONFIG_KEYS = new Set([
+const RESERVED_CONFIG_KEYS = new Set([
   ...OWNED_FRONTMATTER_KEYS, 'toolDescription', 'brief',
 ]);
 
-export const CONFIG_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,32}$/;
+const CONFIG_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,32}$/;
 export const CONFIG_FIELDS_LIMIT = 8;
 const TEXT_MAX = 300;
 

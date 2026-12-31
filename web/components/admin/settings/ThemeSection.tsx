@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { notify, errorMessage } from '../../../lib/notify';
 import { adminJson, useAdminMutation } from '../../../lib/admin-query';
-import { applyTheme, cacheTheme, resolveFont } from '../../../lib/theme';
+import { applyGeneratedTokens, applyTheme, cacheTheme, resolveFont } from '../../../lib/theme';
 import { useThemeSwitcher } from '../../ThemeProvider';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { Modal } from '../../ui/modal';
@@ -148,7 +148,8 @@ function ThemeEditorModal({
     if (t.name && !name.trim()) setName(t.name);
     if (t.description) setDescription(t.description);
     if (t.mode) setMode(t.mode);
-    if (t.tokens) setTokens(prev => ({ ...prev, ...t.tokens }));
+    const generated = t.tokens;
+    if (generated) setTokens(prev => applyGeneratedTokens(prev, generated));
   };
 
   const save = async () => {
@@ -220,7 +221,7 @@ function ThemeEditorModal({
           />
         </div>
         <div className="grid gap-1.5">
-          {THEME_TOKENS.map(({ key, label, type, group, fontSet, keywordSet }, i) => (
+          {THEME_TOKENS.map(({ key, label, type, group, fontSet, keywordSet, optional }, i) => (
             <div key={key} className="grid gap-1.5">
               {group !== (i > 0 ? THEME_TOKENS[i - 1]?.group : null) && (
                 <div className="mt-2 text-[10px] tracking-[0.16em] text-ink-faint uppercase first:mt-0">{group}</div>
@@ -264,7 +265,7 @@ function ThemeEditorModal({
                     value={tokens[key] || ''}
                     maxLength={100}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setTokens(prev => ({ ...prev, [key]: e.target.value }))}
-                    placeholder="#000000 or rgba(…)"
+                    placeholder={optional ? 'automatic' : '#000000 or rgba(…)'}
                     className="font-mono text-[12px]"
                   />
                 )}
@@ -522,10 +523,8 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
         <div className="grid gap-3">
           <SkinGallery activeSkinId={activeSkinId} busy={busy} onChoose={chooseSkin} />
           <div className="field-hint">
-            Each skin is a different full-screen layout built on the same live
-            data. This sets the station default; a listener can still pick a
-            different skin for their own browser from the player’s palette menu.
-            Applies live on the next poll, no restart.
+            The station default. A listener can still pick another skin for their own browser from
+            the player’s palette menu.
           </div>
         </div>
       </Card>
@@ -541,10 +540,9 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             </Btn>
           </div>
           <div className="field-hint">
-            Describe a look in the editor and we&apos;ll draft the palette, or drop a JSON
-            theme file in <code>state/themes/</code> and hit <em>Refresh</em>, no controller
-            restart needed. The folder&apos;s <code>README.md</code> lists the format and the
-            allowed token keys.
+            Describe a look in the editor to draft a palette, or drop a JSON theme in{' '}
+            <code>state/themes/</code> and hit <em>Refresh</em>. The folder&apos;s <code>README.md</code> lists
+            the format.
           </div>
           {error && (
             <div className="field-hint text-[var(--danger)]">
@@ -638,10 +636,9 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             />
           </div>
           <div className="field-hint">
-            The full-screen “Tap to tune in” gate a new listener lands on. When
-            off, the player loads paused with no takeover and listeners start the
-            stream from the skin’s own play button; browsers can’t autoplay, so a
-            tap is always needed somewhere. Applies live, no restart.
+            The full-screen “Tap to tune in” gate. Off, the player loads paused and listeners start
+            the stream from the skin’s own play button; browsers can’t autoplay, so a tap is always
+            needed.
           </div>
         </div>
       </Card>
@@ -660,10 +657,8 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             />
           </div>
           <div className="field-hint">
-            A small animated mascot that leads the DJ line on the listener player,
-            reacting to what the DJ is doing (on-air, picking, or idle), and tap it
-            for a reaction. When off, the line falls back to the classic ♪/◇ marker.
-            Applies live, no restart.
+            An animated mascot beside the DJ line that reacts to what the DJ is doing; tap it for a
+            reaction. Off shows the ♪/◇ marker.
           </div>
         </div>
       </Card>

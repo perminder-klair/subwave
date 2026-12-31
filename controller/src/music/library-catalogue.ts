@@ -175,7 +175,7 @@ export function topValues(lists: Iterable<readonly string[] | null | undefined>,
 }
 
 /** Albums newest year first: an artist's page, and the fallback order for their cover. */
-export function compareAlbumsNewestFirst(a: AlbumRow, b: AlbumRow): number {
+function compareAlbumsNewestFirst(a: AlbumRow, b: AlbumRow): number {
   return byNumberDesc(a.year, b.year) || byName(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
@@ -224,7 +224,7 @@ export function buildCatalogue(
 }
 
 /** buildCatalogue a page of rows at a time: `add` each page, then `finish` once. */
-export function catalogueBuilder(
+function catalogueBuilder(
   hitOf: (row: CatalogueTrack) => unknown | null,
   plays: ReadonlyMap<string, number> = new Map(),
 ): { add(rows: readonly CatalogueTrack[]): void; finish(): Catalogue } {
@@ -371,8 +371,8 @@ export function catalogueBuilder(
 
 // ── Listing ─────────────────────────────────────────────────────────────────
 
-export const ALBUM_SORTS = ['recent', 'name', 'artist', 'year'] as const;
-export const ARTIST_SORTS = ['name', 'tracks'] as const;
+const ALBUM_SORTS = ['recent', 'name', 'artist', 'year'] as const;
+const ARTIST_SORTS = ['name', 'tracks'] as const;
 export type AlbumSort = typeof ALBUM_SORTS[number];
 export type ArtistSort = typeof ARTIST_SORTS[number];
 

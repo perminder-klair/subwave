@@ -68,6 +68,12 @@ export async function speak(
       resolve(outPath);
     });
 
+    // A Piper that exits before reading its text fails this write with EPIPE,
+    // on the stdin stream, which 'error' above does not cover, and an unheard
+    // stream error crashes the controller (#2711). It needs no answer of its
+    // own: 'close' still rejects, with the exit code and stderr that say why
+    // Piper stopped, which EPIPE does not.
+    piper.stdin.on('error', () => {});
     piper.stdin.write(text);
     piper.stdin.end();
   });

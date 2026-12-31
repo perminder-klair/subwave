@@ -5,9 +5,10 @@
 // listener-gated at its call site in queue.ts.
 
 import * as settings from '../settings.js';
+import { BOOT_STATION_ID, configuredSiteUrl, stationName } from '../stations/identity.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { WEBHOOK_EVENTS, type Webhook, type WebhookEvent } from '../schemas/webhook.js';
-export { WEBHOOK_EVENTS, type WebhookEvent };
+export { WEBHOOK_EVENTS };
 
 const TIMEOUT_MS = 5000;
 
@@ -32,6 +33,9 @@ async function postOne(hook: Webhook, body: string): Promise<DeliveryResult> {
       body,
       timeoutMs: TIMEOUT_MS,
     });
+    // Only the status is read. An unread body keeps its connection open until
+    // the garbage collector finds it.
+    void r.body?.cancel().catch(() => {});
     if (!r.ok) {
       console.warn(`[webhook] ${hook.url} → ${r.status}`);
       return { ok: false, status: r.status, error: `endpoint answered HTTP ${r.status}` };
@@ -54,6 +58,18 @@ export function deliveryErrorReason(err: any): string {
   return 'request failed';
 }
 
+// Who sent it, on every payload, so one receiver can serve several stations.
+// `id` and `name` are GET /state's. `id` is null outside multi-station mode and
+// a name can be edited, so `url` (SITE_URL, null when unset) is what tells two
+// separate installs apart.
+function sender() {
+  return {
+    id: BOOT_STATION_ID,
+    name: stationName(),
+    url: configuredSiteUrl() || null,
+  };
+}
+
 // Non-blocking.
 export function notify(event: WebhookEvent, payload: Record<string, unknown>) {
   let hooks: Webhook[] = [];
@@ -69,6 +85,7 @@ export function notify(event: WebhookEvent, payload: Record<string, unknown>) {
     event,
     t: new Date().toISOString(),
     ...payload,
+    station: sender(),  // last, so an event's own fields can never replace it
   });
   for (const hook of targets) {
     postOne(hook, body);  // fire-and-forget
@@ -83,5 +100,6 @@ export async function fireTest(hook: Webhook): Promise<DeliveryResult> {
     event: 'test',
     t: new Date().toISOString(),
     note: 'sub-wave webhook test fire',
+    station: sender(),
   }));
 }

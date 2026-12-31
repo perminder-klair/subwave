@@ -87,6 +87,7 @@ export async function speak(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: text.trim(), voice: voice ?? '' }),
     timeoutMs: REQUEST_TIMEOUT_MS,
+    bodyDeadline: true, // the audio is the body: a stall there must reach the rescue chain
   });
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');

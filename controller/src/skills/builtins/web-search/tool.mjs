@@ -33,7 +33,13 @@ export default async function searchArtistNews(ctx, state, services, config, inp
   if (!custom && (!artist || /^unknown/i.test(artist))) return { available: false };
   const query = custom || `${artist} musician latest news`;
   const alreadySearched = !custom && artist === state.lastSearchedArtist;
-  const data = await services.searchWeb(query, { recency: 'week' });
+  // The default query states its purpose to providers that rank by one
+  // (Keenable, #2553), from the artist name the library already holds. A
+  // custom query is the agent's own wording, so it goes without one.
+  const objective = custom
+    ? undefined
+    : `Find recent news about the musician ${artist}: a new release, a tour or press coverage from the past week.`;
+  const data = await services.searchWeb(query, { recency: 'week', objective });
   if (!custom) state.lastSearchedArtist = artist;
   const answer = (data.answer || '').trim();
   let results = data.results || [];

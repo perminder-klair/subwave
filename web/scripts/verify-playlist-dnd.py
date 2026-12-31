@@ -84,10 +84,9 @@ def stub(page):
 
 def load_deck(page):
     page.goto(WEB + "/admin/playlists", wait_until="domcontentloaded")
-    page.wait_for_selector("text=Browse", timeout=45000)
-    page.click("text=Browse")
-    page.wait_for_selector("text=Verify Deck", timeout=15000)
-    page.click("text=Verify Deck")
+    # The crate lists the stubbed playlist as a sleeve; its cover opens it.
+    page.wait_for_selector("button[aria-label='Open Verify Deck']", timeout=45000)
+    page.click("button[aria-label='Open Verify Deck']")
     page.wait_for_selector("[data-row='0']", timeout=15000)
     page.wait_for_timeout(400)
 

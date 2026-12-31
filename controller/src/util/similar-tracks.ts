@@ -10,7 +10,7 @@ export const SIMILAR_LIMIT_MAX = 50;
 
 // Pull a wide KNN and cap AFTER the archive/blocklist filters, so junk rows
 // don't eat result slots.
-export const SOUND_KNN_FLOOR = 60;
+const SOUND_KNN_FLOOR = 60;
 
 export function parseSimilarLimit(raw: unknown): number {
   const n = parseInt(String(raw ?? ''), 10);

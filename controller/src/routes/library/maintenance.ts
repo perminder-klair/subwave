@@ -1,5 +1,7 @@
 import express from 'express';
 import path from 'node:path';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { requireAdmin } from '../../middleware/auth.js';
 import * as library from '../../music/library.js';
 import * as blocklist from '../../music/blocklist.js';
@@ -8,7 +10,7 @@ import * as coverage from '../../music/library-coverage.js';
 import { exportAttentionCsv } from '../../music/library-overview.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
@@ -19,12 +21,13 @@ import * as embeddings from '../../music/embeddings.js';
 import { resolveEraYear } from '../../music/show-filter.js';
 import { tagBatch } from '../../music/tagger-core.js';
 import { tagInputFor, recordTagAnswer, tagPromptStamp } from '../../music/tag-library/tag-input.js';
-import { activeModelLabel } from '../../llm/provider.js';
+import { tagModelLabel } from '../../music/tag-library/tag-model-label.js';
 import { queue } from '../../broadcast/queue.js';
 import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
 import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import { parseReplacedAnswer } from '../../schemas/replaced-answer.js';
 import {
   beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
   type BeatGridBackfillBody, type BeatGridSettingsBody,
@@ -32,8 +35,19 @@ import {
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
-import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
+import { withStemBeatsWindows } from '../../music/stem-beats-extraction.js';
+import { requestStemBeatsAudition } from '../../music/analyzer.js';
+import { planStemBeatsPair } from '../../music/stem-beats-pair.js';
+import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
+import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
+import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
+import { listHybridResults, listSavedHybrid } from '../../music/hybrid-scan.js';
+import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, decideHybrid, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import {
+  bpmHybridBodySchema, type BpmHybridBody, bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
+  type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
+} from '../../schemas/bpm-review.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -54,11 +68,105 @@ interface LibrarySong {
 
 export const router = express.Router();
 
-router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
+// tagger.running is the one single-flight slot for the tagger, the analysis
+// pass (startAnalyzer) and reconcile, so it covers every analysis pass.
+function libraryMaintenanceBusy() {
+  const phase = beatGridStatus().job?.status;
+  return tagger.running || phase === 'running' || phase === 'cancelling';
+}
+
+// What a BPM run waits for between tracks: library maintenance, and any
+// analyzer job (a background whole-track grid, pick-time stems), so its whole
+// file decodes never compete with them for the analyzer. Decisions only wait
+// on maintenance: a short stem job must not refuse an operator's click.
+function bpmReviewMustWait() {
+  return libraryMaintenanceBusy() || anyAnalyzerJobActive();
+}
+
+router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
+  const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
+  const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
+  if (req.query.view === 'hybrid') {
+    return res.json({ ...listHybridResults(offset, limit), job: bpmReviewJob(), history: bpmScanHistory() });
+  }
+  if (req.query.view === 'hybrid-saved') {
+    return res.json({ ...listSavedHybrid(offset, limit), job: bpmReviewJob(), history: bpmScanHistory() });
+  }
+  return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
+    req.query.view === 'no-beat' ? 'no-beat' : req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob(), history: bpmScanHistory() });
+});
+
+router.post('/library/suspect-bpm/undo-scan', requireAdmin, validateBody(bpmUndoScanSchema), (req, res) => {
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  const restored = undoBpmScan((req.body as BpmUndoScan).batch);
+  if (restored == null) return res.status(409).json({ error: 'Refresh the scan history before undoing.' });
+  return res.json({ restored });
+});
+
+router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, ids } = req.body as BpmAvailabilityBody;
+  const { token, count } = bpmApprovalBatch(limit, ids ?? null);
+  return res.json({ canApply: count > 0, token, count });
+});
+
+router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { mode, limit, ids, approvalToken, guardedIncreases } = req.body as BpmScanBody;
+  if (guardedIncreases && (mode !== 'upgrade' || !settings.get().audio.wholeTrackBeatGrids)) {
+    return res.status(400).json({ error: 'Guarded Hybrid increases require Scan & Upgrade BPM with Beat Grids enabled.' });
+  }
+  if (mode === 'apply' && (!approvalToken || bpmApprovalBatch(limit, ids ?? null).token !== approvalToken)) {
+    return res.status(409).json({ error: 'The eligible previews changed. Refresh and confirm again.' });
+  }
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait, approvalToken, guardedIncreases)) {
+    return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
+  }
+  return res.status(202).json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
+  if (!cancelBpmReview()) return res.status(409).json({ error: 'No BPM scan is running.' });
+  return res.json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecisionBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, accept, bpm, proposed, token, choices } = req.body as BpmDecisionBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
+    return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  }
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/hybrid', requireAdmin, validateBody(bpmHybridBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, action, basic, proposed } = req.body as BpmHybridBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideHybrid(id, action, basic, proposed)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/undo', requireAdmin, validateBody(bpmUndoBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, bpm, token, releaseOnly } = req.body as BpmUndoBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!undoBpmDecision(id, bpm, token ?? undefined, releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  return res.json({ ok: true });
+});
+
+router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json({
+  ...beatGridStatus(), latestStemPreparation: queue.latestStemPreparation(),
+}));
+
+router.get('/library/stem-beats/candidates', requireAdmin, (_req, res) => {
+  try {
+    return res.json({ tracks: listStemBeatsCandidates() });
+  } catch {
+    return res.status(503).json({ error: 'Stem Beats candidates could not be read.' });
+  }
+});
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
-  const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
+  const { paused, enabled, pickTimeDevice, pickTimeHybrid } = req.body as BeatGridSettingsBody;
   await settings.update({ audio: {
+    ...(pickTimeHybrid !== undefined ? { pickTimeHybrid } : {}),
     ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
     ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
     ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),
@@ -67,9 +175,15 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 });
 
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { limit, refresh } = req.body as BeatGridBackfillBody;
+  const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
+  if (((trackIds || cuesOnly) && !retaggedOnly) && !settings.get().transitions.stemMixes) {
+    return res.status(409).json({ error: 'Stem mixes are off, so there are no cues to prepare.' });
+  }
+  const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
+  if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running || bpmReviewBusy(), refreshIds, retaggedOnly || refreshCues,
+    (kind, message) => queue.log(kind, message), cuesOnly, retaggedOnly)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }
   return res.status(202).json(beatGridStatus());
@@ -94,11 +208,90 @@ router.post('/library/track/:id/beat-grid', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'device must be auto, cpu or gpu' });
   }
   try {
-    const result = await prepareWholeBeatGrid(String(req.params.id), device);
+    const id = String(req.params.id);
+    const track = library.get(id);
+    const name = track ? [track.title, track.artist].filter(Boolean).join(' — ') : id;
+    queue.log('analyze', `Whole-track beat grid: preparing ${name}`);
+    const result = await prepareWholeBeatGrid(id, device);
+    queue.log(result.outcome === 'failed' || result.outcome === 'unavailable' ? 'warn' : 'analyze',
+      result.outcome === 'measured' || result.outcome === 'reused'
+        ? `Whole-track beat grid ${result.grid.status} for ${name}${'device' in result && result.device ? ` (${result.device})` : ''}`
+        : `Whole-track beat grid ${result.outcome} for ${name}${'reason' in result ? `: ${result.reason}` : ''}`);
     const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
     return res.status(status[result.outcome]).json(result);
   } catch {
     return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare the beat grid.' });
+  }
+});
+
+router.post('/library/track/:id/stem-beats-cues', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const track = library.get(id);
+    const name = track ? [track.title, track.artist].filter(Boolean).join(' — ') : id;
+    queue.log('analyze', `Stem Beats cues: preparing ${name}`);
+    const result = await prepareStemBeatsCues(id);
+    if (result.outcome === 'measured' || result.outcome === 'reused') {
+      queue.log('analyze', result.cues.incoming.length || result.cues.outgoing.length
+        ? `Stem Beats cues ready for ${name} (${result.cues.incoming.length} incoming, ${result.cues.outgoing.length} outgoing)`
+        : `Stem Beats cue scan found no cues for ${name}`);
+    } else {
+      queue.log(result.outcome === 'failed' || result.outcome === 'unavailable' ? 'warn' : 'analyze',
+        `Stem Beats cue prep ${result.outcome} for ${name}${'reason' in result ? `: ${result.reason}` : ''}`);
+    }
+    const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
+    return res.status(status[result.outcome]).json(result);
+  } catch {
+    return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare Stem Beats cues.' });
+  }
+});
+
+router.get('/library/track/:id/stem-beats-pair/:incomingId', requireAdmin, async (req, res) => {
+  return res.json(planStemBeatsPair(String(req.params.id), String(req.params.incomingId)));
+});
+
+// Exercise the exact windows before the live renderer consumes them.
+router.post('/library/track/:id/stem-beats-pair/:incomingId/extract', requireAdmin, async (req, res) => {
+  const plan = planStemBeatsPair(String(req.params.id), String(req.params.incomingId));
+  if (plan.outcome !== 'ready') return res.status(409).json(plan);
+  try {
+    const result = await withStemBeatsWindows(plan, Date.now() + 240_000,
+      async ({ outgoing, incoming }) => ({
+        outcome: 'extracted',
+        outgoingSamples: outgoing.endSample - outgoing.startSample,
+        incomingSamples: incoming.endSample - incoming.startSample,
+        model: outgoing.model,
+      }));
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ outcome: 'failed', reason: (error as Error).message });
+  }
+});
+
+router.post('/library/track/:id/stem-beats-pair/:incomingId/audition', requireAdmin, async (req, res) => {
+  const plan = planStemBeatsPair(String(req.params.id), String(req.params.incomingId));
+  if (plan.outcome !== 'ready') return res.status(409).json(plan);
+  try {
+    const deadlineMs = Date.now() + 240_000;
+    await withStemBeatsWindows(plan, deadlineMs, async ({ outgoing, incoming }) => {
+      const destination = path.join(path.dirname(outgoing.directory), 'audition.wav');
+      const answer = await requestStemBeatsAudition({
+        timing: plan.timing,
+        mix_style: plan.style,
+        brightness: plan.brightness,
+        outgoing, incoming, output: destination,
+      }, deadlineMs);
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown } | undefined;
+      if (answer?.status !== 'ok' || clip?.path !== destination || typeof clip.clip_sec !== 'number') {
+        throw new Error(answer?.reason ?? 'Stem Beats audition render failed.');
+      }
+      res.type('audio/wav');
+      res.setHeader('Cache-Control', 'no-store');
+      await pipeline(createReadStream(destination), res);
+    });
+  } catch (error) {
+    if (!res.headersSent) return res.status(502).json({ outcome: 'failed', reason: (error as Error).message });
+    res.destroy(error as Error);
   }
 });
 
@@ -311,8 +504,8 @@ router.post('/library/analyze', requireAdmin, (req, res) => {
 router.post('/library/reconcile', requireAdmin, (req, res) => {
   if (tagger.running) return res.status(409).json({ error: 'a tagger/analyzer run is already active', tagger });
   startReconcile({
-    confirmReplaced: req.body?.confirmReplaced === true,
-    acceptReplaced: req.body?.acceptReplaced === true,
+    confirmReplaced: parseReplacedAnswer(req.body?.confirmReplaced),
+    acceptReplaced: parseReplacedAnswer(req.body?.acceptReplaced),
     // Remove the rows a walk held back (a mass removal, music/prune-policy.ts).
     confirmPrune: req.body?.confirmPrune === true,
   });
@@ -382,9 +575,11 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         // else Navidrome's getArtistInfo2 (#532). With track tags on, the same
         // merge and the same write as its track pass: the upsert below then sees
         // an unchanged list and leaves the stamp alone. A key Last.fm refuses is
-        // said once, in the bulk run's words, and the second lookup isn't sent.
-        const gate = lastfm.createLastfmKeyGate((refusal) =>
-          queue.log('warn', `/library/retag ${id}: ${lastfmKeyRefusedLine(refusal)}`));
+        // said once, in the bulk run's words, and the second lookup isn't sent. A
+        // key refused earlier in the process sends nothing, and the click still
+        // says why.
+        const gate = lastfm.createLastfmKeyGate((refusal, remembered) =>
+          queue.log('warn', `/library/retag ${id}: ${lastfmKeySkippedLine(refusal, remembered)}`));
         if (trackTagsOn) {
           lastfmTags = db.recordLastfmTrackTags(id, await lastfm.getMergedTags(song.artist, song.title, { count: 10, gate }));
         } else {
@@ -496,7 +691,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
     const outcome = recordTagAnswer(id, input, result, {
       source: 'llm',
       promptHash: tagPromptStamp(),
-      model: activeModelLabel(),
+      model: tagModelLabel(),
     });
     if (outcome === 'untaggable') {
       queue.log(

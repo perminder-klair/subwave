@@ -128,7 +128,7 @@ export default function ArchivesPanel() {
             so keep an eye on disk if the station runs 24/7.
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-bar p-3.5">
           <span className="caption">{entries.length} hour{entries.length === 1 ? '' : 's'}</span>
           <span className="caption text-vermilion">{fmtSize(totalBytes)} total</span>
           <Btn

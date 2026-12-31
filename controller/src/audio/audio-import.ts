@@ -86,7 +86,7 @@ type TranscodeFormat = 'wav' | 'mp3';
 
 // ffmpeg's atempo filter only accepts 0.5–2.0 per instance; factors outside
 // that range are reached by chaining instances (e.g. 4.0 → atempo=2.0,atempo=2.0).
-export function atempoChain(factor: number): string {
+function atempoChain(factor: number): string {
   const steps: string[] = [];
   let f = factor;
   while (f > 2.0) { steps.push('atempo=2.0'); f /= 2.0; }

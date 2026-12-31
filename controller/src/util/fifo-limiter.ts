@@ -5,6 +5,8 @@
 // its caller gets a `QueueTimeoutError`, so a caller behind a stalled upstream
 // answers "busy" instead of hanging. The deadline covers the wait only: a job
 // that has started runs to its own end (bound it with its own timeout).
+// `queueTimeoutMs` may be a function, read as each job joins the queue, so a
+// module-level limiter's deadline can be shortened by a test.
 
 export class QueueTimeoutError extends Error {
   constructor(waitedMs: number) {
@@ -21,9 +23,10 @@ export interface FifoLimiter {
   readonly waiting: number;
 }
 
-export function createFifoLimiter(opts: { max: number; queueTimeoutMs: number }): FifoLimiter {
+export function createFifoLimiter(opts: { max: number; queueTimeoutMs: number | (() => number) }): FifoLimiter {
   const max = Math.max(1, Math.floor(opts.max) || 1);
-  const queueTimeoutMs = Math.max(0, opts.queueTimeoutMs);
+  const readTimeout = opts.queueTimeoutMs;
+  const queueTimeout = () => Math.max(0, typeof readTimeout === 'function' ? readTimeout() : readTimeout);
   let active = 0;
   const queue: Array<{ start: () => void }> = [];
 
@@ -47,6 +50,7 @@ export function createFifoLimiter(opts: { max: number; queueTimeoutMs: number })
         return p.finally(release);
       };
       if (active < max && queue.length === 0) return go();
+      const queueTimeoutMs = queueTimeout();
       return new Promise<T>((resolve, reject) => {
         const waiter = {
           start: () => {

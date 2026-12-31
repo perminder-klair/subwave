@@ -628,3 +628,70 @@ test('an undeletable file does not abandon the rest of the prune', async () => {
   chmodSync(path.join(stateRoot, stuck), 0o755);
   rmSync(path.join(stateRoot, stuck), { recursive: true, force: true });
 });
+
+test('each free-space check covers a whole interval plus the headroom, not just the chunk in hand', async () => {
+  // Asking only for the chunk in hand let a check that just passed write a whole
+  // unchecked interval after it, running the volume to zero. Pinned with the real
+  // constants: free space that covers the headroom and a chunk, but not the
+  // interval that follows, refuses the run before the first byte.
+  const { runScheduledBackup, _setFreeSpaceWatchForTests, FREE_SPACE_CHECK_BYTES } =
+    await import('../src/backup/scheduled.js');
+  const { readdirSync, unlinkSync } = await import('node:fs');
+  await coldLoad({ cadence: 'daily', keep: 3 });
+  const clear = () => {
+    for (const n of readdirSync(stateRoot).filter(isScheduledBackupName)) unlinkSync(path.join(stateRoot, n));
+  };
+  try {
+    clear();
+    _setFreeSpaceWatchForTests({ probe: async () => FREE_SPACE_HEADROOM_BYTES + 1_000_000 });
+    const short = await runScheduledBackup(new Date(NOW + 20 * DAY));
+    assert.equal(short.written, null, 'room for a chunk but not the interval is refused');
+    assert.match(short.errors[0], /^backup skipped — /);
+    assert.deepEqual(readdirSync(stateRoot).filter((n) => n.endsWith('.tmp')), []);
+
+    clear();
+    _setFreeSpaceWatchForTests({ probe: async () => FREE_SPACE_HEADROOM_BYTES + FREE_SPACE_CHECK_BYTES + 1_000_000 });
+    const room = await runScheduledBackup(new Date(NOW + 21 * DAY));
+    assert.deepEqual(room.errors, []);
+    assert.ok(room.written, 'room for the interval plus the headroom writes');
+  } finally {
+    _setFreeSpaceWatchForTests(null);
+  }
+});
+
+test('a disk that runs low part-way through a run stops it and deletes its temp', async () => {
+  // The watch measures again as the archive grows; this one has room for the
+  // first few intervals, then the volume fills. The run must stop with the
+  // watch's own message (DiskShortError, never "backup failed"), keep nothing,
+  // and leave no half-written temp behind for the next tick to sweep.
+  const { runScheduledBackup, _setFreeSpaceWatchForTests } = await import('../src/backup/scheduled.js');
+  const { mkdirSync, readdirSync, rmSync, unlinkSync } = await import('node:fs');
+  const { randomBytes } = await import('node:crypto');
+  await coldLoad({ cadence: 'daily', keep: 3 });
+  for (const n of readdirSync(stateRoot).filter(isScheduledBackupName)) unlinkSync(path.join(stateRoot, n));
+
+  // Incompressible media, so the archive spans many small intervals.
+  const media = path.join(stateRoot, 'jingles');
+  mkdirSync(media, { recursive: true });
+  writeFileSync(path.join(media, 'big.mp3'), randomBytes(512 * 1024));
+
+  const CHECK = 32 * 1024;
+  let probes = 0;
+  _setFreeSpaceWatchForTests({
+    checkBytes: CHECK,
+    probe: async () => (++probes <= 3 ? 500e9 : FREE_SPACE_HEADROOM_BYTES),
+  });
+  try {
+    const r = await runScheduledBackup(new Date(NOW + 30 * DAY));
+    assert.equal(r.written, null, 'nothing is kept');
+    assert.equal(r.errors.length, 1);
+    assert.match(r.errors[0], /^backup skipped — .* MB short on .* after \d+ MB written$/,
+      'the watch stopped it (DiskShortError), not a write failure');
+    assert.ok(probes > 3, `stopped part-way, after ${probes} measurements`);
+    assert.deepEqual(readdirSync(stateRoot).filter((n) => n.endsWith('.tmp')), [], 'the temp is gone');
+    assert.deepEqual(readdirSync(stateRoot).filter(isScheduledBackupName), [], 'no archive was renamed into place');
+  } finally {
+    _setFreeSpaceWatchForTests(null);
+    rmSync(media, { recursive: true, force: true });
+  }
+});

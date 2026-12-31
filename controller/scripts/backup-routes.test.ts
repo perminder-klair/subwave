@@ -120,7 +120,7 @@ test('GET /backup/file/:name cannot read outside the state dir', async () => {
 
 test('a zip the SCHEDULE wrote restores like any other', async () => {
   // The claim the whole feature rests on: POST /backup/import-file cannot tell
-  // a scheduled archive from a hand-pressed one, because buildBackupZip() is
+  // a scheduled archive from a hand-pressed one, because writeBackupZip() is
   // the single assembly behind both. Export one, park it under the SCHEDULED
   // name, and restore it back through the disk path.
   const exported = await fetch(`${base}/backup/export`);

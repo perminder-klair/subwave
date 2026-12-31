@@ -1,4 +1,4 @@
-// The Music server tile's link: only an absolute http(s) address from
+// The Music server figure's link: only an absolute http(s) address from
 // Settings → Navidrome, with any credentials and query dropped.
 // Run: npm test -- music-server-link
 import test from 'node:test';

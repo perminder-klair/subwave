@@ -30,7 +30,7 @@ const STREAM_DETAILS: Record<AlexaStreamMount, Omit<AlexaStreamOption, 'mount' |
   },
 };
 
-export function normalizeAlexaStreamMount(value: unknown): AlexaStreamMount {
+function normalizeAlexaStreamMount(value: unknown): AlexaStreamMount {
   return ALEXA_STREAM_MOUNTS.includes(value as AlexaStreamMount)
     ? value as AlexaStreamMount
     : '/stream.mp3';

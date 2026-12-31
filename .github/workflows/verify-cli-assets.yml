@@ -13,7 +13,6 @@ on:
     paths:
       - "docker-compose.yml"
       - "docker-compose.byo.yml"
-      - "docker-compose.dev.yml"
       - ".env.example"
       - "controller/src/schemas/providers.ts"
       - "cli/src/assets.generated.ts"
@@ -24,7 +23,6 @@ on:
     paths:
       - "docker-compose.yml"
       - "docker-compose.byo.yml"
-      - "docker-compose.dev.yml"
       - ".env.example"
       - "controller/src/schemas/providers.ts"
       - "cli/src/assets.generated.ts"

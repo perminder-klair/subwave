@@ -12,10 +12,15 @@ import {
   draftDirty,
   missingFields,
   navidromeFromDirect,
+  onAirSources,
+  previousDraft,
   seedableSources,
   selectionLabel,
   selectionPayload,
+  sentConfig,
   sourceOptions,
+  storedSource,
+  withAddedSource,
   type SavedSelectionView,
 } from './sourceDraft';
 
@@ -127,11 +132,12 @@ test('with the router down its sources still show, disabled with the reason', ()
   assert.match(opts[1]!.disabled ?? '', /not answering \(connect ECONNREFUSED\)/);
 });
 
-test('a selection is its card: direct, one router source, or Advanced for a merge or routed Navidrome', () => {
+test('a selection is its card: Navidrome direct or routed, one router source, or Combined for a merge', () => {
   const src = (p: string) => ({ plugin: p, config: {}, secretsSet: [] });
   assert.equal(choiceOf({ mode: 'navidrome', merge: false, sources: [src('jellyfin')] }), 'navidrome');
   assert.equal(choiceOf({ mode: 'router', merge: false, sources: [src('jellyfin')] }), 'jellyfin');
-  assert.equal(choiceOf({ mode: 'router', merge: false, sources: [src('navidrome')] }), ADVANCED);
+  assert.equal(choiceOf({ mode: 'router', merge: false, sources: [src('navidrome')] }), 'navidrome', 'one Navidrome card, routed or direct');
+  assert.equal(choiceOf({ mode: 'router', merge: true, sources: [src('navidrome')] }), ADVANCED);
   assert.equal(choiceOf({ mode: 'router', merge: true, sources: [src('jellyfin'), src('plex')] }), ADVANCED);
   assert.equal(selectionLabel({ mode: 'router', sources: [src('jellyfin'), src('mock')] }, [jellyfin]), 'Jellyfin + Demo library');
   assert.equal(selectionLabel({ mode: 'navidrome', sources: [] }, null), 'Navidrome');
@@ -171,4 +177,55 @@ test('routing the station\'s own Navidrome starts from its connection and keeps 
   assert.deepEqual(navidromeFromDirect(navidrome, { url: 'http://nd:4533', user: 'dj', passSet: false }).secretsSet, []);
   // The borrowed server is the draft's own business, never sent.
   assert.deepEqual(selectionPayload('router', false, [draft]), { mode: 'router', merge: false, sources: [{ plugin: 'navidrome', config: { url: 'http://nd:4533', user: 'dj' } }] });
+});
+
+test('a pasted link is sent without stray spaces, a secret untouched', () => {
+  const draft = { plugin: 'jellyfin', config: { url: ' http://jf ', apiKey: ' key ', limit: 5 }, secretsSet: [] };
+  assert.deepEqual(sentConfig(draft, jellyfin), { url: 'http://jf', apiKey: ' key ', limit: 5 });
+  assert.deepEqual(sentConfig(draft, undefined), draft.config, 'no manifest, nothing guessed');
+  assert.deepEqual(selectionPayload('router', false, [draft], [jellyfin]).sources![0]!.config.url, 'http://jf');
+});
+
+test('settings on file: live first, then the ones kept from before a switch', () => {
+  const kept = { plugin: 'plex', config: { url: 'http://px' }, secretsSet: ['token'] };
+  const view: SavedSelectionView = { ...saved, remembered: [kept] };
+  assert.equal(storedSource(view, 'jellyfin'), saved.sources[0]);
+  assert.equal(storedSource(view, 'plex'), kept);
+  assert.equal(storedSource(view, 'mock'), undefined);
+  assert.equal(storedSource(saved, 'plex'), undefined);
+});
+
+test('adding a library starts from what is on air', () => {
+  const direct = { url: 'http://nd:4533', user: 'dj', passSet: true };
+  const onDirect: SavedSelectionView = { mode: 'navidrome', merge: false, sources: [saved.sources[0]!] };
+  // Direct Navidrome joins a combined set as the router's Navidrome plugin, same server.
+  const base = onAirSources(onDirect, [navidrome, jellyfin], direct);
+  assert.deepEqual(base.map((s) => s.plugin), ['navidrome']);
+  assert.equal(base[0]!.config.url, 'http://nd:4533');
+  assert.deepEqual(onAirSources(onDirect, [jellyfin], direct), [], 'no Navidrome plugin to route it through');
+  assert.deepEqual(onAirSources(onDirect, [navidrome], null), []);
+  assert.deepEqual(onAirSources(saved, [jellyfin], direct), saved.sources, 'a router station adds to its own sources');
+  const yt = { plugin: 'ytmusic', config: { playlists: 'PLx' }, secretsSet: [] };
+  assert.deepEqual(withAddedSource(base, yt).map((s) => s.plugin), ['navidrome', 'ytmusic']);
+  assert.deepEqual(withAddedSource([...base, { ...yt, config: {} }], yt), [base[0], yt], 'a source is only added once');
+});
+
+test('the way back: the selection the station left, when it can be rebuilt', () => {
+  const nd = { plugin: 'navidrome', config: { url: 'http://nd:4533', user: 'dj' }, secretsSet: ['password'] };
+  const onJellyfin: SavedSelectionView = { ...saved, remembered: [nd], previous: { mode: 'router', merge: false, plugins: ['navidrome'] } };
+  const back = previousDraft(onJellyfin, [navidrome, jellyfin]);
+  assert.deepEqual(back, { mode: 'router', merge: false, sources: [nd], label: 'Navidrome via router' });
+  assert.equal(previousDraft(saved, [navidrome, jellyfin]), null, 'nothing recorded');
+  assert.equal(previousDraft(onJellyfin, [jellyfin]), null, 'the plugin is gone');
+  assert.equal(previousDraft(onJellyfin, [{ ...navidrome, error: 'broken' }, jellyfin]), null);
+  assert.equal(previousDraft({ ...onJellyfin, remembered: [] }, [navidrome, jellyfin]), null, 'its settings are gone');
+  assert.equal(previousDraft(onJellyfin, null), null, 'the router is down');
+  // Back to the direct connection needs no plugin at all.
+  assert.equal(previousDraft({ ...saved, previous: { mode: 'navidrome', merge: false, plugins: [] } }, null)!.label, 'Navidrome');
+  assert.equal(previousDraft({ mode: 'navidrome', merge: false, sources: [], previous: { mode: 'navidrome', merge: false, plugins: [] } }, null), null);
+  // A combined set comes back combined, and is never offered while it is on air.
+  const both: SavedSelectionView = { mode: 'router', merge: false, sources: [nd], remembered: [saved.sources[0]!], previous: { mode: 'router', merge: true, plugins: ['navidrome', 'jellyfin'] } };
+  assert.equal(previousDraft(both, [navidrome, jellyfin])!.label, 'Navidrome + Jellyfin');
+  assert.equal(previousDraft(both, [navidrome, jellyfin])!.merge, true);
+  assert.equal(previousDraft({ ...onJellyfin, previous: { mode: 'router', merge: false, plugins: ['jellyfin'] } }, [navidrome, jellyfin]), null);
 });

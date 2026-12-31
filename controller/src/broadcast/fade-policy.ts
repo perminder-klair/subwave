@@ -38,8 +38,8 @@ import type { FadeRefusalReason } from '../schemas/dj.js';
 
 export type { FadeState };
 
-export const FADE_MIN_SEC = 3;
-export const FADE_MAX_SEC = 15;
+const FADE_MIN_SEC = 3;
+const FADE_MAX_SEC = 15;
 const FADE_MARGIN_SEC = 1;
 
 /** The fade's length for a station crossfade, in whole tenths of a second. */

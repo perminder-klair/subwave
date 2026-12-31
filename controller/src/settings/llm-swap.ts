@@ -9,6 +9,7 @@
 //
 // What moves is exactly LLM_LEG_FIELDS. What stays put:
 //   - `fallback.enabled` (the swap needs it on, and keeps it on);
+//   - `fallback.shareTagging` (whether tagging runs on both LLMs, whichever is primary);
 //   - API keys: `llm.keys` is keyed by PROVIDER and read by both legs, so a key
 //     follows its provider to whichever leg now names it;
 //   - every station-wide LLM field (timeouts, budgets, maxOutputTokens, picker
@@ -42,6 +43,8 @@ export const LLM_LEG_FIELDS = [
   'compatibleMode',
   'reasoning',
   'reasoningEffort',
+  'callRouting',
+  'callModels',
   'toolChoice',
   'discoverySteps',
   'numCtx',
@@ -133,15 +136,6 @@ export function planLlmSwap(
   const { pin, keyNotPinned } = embeddingPins(llm, stored.embedding ?? {}, embedding, embeddingEnvKey);
   if (Object.keys(pin).length) patch.embedding = pin;
   return { patch, pinned: Object.keys(pin) as EmbeddingPin[], keyNotPinned };
-}
-
-/** planLlmSwap's patch alone. */
-export function buildLlmSwapPatch(
-  stored: Parameters<typeof planLlmSwap>[0],
-  embedding: ResolvedEmbedding,
-  embeddingEnvKey = false,
-): Record<string, unknown> {
-  return planLlmSwap(stored, embedding, embeddingEnvKey).patch;
 }
 
 /** Freeze every value the embedding leg inherits from the primary leg. */

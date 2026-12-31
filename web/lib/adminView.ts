@@ -14,7 +14,7 @@ function isView(v: string | null): v is RosterView {
   return v === 'cards' || v === 'list';
 }
 
-export function readRosterView(surface: RosterSurface): RosterView {
+function readRosterView(surface: RosterSurface): RosterView {
   if (typeof window === 'undefined') return 'cards';
   try {
     const raw = window.localStorage.getItem(`${KEY_PREFIX}${surface}`);
@@ -109,4 +109,37 @@ export function useRosterSort<T extends string>(
   }, [surface]);
 
   return [sort, setSort];
+}
+
+/* Whether a foldable card is shut on a phone, per card. Only a choice the
+ * operator made is stored, so a card nobody touched follows `initial` and that
+ * default can change later. The fold itself is CSS below 640px (globals.css,
+ * FOLDING CARDS): nothing here knows the viewport. */
+
+const FOLD_KEY_PREFIX = 'subwave-admin-fold:';
+
+/** What storage says about a fold; anything unrecognised is no answer. */
+export function parseFold(raw: string | null, initial: boolean): boolean {
+  return raw === 'shut' ? true : raw === 'open' ? false : initial;
+}
+
+export function useFold(key: string, initial = false): [boolean, () => void] {
+  const [folded, setFolded] = useState(initial);
+
+  // Read in a mount effect, not initial state, so server and first client render agree.
+  useEffect(() => {
+    try {
+      setFolded(parseFold(window.localStorage.getItem(`${FOLD_KEY_PREFIX}${key}`), initial));
+    } catch { /* private-mode browsers throw on getItem */ }
+  }, [key, initial]);
+
+  const toggle = useCallback(() => {
+    const next = !folded;
+    setFolded(next);
+    try {
+      window.localStorage.setItem(`${FOLD_KEY_PREFIX}${key}`, next ? 'shut' : 'open');
+    } catch { /* as above */ }
+  }, [folded, key]);
+
+  return [folded, toggle];
 }

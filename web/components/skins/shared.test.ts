@@ -1,4 +1,4 @@
-// Issue #1690: the skins' booth panes (TTY, Subamp, Unit, Drift, Platter) read
+// Issue #1690: the skins' booth panes (TTY, Unit, Drift, Platter) read
 // GET /session through these derivations. After a hard roll the feed leads
 // with the outgoing show's tail (meta.carried) and a show-boundary separator.
 

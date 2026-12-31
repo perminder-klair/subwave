@@ -21,7 +21,7 @@ import {
   type RuleField,
 } from './blocklist-rules.js';
 
-export type { BlockRule, RuleField, SeasonWindow } from './blocklist-rules.js';
+export type { BlockRule } from './blocklist-rules.js';
 
 export type BlockType = 'track' | 'album' | 'artist';
 
@@ -409,7 +409,7 @@ function artistNameHit(artist: unknown): BlockEntry | undefined {
 
 // Which active rule blocks this row, or null. First match in list order, so the
 // badge a row shows doesn't wander between polls.
-export function ruleMatchOf(song: any): BlockRule | null {
+function ruleMatchOf(song: any): BlockRule | null {
   const active = activeCompiledRules();
   if (!active.length || !song) return null;
   for (const cr of active) {
@@ -443,7 +443,7 @@ export function refOf(entry: BlockEntry): BlockRef {
   return { kind: 'entry', type: entry.type, id: entry.id, name: entry.name };
 }
 
-export function ruleRefOf(rule: BlockRule): BlockRef {
+function ruleRefOf(rule: BlockRule): BlockRef {
   return { kind: 'rule', field: rule.field, id: rule.id, label: rule.label, seasonal: !!rule.season };
 }
 

@@ -76,6 +76,12 @@ export function PersonaTable({
       render: ({ persona: p }) => <span className="text-muted">{p.frequency}</span>,
     },
     {
+      key: 'djMode',
+      label: 'DJ mode',
+      className: 'hidden md:table-cell whitespace-nowrap',
+      render: ({ persona: p }) => (p.djMode ? <MetaChip accent>on</MetaChip> : <span className="text-muted">off</span>),
+    },
+    {
       key: 'voice',
       label: 'Voice',
       className: 'hidden md:table-cell whitespace-nowrap',

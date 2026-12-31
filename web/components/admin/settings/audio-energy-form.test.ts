@@ -18,7 +18,7 @@ test('the switches load what the server stored', () => {
   assert.deepEqual(g.embedding.audioEnergy, { fillEmpty: false, overruleLlm: true });
 });
 
-test('a station that never saved them loads both as off', () => {
-  assert.deepEqual(settingsForm({} as Values).embedding.audioEnergy, { fillEmpty: false, overruleLlm: false });
-  assert.deepEqual(settingsForm({ embedding: {} } as Values).embedding.audioEnergy, { fillEmpty: false, overruleLlm: false });
+test('absent values match the controller defaults: fillEmpty on, overruleLlm off', () => {
+  assert.deepEqual(settingsForm({} as Values).embedding.audioEnergy, { fillEmpty: true, overruleLlm: false });
+  assert.deepEqual(settingsForm({ embedding: {} } as Values).embedding.audioEnergy, { fillEmpty: true, overruleLlm: false });
 });

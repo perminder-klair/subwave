@@ -104,6 +104,20 @@ export function envBool(name: string, fallback: boolean): boolean {
   return read(name, schema, fallback);
 }
 
+/**
+ * An on/off var whose absence means something of its own: `null` when unset
+ * (or malformed, which warns), so a saved setting can decide instead. An env
+ * value set either way wins over that setting.
+ */
+export function envBoolOrUnset(name: string, unsetMeans: string): boolean | null {
+  const schema = z
+    .string()
+    .refine((v) => ON_WORDS.includes(v.toLowerCase()) || OFF_WORDS.includes(v.toLowerCase()),
+      'is not on or off (1/true/yes/on, 0/false/no/off)')
+    .transform((v) => ON_WORDS.includes(v.toLowerCase()));
+  return read<boolean | null>(name, schema, null, true, unsetMeans);
+}
+
 /** A string var constrained to a fixed set of values. */
 export function envEnum<T extends string>(name: string, values: readonly T[], fallback: T): T {
   const schema = z.enum(values as unknown as [T, ...T[]]);

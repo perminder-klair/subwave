@@ -22,6 +22,9 @@
 //    a quarter of the memory and the fill on a 2× iPad.
 //  - `still` (lite mode, reduced motion) paints one frame at `stillAt` and
 //    no loop runs; it repaints only on resize, theme or `frame` change.
+//  - A painter that knows nothing will move for a while returns how long
+//    (the boot screen between two blinks), and the loop sleeps until then or
+//    until `frame` changes.
 //  - `paused` (hidden behind something opaque) schedules no frames at all,
 //    keeping everything built, and paints afresh when it lifts.
 //  - A cell's paper (grid.ts) is filled under its glyph, and a cell's bold
@@ -52,7 +55,8 @@ export interface PaintEnv {
   dark: boolean;
 }
 
-export type Painter = (g: Grid, t: number, env: PaintEnv) => void;
+/** Fills the grid. May return the seconds until its picture next changes. */
+export type Painter = (g: Grid, t: number, env: PaintEnv) => number | void;
 
 /** Where the grid sits in its box, in CSS pixels: what DOM laid over a cell
  *  range needs to line up with it. */
@@ -79,7 +83,7 @@ interface AsciiCanvasProps {
   still?: boolean;
   /** The moment a still frame shows. */
   stillAt?: number;
-  /** Repaint key for fps 0 and still frames. */
+  /** Repaint key for fps 0 and still frames, and what wakes a sleeping loop. */
   frame?: unknown;
   lineHeight?: number;
   glow?: boolean;
@@ -156,6 +160,7 @@ export default function AsciiCanvas({
     let face = '';
     let env: PaintEnv | null = null;
     let raf = 0;
+    let nap = 0;
     let last = -Infinity;
     const t0 = performance.now();
     let disposed = false;
@@ -303,11 +308,12 @@ export default function AsciiCanvas({
       }
     };
 
-    const paintAt = (t: number) => {
-      if (!env || grid.cols === 0 || grid.rows === 0) return;
+    const paintAt = (t: number): number => {
+      if (!env || grid.cols === 0 || grid.rows === 0) return 0;
       grid.clear();
-      paintRef.current(grid, t, env);
+      const quiet = paintRef.current(grid, t, env) ?? 0;
       flush();
+      return quiet;
     };
 
     const animating = fps > 0 && !still;
@@ -317,7 +323,11 @@ export default function AsciiCanvas({
       raf = requestAnimationFrame(tick);
       if (now - last < 1000 / fps - 2) return;
       last = now;
-      paintAt((now - t0) / 1000);
+      const quiet = paintAt((now - t0) / 1000);
+      if (quiet * 1000 <= 1000 / fps) return;
+      cancelAnimationFrame(raf);
+      raf = 0;
+      nap = window.setTimeout(start, quiet * 1000);
     };
     const paintOnce = () => {
       if (pausedRef.current) return;
@@ -329,18 +339,20 @@ export default function AsciiCanvas({
     };
     /** Paint now: the loop from a fresh frame, or the one frame there is. */
     const start = () => {
+      window.clearTimeout(nap);
+      nap = 0;
       if (disposed || pausedRef.current) return;
       if (!animating) { paintOnce(); return; }
       last = -Infinity;
       if (!raf) raf = requestAnimationFrame(tick);
     };
-    requestRef.current = () => { if (!animating) paintOnce(); };
+    requestRef.current = () => { if (!animating) paintOnce(); else if (nap) start(); };
     resumeRef.current = start;
 
     // Repaints only when the layout invalidated what's on the canvas.
     const relayout = () => {
       if (!layout() || !full) return;
-      if (animating) last = -Infinity;
+      if (animating) start();
       else paintOnce();
     };
     const retheme = () => {
@@ -367,6 +379,7 @@ export default function AsciiCanvas({
 
     return () => {
       disposed = true;
+      window.clearTimeout(nap);
       cancelAnimationFrame(raf);
       ro.disconnect();
       unwatch();

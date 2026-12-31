@@ -3,7 +3,7 @@
 // (scripts/analyze-capability.test.ts). The messages are the contract: this is
 // the only place an operator with a broken analyzer finds out what broke.
 
-type AnalysisDimension = 'audio' | 'vocal' | 'stem';
+type AnalysisDimension = 'audio' | 'vocal';
 
 // Which backend is answering, so the retry advice names something that exists.
 // 'sidecar' has an analyzer container; 'local' (librosa venv, every AIO image)
@@ -56,15 +56,12 @@ export interface CapabilityDecision {
 const LABEL: Record<AnalysisDimension, string> = {
   audio: 'audio',
   vocal: 'vocal',
-  stem: 'stem',
 };
 
-// What the dimension needs, in the operator's terms. Vocal ranges and the stem
-// cache are the same Demucs separation, so they fail together.
+// What the dimension needs, in the operator's terms.
 const MODEL: Record<AnalysisDimension, string> = {
   audio: 'CLAP',
   vocal: 'Demucs',
-  stem: 'Demucs',
 };
 
 // How to get an image that has the model. Names the image rather than a build
@@ -109,7 +106,7 @@ export function backfillDecision(x: CapabilityInputs): CapabilityDecision {
 }
 
 // Tracks pulled in only because their CLAP vector is missing skip the baseline
-// acoustic pass. Any baseline/vocal/stem scope membership keeps the full path;
+// acoustic pass. Any baseline or vocal scope membership keeps the full path;
 // audioBackfill is explicit so ordinary analysis never becomes embedding-only.
 export function analysisModeForTrack(
   id: string,

@@ -180,11 +180,11 @@ export class RunLog {
   }
 }
 
-const MODES = new Set(['tag', 'analyze', 'reconcile']);
+const MODES = new Set(['tag', 'analyze', 'reconcile', 'years']);
 // The writer's one name grammar: the UTC start stamp, the mode, and `-N` for
 // the Nth run to start within that second. Retention, listing and download
 // accept nothing else, so never widen it.
-const ID_RE = /^tagger-run-(\d{8})-(\d{6})-(tag|analyze|reconcile)(?:-(\d{1,2}))?$/;
+const ID_RE = /^tagger-run-(\d{8})-(\d{6})-(tag|analyze|reconcile|years)(?:-(\d{1,2}))?$/;
 const MAX_SAME_SECOND = 99;
 
 export function runLogId(startedAt: Date, mode: MaintenanceMode, n = 1): string {

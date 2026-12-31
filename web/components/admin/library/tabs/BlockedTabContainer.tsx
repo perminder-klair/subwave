@@ -47,8 +47,7 @@ export default function BlockedTabContainer() {
     },
     onDone: async (removed, _batch, qc) => {
       notify.ok(`${removed} entr${removed === 1 ? 'y' : 'ies'} can play again`);
-      // Refetching replaces the hand-rolled filter over local state, and unlike
-      // it also picks up anything the server dropped alongside the batch.
+      // Refetch: the server may have dropped more alongside the batch.
       await qc.invalidateQueries({ queryKey: libraryKeys.blocked() });
       settleBlockedCounts(qc);
       await restampBlockMarks();

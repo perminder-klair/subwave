@@ -61,8 +61,23 @@ echo "→ Building local images (version: ${SUBWAVE_BUILD_VERSION:-package.json}
 echo "→ Recreating changed services"
 "${COMPOSE[@]}" up -d --remove-orphans
 
-echo "→ Pruning dangling images"
-docker image prune -f >/dev/null
+# Only this stack's own dangling images, which is what the rebuild above leaves:
+# a bare `docker image prune` would take every other stack's too (#2608). Built
+# images carry their compose project's label, read off the running containers.
+# A prune that fails doesn't fail the update, which has already landed.
+echo "→ Pruning this stack's dangling images"
+PROJECT=""
+for id in $("${COMPOSE[@]}" ps -q 2>/dev/null || true); do
+  PROJECT="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$id" 2>/dev/null || true)"
+  [ -n "$PROJECT" ] && [ "$PROJECT" != "<no value>" ] && break
+  PROJECT=""
+done
+if [ -n "$PROJECT" ]; then
+  docker image prune -f --filter "label=com.docker.compose.project=$PROJECT" | tail -n 1 \
+    || echo "  ⚠ prune failed; nothing removed"
+else
+  echo "  skipped: no running container names this stack's compose project"
+fi
 
 echo
 echo "✓ Update complete"

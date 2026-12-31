@@ -107,7 +107,7 @@ function build(songMin: number, songMax: number): Library {
     return seq % 5 === 0 ? `${a} ${b} (${['Reprise', 'Live', 'Edit', 'Demo'][seq % 4]})` : `${a} ${b}`;
   };
 
-  function addSong(o: { album: Album; artistName: string; artistId: string; track: number; year: number; genres: string[]; titleSeq: number }): Song {
+  function addSong(o: { album: Album; artistName: string; artistId: string; track: number; year: number; genres: string[]; titleSeq: number }): void {
     const title = makeTitle(o.titleSeq);
     const duration = Math.round(songMin + rand() * Math.max(1, songMax - songMin));
     const id = md5(`song:${o.album.id}:${o.track}:${title}`);
@@ -139,7 +139,6 @@ function build(songMin: number, songMax: number): Library {
     lib.songs.push(song);
     lib.songById.set(id, song);
     lib.albumSongs.get(o.album.id)!.push(song);
-    return song;
   }
 
   function addAlbum(artist: Artist, genres: string[], o: { name?: string; year?: number; isCompilation?: boolean } = {}): Album {

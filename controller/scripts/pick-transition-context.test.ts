@@ -25,6 +25,9 @@ type Song = { id: string; title: string; artist: string; duration: number };
 const anchor: Song = { id: 'seed-track', title: 'Spaces', artist: 'King Britt', duration: 300 };
 const rejected: Song = { id: 'rejected-track', title: 'Repeat', artist: anchor.artist, duration: 300 };
 const alternative: Song = { id: 'alternative-track', title: 'Next', artist: 'Another Artist', duration: 300 };
+// A second eligible candidate, so the guard has a choice and asks the model:
+// one candidate is taken without a model call (sole-candidate.ts).
+const alternative2: Song = { id: 'alternative-track-2', title: 'After', artist: 'Third Artist', duration: 300 };
 const advancedOnAir: Song = { id: 'advanced-on-air', title: 'Already advanced', artist: 'Unrelated Artist', duration: 300 };
 const realFetch = globalThis.fetch;
 const realRun = pickerAgent.run;
@@ -110,7 +113,7 @@ for (const scenario of ['on-air', 'recent', 'held', 'unanalysed'] as const) {
       return {
         object: { id: pick.id, reason: 'Synthetic pick', say: null, transition: null },
         steps: 1, toolCalls: [],
-        extras: { seen: new Map([[pick.id, slim(pick)], [alternative.id, slim(alternative)]]) },
+        extras: { seen: new Map([[pick.id, slim(pick)], [alternative.id, slim(alternative)], [alternative2.id, slim(alternative2)]]) },
       };
     };
     globalThis.fetch = async (input, init) => {
@@ -121,7 +124,7 @@ for (const scenario of ['on-air', 'recent', 'held', 'unanalysed'] as const) {
       const payload = JSON.parse(prompt.split('\n\n')[0]);
       const facts = predecessorContext(pickAnchor);
       assert.deepEqual(payload.predecessor, facts);
-      assert.deepEqual(payload.candidates.map((s: Song) => s.id), [alternative.id],
+      assert.deepEqual(payload.candidates.map((s: Song) => s.id), [alternative.id, alternative2.id],
         'only surviving candidates are offered, never the seed');
       // The id is a plain string (#939): resolveRepickId, not an enum, holds the
       // answer to these candidates — see repick-id-repair.test.ts.
@@ -165,3 +168,38 @@ for (const scenario of ['on-air', 'recent', 'held', 'unanalysed'] as const) {
     }
   });
 }
+
+test('a sole other-artist candidate is taken without a model call, with the artist rule\'s note', async () => {
+  queue.current = { track: anchor, source: 'ai' };
+  queue.upcoming = [];
+  queue.history = [];
+  queue.djLog = [];
+  queue._recentPlays = [];
+  queue.senderBusy = true;
+  const ctx = {
+    at: new Date().toISOString(), activeShow: null, clock: getClockContext(),
+    time: getTimeContext(), date: getDateContext(), dominantMood: null,
+    weather: null, festival: null, showHandover: null, listeners: { count: null }, episodeEditorial: '',
+  };
+  session.start(ctx);
+  let modelCalls = 0;
+  pickerAgent.run = async () => ({
+    object: { id: rejected.id, reason: 'Synthetic pick', say: null, transition: null },
+    steps: 1, toolCalls: [],
+    extras: { seen: new Map([[rejected.id, slim(rejected)], [alternative.id, slim(alternative)]]) },
+  });
+  globalThis.fetch = async () => { modelCalls++; throw new Error('no model call expected'); };
+  try {
+    await runTrackEvent(queue, ctx, { wantLink: false });
+    assert.equal(modelCalls, 0);
+    const queued = queue.upcoming.at(-1);
+    assert.equal(queued?.track.id, alternative.id);
+    assert.match(String(queued?.intent), /“Next” by Another Artist — the only candidate left after the artist spacing rule/);
+    assert.doesNotMatch(String(queued?.intent), /album/);
+    assert.ok(queue.djLog.some((e: { message?: string }) => /taken without a model call/.test(String(e.message))));
+  } finally {
+    pickerAgent.run = realRun;
+    globalThis.fetch = realFetch;
+    queue.senderBusy = false;
+  }
+});

@@ -1,0 +1,114 @@
+{
+  "voice": "JBFqnCBsd6RMkjVDRZzb",
+  "model": "eleven_multilingual_v2",
+  "clips": {
+    "0-0-0": {
+      "text": "Three oh seven. Here is the next record.",
+      "file": "/audio/dj-dials/0-0-0-50c31305.mp3"
+    },
+    "0-0-1": {
+      "text": "Three oh seven. This next one is better than sleep.",
+      "file": "/audio/dj-dials/0-0-1-db7fbf04.mp3"
+    },
+    "0-0-2": {
+      "text": "Three oh seven. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/0-0-2-1e81081c.mp3"
+    },
+    "0-1-0": {
+      "text": "Three oh seven. It is raining on the ring road. Here is the next record.",
+      "file": "/audio/dj-dials/0-1-0-778a07fb.mp3"
+    },
+    "0-1-1": {
+      "text": "Three oh seven. It is raining on the ring road. This next one is better than sleep.",
+      "file": "/audio/dj-dials/0-1-1-c44b1d0d.mp3"
+    },
+    "0-1-2": {
+      "text": "Three oh seven. It is raining on the ring road. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/0-1-2-ce360b6a.mp3"
+    },
+    "0-2-0": {
+      "text": "Three oh seven. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. Here is the next record.",
+      "file": "/audio/dj-dials/0-2-0-0efe36ce.mp3"
+    },
+    "0-2-1": {
+      "text": "Three oh seven. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep.",
+      "file": "/audio/dj-dials/0-2-1-7b097ed2.mp3"
+    },
+    "0-2-2": {
+      "text": "Three oh seven. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/0-2-2-a6ae2b76.mp3"
+    },
+    "1-0-0": {
+      "text": "Still up? Good. Stay a while. Here is the next record.",
+      "file": "/audio/dj-dials/1-0-0-d8e2ad32.mp3"
+    },
+    "1-0-1": {
+      "text": "Still up? Good. Stay a while. This next one is better than sleep.",
+      "file": "/audio/dj-dials/1-0-1-e387e109.mp3"
+    },
+    "1-0-2": {
+      "text": "Still up? Good. Stay a while. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/1-0-2-9721b179.mp3"
+    },
+    "1-1-0": {
+      "text": "Still up? Good. Stay a while. It is raining on the ring road. Here is the next record.",
+      "file": "/audio/dj-dials/1-1-0-50b5d0d8.mp3"
+    },
+    "1-1-1": {
+      "text": "Still up? Good. Stay a while. It is raining on the ring road. This next one is better than sleep.",
+      "file": "/audio/dj-dials/1-1-1-6d161ff4.mp3"
+    },
+    "1-1-2": {
+      "text": "Still up? Good. Stay a while. It is raining on the ring road. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/1-1-2-40c7d4da.mp3"
+    },
+    "1-2-0": {
+      "text": "Still up? Good. Stay a while. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. Here is the next record.",
+      "file": "/audio/dj-dials/1-2-0-f338eca2.mp3"
+    },
+    "1-2-1": {
+      "text": "Still up? Good. Stay a while. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep.",
+      "file": "/audio/dj-dials/1-2-1-fb0012ef.mp3"
+    },
+    "1-2-2": {
+      "text": "Still up? Good. Stay a while. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/1-2-2-14d3cd33.mp3"
+    },
+    "2-0-0": {
+      "text": "Hey, night owl. I was hoping you were still here. Here is the next record.",
+      "file": "/audio/dj-dials/2-0-0-7b343aef.mp3"
+    },
+    "2-0-1": {
+      "text": "Hey, night owl. I was hoping you were still here. This next one is better than sleep.",
+      "file": "/audio/dj-dials/2-0-1-9605d4d2.mp3"
+    },
+    "2-0-2": {
+      "text": "Hey, night owl. I was hoping you were still here. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/2-0-2-6c0529d9.mp3"
+    },
+    "2-1-0": {
+      "text": "Hey, night owl. I was hoping you were still here. It is raining on the ring road. Here is the next record.",
+      "file": "/audio/dj-dials/2-1-0-3d38b4ac.mp3"
+    },
+    "2-1-1": {
+      "text": "Hey, night owl. I was hoping you were still here. It is raining on the ring road. This next one is better than sleep.",
+      "file": "/audio/dj-dials/2-1-1-aecd3373.mp3"
+    },
+    "2-1-2": {
+      "text": "Hey, night owl. I was hoping you were still here. It is raining on the ring road. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/2-1-2-02e92d76.mp3"
+    },
+    "2-2-0": {
+      "text": "Hey, night owl. I was hoping you were still here. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. Here is the next record.",
+      "file": "/audio/dj-dials/2-2-0-88030643.mp3"
+    },
+    "2-2-1": {
+      "text": "Hey, night owl. I was hoping you were still here. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep.",
+      "file": "/audio/dj-dials/2-2-1-1111a2ac.mp3"
+    },
+    "2-2-2": {
+      "text": "Hey, night owl. I was hoping you were still here. Rain on the ring road, the last bus long gone, and the chip shop has its shutters down. This next one is better than sleep, and I would know. I have never tried it.",
+      "file": "/audio/dj-dials/2-2-2-515c951e.mp3"
+    }
+  }
+}

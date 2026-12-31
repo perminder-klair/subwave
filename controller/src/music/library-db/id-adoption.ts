@@ -2,7 +2,9 @@
 // confirms that ID exists. Deleted tracks and unchanged canonical IDs still prune normally.
 // #5824.
 
+import { BPM_STAMP_SQL } from './bpm-review.js';
 import { requireDb } from './handle.js';
+import { stemBeatsCuesReady } from './schema.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { canonicalId } from '../id-canonical.js';
@@ -56,7 +58,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   },
   {
     anchor: 'analysis_version',
-    cols: ['bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
+    cols: ['bpm', 'head_bpm', 'track_bpm', 'track_bpm_estimate', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
       'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'grid_provenance_json', 'key_ranges_json',
       'lead_silence_ms', 'analyze_error', 'analyze_failed_at', 'analyze_fail_count',
       // loudness_lufs/peak_db mean whatever loudness_version says, so the
@@ -68,8 +70,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   // Which window the outro was measured on: it follows the outro it describes
   // (outro_json itself is carried new ?? old, so this takes the same side).
   { anchor: 'outro_json', cols: ['tail_version'] },
-  // The stem-stamp policy's miss count (#2238) describes the stems_at
-  // decision, so it takes the same side (stems_at is carried new ?? old).
+  // An unused count (schema.ts), kept on the side its stamp comes from.
   { anchor: 'stems_at', cols: ['stems_tail_misses'] },
   { anchor: 'audio_moods', cols: ['audio_moods', 'audio_mood_scores_json'] },
   { anchor: 'audio_descriptors', cols: ['audio_descriptors', 'audio_descriptor_scores_json'] },
@@ -78,13 +79,13 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
 
 // Columns whose value can't be decided by "is it null" alone. Each is handled
 // explicitly in mergeRow(); listed here so columnPlan() can account for them.
-const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound'];
+const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound', 'transition_refresh_due'];
 
 // Default carried values to new ?? old. This list documents an explicit choice for columnPlan;
 // unlisted carried columns use the same behavior.
 const COALESCE_COLS = [
-  'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'stems_at',
-  'tail_silence_ms', 'tail_start_ms',
+  'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'tail_bpm', 'stems_at',
+  'tail_silence_ms', 'tail_start_ms', 'language_primary', 'languages',
 ];
 
 type Row = Record<string, unknown>;
@@ -182,7 +183,25 @@ function mergeRow(plan: ColumnPlan, oldRow: Row, newRow: Row, movedTextVector: b
   // The Sound: words the vector was built from describe the vector too (#2236).
   merged.text_vector_sound = movedTextVector ? (oldRow.text_vector_sound ?? null) : (newRow.text_vector_sound ?? null);
 
+  // A pending transition refresh follows the track across an ID rotation. A
+  // replacement discovered by the walk may also need refresh, so retain either marker.
+  merged.transition_refresh_due = Number(
+    oldRow.transition_refresh_due === 1 || newRow.transition_refresh_due === 1,
+  );
+
   return merged;
+}
+
+// An upgrade's undo record names its track: in the review it would put back, in
+// a Hybrid increase's own key, and in the earlier record that increase replaced.
+function undoRecordFor(json: string | null | undefined, id: string, stamp: string): string | null {
+  if (!json) return null;
+  let prior;
+  try { prior = JSON.parse(json); } catch { return json; }
+  if (prior?.review) Object.assign(prior.review, { track_id: id, stamp });
+  if (prior?.key) prior.key.trackId = id;
+  if (prior?.previous?.prior) prior.previous.prior = undoRecordFor(prior.previous.prior, id, stamp);
+  return JSON.stringify(prior);
 }
 
 export interface AdoptionResult {
@@ -243,6 +262,19 @@ export function adoptRotatedIds(
   const getAudioVec = d.prepare('SELECT embedding FROM track_audio_vectors WHERE id = ?');
   const putAudioVec = d.prepare('INSERT INTO track_audio_vectors (id, embedding) VALUES (?, ?)');
   const delAudioVec = d.prepare('DELETE FROM track_audio_vectors WHERE id = ?');
+  // Only carry evidence that still describes the old recording. The new
+  // row owns its own rowid, file metadata and any existing decision.
+  const stamp = d.prepare(`SELECT ${BPM_STAMP_SQL} FROM tracks t WHERE t.id = ?`).pluck();
+  const decided = d.prepare('SELECT 1 FROM bpm_review WHERE track_id=? AND stamp=? AND chosen_bpm IS NOT NULL');
+  const moveReview = d.prepare('UPDATE OR IGNORE bpm_review SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
+  const moveEvidence = d.prepare('UPDATE OR IGNORE bpm_listening_evidence SET track_id=?, stamp=? WHERE track_id=? AND stamp=?');
+  const upgradePrior = d.prepare('SELECT prior FROM bpm_upgrade WHERE track_id=? AND stamp=?').pluck();
+  const moveUpgrade = d.prepare('UPDATE OR IGNORE bpm_upgrade SET track_id=?, stamp=?, prior=? WHERE track_id=? AND stamp=?');
+  const dropUpgrade = d.prepare('DELETE FROM bpm_upgrade WHERE track_id=?');
+  // Undoing a Hybrid increase needs the observation it was saved from. The
+  // table's build is not fatal at open, so it can be absent here.
+  const moveHybrid = d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hybrid_observations'").get()
+    ? d.prepare('UPDATE OR IGNORE hybrid_observations SET track_id=? WHERE track_id=?') : null;
   const movePlays = d.prepare('UPDATE plays SET track_id = ? WHERE track_id = ?');
   // The operator's lyric timing fix follows the track. The new id's own row
   // wins when it already has one (the `new ?? old` rule the columns follow).
@@ -254,6 +286,15 @@ export function adoptRotatedIds(
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
+  // A grid's Stem Beats cues follow it. The cue table declares ON UPDATE /
+  // ON DELETE CASCADE, which fires on this connection (better-sqlite3 turns
+  // foreign_keys on) but not on one with it off, so the moves and deletes are
+  // also written out and are no-ops after a cascade. Absent until an open
+  // could create the table (schema.ts ensureStemBeatsCues).
+  const cueTable = stemBeatsCuesReady(d);
+  const hasGrid = d.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?');
+  const moveCues = cueTable ? d.prepare('UPDATE OR IGNORE stem_beats_cues SET track_id = ? WHERE track_id = ?') : null;
+  const dropCues = cueTable ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -292,18 +333,36 @@ export function adoptRotatedIds(
       }
 
       const merged = mergeRow(plan, oldRow, newRow, movedTextVector);
+      const oldStamp = stamp.get(old);
+      const newStamp = stamp.get(neu);
+      if (decided.get(neu, newStamp) || decided.get(old, oldStamp)) {
+        const chosen = decided.get(neu, newStamp) ? newRow : oldRow;
+        for (const key of ['bpm', 'track_bpm', 'track_bpm_estimate', 'head_bpm', 'tail_bpm']) merged[key] = chosen[key];
+      }
       carry.run(...cols.map((c) => merged[c] ?? null), neu);
 
+      moveReview.run(neu, newStamp, old, oldStamp);
+      moveEvidence.run(neu, newStamp, old, oldStamp);
+      moveUpgrade.run(neu, newStamp, undoRecordFor(upgradePrior.get(old, oldStamp) as string | null | undefined, neu, newStamp as string), old, oldStamp);
+      moveHybrid?.run(neu, old);
+      dropUpgrade.run(old);
       movePlays.run(neu, old);
       moveLyricOffset.run(neu, old);
       dropLyricOffset.run(old);
       moveExternalLyrics.run(neu, old);
       dropExternalLyrics.run(old);
       // A grid carried with an adopted ID still needs a complete source match.
-      moveBeatGrid.run(neu, old);
+      // A cue row under an id with no grid is stale; cleared first so the
+      // grid's cues can take its place (a cascade would otherwise collide).
+      if (!hasGrid.get(neu)) dropCues?.run(neu);
+      const gridMoved = moveBeatGrid.run(neu, old).changes > 0;
+      // The cues go where the grid went (a cascade already moved them).
+      if (gridMoved) moveCues?.run(neu, old);
       // If the new ID already had a grid, it wins; don't leave the old one
-      // orphaned when the old track row is removed (foreign keys are off).
+      // orphaned when the old track row is removed. Its cues described the
+      // losing grid and go with it.
       dropBeatGrid.run(old);
+      dropCues?.run(old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the

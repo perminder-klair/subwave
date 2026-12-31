@@ -794,7 +794,7 @@ export const micPatchSchema = settingsBlockOf({
 });
 
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
-// rather than six flat keys beside pairDrain/stemBlends: those two are drain
+// rather than six flat keys beside pairDrain: that one is drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
 // the dissolve should not read as a sibling of the pair-drain kill switch.
 //
@@ -814,12 +814,13 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  // stemBlends is documented as needing pairDrain, but that dependency is
-  // resolved at drain time in broadcast/drain-policy.ts and has never been a
-  // save-time refusal. Do not add one here.
+  stemMixes: settingsStrictOneOf([true, false], 'transitions.stemMixes must be true or false'),
+  // Which mix a pair that suits both gets; the other is its backup.
+  stemMixFirst: settingsStrictOneOf(['blend', 'beats'], 'transitions.stemMixFirst must be "blend" or "beats"'),
+  // Dismissing the note is the only thing a client may do to it.
+  stemMixesNotice: settingsStrictOneOf([false], 'transitions.stemMixesNotice can only be dismissed (false)'),
+  cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
   pairDrain: settingsBoolLike(),
-  stemBlends: settingsBoolLike(),
-  pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
   // boolean / a real number in range (load() repairs a hand edit instead).
@@ -971,6 +972,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -1055,7 +1061,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(
@@ -1244,10 +1249,11 @@ export const localeSchema = z
 export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
+  wholeFile: settingsBoolLike(),
+  pickTimeHybrid: settingsBoolLike(),
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
-  stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
   // and load() doesn't floor it either.

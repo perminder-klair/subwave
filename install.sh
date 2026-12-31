@@ -170,6 +170,23 @@ else
   echo "warning: SHA256SUMS not found for ${VERSION}; skipping checksum verification." >&2
 fi
 
+# ---- macOS: a signature that matches -----------------------------------------
+# Bun writes the CLI's payload after the linker signed it, so a release built
+# before the release workflow signed its macOS binaries again (v1.35.0 and
+# older) carries an ad-hoc signature that doesn't match its pages, and macOS 27
+# kills it at launch (SIGKILL, "Code Signature Invalid"). Sign such a copy again
+# here, ad hoc, after the checksum above was checked against the published
+# bytes. A binary that already verifies is left as it is.
+if [ "$TARGET_OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
+  if ! codesign --verify --strict "$TMPDIR/$BIN_NAME" >/dev/null 2>&1; then
+    if codesign --force --sign - "$TMPDIR/$BIN_NAME" >/dev/null 2>&1; then
+      echo "  signature: signed again (ad hoc) to match the binary"
+    else
+      echo "warning: the binary's signature doesn't match it and codesign could not fix it; macOS may refuse to run it." >&2
+    fi
+  fi
+fi
+
 chmod +x "$TMPDIR/$BIN_NAME"
 
 if [ "$NEEDS_SUDO" = "1" ]; then

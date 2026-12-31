@@ -5,7 +5,7 @@
 import { existsSync, openSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { getSubwaveHome, getStateDir } from './util.ts';
+import { getSubwaveHome, getStateDir, runInherited } from './util.ts';
 import { p, pc, accent, exitIfCancelled, header, ok, warn, muted } from './ui.ts';
 
 // Functions, not constants: evaluating these at module load would force home
@@ -13,9 +13,9 @@ import { p, pc, accent, exitIfCancelled, header, ok, warn, muted } from './ui.ts
 function webDir(): string { return resolve(getSubwaveHome(), 'web'); }
 function logDir(): string { return resolve(getStateDir(), 'logs'); }
 export function getWebDevLog(): string { return resolve(logDir(), 'web-dev.log'); }
-export function getWebDevPid(): string { return resolve(logDir(), 'web-dev.pid'); }
+function getWebDevPid(): string { return resolve(logDir(), 'web-dev.pid'); }
 
-export interface PortHolder {
+interface PortHolder {
   pid: number;
   command: string;
 }
@@ -66,21 +66,18 @@ export function isWebDevCommand(command: string): boolean {
   return WEB_DEV_COMMANDS.has(command);
 }
 
-export function webDepsInstalled(): boolean {
+function webDepsInstalled(): boolean {
   return existsSync(resolve(webDir(), 'node_modules'));
 }
 
 // stdio inherited so the operator sees progress.
-export function installWebDeps(): Promise<number> {
-  return new Promise((resolveP) => {
-    const child = spawn('npm', ['install'], { cwd: webDir(), stdio: 'inherit' });
-    child.on('exit', (code) => resolveP(code ?? 1));
-  });
+function installWebDeps(): Promise<number> {
+  return runInherited('npm', ['install'], { cwd: webDir() });
 }
 
 // Returns the npm wrapper's pid. npm forwards SIGTERM to `next dev`, so killing
 // it stops the whole tree cleanly.
-export function spawnWebDevDetached(): { pid: number; logFile: string } {
+function spawnWebDevDetached(): { pid: number; logFile: string } {
   mkdirSync(logDir(), { recursive: true });
   // Append — repeated runs share one log, and rotation is the operator's call.
   const fd = openSync(getWebDevLog(), 'a');
@@ -91,6 +88,9 @@ export function spawnWebDevDetached(): { pid: number; logFile: string } {
     // FORCE_COLOR=0 keeps SGR escapes out of the log file.
     env: { ...process.env, FORCE_COLOR: '0' },
   });
+  // A failed spawn has no pid, which the throw below reports; without a
+  // listener its 'error' event would end the CLI as well.
+  child.on('error', () => {});
   if (!child.pid) {
     throw new Error('failed to spawn `npm run dev`');
   }
@@ -99,7 +99,7 @@ export function spawnWebDevDetached(): { pid: number; logFile: string } {
   return { pid: child.pid, logFile: getWebDevLog() };
 }
 
-export async function waitForWebDev(
+async function waitForWebDev(
   timeoutMs: number,
   onTick?: (ms: number) => void,
 ): Promise<boolean> {
@@ -151,7 +151,7 @@ function cleanupPidFile(): void {
 }
 
 // 'running' covers reusing a server that was already up.
-export type WebDevState = 'running' | 'skipped';
+type WebDevState = 'running' | 'skipped';
 
 export async function maybeStartWebDev(opts: { askFirst?: boolean } = {}): Promise<WebDevState> {
   header('Web dev server');

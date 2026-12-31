@@ -142,7 +142,7 @@ export function serverKind(type: string | null | undefined): ServerKind {
 }
 
 /** `gonic 0.16.4`, the way the server named itself. */
-export function serverLabel(s: ServerIdentity | undefined): string {
+function serverLabel(s: ServerIdentity | undefined): string {
   if (!s?.type) return 'this server';
   return s.version ? `${s.type} ${s.version}` : s.type;
 }

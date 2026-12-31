@@ -58,7 +58,6 @@ db.upsertTrackAnalysis('full', {
   bpm: 120, musicalKey: 'Am', loudnessLufs: -10, peakDb: -1,
   outro: { startMs: 230_000, ending: 'fade', vocalRanges: [] } as never,
   tailSilenceMs: 2_000, tailStartMs: 238_000, vocalRanges: [{ startMs: 1000, endMs: 9000 }] as never,
-  stemsAttempted: true,
 });
 db.upsertTrackAudioVector('full', clap());
 // Capped download: head + loudness, no tail.
@@ -257,7 +256,7 @@ await test('failures count per facet and leave scope at the limit, like the lega
   for (let i = 0; i < db.MAX_ANALYSIS_FAILURES; i++) db.recordAnalysisFailure('bad', 'not audio');
   assert.equal(brief('bad').head, `failed×${db.MAX_ANALYSIS_FAILURES}`);
   assert.equal(rows('bad').head.source, null, "'seed' is only for rows the seed wrote");
-  for (const f of ['head', 'clap', 'vocal', 'stems'] as const) {
+  for (const f of ['head', 'clap', 'vocal'] as const) {
     assert.ok(!db.facetNeedsIds(f).includes('bad'), `${f} still targets a dead track`);
   }
   assertConsistent();
@@ -287,10 +286,10 @@ await test('clearing failures puts the track back in scope', () => {
 });
 
 await test('re-analyze (clearAnalysis) mirrors exactly what it clears', () => {
-  db.clearAnalysis({ keepVocal: true, clearStems: false });
+  db.clearAnalysis({ keepVocal: true });
   const b = brief('full');
   // Kept vocal keeps the tail too: outro_json holds the tail's vocal ranges (#2255).
-  assert.deepEqual(b, { tail: 'ok', vocal: 'ok', stems: 'ok' });
+  assert.deepEqual(b, { tail: 'ok', vocal: 'ok' });
   assert.deepEqual(db.getTrack('full')?.tailVocalRanges, [], 'the instrumental tail is still measured');
   // The head-only row's outro is still there without tail vocals, so it stays due.
   const headOnly = rows('headonly').vocal;
@@ -300,7 +299,7 @@ await test('re-analyze (clearAnalysis) mirrors exactly what it clears', () => {
   assert.ok(db.needsVocalIds(undefined, true).includes('headonly'));
   assertConsistent();
   db.clearAnalysis();
-  assert.deepEqual(brief('full'), { stems: 'ok' });
+  assert.deepEqual(brief('full'), {});
   assertConsistent();
 });
 

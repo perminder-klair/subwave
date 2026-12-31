@@ -51,6 +51,10 @@ test('the review verdict decides, and the counts stand in when no review is avai
 });
 
 const summary = (overall: DoctorSummary['overall'], c = counts()): DoctorSummary => ({ t: '2026-10-21T12:00:00.000Z', counts: c, overall });
+const face = (s: StationSignals) => {
+  const { mood, note } = stationBuddy(s);
+  return { mood, note };
+};
 const live = (over: Partial<StationSignals> = {}): StationSignals => ({
   musicStarved: false,
   navidromeOk: true,
@@ -62,9 +66,9 @@ const live = (over: Partial<StationSignals> = {}): StationSignals => ({
 
 test('the badge puts live trouble first: starved, then Navidrome, then off air', () => {
   const all = live({ musicStarved: true, navidromeOk: false, streamOnline: false, talking: true, summary: summary('healthy') });
-  assert.deepEqual(stationBuddy(all), { mood: 'spooked', note: 'no music to play' });
+  assert.deepEqual(face(all), { mood: 'spooked', note: 'no music to play' });
   assert.equal(stationBuddy({ ...all, musicStarved: false }).mood, 'dizzy');
-  assert.deepEqual(stationBuddy({ ...all, musicStarved: false, navidromeOk: true }), { mood: 'sleepy', note: 'off air' });
+  assert.deepEqual(face({ ...all, musicStarved: false, navidromeOk: true }), { mood: 'sleepy', note: 'off air' });
 });
 
 test('an unknown stream state is not off air', () => {
@@ -73,14 +77,22 @@ test('an unknown stream state is not off air', () => {
 
 test('a critical last check outranks the DJ talking; a softer verdict does not', () => {
   const critical = summary('critical', counts(2));
-  assert.deepEqual(stationBuddy(live({ talking: true, summary: critical })), { mood: 'spooked', note: 'last check: 2 fail' });
+  assert.deepEqual(face(live({ talking: true, summary: critical })), { mood: 'spooked', note: 'last check: 2 fail' });
   assert.equal(stationBuddy(live({ talking: true, summary: summary('attention', counts(0, 1)) })).mood, 'onair');
   assert.equal(stationBuddy(live({ talking: true })).mood, 'onair');
 });
 
 test('the badge rests on a healthy check and asks for one when none has run', () => {
-  assert.deepEqual(stationBuddy(live({ summary: summary('attention', counts(0, 3)) })), { mood: 'worried', note: 'last check: 3 warn' });
-  assert.deepEqual(stationBuddy(live({ summary: summary('healthy') })), { mood: 'content', note: 'last check: all clear' });
-  assert.deepEqual(stationBuddy(live()), { mood: 'curious', note: 'no check run yet' });
-  assert.deepEqual(stationBuddy(live({ summary: { t: null, counts: null, overall: null } })), { mood: 'curious', note: 'no check run yet' });
+  assert.deepEqual(face(live({ summary: summary('attention', counts(0, 3)) })), { mood: 'worried', note: 'last check: 3 warn' });
+  assert.deepEqual(face(live({ summary: summary('healthy') })), { mood: 'content', note: 'last check: all clear' });
+  assert.deepEqual(face(live()), { mood: 'curious', note: 'no check run yet' });
+  assert.deepEqual(face(live({ summary: { t: null, counts: null, overall: null } })), { mood: 'curious', note: 'no check run yet' });
+});
+
+test('the badge speaks for the same reason it pulls the face, counting properly', () => {
+  assert.match(stationBuddy(live({ musicStarved: true, summary: summary('healthy') })).line, /ran out/);
+  assert.match(stationBuddy(live({ summary: summary('critical', counts(1)) })).line, /^1 failure on/);
+  assert.match(stationBuddy(live({ summary: summary('attention', counts(0, 3)) })).line, /^3 warnings on/);
+  // A review can call it critical with nothing counted as failed.
+  assert.match(stationBuddy(live({ summary: summary('critical', counts(0, 1)) })).line, /didn’t look good/);
 });

@@ -83,7 +83,7 @@ export function SettingsSearch({ onJump, sections }: SettingsSearchProps) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full cursor-pointer items-stretch border border-ink bg-[var(--field)] text-left font-[inherit] transition-colors hover:bg-[var(--ink-soft)]"
+        className="flex w-full cursor-pointer items-stretch border border-input bg-field text-left font-[inherit] transition-colors hover:bg-[var(--ink-soft)]"
       >
         <span className="inline-flex items-center border-r border-[var(--separator-strong)] px-2.5 text-muted">
           <Search className="size-3.5" strokeWidth={2} aria-hidden />

@@ -14,7 +14,7 @@ import { genreMatches, normGenre } from './show-filter.js';
 import * as settings from '../settings.js';
 import type { SceneReference, SceneReferenceKind } from '../schemas/library.js';
 
-export type { SceneReference, SceneReferenceKind };
+export type { SceneReference };
 
 /** `genre` is boundary-aware `genreMatches`; `tag` is exact `normText` (#1611). */
 export type MatchMode = 'genre' | 'tag';

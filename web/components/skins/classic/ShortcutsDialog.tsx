@@ -20,6 +20,7 @@ const SHORTCUTS: readonly Shortcut[] = [
   { keys: ['2'], label: 'Open Booth feed' },
   { keys: ['3', 'R'], label: 'Make a request' },
   { keys: ['4'], label: 'Open Schedule' },
+  { keys: ['F'], label: 'Focus mode on / off' },
   { keys: ['L'], label: LYRICS_LABEL },
   { keys: ['S'], label: 'Next player skin' },
   { keys: ['T'], label: 'Next theme' },

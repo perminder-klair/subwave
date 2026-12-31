@@ -1,4 +1,4 @@
-// The Music server tile opens the server's own web UI, at the address saved in
+// The Music server figure opens the server's own web UI, at the address saved in
 // Settings → Navidrome. Only an absolute http(s) URL becomes a link: anything
 // else (blank, a typo, another scheme) leaves the tile unlinked. The credentials
 // in the address, if an operator typed them into it, never reach the link.

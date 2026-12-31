@@ -75,7 +75,7 @@ test('library = can air + never play, and blocked rows split by what blocks them
   assert.equal(o.library, o.canAir + o.blocked.total);
 });
 
-test('DJ-ready needs moods, BPM, key and the loudness the station measures; blocked rows never count', async () => {
+test('DJ-ready needs moods, BPM, key and any loudness figure; blocked rows never count', async () => {
   track('ok');
   track('nomood', { moods: null });
   track('nobpm', { bpm: null });
@@ -87,15 +87,15 @@ test('DJ-ready needs moods, BPM, key and the loudness the station measures; bloc
   const lane = config.analyzer as { wholeFile: boolean };
   const was = lane.wholeFile;
   try {
-    // The whole-file lane on: only a whole-file loudness counts.
-    lane.wholeFile = true;
-    const o = ov.computeOverview(NOW);
-    assert.equal(o.djReady, 1);
-    assert.equal(o.taggedCanAir, 5, 'tagged = has moods, among what can air');
-    // Off (the default): nothing ever reaches v2, so the window figure counts,
-    // and a track with no loudness at all still does not.
-    lane.wholeFile = false;
-    assert.equal(ov.computeOverview(NOW).djReady, 2);
+    // A window figure counts with the whole-file lane on (the default since
+    // #2585) as well as off, so an upgrade's first read of the whole library
+    // never reads the station as 0 % DJ-ready; no loudness at all still does not.
+    for (const on of [true, false]) {
+      lane.wholeFile = on;
+      const o = ov.computeOverview(NOW);
+      assert.equal(o.djReady, 2, `lane ${on ? 'on' : 'off'}`);
+      assert.equal(o.taggedCanAir, 5, 'tagged = has moods, among what can air');
+    }
   } finally {
     lane.wholeFile = was;
   }
@@ -260,10 +260,23 @@ test('the re-measure count and the tail retake read one rule: the SQL twin selec
     assert.deepEqual(sql, js, `curve ${curve}`);
   }
   // An ok end-of-file tail is a re-measure the retake takes, never the
-  // operator's: with no edges it is in neither count.
-  const a = ov.computeOverview(NOW).attention;
-  assert.equal(a.remeasure, 3, 'ok-v1, unm-below and failed-retry; no-curve waits on an analyzer that has said it can add the curve');
-  assert.equal(a.remeasureManual, 0);
+  // operator's: with the whole-file lane off and no edges it is in neither
+  // count. With the lane on (the default) the same run measures its edges
+  // before the retake, so it counts too.
+  const lane = config.analyzer as { wholeFile: boolean };
+  const was = lane.wholeFile;
+  try {
+    lane.wholeFile = false;
+    const off = ov.computeOverview(NOW).attention;
+    assert.equal(off.remeasure, 3, 'ok-v1, unm-below and failed-retry; no-curve waits on an analyzer that has said it can add the curve');
+    assert.equal(off.remeasureManual, 0);
+    lane.wholeFile = true;
+    const on = ov.computeOverview(NOW).attention;
+    assert.equal(on.remeasure, 4, 'and e-none, whose edges the lane measures first');
+    assert.equal(on.remeasureManual, 0);
+  } finally {
+    lane.wholeFile = was;
+  }
 });
 
 test('a held row is in neither re-measure count, nor the CSV', async () => {

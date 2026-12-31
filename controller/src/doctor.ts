@@ -27,7 +27,7 @@ import { checkContent, checkSetup, checkStorage } from './doctor/checks-content.
 // Re-exported so `import * as doctor from './doctor.js'` reaches everything.
 export * from './doctor/types.js';
 export * from './doctor/cache.js';
-export { listDismissed, warningKey, type DismissedWarning } from './doctor/dismissed.js';
+export { listDismissed, warningKey } from './doctor/dismissed.js';
 export { clearNavidromeCache, navidromeConnectivity, ollamaModelPlacement } from './doctor/checks-services.js';
 export { reviewReport } from './doctor/review.js';
 

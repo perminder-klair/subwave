@@ -14,24 +14,40 @@ export default function MusicSources() {
         <p className="bs-eyebrow">WHERE IS YOUR MUSIC?</p>
         <h2>Pick your library.</h2>
         <p>
-          Open <Link href="/admin/music">Admin → Music source</Link> (or the first step of the
+          Open <Link href="/admin/music?tab=source">Admin → Music source</Link> (or the first step of the
           setup wizard) and choose a card:
         </p>
         <ul className="bs-list">
           <li><strong>Navidrome</strong> — the recommended source: the station talks to it directly over the Subsonic API, as it always has. Any Subsonic-compatible server works the same way.</li>
           <li><strong>Jellyfin</strong> — favourites become stars, playlists are shared both ways. Needs the server URL and an API key (Dashboard → API Keys).</li>
-          <li><strong>Plex</strong> — a 10-star rating is a star; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
-          <li><strong>Installed plugins</strong> — any other backend, such as the example <em>Music folder</em> plugin that plays files straight from disk.</li>
+          <li><strong>Plex</strong> — a 10-star rating is a star, playlists are shared both ways; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
+          <li><strong>Installed plugins</strong> — any other backend, such as the example <em>Music folder</em> plugin that plays files straight from disk. One with no playlists of its own still gets them: the station keeps those itself.</li>
           <li><strong>Demo library</strong> — generated tones, no server. Hear the DJ, jingles and mixer working, then connect your real library.</li>
         </ul>
         <p>
           Everything but direct Navidrome is served by the <strong>music router</strong>, a small
           service in the stack (<code className="bs-code-inline">router</code>) that speaks the same
-          API from a <em>source plugin</em>. On a Navidrome station it sits idle. Under{' '}
-          <em>Advanced: route Navidrome through the router, or combine libraries</em> you can serve
-          your own Navidrome through the router, starting from the connection the station already
-          has and keeping every track id, or merge two sources into one station. Nothing is
-          de-duplicated, so an album both servers hold appears twice.
+          API from a <em>source plugin</em>. On a Navidrome station it sits idle.
+        </p>
+        <p>
+          Choosing a card changes nothing on air. The station keeps playing from its current
+          library until you press <em>Switch to …</em> at the bottom of the page, which tests the
+          new source first and tells you what the switch does. A source reading a large library
+          for the first time can take a minute; the test waits for it and shows its progress.
+        </p>
+        <p>
+          A new source does not have to replace your library. <em>Add to my library instead</em>{' '}
+          (or <em>Combine libraries into one station</em>) serves two or more sources as one
+          station. Nothing is de-duplicated, so an album both servers hold appears twice. A music
+          server&rsquo;s playlist only holds that server&rsquo;s tracks, so new playlists on a combined station
+          are kept by the station, where they can mix. Your own
+          Navidrome joins a combined station through the router, starting from the connection the
+          station already has and keeping every track id; the Navidrome card&rsquo;s{' '}
+          <em>Advanced · connection</em> setting does the same for Navidrome alone.
+        </p>
+        <p>
+          After a switch the page offers the way back: the source you left keeps its settings on
+          file, so <em>Switch back to …</em> needs nothing typed again.
         </p>
         <figure className="bs-manual-figure">
           <video
@@ -69,7 +85,7 @@ export default function MusicSources() {
         </p>
         <ul className="bs-list">
           <li>Tracks the new library doesn&rsquo;t have are <strong>kept out of picks, not deleted</strong>, with their tags. Switch back and they return; when you&rsquo;re sure they&rsquo;re gone, press <strong>Remove them</strong> on the Library page.</li>
-          <li>Show playlist pins and playlist recipes point at the old server&rsquo;s playlists, so re-pick those.</li>
+          <li>Show playlist pins and playlist recipes for the old server&rsquo;s playlists stay behind, so re-pick those. They are kept, and work again if you switch back. Playlists kept on the station come along.</li>
         </ul>
         <div className="bs-callout">
           <div className="bs-eyebrow">WHAT A SOURCE CAN DO</div>
@@ -127,6 +143,19 @@ PLEX_TOKEN=…`}</CodeBlock>
           station&rsquo;s router, so read its source before you install it.
         </p>
         <p>
+          The quickest install is from the station itself. In{' '}
+          <Link href="/admin/music?tab=source">Admin → Music source</Link>, open{' '}
+          <em>Install a plugin</em>, paste the plugin&rsquo;s GitHub
+          link and press <em>Fetch for review</em>. Fetching runs nothing: the page shows the
+          plugin&rsquo;s name, version, files and the exact commit to read on GitHub, and it only
+          starts running when you press <em>Install</em> and confirm. If the router refuses it, it
+          is taken out again and any version you already had is put back. This takes the admin
+          password itself (an operator token can&rsquo;t install code), works with public GitHub
+          repositories only, and is off on hosted stations. Set{' '}
+          <code className="bs-code-inline">MUSIC_PLUGIN_INSTALL=off</code> in the root{' '}
+          <code className="bs-code-inline">.env</code> to turn it off on yours.
+        </p>
+        <p>
           On a compose install the CLI does steps 1 and 3 for you. It shows the plugin&rsquo;s manifest
           and files, asks before installing, copies it in as root, rescans, and tells you whether the
           router loaded it, undoing the copy if it didn&rsquo;t:
@@ -170,8 +199,8 @@ subwave source remove emby`}</CodeBlock>
           it needs.
         </p>
         <p>
-          <strong>3. Rescan.</strong> In <Link href="/admin/music">Admin → Music source</Link>, open{' '}
-          <em>Don&rsquo;t see your server?</em> and press <strong>Rescan plugins</strong>. The plugin appears
+          <strong>3. Rescan.</strong> In <Link href="/admin/music?tab=source">Admin → Music source</Link>, open{' '}
+          <em>Install a plugin</em> and press <strong>Rescan plugins</strong>. The plugin appears
           as a card tagged <em>installed</em>, with its settings form. One that fails to load says why there,
           and the Doctor lists it.
         </p>

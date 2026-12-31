@@ -9,7 +9,9 @@ import { router as blocklistRoutes } from './library/blocklist.js';
 import { router as eraRoutes } from './library/era.js';
 import { router as previewRoutes } from './library/preview.js';
 import { router as mixesRoutes } from './library/mixes.js';
+import { router as matchRoutes } from './library/match.js';
 import { router as peaksRoutes } from './library/peaks.js';
+import { router as dbMaintenanceRoutes } from './library/db-maintenance.js';
 
 export const router = express.Router();
 router.use(browseRoutes);
@@ -21,4 +23,6 @@ router.use(blocklistRoutes);
 router.use(eraRoutes);
 router.use(previewRoutes);
 router.use(mixesRoutes);
+router.use(matchRoutes);
 router.use(peaksRoutes);
+router.use(dbMaintenanceRoutes);

@@ -2,10 +2,9 @@
 // skills / personas / shows / stations catalog.
 //
 // The catalog is a JSON index published by the `community` repo (CI-built
-// from per-entry markdown/JSON — see that repo's scripts/build-catalog.mjs). It
-// SUPERSEDES the image-baked controller/src/skills/community + personas/community
-// dirs: a station fetches the live index, so a newly-merged persona/skill/show
-// appears without a controller upgrade.
+// from per-entry markdown/JSON — see that repo's scripts/build-catalog.mjs). A
+// station fetches the live index, so a newly-merged persona/skill/show appears
+// without a controller upgrade.
 //
 // Live-fetch only (the operator's explicit choice): the index is fetched once and
 // memoised on a TTL, degrading to whatever we last held — and to an EMPTY catalog
@@ -13,10 +12,6 @@
 // snapshot to keep in sync. Any failure (unreachable host, non-200, bad JSON,
 // timeout) is swallowed: the accessors never throw, so the admin Community
 // browser is simply empty/stale and the station keeps broadcasting.
-//
-// The entry shapes mirror the previous fs readers verbatim (CommunitySkill /
-// CommunityPersona), so skills/loader.ts + personas/community.ts just delegate
-// here and every route + admin-UI consumer is unchanged. CommunityShow is new.
 
 import { config } from '../config.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -45,7 +40,7 @@ import { FEED_MAX_ITEMS_KEY, FEED_MAX_ITEMS_LIMIT, FEED_URL_KEY, resolveFeedConf
 // free of an import cycle with the loader that delegates to it.
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,48}$/;
 
-// ---- Entry shapes (mirror the previous fs readers) -------------------------
+// ---- Entry shapes ----------------------------------------------------------
 
 export interface CommunitySkill {
   slug: string;

@@ -4,9 +4,11 @@
 
 import { writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { elevenLabsKey, isConfigured } from './elevenlabs.js';
+import { elevenLabsKey, isConfigured, postForAudio } from './elevenlabs.js';
 
 const ENDPOINT = 'https://api.elevenlabs.io/v1/sound-generation';
+// A clip is at most 22s long; this is a stall guard, not a pace.
+const TIMEOUT_MS = 120_000;
 
 // Re-exported for call sites that reach isConfigured through this module.
 export { isConfigured };
@@ -31,17 +33,7 @@ export async function generateSfx(
     body.duration_seconds = Math.min(22, Math.max(0.5, d));
   }
 
-  const res = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs sound-generation failed (${res.status}): ${detail.slice(0, 200)}`);
-  }
-
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await postForAudio(ENDPOINT, { key, body, timeoutMs: TIMEOUT_MS, label: 'ElevenLabs sound-generation' });
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, buf);
   return outPath;

@@ -2,13 +2,16 @@
 // process-local salted IP hash; persist only aggregate counts, never raw IPs or the salt.
 // #1485.
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { config } from '../config.js';
+import { createSerialFileWriter, writeFileAtomicSync } from '../util/atomic-file.js';
+import { setAsideUnreadable } from '../util/set-aside.js';
 
 const STORE_FILE = join(config.stateDir, 'audience.json');
+const writeStore = createSerialFileWriter(STORE_FILE);
 const RETAIN_DAYS = 60;          // how many day-buckets we keep on disk
 const LIST_CAP = 40;             // max distinct keys kept per map (top by count)
 const FLUSH_MS = 20_000;         // dirty-flag flush cadence
@@ -34,6 +37,7 @@ const buckets = new Map<string, DayBucket>();
 // written anywhere, so a stored count can't be reversed to an IP.
 const SALT = randomBytes(16).toString('hex');
 let dirty = false;
+let writing = 0; // async saves in flight, which an exit would lose
 let loaded = false;
 
 function todayUtc(d = new Date()): string {
@@ -84,7 +88,7 @@ function inc(map: Record<string, number>, key: string | undefined | null) {
 // Collapse a raw document.referrer (+ optional UTM) into a single source label.
 // UTM wins when present; multi-host sources (Reddit web/app/old/android-app) are
 // grouped; our own host and empty referrers are "direct".
-export function normalizeReferrer(rawReferrer?: string, utmSource?: string): string {
+function normalizeReferrer(rawReferrer?: string, utmSource?: string): string {
   if (utmSource) return utmSource.toLowerCase().slice(0, 40);
   const raw = (rawReferrer || '').trim();
   if (!raw) return 'direct';
@@ -219,9 +223,7 @@ function capMap(map: Record<string, number>): Record<string, number> {
   return Object.fromEntries(entries);
 }
 
-async function flush(): Promise<void> {
-  if (!dirty) return;
-  dirty = false;
+function serialize(): string {
   // Keep only the most recent RETAIN_DAYS buckets.
   const kept = [...buckets.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -233,11 +235,27 @@ async function flush(): Promise<void> {
     countries: capMap(b.countries),
     paths: capMap(b.paths),
   }));
+  return JSON.stringify({ days }, null, 2);
+}
+
+async function flush(): Promise<void> {
+  if (!dirty) return;
+  dirty = false;
+  writing++;
   try {
-    await writeFile(STORE_FILE, JSON.stringify({ days }, null, 2));
+    await writeStore(serialize());
   } catch {
     dirty = true; // retry on the next tick
+  } finally {
+    writing--;
   }
+}
+
+/** Write what the 20 s flush has not yet, at exit (state-flush.ts). */
+export function flushOnExit(): void {
+  if (!dirty && writing === 0) return;
+  dirty = false;
+  writeFileAtomicSync(STORE_FILE, serialize());
 }
 
 async function load(): Promise<void> {
@@ -262,8 +280,8 @@ async function load(): Promise<void> {
       });
     }
     pruneBuckets(todayUtc());
-  } catch {
-    /* corrupt file — start fresh, the next flush overwrites it */
+  } catch (err) {
+    await setAsideUnreadable(STORE_FILE, '[audience]', err);
   }
 }
 

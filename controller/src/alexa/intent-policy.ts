@@ -287,11 +287,7 @@ export function alexaIntentGroups(): readonly AlexaIntentGroup[] {
   return GROUPS;
 }
 
-export function alexaIntentCapabilities(): readonly AlexaIntentCapability[] {
-  return CAPABILITIES;
-}
-
-export function isAlexaCapabilityAllowed(policy: AlexaIntentPolicy, capability: AlexaCapabilityId): boolean {
+function isAlexaCapabilityAllowed(policy: AlexaIntentPolicy, capability: AlexaCapabilityId): boolean {
   if (REQUIRED_CAPABILITIES.has(capability)) return true;
   return policy.allowed.includes(capability as AlexaIntentPolicyCapabilityId);
 }

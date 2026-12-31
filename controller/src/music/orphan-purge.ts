@@ -14,11 +14,10 @@
 //   is quarantined already gives way to the newer live copy of that same id,
 //   which starts its own grace, so the track never holds less than a week.
 // - A quarantine whose id is in the library again is RELEASED back (the live
-//   slot is free: a quarantine is a move, so exactly one copy exists), and a
-//   complete set stamps the row's stems_at. If a fresh analysis already took
+//   slot is free: a quarantine is a move, so exactly one copy exists). If a fresh analysis already took
 //   the slot the quarantine is superseded and simply ages out — never merged
-//   over the new copy. A release brings blends back, it does not save the
-//   separation (orphan-purge-pure.ts says why).
+//   over the new copy. Nothing mixes from a saved set any more (#2661):
+//   a release only keeps a set the operator has not asked to delete.
 // - Only the SAME AUDIO is released: the stems' tail-meta.json duration must
 //   match the returning row's (sameAudio), or the id may have come back as a
 //   different recording at the same path (#2224). No evidence on either side,
@@ -67,6 +66,7 @@
 //   to an operator's confirm. It still releases what came back, and it stamps
 //   each quarantine's name like the manual one.
 
+import { claimStemCacheGate } from './stem-cache-gate.js';
 import { readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mapPool } from '../util/async-pool.js';
@@ -85,8 +85,6 @@ import {
   TAIL_META,
   type QuarantineEntry,
 } from './orphan-purge-pure.js';
-
-export { IN_FLIGHT_MS };
 
 // Set while a confirmed pass runs; a second confirmed pass is refused.
 let confirmedPassRunning = false;
@@ -201,9 +199,7 @@ async function listDirs(dir: string): Promise<string[]> {
 // The ids a pass counts as the library's. An id rotation commits the new ids
 // first and renames the dirs afterwards, one at a time, and its journal stays
 // open until that is done. So an old id in the journal still owns its dir: read
-// as an orphan it would be quarantined out from under the rename, the track
-// would keep a stems_at with nothing behind it, and absence alone never brings
-// a track back into the backfill. A journal that cannot be read throws, so the
+// as an orphan it would be quarantined out from under the rename. A journal that cannot be read throws, so the
 // pass stops rather than reading that as "nothing is rotating".
 function libraryIds(knownIds: Iterable<string>, rotating = db.pendingIdRotations()): Set<string> {
   return new Set([...knownIds, ...rotating.keys()]);
@@ -227,7 +223,7 @@ async function readsAsStems(dir: string): Promise<boolean> {
  */
 async function walkCacheRoot(root: string, known: ReadonlySet<string>, now: number, inFlightMs: number) {
   const names = (await readdir(root, { withFileTypes: true }))
-    .filter(e => e.isDirectory() && !e.name.startsWith('.'))
+    .filter(e => e.isDirectory() && !e.name.startsWith('.') && !stemCache.STEM_FEATURE_DIRS.has(e.name))
     .map(e => e.name);
   const kept = names.filter(name => known.has(name));
   const unknown = names.filter(name => !known.has(name));
@@ -286,11 +282,14 @@ export async function runOrphanPurge(opts: {
   if (confirmedPassRunning) {
     return { ...emptyReport(false), refused: true, reason: 'another purge pass is running' };
   }
+  const release = claimStemCacheGate();
+  if (!release) return { ...emptyReport(false), refused: true, reason: 'explicit cache cleanup is running' };
   confirmedPassRunning = true;
   try {
     return await purgePass(opts);
   } finally {
     confirmedPassRunning = false;
+    release();
   }
 }
 
@@ -420,7 +419,6 @@ async function purgePass(opts: Parameters<typeof runOrphanPurge>[0]): Promise<Pu
       // Back in the cache it is not quarantined: a stale stamp must not ride
       // along into a later quarantine.
       await rm(path.join(root, name, ORPHANED_AT), { force: true }).catch(() => {});
-      await stampReleasedStems(name);
       report.released.push(name);
     }
     // The ceiling reads as a half-loaded library, and on that reading a release
@@ -489,16 +487,6 @@ async function purgePass(opts: Parameters<typeof runOrphanPurge>[0]): Promise<Pu
     report.deletedCount = toDelete.length;
   }
   return report;
-}
-
-// A released track's row is a new one with no stems_at, so a complete set would
-// otherwise read as owed a separation. Best-effort: a stamp that cannot land
-// costs a backfill run, nothing worse.
-async function stampReleasedStems(id: string): Promise<void> {
-  try {
-    const complete = (await stemCache.hasWindow(id, 'head')) && (await stemCache.hasWindow(id, 'tail'));
-    if (complete) db.stampStemsCached(id);
-  } catch { /* library closed */ }
 }
 
 // Throws when the stamp cannot be written: the move is then undone.

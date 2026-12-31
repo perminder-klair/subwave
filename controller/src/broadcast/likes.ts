@@ -7,7 +7,8 @@ import { existsSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { config } from '../config.js';
-import { createSerialFileWriter } from '../util/atomic-file.js';
+import { createSerialFileWriter, writeFileAtomicSync } from '../util/atomic-file.js';
+import { setAsideUnreadable } from '../util/set-aside.js';
 
 const STORE_FILE = join(config.stateDir, 'likes.json');
 const writeStore = createSerialFileWriter(STORE_FILE);
@@ -18,7 +19,7 @@ const FLUSH_DELAY_MS = 1500;
 // Reserved listener key, not an HMAC: it cannot collide, since a real key is
 // always 24 hex chars. Paired with a synthetic airing key so an operator like is
 // idempotent per song through the same dedup a listener like uses.
-export const OPERATOR_KEY = 'operator';
+const OPERATOR_KEY = 'operator';
 const operatorAiringKey = (songId: string) => `${songId}|operator`;
 const isOperator = (r: LikeRecord) => r.via === 'operator';
 
@@ -48,6 +49,7 @@ let secret = '';
 let loaded = false;
 let loadPromise: Promise<void> | null = null;
 let flushTimer: NodeJS.Timeout | null = null;
+let writing = 0; // async saves in flight, which an exit would lose
 
 function slimTrack(t: any): LikedTrack {
   const out: LikedTrack = { id: String(t.id), title: String(t.title || 'unknown') };
@@ -67,6 +69,19 @@ function airingKeyFor(songId: string, startedAt?: string | null): string {
   return `${songId}|${startedAt || 'unknown'}`;
 }
 
+// Two starts this close are one airing. A play with no queue row yet is keyed on
+// the mixer's timestamp and then on its row's start, which can land tens of
+// seconds later when a slow render holds the drain. No song airs twice this fast.
+const SAME_AIRING_MS = 60_000;
+
+function likedThisAiring(songId: string, startedAt: string | null | undefined, listenerKey: string): boolean {
+  const airingKey = airingKeyFor(songId, startedAt);
+  const at = Date.parse(startedAt || '');
+  // A key with no time in it ('unknown') parses to NaN and matches only itself.
+  return records.some((r) => r.listenerKey === listenerKey && r.songId === songId
+    && (r.airingKey === airingKey || Math.abs(Date.parse(r.airingKey.slice(songId.length + 1)) - at) < SAME_AIRING_MS));
+}
+
 function scheduleFlush() {
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
@@ -82,7 +97,23 @@ function scheduleFlush() {
 // of what still needs writing — music/id-rotation.ts consumes the rotation
 // manifest the moment its remap returns.
 async function flushStrict(): Promise<void> {
-  await writeStore(JSON.stringify({ secret, likes: records }, null, 2));
+  writing++;
+  try {
+    await writeStore(serialize());
+  } finally {
+    writing--;
+  }
+}
+
+function serialize(): string {
+  return JSON.stringify({ secret, likes: records }, null, 2);
+}
+
+/** Write a save still waiting on its debounce, at exit (state-flush.ts). */
+export function flushOnExit(): void {
+  if (!flushTimer && writing === 0) return;
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+  writeFileAtomicSync(STORE_FILE, serialize());
 }
 
 async function flush(): Promise<void> {
@@ -112,8 +143,9 @@ export async function load({ readOnly = false }: { readOnly?: boolean } = {}): P
           (r) => r && typeof r.songId === 'string' && r.track?.id,
         );
       }
-    } catch {
-      /* corrupt file — start fresh, the next flush overwrites it */
+    } catch (err) {
+      // A read-only process owns nothing here: the controller sets it aside.
+      if (!readOnly) await setAsideUnreadable(STORE_FILE, '[likes]', err);
     }
     if (!secret && !readOnly) {
       secret = randomBytes(24).toString('hex');
@@ -220,15 +252,14 @@ export async function recordLike({ track, startedAt, ip }: RecordLikeInput): Pro
   await load();
   const songId = String(track?.id || '');
   if (!songId) return { ok: false, duplicate: false, count: 0 };
-  const airingKey = airingKeyFor(songId, startedAt);
   const listenerKey = listenerKeyFor(ip);
-  if (records.some((r) => r.airingKey === airingKey && r.listenerKey === listenerKey)) {
+  if (likedThisAiring(songId, startedAt, listenerKey)) {
     return { ok: true, duplicate: true, count: countForSong(songId) };
   }
   records.push({
     songId,
     track: slimTrack(track),
-    airingKey,
+    airingKey: airingKeyFor(songId, startedAt),
     listenerKey,
     likedAt: new Date().toISOString(),
   });
@@ -336,10 +367,8 @@ export function likedSongs(): LikedSong[] {
 // Liked-state + count for one airing, from one listener's point of view.
 export async function status({ songId, startedAt, ip }: { songId: string; startedAt?: string | null; ip: string }) {
   await load();
-  const airingKey = airingKeyFor(songId, startedAt);
-  const listenerKey = listenerKeyFor(ip);
   return {
-    liked: records.some((r) => r.airingKey === airingKey && r.listenerKey === listenerKey),
+    liked: likedThisAiring(songId, startedAt, listenerKeyFor(ip)),
     count: countForSong(songId),
   };
 }

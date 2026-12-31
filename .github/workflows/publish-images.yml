@@ -80,6 +80,10 @@ jobs:
           - image: subwave-broadcast
             dockerfile: docker/Dockerfile.broadcast
             platforms: linux/amd64,linux/arm64
+            # Its runtime stage installs Debian's updates, and nothing in the
+            # Dockerfile changes when there are new ones. The Liquidsoap compile
+            # is another stage and stays cached.
+            no_cache_filters: runtime
           - image: subwave-controller
             dockerfile: docker/Dockerfile.controller
             platforms: linux/amd64,linux/arm64
@@ -206,8 +210,10 @@ jobs:
           # hosts (#1099). amd64-only like heavy. Selected by the
           # docker-compose.analyzer-gpu.yml overlay (which also adds the GPU
           # device reservation), not by an .env var; its ANALYZER_CUDA_TAG
-          # picks the build. onnxruntime stays the CPU build — only the
-          # transformers CLAP path and Demucs run on the GPU. Two builds, one
+          # picks the build. CLAP and Demucs run on the GPU. Each build installs
+          # the onnxruntime-gpu wheel matching its CUDA, as subwave-aio-cuda
+          # does (#2567), but only cu128's lets Beat This reach the GPU: cu124's
+          # cannot load its cuDNN and falls back to the CPU. Two builds, one
           # per torch wheel, with the same tag rule as subwave-aio-cuda: cu128
           # is primary and owns :latest.
           - image: subwave-analyzer-cuda
@@ -375,6 +381,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          no-cache-filters: ${{ matrix.no_cache_filters }}
           cache-from: type=gha,scope=${{ matrix.image }}
           # mode=max caches every intermediate layer, which is right for the
           # small images. The cuda build exports NO cache at all: even mode=min

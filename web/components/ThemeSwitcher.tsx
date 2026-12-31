@@ -10,6 +10,7 @@ import { useLiteMode } from '../hooks/useLiteMode';
 import { useClockZone } from '../hooks/useClockZone';
 import { localTimezone, type ClockZone } from '@/lib/clockZone';
 import { useOptionalPlayerFeed } from './player/feedContext';
+import GetTheApps from './GetTheApps';
 import { useThemeSwitcher } from './ThemeProvider';
 import { useSkinSelection } from './skins/SkinContext';
 
@@ -157,7 +158,7 @@ function ClockOption({ zone, active, label, detail, onPick }: ClockOptionProps) 
         <span className={cn('truncate text-[10px] font-bold tracking-[0.14em] uppercase', active && 'text-vermilion')}>
           {label}
         </span>
-        <span className="truncate text-[10px] leading-[1.3] text-muted">{detail}</span>
+        <span className="line-clamp-2 text-[10px] leading-[1.3] text-muted">{detail}</span>
       </span>
     </button>
   );
@@ -271,15 +272,15 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
           className={cn(
             'v3-modal-pop fixed top-1/2 left-1/2 z-50 flex flex-col border border-ink bg-bg text-ink shadow-drawer outline-none',
             '-translate-x-1/2 -translate-y-1/2',
-            // Four skin cards a row want the room; the admin's theme strip alone
+            // Eight skin cards a row want the room; the admin's theme strip alone
             // doesn't. Clamped to the viewport either way: dvh, not vh, because
             // mobile vh counts the space under the browser's toolbars and the
             // centred box overflowed both edges.
-            'max-h-[calc(100dvh-2rem)]',
+            'max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)]',
             showSkins ? 'w-[min(760px,calc(100vw-2rem))]' : 'w-[min(560px,calc(100vw-2rem))]',
           )}
         >
-          <div className="flex items-baseline justify-between gap-3 border-b border-ink px-5 py-3.5">
+          <div className="flex items-baseline justify-between gap-3 border-b border-ink px-5 py-2.5 sm:py-3.5">
             <Dialog.Title className="v3-eyebrow m-0 text-[12px] tracking-[0.3em]">
               Appearance
             </Dialog.Title>
@@ -291,7 +292,7 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
             </Dialog.Close>
           </div>
 
-          <div className="v3-scroll grid flex-1 content-start gap-4 overflow-auto px-4 py-4">
+          <div className="v3-scroll grid flex-1 content-start gap-3.5 overflow-auto px-4 pt-3 pb-3.5">
             <section className="grid gap-1.5">
               <SectionHead
                 label="Theme"
@@ -328,7 +329,7 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
                       onFocus={() => setPeekTheme(t.id)}
                       onBlur={() => setPeekTheme(null)}
                       className={cn(
-                        'v3-focus h-14 max-w-28 flex-[1_0_3.5rem] cursor-pointer snap-start border p-0 transition-[translate,box-shadow] duration-150',
+                        'v3-focus h-12 max-w-28 flex-[1_0_3.5rem] cursor-pointer snap-start border p-0 transition-[translate,box-shadow] duration-150 sm:h-14',
                         isActive
                           ? 'border-vermilion ring-2 ring-vermilion ring-offset-2 ring-offset-bg'
                           : 'border-ink hover:-translate-y-0.5 hover:shadow-[3px_3px_0_0_var(--ink)]',
@@ -362,14 +363,16 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
                     setOpen(false);
                   }}
                 />
-                {/* Each card is the `group` its miniature's motion gates on: it
+                {/* Small enough that all of them show at once, with the sections
+                    below still in view; the readout names the one pointed at.
+                    Each card is the `group` its miniature's motion gates on: it
                     idles until hovered, and the live pick keeps playing. A skin
                     pick swaps the face this menu lives in, so it closes. */}
                 <div
-                  className="grid grid-cols-2 gap-2 px-1 pt-1.5 sm:grid-cols-4"
+                  className="grid grid-cols-4 gap-2 px-1 pt-1.5 sm:grid-cols-8"
                   onPointerLeave={() => setPeekSkin(null)}
                 >
-                  {skinCtx.skins.map((s, i) => {
+                  {skinCtx.skins.map(s => {
                     const isActive = s.id === skinCtx.effectiveId;
                     return (
                       <button
@@ -396,23 +399,19 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
                             isActive ? 'border-vermilion bg-[var(--accent-soft)]' : 'border-ink bg-field',
                           )}
                         >
-                          {SkinPreview && <SkinPreview id={s.id} />}
+                          {/* The miniatures are drawn in fixed pixels for a card
+                              twice this wide, so they are scaled, not squeezed. */}
+                          <span className="absolute top-0 left-0 block size-[200%] origin-top-left scale-50">
+                            {SkinPreview && <SkinPreview id={s.id} />}
+                          </span>
                         </span>
-                        <span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
-                          {isActive && (
-                            <span className="size-1.5 shrink-0 rounded-full bg-vermilion" aria-hidden="true" />
+                        <span
+                          className={cn(
+                            'block w-full truncate px-1 py-1 text-center text-[9px] font-bold tracking-[0.04em] uppercase',
+                            isActive && 'text-vermilion',
                           )}
-                          <span
-                            className={cn(
-                              'truncate text-[10px] font-bold tracking-[0.14em] uppercase',
-                              isActive && 'text-vermilion',
-                            )}
-                          >
-                            {s.name}
-                          </span>
-                          <span className="ml-auto shrink-0 font-mono text-[8px] font-bold tracking-[0.14em] text-muted">
-                            {String(i + 1).padStart(2, '0')}
-                          </span>
+                        >
+                          {s.name}
                         </span>
                       </button>
                     );
@@ -422,83 +421,89 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
               </section>
             )}
 
-            {/* Like lite mode, the clock is this browser's choice, so no reset.
-                Booth stamps, the clock line and "last on air" follow it; the
-                schedule keeps station hours (lib/clockZone.ts). */}
-            {showClock && (
-              <section className="grid gap-1.5">
-                <div className="border-b border-soft-border px-1 pb-1">
-                  <span id="appearance-clock" className="v3-eyebrow text-[10px] tracking-[0.3em]">Times</span>
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-labelledby="appearance-clock"
-                  className="mx-1 mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2"
-                >
-                  <ClockOption
-                    zone="station"
-                    active={clockZone === 'station'}
-                    label="Station time"
-                    detail={
-                      stationTz
-                        ? `${zoneCity(stationTz)} · matches what the DJ says`
-                        : 'Matches what the DJ says'
-                    }
-                    onPick={setClockZone}
-                  />
-                  <ClockOption
-                    zone="local"
-                    active={clockZone === 'local'}
-                    label="My local time"
-                    detail={
-                      localTz && stationTz === localTz
-                        ? `${zoneCity(localTz)} · same as the station`
-                        : localTz
-                          ? `${zoneCity(localTz)} · your device's clock`
-                          : "Your device's clock"
-                    }
-                    onPick={setClockZone}
-                  />
-                </div>
-              </section>
-            )}
+            {/* Two settings of this browser's own, side by side where there is room. */}
+            <div className={cn('grid gap-4', showClock && 'sm:grid-cols-[2fr_1fr]')}>
+              {/* Like lite mode, the clock is this browser's choice, so no reset.
+                  Booth stamps, the clock line and "last on air" follow it; the
+                  schedule keeps station hours (lib/clockZone.ts). */}
+              {showClock && (
+                <section className="flex flex-col gap-1.5">
+                  <div className="flex border-b border-soft-border px-1 pb-1">
+                    <span id="appearance-clock" className="v3-eyebrow text-[10px] tracking-[0.3em]">Times</span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby="appearance-clock"
+                    className="mx-1 mt-1.5 grid flex-1 grid-cols-2 gap-2"
+                  >
+                    <ClockOption
+                      zone="station"
+                      active={clockZone === 'station'}
+                      label="Station time"
+                      detail={
+                        stationTz
+                          ? `${zoneCity(stationTz)} · matches what the DJ says`
+                          : 'Matches what the DJ says'
+                      }
+                      onPick={setClockZone}
+                    />
+                    <ClockOption
+                      zone="local"
+                      active={clockZone === 'local'}
+                      label="My local time"
+                      detail={
+                        localTz && stationTz === localTz
+                          ? `${zoneCity(localTz)} · same as the station`
+                          : localTz
+                            ? `${zoneCity(localTz)} · your device's clock`
+                            : "Your device's clock"
+                      }
+                      onPick={setClockZone}
+                    />
+                  </div>
+                </section>
+              )}
 
-            {/* Lite mode belongs to this browser, not the station, so its heading
-                carries no reset. The menu stays open so the listener sees the
-                blur and motion drop away behind it. */}
-            <section className="grid gap-1.5">
-              <div className="border-b border-soft-border px-1 pb-1">
-                <span className="v3-eyebrow text-[10px] tracking-[0.3em]">Performance</span>
-              </div>
-              <button
-                type="button"
-                aria-pressed={lite}
-                onClick={() => setLite(!lite)}
-                className={cn(
-                  'v3-focus mx-1 mt-1.5 flex cursor-pointer items-center gap-2.5 border px-3 py-2 text-left transition-colors duration-150',
-                  lite
-                    ? 'border-vermilion bg-[var(--accent-soft)]'
-                    : 'border-ink bg-bg hover:bg-[var(--overlay)]',
-                )}
-              >
-                <Zap className={cn('h-4 w-4 shrink-0', lite ? 'text-vermilion' : 'text-muted')} aria-hidden="true" />
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate text-[10px] font-bold tracking-[0.14em] uppercase">Lite mode</span>
-                  <span className="truncate text-[10px] leading-[1.3] text-muted">
-                    Drops blur and animation, for low-power screens
-                  </span>
-                </span>
-                <span
+              {/* Lite mode belongs to this browser, not the station, so its heading
+                  carries no reset. The menu stays open so the listener sees the
+                  blur and motion drop away behind it. */}
+              <section className="flex flex-col gap-1.5">
+                <div className="flex border-b border-soft-border px-1 pb-1">
+                  <span className="v3-eyebrow text-[10px] tracking-[0.3em]">Performance</span>
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={lite}
+                  onClick={() => setLite(!lite)}
                   className={cn(
-                    'shrink-0 font-mono text-[9px] font-bold tracking-[0.2em] uppercase',
-                    lite ? 'text-vermilion' : 'text-muted',
+                    'v3-focus mx-1 mt-1.5 flex flex-1 cursor-pointer items-center gap-2.5 border px-3 py-2 text-left transition-colors duration-150',
+                    lite
+                      ? 'border-vermilion bg-[var(--accent-soft)]'
+                      : 'border-ink bg-bg hover:bg-[var(--overlay)]',
                   )}
-                  aria-hidden="true"
                 >
-                  {lite ? 'On' : 'Off'}
-                </span>
-              </button>
-            </section>
+                  <Zap className={cn('h-4 w-4 shrink-0', lite ? 'text-vermilion' : 'text-muted')} aria-hidden="true" />
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="truncate text-[10px] font-bold tracking-[0.14em] uppercase">Lite mode</span>
+                    <span className="line-clamp-2 text-[10px] leading-[1.3] text-muted">
+                      Drops blur and animation, for low-power screens
+                    </span>
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 font-mono text-[9px] font-bold tracking-[0.2em] uppercase',
+                      lite ? 'text-vermilion' : 'text-muted',
+                    )}
+                    aria-hidden="true"
+                  >
+                    {lite ? 'On' : 'Off'}
+                  </span>
+                </button>
+              </section>
+            </div>
+
+            {/* The admin has its own Listen menu for these. */}
+            {variant === 'player' && <GetTheApps />}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

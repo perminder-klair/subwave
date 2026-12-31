@@ -51,7 +51,7 @@ export function isListenerRequest(row: Omit<EditRow, 'qid'>): boolean {
 }
 
 /** The AI's own pick: what Auto keeps in place. */
-export function isAiPick(row: Omit<EditRow, 'qid'>): boolean {
+function isAiPick(row: Omit<EditRow, 'qid'>): boolean {
   return row.aiPicked === true && !isListenerRequest(row) && row.operator !== true && !row.steer;
 }
 

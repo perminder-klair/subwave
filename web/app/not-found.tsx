@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import DeadAirFigure from '@/components/landing/DeadAirFigure';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 import { AnimatedLink } from '@/components/ui/animated-link';
 
 // The site-wide 404, catching unmatched URLs and any `notFound()` without a
 // closer not-found.tsx. Without this file Next serves its own bare 404 inside
 // the root layout, which carries no masthead of its own — so this page supplies
-// the Masthead + bs-paper + StationFooter trio the other shells use.
+// the Masthead + bs-paper + DialFooter trio the other shells use.
 
 export default function NotFound() {
   return (
@@ -43,8 +43,8 @@ export default function NotFound() {
 
           <DeadAirFigure className="mx-auto w-full max-w-[30rem] pb-8" />
         </article>
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }

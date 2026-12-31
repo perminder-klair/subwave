@@ -11,7 +11,7 @@
 import { SAMPLE_CAP } from './map-placement.js';
 
 export const MIN_VECTORS = 50; // below this a projection is noise
-export const STALE_FRACTION = 0.05;
+const STALE_FRACTION = 0.05;
 export const STALE_ABS = 50;
 
 export interface ProjectionMeta {
@@ -56,7 +56,7 @@ export function isStale(vectors: number, meta: ProjectionMeta | null, algo: stri
 // old generation and 28.3k did not; 40k fitted in 1,536 MB and not in 1,024
 // MB. 52 KB keeps every point on the safe side: 1,024 MB gives 20.1k and
 // 1,536 MB gives 30.2k.
-export const BYTES_PER_FIT_VECTOR = 52 * 1024;
+const BYTES_PER_FIT_VECTOR = 52 * 1024;
 export const MIN_SAMPLE = 5_000;
 // v8's heap_size_limit is the old generation plus the young generation's
 // reserve, 3 x the max semi-space, 64 MB by default on Node 24: the flag's
@@ -64,7 +64,7 @@ export const MIN_SAMPLE = 5_000;
 // long-lived forest lives in the old generation, so the young reserve is taken
 // off before dividing. A host that sets --max-semi-space-size moves this; an
 // over-estimate only makes the sample smaller.
-export const YOUNG_GEN_BYTES = 192 * 1024 * 1024;
+const YOUNG_GEN_BYTES = 192 * 1024 * 1024;
 // SUBWAVE_MAP_HEAP_MB is raised to this. Below it even the minimum sample plus
 // loading every vector would not fit: 512 MB fits a 10k sample, and measured,
 // placed a 60k library (#2314 review).

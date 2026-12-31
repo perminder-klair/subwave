@@ -8,6 +8,7 @@
 // lyrics_external: what LRCLIB answered for a track, hit or miss, so the
 // station asks about each track once rather than on every play.
 import { requireDb } from './handle.js';
+import { offMapWrite } from './map-token.js';
 
 export function getLyricOffset(trackId: string): number {
   if (!trackId) return 0;
@@ -65,7 +66,7 @@ export function getExternalLyrics(trackId: string): ExternalLyrics | null {
 }
 
 export function setExternalLyrics(trackId: string, answer: Omit<ExternalLyrics, 'checkedAt'>, checkedAt = new Date()): void {
-  requireDb().prepare(
+  offMapWrite(() => requireDb().prepare(
     `INSERT INTO lyrics_external (track_id, source, synced_lrc, plain_text, instrumental, external_id, checked_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(track_id) DO UPDATE SET
@@ -83,5 +84,5 @@ export function setExternalLyrics(trackId: string, answer: Omit<ExternalLyrics, 
     answer.instrumental ? 1 : 0,
     answer.externalId,
     checkedAt.toISOString(),
-  );
+  ));
 }

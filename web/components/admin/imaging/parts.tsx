@@ -23,7 +23,7 @@ export function PanelBox({ children, className }: { children: ReactNode; classNa
 
 export function PanelHead({ label, right }: { label: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-separator-strong px-[18px] py-[13px]">
+    <div className="flex items-center justify-between gap-3 border-b border-separator-strong bg-bar px-[18px] py-[13px]">
       <MonoLabel>{label}</MonoLabel>
       {right && <div className="flex items-center gap-2">{right}</div>}
     </div>

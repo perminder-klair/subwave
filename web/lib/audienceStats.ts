@@ -140,7 +140,7 @@ export function timeTicks(t0: number, t1: number): AxisTick[] {
 // History is one row per wall-clock minute, and the controller skips a minute
 // it could not read so an outage stays a gap (broadcast/listeners.ts). The chart
 // honours that by breaking the line wherever rows are further apart than this.
-export const SAMPLE_GAP_MS = 5 * 60_000;
+const SAMPLE_GAP_MS = 5 * 60_000;
 
 export function splitAtGaps(series: TimedCount[], gapMs = SAMPLE_GAP_MS): TimedCount[][] {
   const runs: TimedCount[][] = [];

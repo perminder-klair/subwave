@@ -3,7 +3,7 @@
 // version must degrade to null rather than throw a query.
 
 import type { ExplicitStatus, MoodPoolRecord, MoodPoolRow, EnergyPoolRecord, EnergyPoolRow, TrackKeyRange, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
-import { parseBeatGridProvenance } from '../../schemas/beat-grid.js';
+import { beatGridSourceSchema, parseBeatGridProvenance } from '../../schemas/beat-grid.js';
 import { parseOutroVocalJson, parseTailVocalRangesJson, parseVocalRangesJson } from '../lyric-vocal.js';
 import { parseLoudnessCurve } from '../loudness-curve.js';
 import { storedYearUntrusted } from '../era-suspect.js';
@@ -45,6 +45,8 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     model: row.model,
     taggedAt: row.tagged_at,
     taggedMeasured: row.tagged_measured == null ? null : !!row.tagged_measured,
+    tailBpm: row.tail_bpm ?? null,
+    headBpm: row.head_bpm ?? null,
     bpm: row.bpm ?? null,
     musicalKey: row.musical_key ?? null,
     introMs: row.intro_ms ?? null,
@@ -61,7 +63,7 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     keyRanges: row.key_ranges_json ? parseKeyRanges(row.key_ranges_json) : null,
     audioMoods: row.audio_moods ? safeParseArray(row.audio_moods) : [],
     audioDescriptors: row.audio_descriptors ? safeParseArray(row.audio_descriptors) : [],
-    outro: row.outro_json ? parseOutroJson(row.outro_json) : null,
+    outro: row.outro_json ? parseOutroJson(row.outro_json, row.tail_bpm) : null,
     ...parseOutroVocalJson(row.outro_json),
     leadSilenceMs: row.lead_silence_ms ?? null,
     tailSilenceMs: row.tail_silence_ms ?? null,
@@ -76,7 +78,7 @@ export function rowToTrack(row: TrackRow): TrackRecord {
 }
 
 // Parse an outro_json column into TrackOutro or null. Malformed → null.
-export function parseOutroJson(s: string): TrackOutro | null {
+export function parseOutroJson(s: string, tailBpm?: number | null): TrackOutro | null {
   try {
     const v = JSON.parse(s);
     const startMs = Number(v?.startMs);
@@ -102,15 +104,18 @@ export function parseOutroJson(s: string): TrackOutro | null {
     // missing or malformed (a bad point would shift every later one).
     const loudnessCurve = parseLoudnessCurve(v?.loudnessCurve);
     const gridProvenance = parseBeatGridProvenance(v?.gridProvenance);
+    const from = v?.blendRetag && beatGridSourceSchema.safeParse(v.blendRetag.from).data;
+    const to = v?.blendRetag && beatGridSourceSchema.safeParse(v.blendRetag.to).data;
     return {
       startMs: Math.round(startMs),
       ending,
       lufs: Number.isFinite(v?.lufs) ? v.lufs : null,
-      bpm: Number.isFinite(v?.bpm) ? v.bpm : null,
+      bpm: tailBpm ?? (Number.isFinite(v?.bpm) ? v.bpm : null),
       beats: msList(v?.beats),
       bars: msList(v?.bars),
       vocalRanges,
       ...(loudnessCurve ? { loudnessCurve } : {}),
+      ...(from && to ? { blendRetag: { from, to } } : {}),
       ...(gridProvenance ? { gridProvenance } : {}),
     };
   } catch {

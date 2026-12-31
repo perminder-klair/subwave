@@ -50,7 +50,7 @@ const FIELD_OPTIONS: Array<{ value: RuleField; label: string; hint: string }> = 
   { value: 'artist', label: 'Artist name', hint: "exact name match against every act credited on a track, so it also blocks tracks they're only featured on — acts joined by & or , stay separate. For one specific artist, the row action is more precise" },
   { value: 'album', label: 'Album name', hint: 'exact name match' },
   { value: 'title', label: 'Track title', hint: 'exact title match' },
-  { value: 'playlist', label: 'Playlist', hint: 'blocks every member of the selected Navidrome playlists' },
+  { value: 'playlist', label: 'Playlist', hint: 'blocks every member of the selected playlists' },
 ];
 
 // The RHF-bound shape of one rule form: blockRuleSchema's OUTPUT, which also
@@ -169,7 +169,7 @@ export function BlockRulesCard({ onChanged }: { onChanged?: () => void }) {
     key: settingsKeys.detail(),
     path: '/settings',
   });
-  const playlistsQuery = useAdminQuery<Array<{ id: string; name: string; songCount: number | null }>>({
+  const playlistsQuery = useAdminQuery<Array<{ id: string; name: string; songCount: number | null; source?: string }>>({
     key: libraryKeys.rulePlaylists(),
     path: '/dj/playlists',
     parse: raw => (raw as { results?: Array<{ id: string; name: string; songCount: number | null }> })
@@ -437,7 +437,7 @@ export function BlockRulesCard({ onChanged }: { onChanged?: () => void }) {
                     <div className="field">
                       <Label {...aria.labelledByProps}>Playlists</Label>
                       {playlists.length === 0 ? (
-                        <div className="field-hint">No Navidrome playlists found (or Navidrome unreachable) — reopen this dialog to retry.</div>
+                        <div className="field-hint">No playlists found (or the music server is unreachable) — reopen this dialog to retry.</div>
                       ) : (
                         <div {...aria.groupProps} className="grid max-h-44 gap-1 overflow-auto">
                           {playlists.map(pl => (
@@ -453,6 +453,7 @@ export function BlockRulesCard({ onChanged }: { onChanged?: () => void }) {
                               />
                               <span className="truncate">{pl.name}</span>
                               {pl.songCount != null && <span className="mono-num text-[10px] text-muted">{pl.songCount}</span>}
+                              {pl.source === 'station' && <span className="text-[10px] text-muted">station</span>}
                             </label>
                           ))}
                         </div>

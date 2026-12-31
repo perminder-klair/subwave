@@ -13,7 +13,7 @@ interface ListenersSectionProps extends SectionProps {
 
 /**
  * What listeners leave behind: hearts (and whether they steer the DJ) and the
- * station-wide scrobbles. Used to be two tabs, Likes and Scrobbling.
+ * station-wide scrobbles.
  */
 export function ListenersSection(props: ListenersSectionProps) {
   const { data, form, busy, saveSettings, fieldErrors } = props;

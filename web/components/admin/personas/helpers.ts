@@ -1,6 +1,6 @@
 import type { DjPromptPreset, FormState, Persona, SettingsResponse } from './types';
 import {
-  AVATAR_TARGET_PX, DICEBEAR_STYLES, DIAL_NEUTRAL,
+  AVATAR_TARGET_PX, DIAL_NEUTRAL, type WinkfoldPack,
   CHATTERBOX_VOICE_RE, POCKET_TTS_VOICE_RE,
 } from './constants';
 import { CLOUD_PROVIDER_ENV_KEY, cloudProviderLabel } from '../tts/cloudProviderMeta';
@@ -179,21 +179,56 @@ export function initialsFor(name: string): string {
   return ((first[0] ?? '') + (last[0] ?? '')).toUpperCase() || '?';
 }
 
-export async function fetchDicebearAvatar(): Promise<string> {
-  const style = DICEBEAR_STYLES[Math.floor(Math.random() * DICEBEAR_STYLES.length)];
-  const seed = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  // admin-query-imperative: random-avatar-download
-  const res = await fetch(
-    `https://api.dicebear.com/9.x/${style}/png?seed=${encodeURIComponent(seed)}&size=${AVATAR_TARGET_PX}`,
-  );
-  if (!res.ok) throw new Error(`DiceBear fetch failed (${res.status})`);
-  const blob = await res.blob();
-  return await new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = () => reject(r.error || new Error('failed to read DiceBear PNG'));
-    r.readAsDataURL(blob);
+// The seed for the persona's `roll`th Generate press: the name alone first, so a
+// persona's first face is always the same one, then the name plus the roll for
+// a different face on each further press.
+export function winkfoldSeed(persona: { id: string; name: string }, roll: number): string {
+  const base = persona.name.trim() || persona.id;
+  return roll > 0 ? `${base} ${roll}` : base;
+}
+
+// Draws a Winkfold avatar as a still (motion off) and rasterises it to the same
+// 512×512 WebP an upload becomes, so the controller, the app, lock-screen
+// artwork and persona bundles see an ordinary image. The package is loaded on
+// the first press only: it carries every pack's artwork.
+//
+// Each pack keeps its own framing (`shape: 'auto'`): `square` crops a Profiles
+// head to a close-up. Pixels and Stamps leave transparent edges in every shape,
+// which a JPEG fallback would turn black, so the square is filled first with a
+// pale tint of the avatar's own colour.
+export async function generateWinkfoldAvatar(pack: WinkfoldPack, seed: string): Promise<string> {
+  const { renderAvatarSvg, resolveAvatar, tintColor } = await import('@winkfold/avatars/core');
+  const options = { name: seed, variant: pack, shape: 'auto' } as const;
+  const svg = renderAvatarSvg({
+    ...options,
+    size: AVATAR_TARGET_PX,
+    motion: 'off',
+    embedStyles: true,
   });
+  const backdrop = tintColor(resolveAvatar(options).color, 0.7);
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = AVATAR_TARGET_PX;
+    canvas.height = AVATAR_TARGET_PX;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas 2d context unavailable');
+    ctx.fillStyle = backdrop;
+    ctx.fillRect(0, 0, AVATAR_TARGET_PX, AVATAR_TARGET_PX);
+    ctx.drawImage(img, 0, 0, AVATAR_TARGET_PX, AVATAR_TARGET_PX);
+    // Same encoding as fileToAvatarDataUrl: a PNG data URL would pass the
+    // controller's 600 KB JSON cap, and a canvas without WebP falls back to JPEG.
+    const webp = canvas.toDataURL('image/webp', 0.9);
+    return webp.startsWith('data:image/webp')
+      ? webp
+      : canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 // Resize + center-crop to a square client-side, so no server-side image

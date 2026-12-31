@@ -79,7 +79,8 @@ function LlmPanel({ llm }: { llm: LlmStats }) {
         right={(llm.provider || llm.activeModel) && (
           <>
             {llm.provider && <Pill>{llm.provider}</Pill>}
-            {llm.activeModel && <Pill tone="accent">{llm.activeModel}</Pill>}
+            {llm.activeModel && <Pill tone="accent" title={llm.legModel ? 'The model the picks run on' : undefined}>{llm.legModel ? `picks · ${llm.activeModel}` : llm.activeModel}</Pill>}
+            {llm.legModel && <Pill title="The leg's own model: every call without its own model">{llm.legModel}</Pill>}
           </>
         )}
       />

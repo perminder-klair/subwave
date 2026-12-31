@@ -72,12 +72,12 @@ export function fitKnnIndices(umap: unknown, n: number): number[][] {
 }
 
 // The heap the child is given, in MB (0 = Node's default).
-export function childHeapSetting(): number {
+function childHeapSetting(): number {
   return childHeapMb(envInt('SUBWAVE_MAP_HEAP_MB', 0, { min: 0 }));
 }
 
 // The fit size this process's heap can take (map-projection-policy.ts).
-export function defaultSampleCap(): number {
+function defaultSampleCap(): number {
   return fitSampleCap(v8.getHeapStatistics().heap_size_limit);
 }
 
@@ -265,7 +265,7 @@ export function projectionStatus(): ProjectionStatus {
 // How long a run's end waits for 'close' after 'exit' before it is recorded
 // with the output it has. 'close' comes once the pipes drain, normally within
 // milliseconds; something still holding a pipe open must not wedge the slot.
-export const RUN_END_CLOSE_GRACE_MS = 10_000;
+const RUN_END_CLOSE_GRACE_MS = 10_000;
 const LOG_LINES = 40;
 
 /**

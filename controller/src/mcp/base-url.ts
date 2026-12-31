@@ -19,7 +19,7 @@ const PROBE_TIMEOUT_MS = 1500;
 /** True when `base` answers GET /health with the controller's JSON status. */
 export async function answersAsController(base: string): Promise<boolean> {
   try {
-    const res = await fetchWithTimeout(`${base}/health`, { timeoutMs: PROBE_TIMEOUT_MS });
+    const res = await fetchWithTimeout(`${base}/health`, { timeoutMs: PROBE_TIMEOUT_MS, bodyDeadline: true });
     if (!res.ok) return false;
     const body = (await res.json()) as unknown;
     return typeof (body as { status?: unknown })?.status === "string";

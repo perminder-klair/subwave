@@ -111,8 +111,8 @@ export function RosterTable<R>({
                   className={cn(
                     'caption border-b border-ink px-2 py-1.5 whitespace-nowrap',
                     // Sticky so the header survives a long roster scrolling
-                    // under it; the card background masks the rows.
-                    'sticky top-0 z-[1] bg-[var(--card-bg)]',
+                    // under it; the bar's opaque fill masks the rows.
+                    'sticky top-0 z-[1] bg-bar',
                     c.align === 'right' && 'text-right',
                     c.align === 'center' && 'text-center',
                     c.className,

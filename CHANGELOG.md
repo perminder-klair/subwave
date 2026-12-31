@@ -12,6 +12,418 @@
   independent. Operators who already reconfigured profiles under #1777 must
   mark those profiles before upgrading. See [upgrade and recovery steps](docs/multi-station.md#upgrading-existing-profiles).
 
+## [1.41.0](https://github.com/perminder-klair/subwave/compare/v1.40.0...v1.41.0) (2026-12-29)
+
+
+### Features
+
+* **webhooks:** say which station sent a payload ([#2810](https://github.com/perminder-klair/subwave/issues/2810)) ([24545d2](https://github.com/perminder-klair/subwave/commit/24545d2cd9e77a3ad5f3f7caec69d52c33ad0d9f))
+
+
+### Bug Fixes
+
+* **admin:** refresh Mixing Desk beat markers after grid preparation ([#2885](https://github.com/perminder-klair/subwave/issues/2885)) ([382cdc0](https://github.com/perminder-klair/subwave/commit/382cdc0f340b73d02f031119b446d595c2fa25b9))
+* **analyzer:** map beats in a file with a tag after its last frame, and say why one fails ([#2567](https://github.com/perminder-klair/subwave/issues/2567)) ([#2891](https://github.com/perminder-klair/subwave/issues/2891)) ([17f5731](https://github.com/perminder-klair/subwave/commit/17f5731f0433d572a884f5b10e8db9697d7e82f5))
+* **dj:** send artist names in every non-Latin script to the writer on announce links ([#2893](https://github.com/perminder-klair/subwave/issues/2893)) ([5b32873](https://github.com/perminder-klair/subwave/commit/5b328730e623e0b4b3732c29eb84b737ece005cf))
+* **picker:** look past the nearest sound-alikes for a way out of a genre run ([#2892](https://github.com/perminder-klair/subwave/issues/2892)) ([1633f90](https://github.com/perminder-klair/subwave/commit/1633f90d2bf73640a5f9549c7ded59f641546623))
+* **skills:** a now-playing dig on DuckDuckGo asks for the song by name ([#2757](https://github.com/perminder-klair/subwave/issues/2757)) ([#2896](https://github.com/perminder-klair/subwave/issues/2896)) ([8d00b6c](https://github.com/perminder-klair/subwave/commit/8d00b6c8d1d5996613b97b5eaba50412de46809e))
+* **skills:** a skill with nothing fetched airs nothing ([#2757](https://github.com/perminder-klair/subwave/issues/2757)) ([#2890](https://github.com/perminder-klair/subwave/issues/2890)) ([aa882e1](https://github.com/perminder-klair/subwave/commit/aa882e1d983c0049796ec218cbb696cd20853215))
+* **tts:** replace ElevenLabs preset voices that are expiring or renamed ([#2888](https://github.com/perminder-klair/subwave/issues/2888)) ([f2189b3](https://github.com/perminder-klair/subwave/commit/f2189b35c379eabb14a6ade84ba905c24f07f6b9))
+
+
+### Performance
+
+* **web:** draw the stem dial flat, so it keeps up on low-end phones ([#2887](https://github.com/perminder-klair/subwave/issues/2887)) ([a8738a1](https://github.com/perminder-klair/subwave/commit/a8738a11f547f4eaf971ffd4669056cc95422902))
+
+
+### Documentation
+
+* **tts:** run Chatterbox on an Apple Silicon Mac's GPU ([#2813](https://github.com/perminder-klair/subwave/issues/2813)) ([952980f](https://github.com/perminder-klair/subwave/commit/952980fee6c50a9b3f32d21b800ca262dab4ac98)), closes [#2409](https://github.com/perminder-klair/subwave/issues/2409)
+
+
+### Build
+
+* **broadcast:** apply Debian updates to the runtime image ([#2687](https://github.com/perminder-klair/subwave/issues/2687)) ([192af42](https://github.com/perminder-klair/subwave/commit/192af421e28357e3f3086c51d0ce78692e18dba1))
+
+## [1.40.0](https://github.com/perminder-klair/subwave/compare/v1.39.0...v1.40.0) (2026-12-27)
+
+
+### Features
+
+* **admin:** drag the Mixing Desk playhead to sync the timeline ([#2753](https://github.com/perminder-klair/subwave/issues/2753)) ([5c09b36](https://github.com/perminder-klair/subwave/commit/5c09b3673d5092eb7998c28d1935d122226f0d28))
+* **admin:** pages slide in the direction you went ([#2774](https://github.com/perminder-klair/subwave/issues/2774)) ([041ac37](https://github.com/perminder-klair/subwave/commit/041ac37a009f151357b7ad67c40d40b271d65e58))
+* **admin:** redesign sign-in, warn before a lockout, and keep the page you opened ([#2789](https://github.com/perminder-klair/subwave/issues/2789)) ([92dd296](https://github.com/perminder-klair/subwave/commit/92dd2967f83b493d24a1bbc9f8552559dab147f7))
+* **admin:** show a blend inside the Mixing Desk's waveform, without moving the page ([#2809](https://github.com/perminder-klair/subwave/issues/2809)) ([6921e24](https://github.com/perminder-klair/subwave/commit/6921e24bdbbdc452ee61ac873dd681d29cd3d6b6))
+* **admin:** undo, redo and copy a day on the schedule ([#2825](https://github.com/perminder-klair/subwave/issues/2825)) ([9b14031](https://github.com/perminder-klair/subwave/commit/9b14031eb23646973e0a57b4d2f058ca2767d831))
+* **analyzer:** Improve Librosa BPM accuracy for all stations and add Library BPM Analysis ([#2643](https://github.com/perminder-klair/subwave/issues/2643)) ([7b14d13](https://github.com/perminder-klair/subwave/commit/7b14d13748dcb7bed9bc33cd8402ff02b6ac2fd2))
+* **axo:** play lyrics on AXO-1's lid, halve its repainting, and rest the speakers in silence ([#2831](https://github.com/perminder-klair/subwave/issues/2831)) ([e47bf9b](https://github.com/perminder-klair/subwave/commit/e47bf9b25ed1e2bb76f8294ae1e87b68439d0c53))
+* **bpm:** accept a Hybrid BPM suggestion, and undo it by itself ([#2874](https://github.com/perminder-klair/subwave/issues/2874)) ([1cca594](https://github.com/perminder-klair/subwave/commit/1cca594e628e751acd51901d079a4da86f24bcf5))
+* **bpm:** check Basic BPM readings against the beat grid ([#2867](https://github.com/perminder-klair/subwave/issues/2867)) ([c68abb8](https://github.com/perminder-klair/subwave/commit/c68abb8f2ab07c3582679703f2ffc8db90aab579))
+* **dash:** a Stop speech button ends what the DJ is saying ([#2761](https://github.com/perminder-klair/subwave/issues/2761)) ([d7bc068](https://github.com/perminder-klair/subwave/commit/d7bc068913e39530251c8a57aa50071b69d2cd1c)), closes [#2759](https://github.com/perminder-klair/subwave/issues/2759)
+* **personas:** DJ mode gets its own section, and you can hear it ([#2778](https://github.com/perminder-klair/subwave/issues/2778)) ([236e12e](https://github.com/perminder-klair/subwave/commit/236e12e1e70daceb56276dc81d35e0af22e0a41b))
+* **picker:** the DJ leans towards close tempos while Stem Blend is on ([#2781](https://github.com/perminder-klair/subwave/issues/2781)) ([77c1b37](https://github.com/perminder-klair/subwave/commit/77c1b379e4bca39cdad0683896fc822a90bb6b8a))
+* **playlists:** the station keeps its own playlists, on any music source ([#2762](https://github.com/perminder-klair/subwave/issues/2762)) ([f6dad86](https://github.com/perminder-klair/subwave/commit/f6dad8691c39986407c5d88208da7868cc44d20b))
+* **stems:** a station can try Stem Beats before Stem Blend ([#2842](https://github.com/perminder-klair/subwave/issues/2842)) ([3b95aa1](https://github.com/perminder-klair/subwave/commit/3b95aa1bd34330858d502d887c41191ded39debf))
+* **stems:** a tempo-matched blend reads bars through misplaced bar marks ([#2773](https://github.com/perminder-klair/subwave/issues/2773)) ([6072b60](https://github.com/perminder-klair/subwave/commit/6072b608ed1e4a0ef0b8ef886071b41e18beb632)), closes [#2661](https://github.com/perminder-klair/subwave/issues/2661)
+* **stems:** a tempo-matched blend steps past an unsteady intro or outro ([#2770](https://github.com/perminder-klair/subwave/issues/2770)) ([03f3ba9](https://github.com/perminder-klair/subwave/commit/03f3ba97e1d633f7be4c1e47d69b4aa80185acc8)), closes [#2661](https://github.com/perminder-klair/subwave/issues/2661)
+* **stems:** bring Stem Beats back as the backup for a Stem Blend ([#2805](https://github.com/perminder-klair/subwave/issues/2805)) ([b046ae4](https://github.com/perminder-klair/subwave/commit/b046ae4e2748db0dcfc4356a9e58ed8c7c142943))
+* **stems:** hand a Stem Blend over between two lines, not across them ([#2840](https://github.com/perminder-klair/subwave/issues/2840)) ([73168fc](https://github.com/perminder-klair/subwave/commit/73168fcf53758c9cda2c467e29fe237107077141))
+* **stems:** hand over between singers at half and double tempo ([#2860](https://github.com/perminder-klair/subwave/issues/2860)) ([8378bd8](https://github.com/perminder-klair/subwave/commit/8378bd8c9d48a9ff65274fcab94313cc6e9c6cac))
+* **stems:** one Stem mixes switch in place of the Legacy and New Style options ([#2793](https://github.com/perminder-klair/subwave/issues/2793)) ([77edf01](https://github.com/perminder-klair/subwave/commit/77edf01321f7a372cb5065c44c0fbe623b605264)), closes [#2661](https://github.com/perminder-klair/subwave/issues/2661)
+* **stems:** optional tempo match for the New Style Stem Blend ([#2765](https://github.com/perminder-klair/subwave/issues/2765)) ([a998b6d](https://github.com/perminder-klair/subwave/commit/a998b6dac6c6ddced68a53a7f65f108e990e8be7))
+* **stems:** swap the bass on one bar line in a Stem Blend ([#2800](https://github.com/perminder-klair/subwave/issues/2800)) ([17db3aa](https://github.com/perminder-klair/subwave/commit/17db3aa7885027cbe74361230ba889c070563878))
+* **stems:** tempo-matched blends swap the singers and hold their volume ([#2776](https://github.com/perminder-klair/subwave/issues/2776)) ([74df16e](https://github.com/perminder-klair/subwave/commit/74df16e83d09ddf6bd2d22f9943b243f48a8863c)), closes [#2661](https://github.com/perminder-klair/subwave/issues/2661)
+* **stems:** wider tempo-matched blends, and a fallback that says why ([#2772](https://github.com/perminder-klair/subwave/issues/2772)) ([39f87d1](https://github.com/perminder-klair/subwave/commit/39f87d1739851a566eca58b3df09938cd8bff261)), closes [#2661](https://github.com/perminder-klair/subwave/issues/2661)
+* **themes:** optional admin field and outline colours ([#2760](https://github.com/perminder-klair/subwave/issues/2760)) ([087b121](https://github.com/perminder-klair/subwave/commit/087b121ee9669fbda56a2bd7a67e6945bdae6743))
+* **web:** a record shows a stem change ring by ring, on the Mixing Desk, the Stems page and the landing page ([#2783](https://github.com/perminder-klair/subwave/issues/2783)) ([367d8b3](https://github.com/perminder-klair/subwave/commit/367d8b30ae79cc45a0ebe04a132cc7ca4241efed))
+* **web:** a shorter Studio page that closes on the app itself ([#2846](https://github.com/perminder-klair/subwave/issues/2846)) ([f90c032](https://github.com/perminder-klair/subwave/commit/f90c032fa802b8b37378bc214620880104ad8868))
+* **web:** AXO-1 shows the cover and lyrics, follows the kick, and costs less to run ([#2832](https://github.com/perminder-klair/subwave/issues/2832)) ([7d37aa8](https://github.com/perminder-klair/subwave/commit/7d37aa89300dc241e74fcc85572efc7e2873ce77))
+* **web:** calmer Classic header and stage, and no more clipped titles ([#2850](https://github.com/perminder-klair/subwave/issues/2850)) ([d507db7](https://github.com/perminder-klair/subwave/commit/d507db7954db17e3cf84742e35c2945640f68584))
+* **web:** focus mode for the Classic skin, the song on air as a record ([#2827](https://github.com/perminder-klair/subwave/issues/2827)) ([9523d8f](https://github.com/perminder-klair/subwave/commit/9523d8f541f7618e7df897b140c3424b61d77d28))
+* **web:** Google Analytics without cookies, and Studio page click events ([#2849](https://github.com/perminder-klair/subwave/issues/2849)) ([49f140a](https://github.com/perminder-klair/subwave/commit/49f140acffdfaedd68f87308e9ce05f02154b868))
+* **web:** plainer landing page, and analytics events for its main actions ([#2844](https://github.com/perminder-klair/subwave/issues/2844)) ([0e9e646](https://github.com/perminder-klair/subwave/commit/0e9e6460f4453b11855a1ebc202cceba7fb35c4e))
+* **web:** press kit page at /press, and fresh screenshots across the site ([#2838](https://github.com/perminder-klair/subwave/issues/2838)) ([cc7de8b](https://github.com/perminder-klair/subwave/commit/cc7de8b2eddd57c661a602024eff0a6c32586e03))
+* **web:** rebuild the Cloud page around what each plan takes off your hands ([#2848](https://github.com/perminder-klair/subwave/issues/2848)) ([f1305dc](https://github.com/perminder-klair/subwave/commit/f1305dc00948bc77c335d2d6f8115f43286db5db))
+* **web:** rebuild the stations page as a world receiver ([#2856](https://github.com/perminder-klair/subwave/issues/2856)) ([06892fa](https://github.com/perminder-klair/subwave/commit/06892fa1c6ab1ab421b8f5ccaeceec682b7bd10c))
+* **web:** redo the Platter skin as one record cut from the song ([#2833](https://github.com/perminder-klair/subwave/issues/2833)) ([b75739d](https://github.com/perminder-klair/subwave/commit/b75739dbc8a75e1d81089dec426697c7708e5bce))
+* **web:** show the phone app on the Studio page, and give the Desk its full width ([#2855](https://github.com/perminder-klair/subwave/issues/2855)) ([06c5787](https://github.com/perminder-klair/subwave/commit/06c57876e152b7bed0f052c56c1e77609407531c))
+* **web:** Unit SW-9's fader picks levels, wave or lyrics, and the DJ takes over the window ([#2826](https://github.com/perminder-klair/subwave/issues/2826)) ([0d7153e](https://github.com/perminder-klair/subwave/commit/0d7153ec3f64a14b46b48db891971fed477ac11e))
+
+
+### Bug Fixes
+
+* **admin:** line Broadcast and Listeners up with Steer and Takeover ([#2748](https://github.com/perminder-klair/subwave/issues/2748)) ([029ad2e](https://github.com/perminder-klair/subwave/commit/029ad2e09cf60d4740c4927fb85fe730e33389e2))
+* **admin:** list a blend's stages in order on the Mixing Desk, and poll it once ([#2808](https://github.com/perminder-klair/subwave/issues/2808)) ([baa470b](https://github.com/perminder-klair/subwave/commit/baa470b642f255da5c4c910281f021c3c5928929))
+* **admin:** make the schedule readable, and fit the whole week on the page ([#2823](https://github.com/perminder-klair/subwave/issues/2823)) ([2e9e138](https://github.com/perminder-klair/subwave/commit/2e9e138e9e588d8bda805a02fcddf8b160166b63))
+* **admin:** move the Mixing Desk's glass handle off the waveform ([#2768](https://github.com/perminder-klair/subwave/issues/2768)) ([b60d1df](https://github.com/perminder-klair/subwave/commit/b60d1df177f69f9e67c812f24e3b3a8dff8f097c))
+* **admin:** open a blend's parts by themselves every time, and caption the record again ([#2822](https://github.com/perminder-klair/subwave/issues/2822)) ([64ddfdf](https://github.com/perminder-klair/subwave/commit/64ddfdf6f40cbdf081479e85c33fdd90169a2e06))
+* **analyzer:** read an MP4 with a trailing index to its end ([#2782](https://github.com/perminder-klair/subwave/issues/2782)) ([#2791](https://github.com/perminder-klair/subwave/issues/2791)) ([00e8ab9](https://github.com/perminder-klair/subwave/commit/00e8ab9a090dfe1437d8b5c228b2a1763c1aa491))
+* **bpm:** save Hybrid increases short of a double ([#2875](https://github.com/perminder-klair/subwave/issues/2875)) ([4b8e2a9](https://github.com/perminder-klair/subwave/commit/4b8e2a9c2fbb8716c02a1489f36f92c502d3012c))
+* **config:** use the default when a numeric env var is mistyped ([#2812](https://github.com/perminder-klair/subwave/issues/2812)) ([6023025](https://github.com/perminder-klair/subwave/commit/602302540b54e25db4f3311ba3182a8b5df91853))
+* **dash:** show Stop speech only while the DJ is talking, and fill the Broadcast card ([#2820](https://github.com/perminder-klair/subwave/issues/2820)) ([c6eac28](https://github.com/perminder-klair/subwave/commit/c6eac28dd0d5383deff34b960de4598df7c4dda6))
+* **deps:** clear npm audit and refresh in-range packages in web and controller ([#2797](https://github.com/perminder-klair/subwave/issues/2797)) ([7db6cb8](https://github.com/perminder-klair/subwave/commit/7db6cb8deaef9312b07970a0d1f059b8688044a7))
+* **dj:** drop "half six" and "just after 10" from prompt memory ([#2859](https://github.com/perminder-klair/subwave/issues/2859)) ([cb523f9](https://github.com/perminder-klair/subwave/commit/cb523f95df1b3640544a1398b555c58e36795424))
+* **dj:** keep the clock time out of idents and prompt memory ([#2777](https://github.com/perminder-klair/subwave/issues/2777)) ([03d46e6](https://github.com/perminder-klair/subwave/commit/03d46e66828039e44521b7437687aabd0a766986)), closes [#2763](https://github.com/perminder-klair/subwave/issues/2763)
+* **dj:** repeat the no-request rule after a show's brief, and say when a request has no name ([#2780](https://github.com/perminder-klair/subwave/issues/2780)) ([c13ca95](https://github.com/perminder-klair/subwave/commit/c13ca952ba8acc3b59e95ed578143584f2329b18)), closes [#2644](https://github.com/perminder-klair/subwave/issues/2644)
+* **library:** fold the tidying tools into one Tidy up tab ([#2877](https://github.com/perminder-klair/subwave/issues/2877)) ([6000758](https://github.com/perminder-klair/subwave/commit/600075877fdf81bb5de5e3d3c88b2d683b9503cb))
+* **library:** only the controller creates library.db, and it notices when its open file is gone ([#2785](https://github.com/perminder-klair/subwave/issues/2785)) ([f72114a](https://github.com/perminder-klair/subwave/commit/f72114aad36f7044acb2a09a30d406be2c3a2409))
+* **likes:** take a like for the song still being heard, once per airing ([#2843](https://github.com/perminder-klair/subwave/issues/2843)) ([0bf81e9](https://github.com/perminder-klair/subwave/commit/0bf81e9a792c754569860006b006712b20cb3ea7))
+* **llm:** a done the recovery run wrote as text answers at once ([#2775](https://github.com/perminder-klair/subwave/issues/2775)) ([23a9f72](https://github.com/perminder-klair/subwave/commit/23a9f722ed974ef6da713b607159c7accfca38ab))
+* **llm:** an agentic pick answers on its last native step instead of searching there ([#2806](https://github.com/perminder-klair/subwave/issues/2806)) ([4ae06d9](https://github.com/perminder-klair/subwave/commit/4ae06d9f4689fda8f9fc64d39b126f4e607b99a4)), closes [#2795](https://github.com/perminder-klair/subwave/issues/2795)
+* **llm:** correct selection prompts that disagreed with the code ([#2858](https://github.com/perminder-klair/subwave/issues/2858)) ([7e76449](https://github.com/perminder-klair/subwave/commit/7e7644944bc7923dc76826906dac16e76cb0efe0))
+* **llm:** keep a detected Ollama through an outage, and read its leaked done call ([#2575](https://github.com/perminder-klair/subwave/issues/2575)) ([#2754](https://github.com/perminder-klair/subwave/issues/2754)) ([12bc48f](https://github.com/perminder-klair/subwave/commit/12bc48f3e8d5b004e1312bbdc4de575f80d27d3c))
+* **mixer:** a skip no longer cuts off speech on air ([#2750](https://github.com/perminder-klair/subwave/issues/2750)) ([#2752](https://github.com/perminder-klair/subwave/issues/2752)) ([38cc6bc](https://github.com/perminder-klair/subwave/commit/38cc6bc0296ecd935cfa65dba86eccd124a3ee21))
+* **onboarding:** a re-run of the wizard changes only what you changed ([#2790](https://github.com/perminder-klair/subwave/issues/2790)) ([869e2d1](https://github.com/perminder-klair/subwave/commit/869e2d164a93c22c1ff9d922366c8a3507dd147a))
+* **onboarding:** hold the wizard on a library with no music in it ([#2807](https://github.com/perminder-klair/subwave/issues/2807)) ([d5ee5f0](https://github.com/perminder-klair/subwave/commit/d5ee5f036ff21b5e18e52341742016668f61942b))
+* **onboarding:** keep answers on reload, and four smaller wizard fixes ([#2804](https://github.com/perminder-klair/subwave/issues/2804)) ([320032a](https://github.com/perminder-klair/subwave/commit/320032abf25e151188cf4d16bc74ffacbbfcba97))
+* **onboarding:** keep the station name, place and DJ entered in the wizard ([#2788](https://github.com/perminder-klair/subwave/issues/2788)) ([982cf44](https://github.com/perminder-klair/subwave/commit/982cf44d963c59b014cbd983222998b51cccc9d9)), closes [#2787](https://github.com/perminder-klair/subwave/issues/2787)
+* **onboarding:** test the music connection before going on ([#2803](https://github.com/perminder-klair/subwave/issues/2803)) ([4f4b022](https://github.com/perminder-klair/subwave/commit/4f4b0220303a08fc98f89c3ee01fe4f440d7b7d4))
+* **player:** time a track through its stem clips ([#2841](https://github.com/perminder-klair/subwave/issues/2841)) ([da77692](https://github.com/perminder-klair/subwave/commit/da776929212c4e7e1f7b2de904bda7295091544f))
+* **playlists:** only the controller creates playlists.db, and it notices when its open file is gone ([#2798](https://github.com/perminder-klair/subwave/issues/2798)) ([b980baf](https://github.com/perminder-klair/subwave/commit/b980baf25c75569ac9f80a9e524cff10330e3542)), closes [#2794](https://github.com/perminder-klair/subwave/issues/2794)
+* **queue:** a skip never lands on the waiting stem blend ([#2879](https://github.com/perminder-klair/subwave/issues/2879)) ([46c2234](https://github.com/perminder-klair/subwave/commit/46c22347510fdab6b8a4b4d7c972293d204664c0))
+* **request:** match one act of a joint credit in the direct lane too ([#2819](https://github.com/perminder-klair/subwave/issues/2819)) ([76be093](https://github.com/perminder-klair/subwave/commit/76be093a8081effa5c67ff407d6d9dfffac25442))
+* **requests:** refuse a repeat by song, not only by track id ([#2828](https://github.com/perminder-klair/subwave/issues/2828)) ([2f46736](https://github.com/perminder-klair/subwave/commit/2f467365b05fc00731bf253c1aaee03cf196c2c4))
+* **request:** stop telling listeners a song the library holds is missing ([#2818](https://github.com/perminder-klair/subwave/issues/2818)) ([d3a2550](https://github.com/perminder-klair/subwave/commit/d3a2550e2d0900efa2fc2ac3ff94c01d6c6ec3fb))
+* **settings:** accept model ids up to 256 characters ([#2738](https://github.com/perminder-klair/subwave/issues/2738)) ([#2751](https://github.com/perminder-klair/subwave/issues/2751)) ([6ed1706](https://github.com/perminder-klair/subwave/commit/6ed17063eecd8e6f0824f89958ffcc8a6461b3ae))
+* **skills:** keep a worktree's station data outside the worktree, and tear its stack down first ([#2786](https://github.com/perminder-klair/subwave/issues/2786)) ([e7fa932](https://github.com/perminder-klair/subwave/commit/e7fa932c10d688b7794abd71443e03dfd9fba2cc))
+* **skills:** only the admin password can trust a skill's code ([#2862](https://github.com/perminder-klair/subwave/issues/2862)) ([8d33e65](https://github.com/perminder-klair/subwave/commit/8d33e654b6eefdd9e12e94f522204439c54c1571))
+* **skills:** word a segment for where it lands on the track on air ([#2756](https://github.com/perminder-klair/subwave/issues/2756)) ([#2779](https://github.com/perminder-klair/subwave/issues/2779)) ([b480a75](https://github.com/perminder-klair/subwave/commit/b480a75abf7cc403b388a4afde10af414a8a6e6f))
+* **stems:** count a mix clip on the way when timing the next pick ([#2839](https://github.com/perminder-klair/subwave/issues/2839)) ([e178533](https://github.com/perminder-klair/subwave/commit/e17853378e60f4e7ee0910b8e7fdd0168efbbc16))
+* **stems:** hand over early when the outgoing music stops, and stretch both songs at once ([#2817](https://github.com/perminder-klair/subwave/issues/2817)) ([c3bc089](https://github.com/perminder-klair/subwave/commit/c3bc089a3fe07bb985f75c63f37ce438bd25a55f))
+* **stems:** keep beds and live mic breaks out of the middle of a stem blend ([#2799](https://github.com/perminder-klair/subwave/issues/2799)) ([#2802](https://github.com/perminder-klair/subwave/issues/2802)) ([f8e6486](https://github.com/perminder-klair/subwave/commit/f8e6486ebbc4c8c69215b7aa30491cf0cdcb7b32))
+* **stems:** keep Stem Blend eligible after an accepted size-changing retag ([#2863](https://github.com/perminder-klair/subwave/issues/2863)) ([0394a78](https://github.com/perminder-klair/subwave/commit/0394a78a743149238b1d0ac4d205b1f67a2c2248))
+* **stems:** line up the kicks in a tempo-matched Stem Blend ([#2769](https://github.com/perminder-klair/subwave/issues/2769)) ([f47e3a2](https://github.com/perminder-klair/subwave/commit/f47e3a26e79a874b321cee819599ed13672c87be))
+* **stems:** match tempos on the beat grid, and look further for a steady beat ([#2784](https://github.com/perminder-klair/subwave/issues/2784)) ([30f32de](https://github.com/perminder-klair/subwave/commit/30f32dea3e334d3e240e4073fd4737556ffdb0aa))
+* **stems:** pick a held track's successor before a short track ahead of it starts ([#2829](https://github.com/perminder-klair/subwave/issues/2829)) ([9ba3eec](https://github.com/perminder-klair/subwave/commit/9ba3eec8037b31cae90155163ac04de540def001))
+* **stems:** repair historical tail provenance without changing BPM ([#2864](https://github.com/perminder-klair/subwave/issues/2864)) ([e2a0a71](https://github.com/perminder-klair/subwave/commit/e2a0a719d55111155d1621e6d8b866a3ace1b2ce))
+* **stems:** repair mismatched Blend tails during pair preparation ([#2865](https://github.com/perminder-klair/subwave/issues/2865)) ([52af315](https://github.com/perminder-klair/subwave/commit/52af3155995d44971b91934dd96adbab34308501))
+* **stems:** say why a blend is plain, and stop retrying behind a stem mix ([#2852](https://github.com/perminder-klair/subwave/issues/2852)) ([a34540c](https://github.com/perminder-klair/subwave/commit/a34540c880b92973bfa2763bf75817e4927f2422))
+* **stems:** the clip verifier no longer times silence as kicks ([#2771](https://github.com/perminder-klair/subwave/issues/2771)) ([b7f0860](https://github.com/perminder-klair/subwave/commit/b7f086037aab9d9545f6bfe02907e76bbb21a66b))
+* **stems:** wait for a short analyzer job instead of dropping the Stem Blend ([#2868](https://github.com/perminder-klair/subwave/issues/2868)) ([9c8968b](https://github.com/perminder-klair/subwave/commit/9c8968bf4eb90d557cc396864007e17296e81e2f))
+* **tts:** speak through a Fish Audio model that takes no custom speed ([#2834](https://github.com/perminder-klair/subwave/issues/2834)) ([6de6df9](https://github.com/perminder-klair/subwave/commit/6de6df9b9f954765de6f4298b19c082e4a3c0826)), closes [#2814](https://github.com/perminder-klair/subwave/issues/2814)
+* **web:** a slim Listen button in the header, and a landing hero on one grid ([#2853](https://github.com/perminder-klair/subwave/issues/2853)) ([015f2f3](https://github.com/perminder-klair/subwave/commit/015f2f35849eb1bf0845170b1a72a750e0de8d16))
+* **web:** cut the admin clock down to the dial and the time ([#2878](https://github.com/perminder-klair/subwave/issues/2878)) ([7309843](https://github.com/perminder-klair/subwave/commit/730984307181b3bb99e7d0a146f04affe541f90d))
+* **web:** keep the footer's own-site links in the browser ([#2851](https://github.com/perminder-klair/subwave/issues/2851)) ([c8877c7](https://github.com/perminder-klair/subwave/commit/c8877c74ba2de69d57feebf19cf503089cecce81))
+* **web:** keep the site header on one row at tablet widths ([#2854](https://github.com/perminder-klair/subwave/issues/2854)) ([f24f973](https://github.com/perminder-klair/subwave/commit/f24f973e6bc31c846a2ff4a9304c53f1c102ca0e))
+* **web:** smooth landing scroll, a header that stays, and sleeves for the sample map ([#2758](https://github.com/perminder-klair/subwave/issues/2758)) ([f52dd60](https://github.com/perminder-klair/subwave/commit/f52dd60448af4f6e9eb60a897af3d338b3041e91))
+* **web:** stop cutting the landing skyline's rings, and give it real parallax ([#2847](https://github.com/perminder-klair/subwave/issues/2847)) ([defd17a](https://github.com/perminder-klair/subwave/commit/defd17a77fedce7be027825b0b25a82633b7485d))
+* **web:** the admin fits a phone ([#2766](https://github.com/perminder-klair/subwave/issues/2766)) ([15432a6](https://github.com/perminder-klair/subwave/commit/15432a6f6e51dc91f097dcf023c158d072be6532))
+
+
+### Performance
+
+* **debug:** send the Debug page only what changed ([#2873](https://github.com/perminder-klair/subwave/issues/2873)) ([003b11f](https://github.com/perminder-klair/subwave/commit/003b11f6cc79c4ea029d38a65a14a2a7e2c02810))
+* **observatory:** stop rebuilding the map every time a track airs ([#2871](https://github.com/perminder-klair/subwave/issues/2871)) ([8b6b84a](https://github.com/perminder-klair/subwave/commit/8b6b84a719f38b73cbccc5798ec9d453013d387d))
+* **player:** let the tune-in ring rest ([#2872](https://github.com/perminder-klair/subwave/issues/2872)) ([049020b](https://github.com/perminder-klair/subwave/commit/049020b25ab03bb4d0f573c26a6b274bdc1b47ae))
+* **web:** let the admin clock, AXO and TTY rest ([#2876](https://github.com/perminder-klair/subwave/issues/2876)) ([ff16ea1](https://github.com/perminder-klair/subwave/commit/ff16ea1603ad405e3bf75b69843b8511e34e1da2))
+* **web:** let the admin rest when nothing is happening ([#2869](https://github.com/perminder-klair/subwave/issues/2869)) ([4a31737](https://github.com/perminder-klair/subwave/commit/4a31737c9ab8964bff4995f774ba9ae4f2bcda5b))
+* **web:** stop sending every theme's fonts to every page ([#2870](https://github.com/perminder-klair/subwave/issues/2870)) ([d42b8ae](https://github.com/perminder-klair/subwave/commit/d42b8aeca48ee6d5a72687fa24dfd2ed580e486a))
+* **web:** stop the landing page and player drawing at rest ([#2861](https://github.com/perminder-klair/subwave/issues/2861)) ([2769e28](https://github.com/perminder-klair/subwave/commit/2769e28125331f04427aa6697415cadbc39c373c))
+
+
+### Documentation
+
+* **library-db:** correct a comment that said foreign_keys is off ([#2830](https://github.com/perminder-klair/subwave/issues/2830)) ([5790f89](https://github.com/perminder-klair/subwave/commit/5790f89f4f1fb3c535d5c5fd40a5267a274294e5))
+* **news:** let the singer finish, the 1.40 dispatch with its film ([#2881](https://github.com/perminder-klair/subwave/issues/2881)) ([ed9c79a](https://github.com/perminder-klair/subwave/commit/ed9c79af3bad77ff913be8d7ef995951e289fa84))
+* **news:** put your ear to the glass, a dispatch on the Glass skin with its film ([#2746](https://github.com/perminder-klair/subwave/issues/2746)) ([845dd6f](https://github.com/perminder-klair/subwave/commit/845dd6f0e73b9afe69619880baf28b0fe87931d8))
+* **news:** take the desk, a dispatch on the Studio with its film ([#2745](https://github.com/perminder-klair/subwave/issues/2745)) ([ecb7b9e](https://github.com/perminder-klair/subwave/commit/ecb7b9ec33e50e51abf4f9c2765149bc2002d1cf))
+* **setup:** give the desktop app an equal place in the setup guide ([#2845](https://github.com/perminder-klair/subwave/issues/2845)) ([210c085](https://github.com/perminder-klair/subwave/commit/210c0850f4073240a06ae388726d4fa761e252c6))
+* **web:** the privacy page covers the microphone, the Studio, visits and likes ([#2764](https://github.com/perminder-klair/subwave/issues/2764)) ([8050304](https://github.com/perminder-klair/subwave/commit/80503049fe140ee97e7f09205e88fc6271995e38))
+
+
+### Refactors
+
+* **stems:** read the one Stem mixes switch everywhere ([#2661](https://github.com/perminder-klair/subwave/issues/2661)) ([#2824](https://github.com/perminder-klair/subwave/issues/2824)) ([fa9958e](https://github.com/perminder-klair/subwave/commit/fa9958ec6a169de63f5052b1883f3030d441e5b1))
+* **stems:** remove the Legacy blend and pick-time stems ([#2661](https://github.com/perminder-klair/subwave/issues/2661)) ([#2796](https://github.com/perminder-klair/subwave/issues/2796)) ([81e3dbf](https://github.com/perminder-klair/subwave/commit/81e3dbf7eb4c4a1dd9ea28b84d8cc89c6e879ca3))
+* **stems:** stop saving stems for whole tracks ([#2661](https://github.com/perminder-klair/subwave/issues/2661)) ([#2821](https://github.com/perminder-klair/subwave/issues/2821)) ([8f9b3b7](https://github.com/perminder-klair/subwave/commit/8f9b3b78b7d3f66b8d9e6f81bcc8a9ae74aa872f))
+
+## [1.39.0](https://github.com/perminder-klair/subwave/compare/v1.38.0...v1.39.0) (2026-12-22)
+
+
+### Features
+
+* **admin:** explain stems, and show whether they work on your station ([#2725](https://github.com/perminder-klair/subwave/issues/2725)) ([4d375b3](https://github.com/perminder-klair/subwave/commit/4d375b34d5891a699205fa44e5a634be556782f0))
+* **admin:** give dialog bars and section titles a fill, and refresh the input fields ([#2730](https://github.com/perminder-klair/subwave/issues/2730)) ([f411145](https://github.com/perminder-klair/subwave/commit/f411145fa443bca63eec8f4a6a3e593c9e82c85e))
+* **admin:** make Manual voice DJ a talk desk, beside the booth log ([#2737](https://github.com/perminder-klair/subwave/issues/2737)) ([c71aa26](https://github.com/perminder-klair/subwave/commit/c71aa26166881976ebaf72d8d981dad527986d9a))
+* **beat-grid:** a model register, so a model upgrade never drops stored grids ([#2678](https://github.com/perminder-klair/subwave/issues/2678)) ([1db9671](https://github.com/perminder-klair/subwave/commit/1db9671fd693b17a528279de0d65aa4c0cba891d))
+* **imaging:** give running stations the bundled starter sounds, once ([#2732](https://github.com/perminder-klair/subwave/issues/2732)) ([a007c67](https://github.com/perminder-klair/subwave/commit/a007c67e0dd07a42c4ad335bd95203fe51268ea1))
+* **imaging:** new bundled sounds for new and running stations ([#2728](https://github.com/perminder-klair/subwave/issues/2728)) ([b56077e](https://github.com/perminder-klair/subwave/commit/b56077e66154f8730df2305719fcae68091df9e6))
+* **library:** add a 25 ms level series for waveforms that show hits ([#2691](https://github.com/perminder-klair/subwave/issues/2691)) ([#2697](https://github.com/perminder-klair/subwave/issues/2697)) ([17b2394](https://github.com/perminder-klair/subwave/commit/17b23941b754c744da45abdae98bddcd78e17e7b))
+* **library:** ask again for original years no source knew ([#2681](https://github.com/perminder-klair/subwave/issues/2681)) ([#2695](https://github.com/perminder-klair/subwave/issues/2695)) ([39cf509](https://github.com/perminder-klair/subwave/commit/39cf50964b3197d46cc8f3a442682755efe36c04))
+* **library:** one counts readout and a tidier jobs board ([#2731](https://github.com/perminder-klair/subwave/issues/2731)) ([9d90a42](https://github.com/perminder-klair/subwave/commit/9d90a42cc81a3f2950d33c550b54243743dc36e5))
+* **mic:** talk over the music, the live mic with no hold ([#2684](https://github.com/perminder-klair/subwave/issues/2684)) ([#2692](https://github.com/perminder-klair/subwave/issues/2692)) ([4c52e20](https://github.com/perminder-klair/subwave/commit/4c52e209df3f34c404962c65baeec6e29701bc9d))
+* **tagger:** ask the LLM again, after the analysis, about new tracks it could not tell ([#2662](https://github.com/perminder-klair/subwave/issues/2662)) ([1147a3a](https://github.com/perminder-klair/subwave/commit/1147a3a1b6293486545b62cd5ccea6516a4c1b41))
+* **tts:** add PocketTTS official language selection and expanded voices ([#2667](https://github.com/perminder-klair/subwave/issues/2667)) ([4e49c35](https://github.com/perminder-klair/subwave/commit/4e49c35842290d1a72aaa4fa97ebb1a5ea35b975))
+* **web:** a public changelog, set as a player-piano roll ([#2708](https://github.com/perminder-klair/subwave/issues/2708)) ([92979ad](https://github.com/perminder-klair/subwave/commit/92979ad192dd3cbcd0c8a76c41c4a450fcb581ad))
+* **web:** glass touches in the admin, a tidier Dash, and the apps in the player's Appearance menu ([#2703](https://github.com/perminder-klair/subwave/issues/2703)) ([37a2868](https://github.com/perminder-klair/subwave/commit/37a2868b92239d6cea58383c8fda55ea00c04f22))
+* **web:** make DJ Doc a 3D figure that looks at things, and show it on the landing page ([#2727](https://github.com/perminder-klair/subwave/issues/2727)) ([e4f9d68](https://github.com/perminder-klair/subwave/commit/e4f9d68415857b717a5eae83bd47a6b49dd16cd5))
+* **web:** pick the voice the Test corrections sample is spoken in ([#2675](https://github.com/perminder-klair/subwave/issues/2675)) ([#2690](https://github.com/perminder-klair/subwave/issues/2690)) ([3643308](https://github.com/perminder-klair/subwave/commit/3643308118b4fb1be53512e993da7571a6155fca))
+* **web:** redesign the landing page, add the Studio and download pages, set the news as a newspaper ([#2566](https://github.com/perminder-klair/subwave/issues/2566)) ([e72e263](https://github.com/perminder-klair/subwave/commit/e72e263ce2a201de02595314eef035e2deb8d9a7))
+* **web:** show SUB/WAVE beside the version in the admin sidebar ([#2712](https://github.com/perminder-klair/subwave/issues/2712)) ([d0fd8b6](https://github.com/perminder-klair/subwave/commit/d0fd8b65e0158795d414a0c3f018ec3143cf618f))
+* **web:** skin knobs, dials and faders work with mouse, touchpad and touch ([#2729](https://github.com/perminder-klair/subwave/issues/2729)) ([c7cb6ee](https://github.com/perminder-klair/subwave/commit/c7cb6ee815de806b4742781e6a1803e5444d1edd))
+* **web:** the classic skin's deck glows with the waveform ([#2726](https://github.com/perminder-klair/subwave/issues/2726)) ([3cdc27c](https://github.com/perminder-klair/subwave/commit/3cdc27c1e47c5a7cb4db917c2b349a9220a6dced))
+
+
+### Bug Fixes
+
+* **admin:** keep a Mixing Desk decode going while a page still waits for it ([#2734](https://github.com/perminder-klair/subwave/issues/2734)) ([3004b4c](https://github.com/perminder-klair/subwave/commit/3004b4c566ebf328e9f109ff7291b246340b5c2a))
+* **admin:** restore Mixing Desk workflow and clarify stem waveforms ([#2672](https://github.com/perminder-klair/subwave/issues/2672)) ([c7fb937](https://github.com/perminder-klair/subwave/commit/c7fb937cf61b5eb7446e5b125772b7b5654bfdbc))
+* **analyzer:** library scans and improve Stem Beats preparation performance ([#2723](https://github.com/perminder-klair/subwave/issues/2723)) ([3bde616](https://github.com/perminder-klair/subwave/commit/3bde616bbe7f1366749029c67e62dc7ab6cc1536))
+* **broadcast:** resume after Stop stream, and keep handoffs alive through a bad read ([#2698](https://github.com/perminder-klair/subwave/issues/2698)) ([4072dc1](https://github.com/perminder-klair/subwave/commit/4072dc1309f4b431b91d900417c134d35d28c590))
+* **broadcast:** use native chained Ogg metadata for Opus and remove oggIcyMetadata toggle ([#2648](https://github.com/perminder-klair/subwave/issues/2648)) ([ba0f287](https://github.com/perminder-klair/subwave/commit/ba0f287bc760bc221632262fb9f6d0d7225913a5))
+* **cli:** make failures fail, restarts take effect and --help safe ([#2704](https://github.com/perminder-klair/subwave/issues/2704)) ([d149b02](https://github.com/perminder-klair/subwave/commit/d149b023a9da2240417ed5baf1c82dd6571a251f))
+* **controller:** an EPIPE on a child's stdin fails the line, not the controller ([#2714](https://github.com/perminder-klair/subwave/issues/2714)) ([27151b7](https://github.com/perminder-klair/subwave/commit/27151b70df283b942f13ec3f1624c4abd9818344)), closes [#2711](https://github.com/perminder-klair/subwave/issues/2711)
+* **controller:** hold upstream deadlines over the reply body ([#2699](https://github.com/perminder-klair/subwave/issues/2699)) ([edd0216](https://github.com/perminder-klair/subwave/commit/edd0216ebac42e3c9d6c45dfe6dc2895ad815f1b))
+* **controller:** keep state saves through a restart and a torn file ([#2700](https://github.com/perminder-klair/subwave/issues/2700)) ([07e0eb1](https://github.com/perminder-klair/subwave/commit/07e0eb18231c575e0d5c1ac82bc504a574fd4caf))
+* **desk:** decode a track that has only a loudness curve when asked to ([#2735](https://github.com/perminder-klair/subwave/issues/2735)) ([#2736](https://github.com/perminder-klair/subwave/issues/2736)) ([9494f9d](https://github.com/perminder-klair/subwave/commit/9494f9df9858aea34d72b3e64d2e85d1ad328021))
+* **dj:** keep the clock time out of show handoffs ([#2733](https://github.com/perminder-klair/subwave/issues/2733)) ([9382cca](https://github.com/perminder-klair/subwave/commit/9382cca1532b413d425ea748d6fc38dee780a916))
+* **dj:** stop lines that answer no request from crediting one ([#2694](https://github.com/perminder-klair/subwave/issues/2694)) ([17dc9af](https://github.com/perminder-klair/subwave/commit/17dc9af1322310a1bd34ee771742a84c047508eb)), closes [#2644](https://github.com/perminder-klair/subwave/issues/2644)
+* **docker:** give subwave-aio-cuda the CUDA onnxruntime wheel ([#2567](https://github.com/perminder-klair/subwave/issues/2567)) ([#2574](https://github.com/perminder-klair/subwave/issues/2574)) ([d52183d](https://github.com/perminder-klair/subwave/commit/d52183dbe28e7712b07cf8ef0fba5dd353920d92))
+* **docker:** refuse a Node whose fetch can crash the controller ([#2739](https://github.com/perminder-klair/subwave/issues/2739)) ([#2740](https://github.com/perminder-klair/subwave/issues/2740)) ([1565785](https://github.com/perminder-klair/subwave/commit/15657851731eff48c48b02b8bda0e4b95f8c89f8))
+* **llm:** retry OpenRouter requests without top_p when the model sets it itself ([#2645](https://github.com/perminder-klair/subwave/issues/2645)) ([0704fc6](https://github.com/perminder-klair/subwave/commit/0704fc6637a55ed435e5dac43d19679257c58b35))
+* **picker:** ask the pool for a fresh artist before spacing yields ([#2688](https://github.com/perminder-klair/subwave/issues/2688)) ([#2693](https://github.com/perminder-klair/subwave/issues/2693)) ([898aecb](https://github.com/perminder-klair/subwave/commit/898aecbaf8e3c433ffa230e4b23d90544eebd2cd))
+* **queue:** an overstated track length gives way to the decoded one ([#2664](https://github.com/perminder-klair/subwave/issues/2664)) ([ff76cc8](https://github.com/perminder-klair/subwave/commit/ff76cc88d81120e6119f1cc297ae7a9caed2408b))
+* **router:** walk whole libraries, and stop slow reads holding up picks ([#2706](https://github.com/perminder-klair/subwave/issues/2706)) ([a084644](https://github.com/perminder-klair/subwave/commit/a0846442205c59dbc219e1c8e295779aa7144e9b))
+* **shows:** judge filter coverage on the coast, in-order walks and artist episodes ([#2713](https://github.com/perminder-klair/subwave/issues/2713)) ([38ca42d](https://github.com/perminder-klair/subwave/commit/38ca42d53756d28f57745cb38cff6f9b5fbab651)), closes [#2709](https://github.com/perminder-klair/subwave/issues/2709)
+* **shows:** judge filter coverage on the tracks a show can draw from ([#2710](https://github.com/perminder-klair/subwave/issues/2710)) ([c262bfe](https://github.com/perminder-klair/subwave/commit/c262bfe60cbc109f0b767caaa69c48621a5fda2d)), closes [#2701](https://github.com/perminder-klair/subwave/issues/2701)
+* **stems:** the orphan list answers within the panel's deadline ([#2652](https://github.com/perminder-klair/subwave/issues/2652)) ([3b3c742](https://github.com/perminder-klair/subwave/commit/3b3c742390a1835344c4de844b9eecc27f70a6f3))
+* **tts-heavy:** hold tokenizers below 1.0 for PocketTTS ([#2683](https://github.com/perminder-klair/subwave/issues/2683)) ([#2689](https://github.com/perminder-klair/subwave/issues/2689)) ([7f56464](https://github.com/perminder-klair/subwave/commit/7f56464e4239d7b125c465a77e1ba5a8eaede02b))
+
+
+### Documentation
+
+* **setup:** mention SUB/WAVE Cloud where the guide asks for a model ([#2677](https://github.com/perminder-klair/subwave/issues/2677)) ([bca36a5](https://github.com/perminder-klair/subwave/commit/bca36a50a32bcfa377d7f469f05c869d3dfe6e77))
+* shorten CLAUDE.md, remove finished documents and fix stale instructions ([#2721](https://github.com/perminder-klair/subwave/issues/2721)) ([fb7779f](https://github.com/perminder-klair/subwave/commit/fb7779f86c8920ecf968a18552d40ff40556988b))
+
+## [1.38.0](https://github.com/perminder-klair/subwave/compare/v1.37.0...v1.38.0) (2026-12-20)
+
+
+### Features
+
+* **admin:** the Mixing Desk and the Stems page ([801bb7e](https://github.com/perminder-klair/subwave/commit/801bb7ea4e6d4744bea576aa381cd3322e1ae106))
+* **analyzer:** clip verifier core, metrics over one rendered stem clip ([#2636](https://github.com/perminder-klair/subwave/issues/2636)) ([#2642](https://github.com/perminder-klair/subwave/issues/2642)) ([21c746b](https://github.com/perminder-klair/subwave/commit/21c746b3066b33b0bae2eb8b31214d79e3adf219))
+* **beat-grid:** store whole-track grids about 5x smaller, losslessly ([#2626](https://github.com/perminder-klair/subwave/issues/2626)) ([cbd8242](https://github.com/perminder-klair/subwave/commit/cbd8242d00bbb42d6c8d17d754472451460f24a6))
+* **cli:** remove old SubWave images after an update ([#2608](https://github.com/perminder-klair/subwave/issues/2608)) ([#2612](https://github.com/perminder-klair/subwave/issues/2612)) ([4aee681](https://github.com/perminder-klair/subwave/commit/4aee68163f528962996d061e9a26feb8f1cbd2da))
+* **library:** answer a replaced-file hold per signal, size or change time ([#2606](https://github.com/perminder-klair/subwave/issues/2606)) ([77928ad](https://github.com/perminder-klair/subwave/commit/77928ad53f50c30ae1848563e7aa4362be80e0fb))
+* **liquidsoap:** build 2.4.6 from source with a fix to cross's partial frame ([97ac803](https://github.com/perminder-klair/subwave/commit/97ac803a534250600c2989e6ecf1ddaef02d1433))
+* **liquidsoap:** the DJ Hot Mix mixer, inert until a seam is stamped ([#2633](https://github.com/perminder-klair/subwave/issues/2633)) ([967b101](https://github.com/perminder-klair/subwave/commit/967b10172ffa9ccd7e9638afe018e1f7d5772fbf))
+* **llm:** a model per kind of call, on the primary and the backup leg ([#2565](https://github.com/perminder-klair/subwave/issues/2565)) ([6e76c6a](https://github.com/perminder-klair/subwave/commit/6e76c6ab4a4694a908067c013a280a50d143180a))
+* **llm:** log cache-hit and reasoning tokens on every LLM record ([#2622](https://github.com/perminder-klair/subwave/issues/2622)) ([2998c64](https://github.com/perminder-klair/subwave/commit/2998c64b0ebb8d5db74e5e5d0bb62242bd44af36))
+* **llm:** pause calls to a refused or failing provider ([#2616](https://github.com/perminder-klair/subwave/issues/2616)) ([234f8a8](https://github.com/perminder-klair/subwave/commit/234f8a89279c7e61afea744dcfad67415d564df2))
+* **maintenance:** database maintenance from the CLI and the admin (report, rebuild, vacuum on restart) ([#2627](https://github.com/perminder-klair/subwave/issues/2627)) ([c627c8c](https://github.com/perminder-klair/subwave/commit/c627c8c8d5ed8ecd7300de32cfb0ad86e18c812a))
+* **music-source:** a Source tab that says what a switch does, and the way back ([#2649](https://github.com/perminder-klair/subwave/issues/2649)) ([4060cf8](https://github.com/perminder-klair/subwave/commit/4060cf815bd4dcd21b29c6bc9c73f8a20935192f))
+* **music-source:** Install a plugin as a button and a modal; Source channels leads the tabs ([#2651](https://github.com/perminder-klair/subwave/issues/2651)) ([a7519d8](https://github.com/perminder-klair/subwave/commit/a7519d87ba7dbf15be239d7a80d3c675eb2f0068))
+* **music-source:** install a source plugin from the admin page, after review ([#2650](https://github.com/perminder-klair/subwave/issues/2650)) ([61c56c5](https://github.com/perminder-klair/subwave/commit/61c56c576d0e5061a7f2db198a1be8bad7de2ff5))
+* **onboarding:** the wizard as a sound check, with a cloud or self-hosted brain ([#2631](https://github.com/perminder-klair/subwave/issues/2631)) ([9951a09](https://github.com/perminder-klair/subwave/commit/9951a09eaa992ed234d862c19db6d0c9a5afffb1))
+* **stems:** measure every rendered stem clip with the verifier, log only ([#2636](https://github.com/perminder-klair/subwave/issues/2636) step 1) ([#2654](https://github.com/perminder-klair/subwave/issues/2654)) ([85f47e3](https://github.com/perminder-klair/subwave/commit/85f47e3978ab27814e66b3ff437f9a60bda55890))
+* **stems:** New Style Stems, Stem Beats and the New Style Stem Blend ([#2598](https://github.com/perminder-klair/subwave/issues/2598)) ([68af77f](https://github.com/perminder-klair/subwave/commit/68af77f403165f7b2f2343188dada1b6dd7b1678))
+* **transitions:** washout echo tail, equal-power blend and loop, bar-snapped lengths ([#2625](https://github.com/perminder-klair/subwave/issues/2625)) ([f9e8be4](https://github.com/perminder-klair/subwave/commit/f9e8be43fbf40d8931656f9da1550a2e8b94cd9d))
+* **web:** Dash rows line up again; segments become a strip with the skills; requests span the card ([#2615](https://github.com/perminder-klair/subwave/issues/2615)) ([c3c6006](https://github.com/perminder-klair/subwave/commit/c3c6006ba859398f6200410dd8df80577776328e))
+* **web:** Glass skin kicks with the track, reads lyrics through the lens, and dives ([#2663](https://github.com/perminder-klair/subwave/issues/2663)) ([3909b11](https://github.com/perminder-klair/subwave/commit/3909b11f6ea8c553fb34fad8242a221e833b00a9))
+* **web:** Glass skin replaces Subamp, with Liquid Glass in the admin ([#2646](https://github.com/perminder-klair/subwave/issues/2646)) ([f38ded4](https://github.com/perminder-klair/subwave/commit/f38ded4d3b966deade2a7a4fd3691e8fb4b83fab))
+
+
+### Bug Fixes
+
+* **admin:** Music source opens inside Settings, and This week's masthead joins its panel ([#2551](https://github.com/perminder-klair/subwave/issues/2551)) ([544766e](https://github.com/perminder-klair/subwave/commit/544766e52f18f908d999b64595d7a61572e67394))
+* **admin:** put the Pair-aware transitions toggle back in Settings → Stems ([6fe0457](https://github.com/perminder-klair/subwave/commit/6fe045701c37e44c285d6828c6faae6289b6f66e))
+* **admin:** whole-track grids can be turned off again from the Library ([8b2d633](https://github.com/perminder-klair/subwave/commit/8b2d633b67b4ee01fb75afbf34eec4d6ce9a0be1))
+* **analyzer:** Improve librosa BPM accuracy with Track, Head and Tail readings ([#2618](https://github.com/perminder-klair/subwave/issues/2618)) ([f373ef8](https://github.com/perminder-klair/subwave/commit/f373ef834fd8dc573d7ae7cc4faf710162962989))
+* **controller:** remember a refused Last.fm key for the process, and point stations without Pro at Discogs ([#2604](https://github.com/perminder-klair/subwave/issues/2604)) ([100998b](https://github.com/perminder-klair/subwave/commit/100998b6572242cfdb614cbae654fdef7721a978)), closes [#2401](https://github.com/perminder-klair/subwave/issues/2401)
+* **docker:** pin the bundled Piper voice to a revision the 2023 binary can load ([#2623](https://github.com/perminder-klair/subwave/issues/2623)) ([#2628](https://github.com/perminder-klair/subwave/issues/2628)) ([d0287e6](https://github.com/perminder-klair/subwave/commit/d0287e6560a75d063cbd8574182c0e91a2e0478f))
+* **grid:** a recording with no beats is a sparse whole-track grid, not a failure ([#2609](https://github.com/perminder-klair/subwave/issues/2609)) ([c43e440](https://github.com/perminder-klair/subwave/commit/c43e4407a59fcb8c0f8240bb0bf4764c319e71f1))
+* **library:** a heart press shows at once on every list, not after a refresh ([#2620](https://github.com/perminder-klair/subwave/issues/2620)) ([00b379e](https://github.com/perminder-klair/subwave/commit/00b379e4412998d76759b13085bd3fd60ce71ac5))
+* **llm:** a silent primary times out to the backup, sent at most twice in all ([#2621](https://github.com/perminder-klair/subwave/issues/2621)) ([70d8338](https://github.com/perminder-klair/subwave/commit/70d8338c8436dbd09ecf8e8b56c1e37e67985f79))
+* **llm:** turn thinking off on Ollama behind an OpenAI-compatible leg ([#2575](https://github.com/perminder-klair/subwave/issues/2575)) ([#2605](https://github.com/perminder-klair/subwave/issues/2605)) ([bb176a6](https://github.com/perminder-klair/subwave/commit/bb176a62a1c6d1d462020b7a6cd429e3f8de26f3))
+* **queue:** drop a request intro that names a track a queue edit removed ([#2602](https://github.com/perminder-klair/subwave/issues/2602)) ([7de6bb2](https://github.com/perminder-klair/subwave/commit/7de6bb214bffb22bb1707bdba4e5524938213eac)), closes [#2595](https://github.com/perminder-klair/subwave/issues/2595)
+* **queue:** judge a request intro against every row its prompt saw ([#2610](https://github.com/perminder-klair/subwave/issues/2610)) ([#2613](https://github.com/perminder-klair/subwave/issues/2613)) ([0e26c0d](https://github.com/perminder-klair/subwave/commit/0e26c0d792de20213fca56f33f8e4ab5dd7071c7))
+* **queue:** judge a request intro against the row its prompt saw ([#2607](https://github.com/perminder-klair/subwave/issues/2607)) ([#2611](https://github.com/perminder-klair/subwave/issues/2611)) ([c006efd](https://github.com/perminder-klair/subwave/commit/c006efd9fb757ca52b69653acf84f1477b1f20d0))
+* **request:** a named song or artist the library lacks ends as no-match in the agent lane too ([#2552](https://github.com/perminder-klair/subwave/issues/2552), [#2614](https://github.com/perminder-klair/subwave/issues/2614)) ([#2630](https://github.com/perminder-klair/subwave/issues/2630)) ([b1c83a2](https://github.com/perminder-klair/subwave/commit/b1c83a29138c3676adb9902eb1f389bfe68af59f))
+* **stations:** a stem cache that is its own mount stays in use across the conversion ([#2624](https://github.com/perminder-klair/subwave/issues/2624)) ([#2629](https://github.com/perminder-klair/subwave/issues/2629)) ([eb42663](https://github.com/perminder-klair/subwave/commit/eb42663aec6859b9c2644c049a54288937f3243f))
+
+
+### Reverts
+
+* "fix(analyzer): Improve librosa BPM accuracy with Track, Head and Tail readings ([#2618](https://github.com/perminder-klair/subwave/issues/2618))" ([#2635](https://github.com/perminder-klair/subwave/issues/2635)) ([c1ec885](https://github.com/perminder-klair/subwave/commit/c1ec8859f215fd0407b5e6502e8a62d0da65e7e7))
+
+
+### Documentation
+
+* **liquidsoap:** the images build 2.4.6 with cross.patch, and what it measured ([b994874](https://github.com/perminder-klair/subwave/commit/b99487436d76b002582042047c1afbb83127381a))
+
+## [1.37.0](https://github.com/perminder-klair/subwave/compare/v1.36.0...v1.37.0) (2026-12-15)
+
+
+### Features
+
+* **analysis:** measure the whole file by default ([#2588](https://github.com/perminder-klair/subwave/issues/2588)) ([cf716c0](https://github.com/perminder-klair/subwave/commit/cf716c068f9f71d3a4ff3df312079d08c56b5287))
+* **library:** one tagger dialog, a status list, grouped tabs and a jobs board ([#2591](https://github.com/perminder-klair/subwave/issues/2591)) ([9e44b90](https://github.com/perminder-klair/subwave/commit/9e44b900e5d22002bd9daff069ac6978e83d03c4))
+* **observatory:** live layer, station history, lasso sets and a shareable view ([#2593](https://github.com/perminder-klair/subwave/issues/2593)) ([61c3a9a](https://github.com/perminder-klair/subwave/commit/61c3a9aa573a9262cfeeaaa13d94f6a1ae5d7938))
+* **onboarding:** analyse the library when setup finishes, whole-file loudness included ([#2572](https://github.com/perminder-klair/subwave/issues/2572)) ([1027e6c](https://github.com/perminder-klair/subwave/commit/1027e6c6fa81483551a4faa2f25ee4867a097969))
+* **peaks:** publish the on-air track's bars for listener players ([#2587](https://github.com/perminder-klair/subwave/issues/2587)) ([0433a9d](https://github.com/perminder-klair/subwave/commit/0433a9dd3fb108c4b4b1a9b101c562616b6663a0))
+* **personas:** generate avatars with Winkfold, drawn in the browser ([#2582](https://github.com/perminder-klair/subwave/issues/2582)) ([fc0efbc](https://github.com/perminder-klair/subwave/commit/fc0efbccf0a7d69f08a00381c4a150a724134d82))
+* **playlists:** a crate of every playlist and a set editor that hears the seams ([#2592](https://github.com/perminder-klair/subwave/issues/2592)) ([80d73c6](https://github.com/perminder-klair/subwave/commit/80d73c65548954113e4da1f4aea2dc08767bbe09))
+* **seam-read:** list every spoken clip that aired lately, with who spoke ([#2581](https://github.com/perminder-klair/subwave/issues/2581)) ([4c90db5](https://github.com/perminder-klair/subwave/commit/4c90db5ea090188890db6cd99a6b556378a02673))
+* **search:** send a code-written objective to Keenable ([#2573](https://github.com/perminder-klair/subwave/issues/2573)) ([ccffe38](https://github.com/perminder-klair/subwave/commit/ccffe38b194012e0b84972d2f9d1c7e260d7a6cc))
+* **settings:** turn on five recommended defaults, once, for every station ([#2589](https://github.com/perminder-klair/subwave/issues/2589)) ([f5c09ce](https://github.com/perminder-klair/subwave/commit/f5c09ce86d48351c6ab610093ac6e2335cf32a8f))
+* **web:** badge the vocal verdict both ways in the Library and the playlist builder ([#2563](https://github.com/perminder-klair/subwave/issues/2563)) ([88aad5c](https://github.com/perminder-klair/subwave/commit/88aad5c40f19260ec6571caf3f2ce4b1aab40073))
+* **webhooks:** track.like event for listener and operator hearts ([#2596](https://github.com/perminder-klair/subwave/issues/2596)) ([1fb7358](https://github.com/perminder-klair/subwave/commit/1fb73584ba12e65cfbdf1a3039b0b098f05631ce))
+* **web:** redesign the Dash and trim admin helper text ([#2568](https://github.com/perminder-klair/subwave/issues/2568)) ([c668ea8](https://github.com/perminder-klair/subwave/commit/c668ea81ca05a7f76d57d9922ab3a5917ca5bd7b))
+
+
+### Bug Fixes
+
+* **backup:** stream the archive so a library.db past 2 GiB backs up and restores ([#2597](https://github.com/perminder-klair/subwave/issues/2597)) ([6bd7f2e](https://github.com/perminder-klair/subwave/commit/6bd7f2ea7bb199a0e56fa0a3aed15cd2fc400303))
+* **llm:** Cheaper Inference turns reasoning off for every vendor's model, not only OpenAI's ([#2564](https://github.com/perminder-klair/subwave/issues/2564)) ([2d86ca1](https://github.com/perminder-klair/subwave/commit/2d86ca1cc317fedebcc6672ca82d8815e39cfaf2))
+* **llm:** Requesty turns reasoning off with 'none', never 'minimal' ([#2555](https://github.com/perminder-klair/subwave/issues/2555)) ([91fafe8](https://github.com/perminder-klair/subwave/commit/91fafe8dce9525a33df5394d692f50dea3ae8333))
+* **onboarding:** say why the LLM can't be reached, and test it before leaving the step ([#2571](https://github.com/perminder-klair/subwave/issues/2571)) ([377c57c](https://github.com/perminder-klair/subwave/commit/377c57c8ee45602693d3653fdb3c1253d5871376))
+* **picker:** take a one-candidate guard re-pick without a model call, and cap runaway pick notes ([#2547](https://github.com/perminder-klair/subwave/issues/2547)) ([42d2a65](https://github.com/perminder-klair/subwave/commit/42d2a65025a30ea4b16adfa919fcc83a1269b2a7))
+* **seam-read:** carry the library's BPM and key for queued tracks ([#2586](https://github.com/perminder-klair/subwave/issues/2586)) ([2d7c3e9](https://github.com/perminder-klair/subwave/commit/2d7c3e9426f4ad25111c6a89fb12fa58598bb3ef))
+* **settings:** persist live mic values in DJ Behaviour ([#2583](https://github.com/perminder-klair/subwave/issues/2583)) ([2b6bd2d](https://github.com/perminder-klair/subwave/commit/2b6bd2d0acd4886007f0a7adb6f59949adb3cfc4))
+
+
+### Documentation
+
+* **config:** NO_REPEAT_WINDOW seeds the default, the saved setting wins ([#2590](https://github.com/perminder-klair/subwave/issues/2590)) ([bbf6478](https://github.com/perminder-klair/subwave/commit/bbf64785bb6acf003dcad3a022c93cef59e55044))
+* **connect:** catalogue the queue edits and every /state field ([#2570](https://github.com/perminder-klair/subwave/issues/2570)) ([6431427](https://github.com/perminder-klair/subwave/commit/6431427aa7d6e8272bdb0acbe87ac4c7d6b948e0)), closes [#2550](https://github.com/perminder-klair/subwave/issues/2550)
+* **news:** dispatches for 1.36, the operator desk and Alexa ([#2569](https://github.com/perminder-klair/subwave/issues/2569)) ([df3d551](https://github.com/perminder-klair/subwave/commit/df3d551fe3edac3035cf2fc75b2274d2eeb569ff))
+
+## [1.36.0](https://github.com/perminder-klair/subwave/compare/v1.35.0...v1.36.0) (2026-12-12)
+
+
+### Features
+
+* **alexa:** add self-hosted Alexa connection ([#2048](https://github.com/perminder-klair/subwave/issues/2048)) ([b5837ff](https://github.com/perminder-klair/subwave/commit/b5837ff4783556c9c16851a8a61e90771dae85e4))
+* **cli:** add status --json and a Cloudflare Tunnel command ([#2447](https://github.com/perminder-klair/subwave/issues/2447)) ([93e9e4f](https://github.com/perminder-klair/subwave/commit/93e9e4f96d73612aed0b8e0fdca0d54c98fc1851))
+* **cli:** subwave stop --yes skips the confirmation ([#2557](https://github.com/perminder-klair/subwave/issues/2557)) ([fe87567](https://github.com/perminder-klair/subwave/commit/fe87567c202bc883db5593b8d3da669c9d47690a))
+* **controller:** a booth line when the operator queues a track or a block ([#2495](https://github.com/perminder-klair/subwave/issues/2495)) ([365573b](https://github.com/perminder-klair/subwave/commit/365573bab0791a37f8336454d39321995b6d6f68))
+* **controller:** add an admin seam read, GET /dj/seam ([#2469](https://github.com/perminder-klair/subwave/issues/2469)) ([d8d19aa](https://github.com/perminder-klair/subwave/commit/d8d19aab7fd3fbfb5d17f55c733fb8fc93038891))
+* **controller:** ask a MusicBrainz mirror for original years ([#2451](https://github.com/perminder-klair/subwave/issues/2451)) ([aaca53c](https://github.com/perminder-klair/subwave/commit/aaca53c7072e60e601b56bd15bf683eb96d15faf))
+* **controller:** co-hosted skills take a pauseTalk show's silent break ([#2435](https://github.com/perminder-klair/subwave/issues/2435)) ([#2535](https://github.com/perminder-klair/subwave/issues/2535)) ([0c4e501](https://github.com/perminder-klair/subwave/commit/0c4e501cc8c4dafd1a42ff2d793684830d9431e1))
+* **controller:** fade out now (S7) ([#2492](https://github.com/perminder-klair/subwave/issues/2492)) ([f898dbc](https://github.com/perminder-klair/subwave/commit/f898dbcb814f4356eea7ff7392bce6184dd70208))
+* **controller:** keep words from another writing system off air ([#2432](https://github.com/perminder-klair/subwave/issues/2432)) ([7a4e0ee](https://github.com/perminder-klair/subwave/commit/7a4e0ee833f081d4a3f5a42b183e288ed8885b85))
+* **controller:** let the operator's transition ask land one seam ahead ([#2515](https://github.com/perminder-klair/subwave/issues/2515)) ([d7cc312](https://github.com/perminder-klair/subwave/commit/d7cc31236b6e6720d1d9f253c803db1671e8fa9a))
+* **controller:** operator presses in the booth feed ([#2475](https://github.com/perminder-klair/subwave/issues/2475)) ([dc820e8](https://github.com/perminder-klair/subwave/commit/dc820e8a622de76b6c7372583c4545a31f43434d)), closes [#2485](https://github.com/perminder-klair/subwave/issues/2485)
+* **controller:** operator tokens with scopes, and pairing with a code (S6) ([#2500](https://github.com/perminder-klair/subwave/issues/2500)) ([ea7f077](https://github.com/perminder-klair/subwave/commit/ea7f0770b2a9f6656e4bcf584a6336aa08e16073))
+* **controller:** operator transition ask on the next seam (POST /dj/seam/ask) ([#2512](https://github.com/perminder-klair/subwave/issues/2512)) ([0197d62](https://github.com/perminder-klair/subwave/commit/0197d62d4ae25e5d4d71d1093698c8dc049344b1))
+* **controller:** operator-queued tracks air as source 'operator' ([#2494](https://github.com/perminder-klair/subwave/issues/2494)) ([07402c8](https://github.com/perminder-klair/subwave/commit/07402c8159788e376338e7ba0ce066d4bbdda95a))
+* **controller:** persisted station mode (auto / assist / manual) ([#2473](https://github.com/perminder-klair/subwave/issues/2473)) ([5c562ab](https://github.com/perminder-klair/subwave/commit/5c562ab7943369538e57d8e78121df3025615e7e))
+* **controller:** place a say, segment or skill before a queued track ([#2520](https://github.com/perminder-klair/subwave/issues/2520)) ([522f4d5](https://github.com/perminder-klair/subwave/commit/522f4d5b2575906ec95f9ad332e626d2876b8ad3))
+* **controller:** place a voice drop between two queued tracks (S4) ([#2499](https://github.com/perminder-klair/subwave/issues/2499)) ([a603cd8](https://github.com/perminder-klair/subwave/commit/a603cd84ffe9956026dd81533e6e0ad60959e65d))
+* **controller:** queue editing with a revision (S2) ([#2486](https://github.com/perminder-klair/subwave/issues/2486)) ([fc571ef](https://github.com/perminder-klair/subwave/commit/fc571ef44328bc81c073487b70e67144f6208b20))
+* **controller:** return to Auto when the DJ stops driving (S19) ([#2474](https://github.com/perminder-klair/subwave/issues/2474)) ([90891d3](https://github.com/perminder-klair/subwave/commit/90891d344fe594c227fb4ef8342bbe0749afa300))
+* **controller:** voice drops, the operator's own recording on air (S4) ([#2497](https://github.com/perminder-klair/subwave/issues/2497)) ([86f52a1](https://github.com/perminder-klair/subwave/commit/86f52a15a7a2d2904493752720dab1154ccb117f))
+* **library:** album and artist endpoints for the operator Library ([#2464](https://github.com/perminder-klair/subwave/issues/2464)) ([e123107](https://github.com/perminder-klair/subwave/commit/e123107b78b402fa03e76e6dfb6f8b9331b0c99a))
+* **library:** Discogs genres and styles as an opt-in crowd tag source ([#2478](https://github.com/perminder-klair/subwave/issues/2478)) ([3112aae](https://github.com/perminder-klair/subwave/commit/3112aaefdcfc9da94e63071c686d5befb94cf04b))
+* **library:** like flags on album, artist and Mixes rows; one row per recording in Mixes ([#2470](https://github.com/perminder-klair/subwave/issues/2470)) ([7d65435](https://github.com/perminder-klair/subwave/commit/7d654353699794ad3405f022ef329d8cd63bae28))
+* **library:** liked and explicit flags, tempo counts, and sign-in tries left for the operator Library ([#2467](https://github.com/perminder-klair/subwave/issues/2467)) ([b27d0e1](https://github.com/perminder-klair/subwave/commit/b27d0e106a80484a422e719efc23aa0e0ab995f4))
+* **library:** rank what mixes after a track by tempo and key ([#2468](https://github.com/perminder-klair/subwave/issues/2468)) ([80059e4](https://github.com/perminder-klair/subwave/commit/80059e447d0bbddecf07e120769c5f13bc8def87))
+* **library:** track peaks for the waveform scrubber ([#2466](https://github.com/perminder-klair/subwave/issues/2466)) ([6173858](https://github.com/perminder-klair/subwave/commit/617385855d59f73ff2384f73c55c4b7c6fd876ed))
+* **library:** Tracks &gt; All lists every recent album, a page of whole albums at a time ([#2452](https://github.com/perminder-klair/subwave/issues/2452)) ([969e090](https://github.com/perminder-klair/subwave/commit/969e09010c9cd6af11558cc299b353a61844109e))
+* **llm:** support reasoning_effort for hosted proxy Gemini models ([#2450](https://github.com/perminder-klair/subwave/issues/2450)) ([c7c48c9](https://github.com/perminder-klair/subwave/commit/c7c48c9d9cbe28f69f5422a8b762dca29803affc))
+* **mixer:** add opt-in whole-track Beat This grids ([#2496](https://github.com/perminder-klair/subwave/issues/2496)) ([3dda4db](https://github.com/perminder-klair/subwave/commit/3dda4db7f9d1b9a34f35e1956b78178862290ee2))
+* **shows:** a show can close listener requests ([#2481](https://github.com/perminder-klair/subwave/issues/2481)) ([2db27a4](https://github.com/perminder-klair/subwave/commit/2db27a4a935bfc4abca851e072dd75b1ca0c2225))
+* **stats:** price LLM usage from the models.dev catalogue ([#2442](https://github.com/perminder-klair/subwave/issues/2442)) ([403b512](https://github.com/perminder-klair/subwave/commit/403b5122d464b9da6d2ecdb2a2abd0d78f326668))
+* **tts-heavy:** publish a CUDA image for Chatterbox ([#2527](https://github.com/perminder-klair/subwave/issues/2527)) ([#2537](https://github.com/perminder-klair/subwave/issues/2537)) ([c2be769](https://github.com/perminder-klair/subwave/commit/c2be7693f57b857929c5ea85f50d352d3e0406fa))
+* **tts:** opt-in persona language code for openai-compatible servers ([#2534](https://github.com/perminder-klair/subwave/issues/2534)) ([c8151da](https://github.com/perminder-klair/subwave/commit/c8151da6fd6a1cc5751c205fc5327ad2343e3601))
+* **tty:** rebuild the TTY skin's console face on tui ([#2490](https://github.com/perminder-klair/subwave/issues/2490)) ([1abb349](https://github.com/perminder-klair/subwave/commit/1abb3496c43ff97c8521fa80061962c3cfbb2aa3))
+* **web:** a Seams card on the Dash, with the operator's transition ask ([#2530](https://github.com/perminder-klair/subwave/issues/2530)) ([f056629](https://github.com/perminder-klair/subwave/commit/f05662922bfaba49564ec1029afd55845420cc2a))
+* **web:** Albums, Artists and Mixes in the Library, and a waveform preview ([#2531](https://github.com/perminder-klair/subwave/issues/2531)) ([600f88d](https://github.com/perminder-klair/subwave/commit/600f88d7e74e7d6a779f110f6796369ccee4eb48))
+* **web:** queue editing on the Dash (play next, move, clear) ([#2529](https://github.com/perminder-klair/subwave/issues/2529)) ([034e2eb](https://github.com/perminder-klair/subwave/commit/034e2eb5a2683ec84cd605852404925b6fc470ba))
+
+
+### Bug Fixes
+
+* **admin:** Dash Steer and Takeover duration controls match the other segmented controls ([#2533](https://github.com/perminder-klair/subwave/issues/2533)) ([4948fd5](https://github.com/perminder-klair/subwave/commit/4948fd5fdb6c49277ab048dc3a77cac5e20d4933))
+* **broadcast:** a DJ never names another station presenter as the voice on air ([#2454](https://github.com/perminder-klair/subwave/issues/2454)) ([02b1a86](https://github.com/perminder-klair/subwave/commit/02b1a8614610b6d1f4eb2f454f5330ee880e347e))
+* **cli:** give each tunnel listener their own address ([#2506](https://github.com/perminder-klair/subwave/issues/2506)) ([045ec9f](https://github.com/perminder-klair/subwave/commit/045ec9f989f9d3fc2b860b2896121a4081e16d8f))
+* **cli:** sign the macOS binaries again so macOS 27 runs them ([#2559](https://github.com/perminder-klair/subwave/issues/2559)) ([c649d96](https://github.com/perminder-klair/subwave/commit/c649d96ed5206a1be4cb59fe13f9bb8c1b47a948))
+* **controller:** count the clock from when a track is heard after a jingle ([#2519](https://github.com/perminder-klair/subwave/issues/2519)) ([#2522](https://github.com/perminder-klair/subwave/issues/2522)) ([4f0bfdb](https://github.com/perminder-klair/subwave/commit/4f0bfdbd17844a03ffdab25df971a1f0f3d878ef))
+* **controller:** forecast airsAt as the fade-start, one overlap per seam ([#2472](https://github.com/perminder-klair/subwave/issues/2472)) ([11ea478](https://github.com/perminder-klair/subwave/commit/11ea478afc797458a86632d09a90dc2ac8195441))
+* **controller:** give date prompts and date-subject skill data the station year ([#2505](https://github.com/perminder-klair/subwave/issues/2505)) ([aec5493](https://github.com/perminder-klair/subwave/commit/aec5493c845e44c421b388f2193ef39de457eea2))
+* **controller:** hold an unarmed pause-and-talk break for the next push ([#2460](https://github.com/perminder-klair/subwave/issues/2460)) ([f206930](https://github.com/perminder-klair/subwave/commit/f2069302bef35f221665205216a9d5ef514945bd)), closes [#2440](https://github.com/perminder-klair/subwave/issues/2440)
+* **controller:** keep the agent's tool list stable on local Ollama ([#2509](https://github.com/perminder-klair/subwave/issues/2509)) ([d08a969](https://github.com/perminder-klair/subwave/commit/d08a969df9eacec03a1da8278fde6f23817269fc))
+* **controller:** keep the genre-run guard on during sonic journeys ([#2507](https://github.com/perminder-klair/subwave/issues/2507)) ([c204e4d](https://github.com/perminder-klair/subwave/commit/c204e4d5e15c716bbe49d7d78d605b823c3c0705))
+* **controller:** keep the internal period label out of spoken prompts ([#2458](https://github.com/perminder-klair/subwave/issues/2458)) ([c3fb33f](https://github.com/perminder-klair/subwave/commit/c3fb33f20b90c3255c4af2c5d1859c4385030590)), closes [#2410](https://github.com/perminder-klair/subwave/issues/2410)
+* **controller:** lapse a seam ask on every queue edit, a remove included ([#2518](https://github.com/perminder-klair/subwave/issues/2518)) ([#2523](https://github.com/perminder-klair/subwave/issues/2523)) ([b2ccd91](https://github.com/perminder-klair/subwave/commit/b2ccd9127da67a511e65ef734fd6dcb1d608c744))
+* **controller:** no bed for a link whose clock has already drifted ([#2525](https://github.com/perminder-klair/subwave/issues/2525)) ([#2526](https://github.com/perminder-klair/subwave/issues/2526)) ([b2dccfd](https://github.com/perminder-klair/subwave/commit/b2dccfde06a4fd0541351a447b05310bcdcad299))
+* **controller:** queue edits refused as committed on rows nowhere near air ([#2493](https://github.com/perminder-klair/subwave/issues/2493)) ([db4a451](https://github.com/perminder-klair/subwave/commit/db4a451808dd02f238c4fe09b814f3fe0f394d20))
+* **controller:** require an energy in every tag answer, never store a null one ([#2504](https://github.com/perminder-klair/subwave/issues/2504)) ([739f2e2](https://github.com/perminder-klair/subwave/commit/739f2e2f883fc8390808a3a00a80a357155254d6))
+* **controller:** retake due tails once their edges are measured, and say whole-file support from the local probe ([#2508](https://github.com/perminder-klair/subwave/issues/2508)) ([e10dc2b](https://github.com/perminder-klair/subwave/commit/e10dc2b0525a962f638c3035e074bc1ba331bd7e))
+* **controller:** stop Last.fm tag lookups at a refused key and say why once ([#2477](https://github.com/perminder-klair/subwave/issues/2477)) ([797b4a8](https://github.com/perminder-klair/subwave/commit/797b4a88026d9002aaf14603f58a0b340863ed39))
+* **controller:** the seam read carries a spoken clip's measured length ([#2516](https://github.com/perminder-klair/subwave/issues/2516)) ([d44e3b0](https://github.com/perminder-klair/subwave/commit/d44e3b03cc2e5460e25378dc2ac3fd3f9b0deaae))
+* **controller:** the seam read says how long a bed, a pause-and-talk break and a sound effect play ([#2524](https://github.com/perminder-klair/subwave/issues/2524)) ([8d2e835](https://github.com/perminder-klair/subwave/commit/8d2e835d81e45c5dae2d4502ee7eb871eb33b2e2)), closes [#2517](https://github.com/perminder-klair/subwave/issues/2517)
+* **controller:** voice drop follow-ups: voice level, station faults, length message ([#2498](https://github.com/perminder-klair/subwave/issues/2498)) ([38aa329](https://github.com/perminder-klair/subwave/commit/38aa3299100c51c0973a0c97f77deb7e31adfaa4))
+* **controller:** work out darkness from the sun, not the cached is_day ([#2459](https://github.com/perminder-klair/subwave/issues/2459)) ([3210336](https://github.com/perminder-klair/subwave/commit/32103367aa6a01e28b100ffedd39ff02b8a30c2c)), closes [#2433](https://github.com/perminder-klair/subwave/issues/2433)
+* **covers:** never trust a missing or empty cover answer, and heal stuck covers in the player and the Library ([#2476](https://github.com/perminder-klair/subwave/issues/2476)) ([43fbaa9](https://github.com/perminder-klair/subwave/commit/43fbaa9b85c1fd048b3a75122588f348e61e1305))
+* **dj:** count dated skill data and release years from the station date ([#2513](https://github.com/perminder-klair/subwave/issues/2513)) ([#2540](https://github.com/perminder-klair/subwave/issues/2540)) ([2c01c24](https://github.com/perminder-klair/subwave/commit/2c01c244c7d6b730f6e6a17699be42978a3e74a2))
+* **liquidsoap:** air a sound effect at its own level ([#1689](https://github.com/perminder-klair/subwave/issues/1689)) ([#2514](https://github.com/perminder-klair/subwave/issues/2514)) ([20525ad](https://github.com/perminder-klair/subwave/commit/20525ad330c5988fab4f8585df4c2c3c6a366f21))
+* **liquidsoap:** keep /stream.flac connected during idle ([#2444](https://github.com/perminder-klair/subwave/issues/2444)) ([b7e00c4](https://github.com/perminder-klair/subwave/commit/b7e00c4e1783faf9b06b3cd955dda338481ec041))
+* **llm:** one Ollama cloud check for num_ctx and the tool list ([#2513](https://github.com/perminder-klair/subwave/issues/2513)) ([#2539](https://github.com/perminder-klair/subwave/issues/2539)) ([3aceec8](https://github.com/perminder-klair/subwave/commit/3aceec81e1a7f4caaeee6fe5232e1311af530415))
+* **llm:** stop the AI SDK printing each call's warnings to the console ([#2479](https://github.com/perminder-klair/subwave/issues/2479)) ([66ab0fa](https://github.com/perminder-klair/subwave/commit/66ab0fa057fd891254a33899b1747c1d9dbacd85))
+* **picker:** read a mirror row's genres from the row in hand ([#2513](https://github.com/perminder-klair/subwave/issues/2513)) ([#2538](https://github.com/perminder-klair/subwave/issues/2538)) ([8d1132c](https://github.com/perminder-klair/subwave/commit/8d1132ca0518f6bb8d332cb8c71f8b9838ae7197))
+* **prompts:** give the full date only to the hourly time check ([#2456](https://github.com/perminder-klair/subwave/issues/2456)) ([27cbd06](https://github.com/perminder-klair/subwave/commit/27cbd06a82163b8344fda80a4a83f4ccba330f43))
+* **prompts:** station IDs see their own recent openings ([#2455](https://github.com/perminder-klair/subwave/issues/2455)) ([85b0daa](https://github.com/perminder-klair/subwave/commit/85b0daa8873f73467f09537e291844e904315050))
+* **request:** stop a named request once the exact recording is found ([#2528](https://github.com/perminder-klair/subwave/issues/2528)) ([f6686b1](https://github.com/perminder-klair/subwave/commit/f6686b1c58c3a46ac470b149126cbb729cda9c5f))
+* **request:** unify multilingual song resolution ([#2069](https://github.com/perminder-klair/subwave/issues/2069)) ([bb4ae44](https://github.com/perminder-klair/subwave/commit/bb4ae446ab3b5776a2da86a1c424ab477dfa8cc8))
+* **tts-heavy:** name a CPU-only torch when CUDA is requested ([#2527](https://github.com/perminder-klair/subwave/issues/2527)) ([#2536](https://github.com/perminder-klair/subwave/issues/2536)) ([3252b26](https://github.com/perminder-klair/subwave/commit/3252b2687074d626450caa13ebc1b9588af2d698))
+* **tunnel:** run cloudflared on a network it shares only with Caddy ([#2513](https://github.com/perminder-klair/subwave/issues/2513)) ([#2541](https://github.com/perminder-klair/subwave/issues/2541)) ([60f50d9](https://github.com/perminder-klair/subwave/commit/60f50d9902e8c8e60fdf42c134366a85d5588e8a))
+* **web:** refresh the Seams card after a queue edit ([#2532](https://github.com/perminder-klair/subwave/issues/2532)) ([f7ac1de](https://github.com/perminder-klair/subwave/commit/f7ac1deb7741370eea5d31e6c19beaee780e2fd3))
+* **web:** sync the Drift press-run plate with the skin registry ([#2510](https://github.com/perminder-klair/subwave/issues/2510)) ([e5e3825](https://github.com/perminder-klair/subwave/commit/e5e38256b8c26b266d17e36bd33bd48e8a792e90))
+
+
+### Performance
+
+* **liquidsoap:** build the transition gestures and the ducks on tracks (2.4.6, bit-identical) ([#2463](https://github.com/perminder-klair/subwave/issues/2463)) ([cb439a6](https://github.com/perminder-klair/subwave/commit/cb439a6582dd5491b058ff03b2246f35836a2d1a))
+
+
+### Documentation
+
+* dispatch and site copy for the 1.7 iOS app (Siri, CarPlay, iPad) ([#2446](https://github.com/perminder-klair/subwave/issues/2446)) ([dece9f4](https://github.com/perminder-klair/subwave/commit/dece9f43d594a363e0a3529ffc4fc4cdc663cc5a))
+* document subwave tunnel ([#2461](https://github.com/perminder-klair/subwave/issues/2461)) ([8f0fd3c](https://github.com/perminder-klair/subwave/commit/8f0fd3c5c0950ee228bf79e0cf4f9946a45ec5a7))
+* let light commands run beside heavy ones ([#2521](https://github.com/perminder-klair/subwave/issues/2521)) ([8b19b54](https://github.com/perminder-klair/subwave/commit/8b19b54dde40fb05e88718b79f15ec90b8f0c032))
+* **news:** SUB/WAVE app 1.8 brings an Apple Watch app ([#2544](https://github.com/perminder-klair/subwave/issues/2544)) ([3bfe754](https://github.com/perminder-klair/subwave/commit/3bfe754ed83cc04fcf2ed10be3a9a8a21f55c1b1))
+
 ## [1.35.0](https://github.com/perminder-klair/subwave/compare/v1.34.0...v1.35.0) (2026-11-30)
 
 

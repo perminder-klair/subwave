@@ -84,7 +84,7 @@ interface DiscogsResult {
   year?: string | number;
 }
 
-export function earliestDiscogsYear(results: DiscogsResult[], artist: string, maxYear: number | null): number | null {
+function earliestDiscogsYear(results: DiscogsResult[], artist: string, maxYear: number | null): number | null {
   const want = new Set([artistKey(artist), artistKey(primaryArtist(artist))].filter(Boolean));
   const cap = maxYear ?? new Date().getFullYear();
   let earliest: number | null = null;
@@ -130,6 +130,7 @@ export type DiscogsGet = { skipped: true } | { refused: number } | { res: Respon
 export function discogsGet(url: URL, token: string): Promise<DiscogsGet> {
   const get = () => fetchWithTimeout(url, {
     timeoutMs: TIMEOUT_MS,
+    bodyDeadline: true,
     headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', Authorization: `Discogs token=${token}` },
   });
   return throttled(async (): Promise<DiscogsGet> => {

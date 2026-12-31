@@ -1,5 +1,7 @@
 # Select complete dotenv assignments from ARGV[2] whose keys are absent from
 # ARGV[1]. Only inspect keys and quote boundaries; Compose interprets the values.
+# STATE_DIR and STEMS_DIR are never selected: in the main checkout's files they
+# name the main station's data, which a worktree must never mount.
 
 function scan_quotes(text, start,    i, char) {
     for (i = start; i <= length(text); i++) {
@@ -16,7 +18,7 @@ function scan_quotes(text, start,    i, char) {
 function finish_record() {
     if (FILENAME == ARGV[1]) {
         root_keys[key] = 1
-    } else if (!(key in root_keys) && key !~ /^ICECAST_/) {
+    } else if (!(key in root_keys) && key !~ /^ICECAST_/ && key != "STATE_DIR" && key != "STEMS_DIR") {
         merged = merged record "\n"
     }
     record = ""

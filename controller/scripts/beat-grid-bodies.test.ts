@@ -11,6 +11,8 @@ const message = (r: { success: boolean; error?: { issues: Array<{ message: strin
 
 test('settings patch needs one known field, each of its own type', () => {
   assert.deepEqual(beatGridSettingsBodySchema.parse({ paused: true }), { paused: true });
+  assert.deepEqual(beatGridSettingsBodySchema.parse({ pickTimeHybrid: true }), { pickTimeHybrid: true });
+  assert.equal(beatGridSettingsBodySchema.safeParse({ pickTimeHybrid: 'yes' }).success, false);
   assert.deepEqual(beatGridSettingsBodySchema.parse({ pickTimeDevice: 'gpu', extra: 1 }), { pickTimeDevice: 'gpu' });
   for (const body of [undefined, {}, { paused: 'yes' }, { enabled: 1 }, { pickTimeDevice: 'auto' }, 'x']) {
     const r = beatGridSettingsBodySchema.safeParse(body);
@@ -22,6 +24,7 @@ test('settings patch needs one known field, each of its own type', () => {
 test('backfill defaults to 100 tracks and accepts 0 for the whole library', () => {
   assert.deepEqual(beatGridBackfillBodySchema.parse(undefined), { limit: 100, refresh: false });
   assert.deepEqual(beatGridBackfillBodySchema.parse({ limit: 0, refresh: true }), { limit: 0, refresh: true });
+  assert.equal(beatGridBackfillBodySchema.parse({ retaggedOnly: true }).retaggedOnly, true);
   for (const body of [{ limit: -1 }, { limit: 1.5 }, { limit: null }, { limit: '5' }, { refresh: 'true' }]) {
     const r = beatGridBackfillBodySchema.safeParse(body);
     assert.equal(r.success, false, JSON.stringify(body));

@@ -5,7 +5,7 @@
 //      the columns and explicit unmeasurable answers (status, attempts), with no orphans?
 //   2. Scopes: does each facet's "needs work" set equal the legacy scope query
 //      the analysis pass uses today (needsAnalysisIds, unanalysedAudioIds,
-//      needsVocalIds with tail widening, needsStemsIds)?
+//      needsVocalIds with tail widening)?
 //
 // Both must come back empty before anything is allowed to plan from the facet
 // table. Used by `npm run facets -- --check` and the facet tests.
@@ -100,7 +100,6 @@ export function checkFacets(sample = 10): FacetCheckReport {
     ['head', 'needsAnalysisIds()', () => db.needsAnalysisIds()],
     ['clap', 'unanalysedAudioIds()', () => db.unanalysedAudioIds()],
     ['vocal', 'needsVocalIds(tail widening)', () => db.needsVocalIds(undefined, true)],
-    ['stems', 'needsStemsIds()', () => db.needsStemsIds()],
   ];
   const scopes: ScopeDiff[] = legacy.map(([facet, name, q]) => {
     // Legacy columns cannot represent an explicit terminal facet answer.

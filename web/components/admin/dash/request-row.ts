@@ -61,3 +61,92 @@ export function fmtRequestWhen(
     return '';
   }
 }
+
+// ─── The request line ───────────────────────────────────────────────────────
+// The card's summary and grouping. A request was either answered (`resolved`:
+// a track went to air, or the DJ replied to a question) or it was not; nothing
+// here reads more into a status than that.
+
+interface RequestLike {
+  t?: string;
+  status?: string;
+  ms?: number | null;
+}
+
+export type RequestFilter = 'all' | 'answered' | 'missed';
+
+export const requestAnswered = (r: Pick<RequestLike, 'status'>): boolean => r.status === 'resolved';
+
+export function filterRequests<T extends RequestLike>(requests: readonly T[], filter: RequestFilter): T[] {
+  if (filter === 'all') return [...requests];
+  return requests.filter(r => requestAnswered(r) === (filter === 'answered'));
+}
+
+export interface RequestTally {
+  total: number;
+  answered: number;
+  missed: number;
+  /** The middle answer time of the requests that carry one, or null. */
+  medianMs: number | null;
+}
+
+export function requestTally(requests: readonly RequestLike[]): RequestTally {
+  const answered = requests.filter(requestAnswered).length;
+  const times = requests
+    .map(r => r.ms)
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
+    .sort((a, b) => a - b);
+  const mid = Math.floor(times.length / 2);
+  const medianMs = !times.length ? null : times.length % 2 ? times[mid]! : (times[mid - 1]! + times[mid]!) / 2;
+  return { total: requests.length, answered, missed: requests.length - answered, medianMs };
+}
+
+/** The station's calendar day a request was asked on, as a sortable key
+ *  ("2026-11-19"), or '' when its time can't be read. */
+function requestDayKey(t: string | number | null | undefined, tz?: string | null): string {
+  if (t == null) return '';
+  const date = new Date(t);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric', month: '2-digit', day: '2-digit', ...(tz ? { timeZone: tz } : {}),
+    }).format(date);
+  } catch {
+    return '';
+  }
+}
+
+/** The heading over a day's requests: "Today", "Yesterday", else "Thu 19 Nov",
+ *  all on the station's calendar. */
+export function requestDayLabel(t: string | number | null | undefined, now: number, tz?: string | null): string {
+  const key = requestDayKey(t, tz);
+  if (!key) return 'Undated';
+  if (key === requestDayKey(now, tz)) return 'Today';
+  if (key === requestDayKey(now - 86_400_000, tz)) return 'Yesterday';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      weekday: 'short', day: 'numeric', month: 'short', ...(tz ? { timeZone: tz } : {}),
+    }).formatToParts(new Date(t!));
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? '';
+    return `${part('weekday')} ${part('day')} ${part('month')}`;
+  } catch {
+    return key;
+  }
+}
+
+/** Consecutive requests gathered under the station day they were asked on,
+ *  in the order given (the list arrives newest first). */
+export function groupByDay<T extends RequestLike>(
+  requests: readonly T[],
+  now: number,
+  tz?: string | null,
+): { label: string; rows: T[] }[] {
+  const groups: { label: string; rows: T[] }[] = [];
+  for (const r of requests) {
+    const label = requestDayLabel(r.t, now, tz);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.rows.push(r);
+    else groups.push({ label, rows: [r] });
+  }
+  return groups;
+}

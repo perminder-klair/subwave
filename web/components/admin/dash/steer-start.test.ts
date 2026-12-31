@@ -61,3 +61,21 @@ test('the card keys a preview exactly as the controller remembers it, whitespace
   assert.equal(previewKeyOf({ ...inputs, playlistId: null }), previewKeyOf({ ...inputs, playlistId: undefined }));
   assert.notEqual(previewKeyOf(once), preview.key, 'one track is not the first of five');
 });
+
+// ─── One-press directions ───────────────────────────────────────────────────
+import { STEER_PROMPT_MAX } from '@/lib/schemas.generated';
+import { hasLean, toggleLean } from './steer-start';
+
+test('a press adds its phrase to the direction and a second takes it back', () => {
+  assert.equal(toggleLean('', 'more upbeat'), 'more upbeat');
+  assert.equal(toggleLean('2020s pop', 'more upbeat'), '2020s pop, more upbeat');
+  assert.equal(toggleLean('2020s pop, More Upbeat , less talk', 'more upbeat'), '2020s pop, less talk');
+  assert.equal(hasLean('2020s pop, More Upbeat', 'more upbeat'), true);
+  // A phrase inside a longer item is the operator's own wording, not the chip.
+  assert.equal(hasLean('much more upbeat please', 'more upbeat'), false);
+});
+
+test('a phrase that would run past the limit is not added', () => {
+  const full = 'x'.repeat(STEER_PROMPT_MAX - 3);
+  assert.equal(toggleLean(full, 'more upbeat'), full);
+});

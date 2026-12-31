@@ -123,4 +123,5 @@ export const SKIP_REFUSAL_MESSAGES: Record<SkipRefusalReason, string> = {
   'jingle-on-air': 'a jingle is on air, about to air or just ended — nothing skipped',
   'bed-on-air': 'a bed is on air after that track — nothing skipped',
   'break-on-air': 'a pause-and-talk break is on air after that track — nothing skipped',
+  'programme-paused': 'the programme is paused (nobody is listening, or the station is off air) — nothing skipped',
 };

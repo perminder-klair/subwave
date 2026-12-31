@@ -185,8 +185,8 @@ test('gemini is offered as a Cloud provider, not as a peer engine card', async (
     'the Cloud card must name Gemini now that Gemini is one of its providers');
 });
 
-test('the engine <-> provider mapping is exact in both directions', async () => {
-  const { engineCategory, engineForCloudProvider, GEMINI_CLOUD_PROVIDER }
+test('gemini lights the Cloud card, and every other engine its own', async () => {
+  const { engineCategory, GEMINI_CLOUD_PROVIDER }
     = await import('../../web/components/admin/tts/engineMeta.js');
 
   assert.equal(GEMINI_CLOUD_PROVIDER, 'gemini');
@@ -194,11 +194,6 @@ test('the engine <-> provider mapping is exact in both directions', async () => 
   assert.equal(engineCategory('gemini'), 'cloud');
   assert.equal(engineCategory('cloud'), 'cloud');
   assert.equal(engineCategory('piper'), 'piper');
-  // What choosing a provider writes. Gemini keeps its own id; the rest share cloud.
-  assert.equal(engineForCloudProvider('gemini'), 'gemini');
-  for (const p of ['openai', 'elevenlabs', 'fish-audio', 'openai-compatible']) {
-    assert.equal(engineForCloudProvider(p), 'cloud', `${p} must resolve to the cloud engine`);
-  }
 });
 
 test("gemini's badge reads the engine flag, not cloudByProvider", async () => {

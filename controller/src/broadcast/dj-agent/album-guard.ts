@@ -155,8 +155,9 @@ export async function runAlbumGuard<T extends CandidateLike>(
     logEvent('pick.albumGuard', {
       relaxed: false, from: song.album, to: altSong.album,
       candidates: alt.size, artistSkipped: dropped, artistStarved: starved, hours,
+      ...(repicked.soleCandidate ? { modelCall: false } : {}),
     });
-    log(`recently-played album "${song.album}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-album candidate(s)${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was a recent artist — artist exclusion waived)' : ''}`);
+    log(`recently-played album "${song.album}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-album candidate(s)${repicked.soleCandidate ? ' (the only one, taken without a model call)' : ''}${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was a recent artist — artist exclusion waived)' : ''}`);
     return { kind: 'repicked', object: repicked, song: altSong };
   }
 

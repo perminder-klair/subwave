@@ -5,9 +5,10 @@
 // (?tab=source|channels|signal|matrix, shared with the sidebar submenu, as on
 // Imaging and Moods).
 //
+//   Source channels every plugin, its health, counts, latency, capabilities;
+//                   the tab the page opens on
 //   Source          choose and configure the library (music/SourceTab.tsx):
 //                   the one place a selection is tested, confirmed and saved
-//   Source channels every plugin, its health, counts, latency, capabilities
 //   Signal path     the station's live Subsonic traffic, which source answered
 //   Service matrix  which endpoints each source backs
 //
@@ -35,14 +36,17 @@ import { SourceChannels } from './SourceChannels';
 import s from './router.module.css';
 
 /** The live feed, polled only while this page is open. Nests under the music-source family. */
-export const ROUTER_ACTIVITY_KEY = [...MUSIC_SOURCE_KEY, 'activity'] as const;
+const ROUTER_ACTIVITY_KEY = [...MUSIC_SOURCE_KEY, 'activity'] as const;
 
 const ACTIVITY_POLL_MS = 1_500;
 // Health asks every serving backend for its library counts, so it is not polled hard.
 const HEALTH_POLL_MS = 30_000;
 
 type TabId = 'source' | 'channels' | 'signal' | 'matrix';
-const TAB_IDS: TabId[] = ['source', 'channels', 'signal', 'matrix'];
+// Source channels leads: the page opens on what is on air and how it is doing,
+// and choosing or changing a source is the tab beside it.
+const TAB_IDS: TabId[] = ['channels', 'source', 'signal', 'matrix'];
+const DEFAULT_TAB: TabId = 'channels';
 
 /** Direct Navidrome: say once, under the faceplate, that the router is on standby. */
 function StandbyStrip({ onChoose }: { onChoose: () => void }) {
@@ -145,7 +149,7 @@ export default function RouterPanel() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
-  const tab: TabId = (TAB_IDS as string[]).includes(rawTab ?? '') ? (rawTab as TabId) : 'source';
+  const tab: TabId = (TAB_IDS as string[]).includes(rawTab ?? '') ? (rawTab as TabId) : DEFAULT_TAB;
   // Routed through Next so a soft nav (in-page tab or sidebar submenu) re-derives `tab`.
   const selectTab = useCallback(
     (id: string) => {
@@ -241,8 +245,8 @@ export default function RouterPanel() {
       <div className={s.tabs}>
         <SectionTabs
           tabs={[
-            { id: 'source', label: 'Source', icon: Music2 },
             { id: 'channels', label: 'Source channels', count: view ? channels.length : undefined, icon: Cable },
+            { id: 'source', label: 'Source', icon: Music2 },
             { id: 'signal', label: 'Signal path', icon: Activity },
             { id: 'matrix', label: 'Service matrix', count: view?.router?.endpoints.length, icon: Grid3x3 },
           ]}

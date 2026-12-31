@@ -20,24 +20,14 @@ export const ENGINES: EngineMeta[] = [
 // operator choosing a voice should find it beside OpenAI / ElevenLabs / Fish
 // rather than as a card of its own — two Google-backed choices in two different
 // menus is a question nobody can answer from the screen. The dispatcher still
-// resolves it as its own engine id, so the two selectors are tied together by
-// the pair of helpers below: which engine card lights up, and which provider is
-// chosen. They are always written together and never read apart, which is what
-// keeps this a presentation choice rather than a second source of truth.
+// resolves it as its own engine id: engineCategory below says which engine card
+// lights up, and choosing the provider writes `gemini` as the engine, so this is
+// a presentation choice rather than a second source of truth.
 export const GEMINI_CLOUD_PROVIDER = 'gemini';
 
 /** The engine card a given engine id belongs under. */
 export function engineCategory(engine: string): string {
   return engine === GEMINI_CLOUD_PROVIDER ? 'cloud' : engine;
-}
-
-/**
- * The engine id a cloud-provider selection means. Gemini keeps its own id so the
- * dispatcher and every stored persona/skill value are untouched; everything else
- * is the shared `cloud` engine.
- */
-export function engineForCloudProvider(provider: string): string {
-  return provider === GEMINI_CLOUD_PROVIDER ? GEMINI_CLOUD_PROVIDER : 'cloud';
 }
 
 // The persona-only "follow the station" card, offered first. Kept out of

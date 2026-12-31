@@ -40,7 +40,7 @@ const app = express();
 app.use(express.json());
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
-  if (url.pathname.startsWith('/library/')) return app(req, res);
+  if (url.pathname.startsWith('/library/') || url.pathname.startsWith('/settings')) return app(req, res);
   if (url.pathname.startsWith('/lastfm/')) return answerLastfm(req.url || '', url.searchParams, res);
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -110,12 +110,18 @@ const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 const settings = await import('../src/settings.js');
 const lastfm = await import('../src/music/lastfm.js');
-const { createLastfmPacer } = await import('../src/music/lastfm-pacer.js');
+const { createLastfmPacer, _setPacerDefaultsForTests } = await import('../src/music/lastfm-pacer.js');
+// A pass's own pacer waits 260 ms between requests and 5 s after a failure. The
+// fake answers at once, so only the test that pins the pace keeps them.
+const FAST_PACER = { minGapMs: 1, failureBackoffMs: 1, rateLimitBackoffMs: 1, maxBackoffMs: 4 };
+_setPacerDefaultsForTests(FAST_PACER);
 const { compileRules, ruleMatches } = await import('../src/music/blocklist-rules.js');
 const { selectTrackTagIds } = await import('../src/music/enrich-scope.js');
 const { phaseEnrich, backfillLastfmTrackTags } = await import('../src/music/tag-library/enrich.js');
 const { router: maintenanceRoutes } = await import('../src/routes/library/maintenance.js');
+const { router: settingsRoutes } = await import('../src/routes/settings/core.js');
 app.use(maintenanceRoutes);
+app.use(settingsRoutes);
 await settings.load();
 await library.load();
 textDim = db.getEmbeddingDim() ?? 768;
@@ -142,6 +148,8 @@ beforeEach(async () => {
   embedded.length = 0;
   tagPrompts.length = 0;
   process.env.LASTFM_API_KEY = 'fixture-key';
+  // A refusal is remembered for the process, and every test starts unrefused.
+  lastfm.forgetLastfmRefusal();
   await setTrackTags(true);
 });
 
@@ -495,7 +503,9 @@ test('a failed call is not memoised: one blip must not cost an artist\'s other r
   assert.equal(db.idsNeedingLastfmTrackTags().length, 1, 'only the row that hit the blip is still owed');
 });
 
-test('the pass stays at about 4 requests a second across its pool', async () => {
+test('the pass stays at about 4 requests a second across its pool', async (t) => {
+  _setPacerDefaultsForTests(null);
+  t.after(() => _setPacerDefaultsForTests(FAST_PACER));
   for (let i = 0; i < 9; i++) {
     seed(`t${i}`, `Artist ${i}`, `Song ${i}`);
   }
@@ -583,7 +593,7 @@ test('a key Last.fm refuses stops the track pass at its first request, stamps no
   assert.deepEqual(refused, [
     '[tag] Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s '
       + 'account for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or turn Last.fm tags '
-      + 'off in Settings → Library tagger.',
+      + 'off in Settings → Library tagger and turn on Tags from Discogs there (a free Discogs token, no subscription).',
   ]);
   assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), [], 'no line per lookup');
   assert.equal(events.filter(e => e.kind === 'warning' && e.text.startsWith('Last.fm refused the API key')).length, 1);
@@ -609,6 +619,106 @@ test('a key Last.fm refuses stops the artist lookups too, across the whole pool'
   assert.equal(refused.length, 1);
   assert.equal(refused[0].kind, 'warning');
   assert.match(refused[0].text, /does not recognise it as a valid API key\. Tags skipped; check the API key in Settings/);
+});
+
+// #2401: on Auto, a key without Pro is set, so every run would ask Last.fm once
+// more and warn once more to learn nothing new.
+test('a key refused by an earlier run is not asked again, and the run says so once, not as a warning', async () => {
+  seedRefusedLibrary(proRequired);
+  await captured(() => phaseEnrich([], false));
+  assert.equal(asked.length, 1);
+  assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+
+  asked.length = 0;
+  const { lines, events } = await captured(() => phaseEnrich([], false));
+  assert.equal(asked.length, 0, `${asked.length} requests with a key refused before`);
+  assert.equal(db.idsNeedingLastfmTrackTags().length, 12, 'still owed, so a key that works later backfills them');
+  for (let i = 0; i < 12; i++) assert.deepEqual(row(`r${i}`).lastfmTags, ['kept']);
+  assert.deepEqual(events.filter(e => e.kind === 'warning'), [], 'no warning for what the last run already said');
+  const said = events.filter(e => e.text.startsWith('Last.fm tags skipped. Last.fm refused this API key earlier'));
+  assert.equal(said.length, 1);
+  assert.equal(said[0].kind, 'info');
+  assert.match(said[0].text, /until the key is re-entered and saved in Settings → Listeners → Last\.fm, or the controller restarts/);
+  assert.match(said[0].text, /turn on Tags from Discogs/);
+  const summary = events.find(e => e.text.startsWith('Metadata fetched'));
+  assert.equal(summary?.kind, 'info');
+  assert.match(summary!.text, /\(Last\.fm tags skipped, /);
+  assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
+});
+
+test('a run that never asks Last.fm says nothing about a refused key', async () => {
+  seedRefusedLibrary(proRequired);
+  await captured(() => phaseEnrich([], false));
+  db.requireDb().exec('DELETE FROM tracks;');
+  asked.length = 0;
+  const { events } = await captured(() => phaseEnrich([], false));
+  assert.equal(asked.length, 0);
+  assert.deepEqual(events.filter(e => e.text.includes('refused')), []);
+});
+
+test('another key is asked as usual, and saving the refused key asks it again', async () => {
+  seedRefusedLibrary(proRequired);
+  await captured(() => phaseEnrich([], false));
+  assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+  process.env.LASTFM_API_KEY = 'another-key';
+  assert.equal(lastfm.rememberedLastfmRefusal(), null, 'only the key Last.fm refused is held back');
+  process.env.LASTFM_API_KEY = 'fixture-key';
+  assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+
+  // The owner takes Pro and saves the same key again (Settings → Listeners → Last.fm).
+  trackReplies.clear();
+  artistReplies.clear();
+  const saved = await realFetch(`${base}/settings/secrets`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Basic ${Buffer.from('test:test').toString('base64')}` },
+    body: JSON.stringify({ LASTFM_API_KEY: 'fixture-key' }),
+  });
+  assert.equal(saved.status, 200, await saved.text());
+  assert.equal(lastfm.rememberedLastfmRefusal(), null);
+  asked.length = 0;
+  await captured(() => phaseEnrich([], false));
+  assert.ok(asked.length > 0, 'asked again');
+  assert.equal(db.idsNeedingLastfmTrackTags().length, 0, 'and the owed rows are answered');
+});
+
+test('a Last.fm key saved through the Listeners form is asked again too', async () => {
+  seedRefusedLibrary(proRequired);
+  await captured(() => phaseEnrich([], false));
+  assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+  const auth = { 'content-type': 'application/json', authorization: `Basic ${Buffer.from('test:test').toString('base64')}` };
+  // A save that leaves the key alone keeps the refusal.
+  let r = await realFetch(`${base}/settings`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ scrobble: { lastfm: { username: 'someone' } } }),
+  });
+  assert.equal(r.status, 200, await r.text());
+  assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+  r = await realFetch(`${base}/settings`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ scrobble: { lastfm: { apiKey: 'fixture-key' } } }),
+  });
+  assert.equal(r.status, 200, await r.text());
+  delete process.env.LASTFM_API_KEY;
+  try {
+    // Env wins over the saved key, so read the refusal against the saved one.
+    assert.equal(lastfm.rememberedLastfmRefusal(), null);
+  } finally {
+    process.env.LASTFM_API_KEY = 'fixture-key';
+  }
+  assert.equal(lastfm.rememberedLastfmRefusal(), null);
+});
+
+test('retag with a key refused earlier sends nothing and still says why', async () => {
+  await retagReady();
+  seed('a', 'Act', 'Song', { tags: ['rock', 'indie'] });
+  trackReplies.set('Act|Song', proRequired);
+  artistReplies.set('Act', proRequired);
+  await captured(() => retag('a', 'Act', 'Song'));
+  asked.length = 0;
+  const { lines } = await captured(() => retag('a', 'Act', 'Song'));
+  assert.deepEqual(methods(), []);
+  assert.deepEqual(row('a').lastfmTags, ['rock', 'indie']);
+  const said = lines.filter(l => l.includes('Last.fm refused this API key earlier'));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /^\[warn\] \/library\/retag a: Last\.fm tags skipped\. /);
 });
 
 test('a refused key is only a refusal from the first reply on: an answered key asks as before', async () => {
@@ -842,13 +952,13 @@ test('a row with no vector is never marked', async () => {
 test('a v33 database gains the column on its next open, with every row owed', async () => {
   seed('a', 'Act', 'Song', { tags: ['rock'] });
   const raw = db.requireDb();
-  assert.equal(raw.pragma('user_version', { simple: true }), 37);
+  assert.equal(raw.pragma('user_version', { simple: true }), 38);
   raw.exec('ALTER TABLE tracks DROP COLUMN lastfm_track_tags_at');
   raw.pragma('user_version = 33');
   const dim = db.getEmbeddingDim()!;
   db.close();
   await db.open({ embeddingDim: dim, adoptStoredDim: true });
-  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 37);
+  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 38);
   assert.equal(row('a').lastfmTrackTagsAt, null);
   assert.deepEqual(row('a').lastfmTags, ['rock']);
   assert.deepEqual(db.idsNeedingLastfmTrackTags(), ['a']);
@@ -962,7 +1072,8 @@ test('retag with a key Last.fm refuses sends one request, keeps the list, stamps
   assert.deepEqual(lines.filter(l => l.includes('Last.fm refused')), [
     '[warn] /library/retag a: Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on '
       + 'the key owner’s account for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or '
-      + 'turn Last.fm tags off in Settings → Library tagger.',
+      + 'turn Last.fm tags off in Settings → Library tagger and turn on Tags from Discogs there (a free Discogs token, '
+      + 'no subscription).',
   ]);
   assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
 });

@@ -1,21 +1,21 @@
 // Fader stops are ordered by increasing chattiness and verbosity. IDs match the controller ladders.
 export const FREQUENCIES = [
-  { id: 'silent',     label: 'Silent',     desc: 'Never talks on its own — no links, idents, banter or segments. Manual triggers and listener requests still speak.' },
+  { id: 'silent',     label: 'Silent',     desc: 'Never talks on its own: no links, idents, banter or segments. Manual triggers and listener requests still speak.' },
   { id: 'quiet',      label: 'Quiet',      desc: 'Talks every 8–20 tracks · station ID once an hour · segments at most every 30 min.' },
   { id: 'moderate',   label: 'Moderate',   desc: 'Talks every 1–9 tracks · station IDs at :15 and :45 · segments at most every 15 min.' },
   { id: 'chatty',     label: 'Chatty',     desc: 'Talks every 1–5 tracks · station IDs three times an hour · banter twice an hour on guest shows.' },
   { id: 'aggressive', label: 'Aggressive', desc: 'Talks every 1–3 tracks · station IDs three times an hour · no floor between segments.' },
 ];
 export const SCRIPT_LENGTHS = [
-  { id: 'one-liner',   label: 'One-liner',   desc: 'A single quick line per segment — name it and move on.' },
+  { id: 'one-liner',   label: 'One-liner',   desc: 'One quick line per segment: name it and move on.' },
   { id: 'concise',     label: 'Concise',     desc: 'Standard one-to-four sentence segments. The default.' },
-  { id: 'extended',    label: 'Extended',    desc: 'Longer, storytelling segments. Roughly double the length across intros, links, weather and idents.' },
-  { id: 'storyteller', label: 'Storyteller', desc: 'Long-form — proper scene-setting monologues, roughly triple the default length.' },
+  { id: 'extended',    label: 'Extended',    desc: 'Storytelling segments, roughly double the length across intros, links, weather and idents.' },
+  { id: 'storyteller', label: 'Storyteller', desc: 'Scene-setting monologues, roughly triple the default length.' },
 ];
 // Ids must match the controller's PERSONA_LINK_STYLES (schemas/persona.ts).
 export const LINK_STYLES = [
-  { id: 'natural',  label: 'Natural',  desc: 'The ordinary between-track link — sets the track up, names the artist or captures its feel, varies the opener.' },
-  { id: 'announce', label: 'Announce only', desc: 'Matter-of-fact: the link is exactly "This is <artist>." or "Next up, <artist>." — nothing else.' },
+  { id: 'natural',  label: 'Natural',  desc: 'Sets the track up, names the artist or captures its feel, and varies the opener.' },
+  { id: 'announce', label: 'Announce only', desc: 'The link is exactly "This is <artist>." or "Next up, <artist>." and nothing else.' },
 ];
 // 0–10, default 5, mapping to three prompt bands server-side
 // (settings.personaToneDirectives): 0–3 low, 7–10 high, 4–6 neutral (nothing
@@ -109,11 +109,18 @@ export const PERSONA_MAX = PERSONA_LIMIT;
 // phone photo lands in the tens of KB, well under both.
 export const AVATAR_TARGET_PX = 512;
 
-// A mix of illustrated humans and robot/abstract styles. All return PNG at the
-// requested size with permissive CORS, so the fetch can run in the browser.
-export const DICEBEAR_STYLES = [
-  'lorelei', 'notionists', 'personas', 'open-peeps',
-  'micah', 'bottts-neutral', 'fun-emoji',
-];
+// Winkfold avatar packs (@winkfold/avatars, MIT, bundled): Generate draws one
+// in the browser, so no persona name leaves the station. `all` lets the name
+// choose the pack too.
+export const WINKFOLD_PACKS = [
+  { value: 'all', label: 'Any' },
+  { value: 'doodles', label: 'Doodles' },
+  { value: 'blocks', label: 'Blocks' },
+  { value: 'profiles', label: 'Profiles' },
+  { value: 'bloom', label: 'Bloom' },
+  { value: 'stamps', label: 'Stamps' },
+  { value: 'pixels', label: 'Pixels' },
+] as const;
+export type WinkfoldPack = (typeof WINKFOLD_PACKS)[number]['value'];
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';

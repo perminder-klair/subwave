@@ -4,7 +4,9 @@
 // and the onboarding wizard. Utilities only (no admin-root helpers), because
 // the wizard renders outside .admin-root. The cards come from sourceOptions().
 
+import type { ReactNode } from 'react';
 import { cn } from '../../../lib/cn';
+import { onRadioGroupKeyDown, radioTabStop } from '../../../lib/radioKeys';
 import type { SourceChoice, SourceOption } from './sourceDraft';
 
 interface SourcePickerProps {
@@ -18,11 +20,14 @@ interface SourcePickerProps {
   label?: string;
   /** Two columns at most: for a narrow container such as the wizard's. */
   narrow?: boolean;
+  /** A last tile that is not a source: the admin's "install a plugin". */
+  trailing?: ReactNode;
 }
 
-export function SourcePicker({ options, value, onChange, onAir, onAirProblem, label = 'Where is your music?', narrow }: SourcePickerProps) {
+export function SourcePicker({ options, value, onChange, onAir, onAirProblem, label = 'Where is your music?', narrow, trailing }: SourcePickerProps) {
+  const tabStop = radioTabStop(options.filter((o) => !o.disabled).map((o) => o.id), value);
   return (
-    <div role="radiogroup" aria-label={label} className={cn('grid grid-cols-1 gap-2.5 sm:grid-cols-2', !narrow && 'xl:grid-cols-3')}>
+    <div role="radiogroup" aria-label={label} onKeyDown={onRadioGroupKeyDown} className={cn('grid grid-cols-1 gap-2.5 sm:grid-cols-2', !narrow && 'xl:grid-cols-3')}>
       {options.map((o) => {
         const selected = value === o.id;
         const live = onAir === o.id;
@@ -32,6 +37,7 @@ export function SourcePicker({ options, value, onChange, onAir, onAirProblem, la
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={o.id === tabStop ? 0 : -1}
             disabled={!!o.disabled}
             title={o.disabled}
             onClick={() => onChange(o.id)}
@@ -68,6 +74,7 @@ export function SourcePicker({ options, value, onChange, onAir, onAirProblem, la
           </button>
         );
       })}
+      {trailing}
     </div>
   );
 }

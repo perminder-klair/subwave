@@ -55,7 +55,7 @@ export function autoReturnMinutes(): number {
 }
 
 /** Is this queued item the DJ's own, so that it holds the desk? */
-export function isDjTrack(item: { operator?: boolean | null; steer?: unknown }): boolean {
+function isDjTrack(item: { operator?: boolean | null; steer?: unknown }): boolean {
   return item.operator === true || !!item.steer;
 }
 

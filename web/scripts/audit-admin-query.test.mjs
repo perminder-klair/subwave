@@ -68,10 +68,6 @@ const validImperativeFixtures = {
   // admin-query-imperative: tagger-log-download
   return adminResponse(adminFetch, \`/library/tagger/logs/\${id}\`);
 }\n`,
-  'personas/helpers.ts': `export async function run(style, seed, size) {
-  // admin-query-imperative: random-avatar-download
-  return fetch(\`https://api.dicebear.com/9.x/\${style}/png?seed=\${seed}&size=\${size}\`);
-}\n`,
   'playlist-builder/generate.ts': `export async function run(fetcher, id) {
   const init = { method: 'POST' };
   // admin-query-imperative: generation-job-start
@@ -80,6 +76,10 @@ const validImperativeFixtures = {
   await fetcher('/playlists/generate', init);
   // admin-query-imperative: generation-job-poll
   return fetcher(\`/playlists/generate/jobs/\${id}\`);
+}\n`,
+  'mixing-desk/NowPlayingWaveform.tsx': `export async function run(adminFetch, endpoint) {
+  // admin-query-imperative: now-playing-waveform-peaks
+  return adminResponse(adminFetch, endpoint);
 }\n`,
   'settings/LlmSection.tsx': `export async function run(adminFetch) {
   // admin-query-imperative: llm-swap-fit-preview

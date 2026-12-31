@@ -13,6 +13,10 @@ export default function Updates() {
       <section className="bs-section">
         <p className="bs-eyebrow">KEEPING IT UP TO DATE</p>
         <h2>Rebuild only what changed.</h2>
+        <p>
+          What each release changed is in the{' '}
+          <Link href="/changelog" className="bs-link">changelog</Link>.
+        </p>
         <table className="bs-rebuild-table">
           <thead>
             <tr>

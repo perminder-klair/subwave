@@ -11,7 +11,7 @@ import { dashKeys } from '../dash/queries';
 import { scheduleKeys } from '../schedule/queries';
 import type { CommunityPersona, Persona, SettingsResponse } from './types';
 
-export const personaKeys = {
+const personaKeys = {
   all: ['personas'] as const,
   community: () => ['personas', 'community'] as const,
 };

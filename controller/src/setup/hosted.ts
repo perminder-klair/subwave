@@ -66,14 +66,14 @@ export const HOSTED_LLM_KEYS: readonly string[] = [
 // hosting ceiling (the agent sets ICECAST_MAX_CLIENTS on the broadcast
 // container, which wins over this setting anyway), so saving another number
 // would only mislead the owner.
-export const HOSTED_STREAM_KEYS = ['maxListeners'] as const;
+const HOSTED_STREAM_KEYS = ['maxListeners'] as const;
 
 // tts.* keys the agent owns on a hosted station.
-export const HOSTED_TTS_KEYS = ['defaultEngine', 'cloud', 'remote', 'gemini', 'chatterbox', 'pocketTts', 'heavyEnabled', 'fallback'] as const;
+const HOSTED_TTS_KEYS = ['defaultEngine', 'cloud', 'remote', 'gemini', 'chatterbox', 'pocketTts', 'heavyEnabled', 'fallback'] as const;
 
 // embedding.* keys that pick where embeddings come from. The rest of the block
 // (enabled, seedCount, propagation, enrichment) is the operator's tuning.
-export const HOSTED_EMBEDDING_KEYS = ['provider', 'model', 'providerBaseUrls', 'baseUrl', 'ollamaUrl', 'apiKey', 'headers'] as const;
+const HOSTED_EMBEDDING_KEYS = ['provider', 'model', 'providerBaseUrls', 'baseUrl', 'ollamaUrl', 'apiKey', 'headers'] as const;
 
 // The highest value of a codec's vocabulary at or under the ceiling, or
 // undefined when even its lowest is over it.
@@ -149,7 +149,7 @@ export function hostedVoiceSlot<S>(slot: S, defaultEngine: unknown): { slot: S; 
 // A rescue cannot `inherit` (the schema refuses it: it would name the rung
 // below), so an engine the box doesn't run drops the rescue voice to null —
 // "none", the station Fallback voice then applies.
-export function hostedRescueVoice<V>(voice: V, defaultEngine: unknown): { voice: V | null; changed: boolean } {
+function hostedRescueVoice<V>(voice: V, defaultEngine: unknown): { voice: V | null; changed: boolean } {
   const engine = (voice as { engine?: unknown } | null | undefined)?.engine;
   if (typeof engine !== 'string' || hostedEngineAllowed(engine, defaultEngine)) {
     return { voice, changed: false };

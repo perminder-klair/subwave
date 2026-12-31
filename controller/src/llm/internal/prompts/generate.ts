@@ -26,7 +26,7 @@ const PERSONA_SCHEMA = z.object({
   soul: z.string().min(1).max(SOUL_MAX).describe(`the personality/voice sketch the DJ speaks with — tone, sensibility, quirks, the kind of imagery they reach for. Aim for 1-3 sentences; max ${SOUL_MAX} chars. Concrete and specific, not a list of adjectives.`).catch(''),
   frequency: z.enum(FREQUENCIES as [string, ...string[]]).describe('how chatty, ascending: silent (never talks unprompted), quiet (rarely), moderate, chatty, aggressive (talks a lot)').catch('moderate'),
   scriptLength: z.enum(SCRIPT_LENGTHS as [string, ...string[]]).describe('how long each spoken bit runs, ascending: one-liner (a single line), concise (one or two lines), extended (longer riffs), storyteller (long-form)').catch('concise'),
-  djMode: z.boolean().describe('true if this host works the desk like a real radio DJ — back-announces tracks, teases what is coming, more present; false for a quieter selector').catch(true),
+  djMode: z.boolean().describe('true if this host mixes the songs like a real DJ — blends, sweeps and cuts one track into the next, sometimes plays short runs close in tempo and key, and talks a little more often; false for a host who lets the songs simply crossfade and just talks between them').catch(true),
   language: z.string().max(60).describe('the language the DJ speaks on air if the description implies a non-English host (e.g. "Turkish", "Punjabi"); "" for English').catch(''),
 });
 
@@ -106,7 +106,7 @@ export async function generateShow(description: string, ctx: ShowCtx = {}) {
 // Theme
 // ---------------------------------------------------------------------------
 
-// CSS color value the theme validator (themes.ts TOKEN_VAL_RE) will accept:
+// CSS color value the theme validator (theme-tokens.ts COLOR_VAL_RE) will accept:
 // hex, rgb()/rgba(), or a plain named color. No semicolons/braces/angle
 // brackets, ≤100 chars. We keep the model on hex/rgb to stay safely inside it.
 const COLOR = z.string().regex(/^[^;{}<>]{1,100}$/);
@@ -137,8 +137,9 @@ const THEME_SCHEMA = z.object({
 
 const THEME_SYSTEM = `You are a UI color designer. Given a free-text vibe and a light/dark mode, produce a coherent, accessible color theme as CSS custom properties. Use hex (#rrggbb) or rgb()/rgba() values only — never named colors, gradients, or anything with semicolons or braces. Ensure --ink reads clearly against --bg (strong contrast); --muted is a softer but still legible version; --accent stands out; --overlay is a low-alpha rgba wash; --soft-border and --field sit close to --bg. Surface ladder: --surface sits slightly lifted from --bg (a card on the page), --field slightly inset. --accent-2 is a second ink in a different hue from --accent (think two-color print); --accent-soft is --accent mixed well into --bg; --line is a crisper hairline than --soft-border. Respect the requested mode: a dark theme has a dark --bg and light text, a light theme the reverse.`;
 
-// Only the color tokens — fonts + grain stay operator-set in the builder.
-const THEME_COLOR_KEYS = THEME_TOKENS.filter((t) => t.type === 'color').map((t) => t.key);
+// Only the color tokens — fonts + grain stay operator-set in the builder, and so
+// do the optional overrides, which a generated theme leaves at their default.
+export const THEME_COLOR_KEYS = THEME_TOKENS.filter((t) => t.type === 'color' && !t.optional).map((t) => t.key);
 
 export async function generateTheme(description: string, mode: 'light' | 'dark') {
   return djObject({
@@ -158,7 +159,7 @@ export async function generateTheme(description: string, mode: 'light' | 'dark')
 // few-shot style anchors for the generator below AND the permanent fallback.
 // The web client keeps its own copy (DashPanel SAY_SUGGESTIONS) for the
 // zero-latency initial render; keep the two lists in step.
-export const SAY_SUGGESTION_EXAMPLES = [
+const SAY_SUGGESTION_EXAMPLES = [
   'Tease the weather like it’s a rumour you can’t quite confirm.',
   'Do a station ID like you suspect nobody’s listening — and you’re fine with it.',
   'Salute the graveyard shift: night drivers, dish pits, the deliberately awake.',
@@ -168,7 +169,7 @@ export const SAY_SUGGESTION_EXAMPLES = [
 ];
 
 // Six NAMED slots, not an array — same "singular is kinder to weak local
-// models" reasoning as SHOW_SCHEMA above: given an array field, a 4B model
+// models" reasoning as SHOW_SCHEMA_BASE above: given an array field, a 4B model
 // reliably emitted one item and stopped; six required fields make it fill six.
 // No length bounds and .catch('') per slot: a botched or missing slot degrades
 // to '' for the route's normaliser to drop, never a ZodError. The route trims,

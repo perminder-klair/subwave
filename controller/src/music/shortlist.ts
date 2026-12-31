@@ -48,6 +48,7 @@ export type ShortlistPlanningContext = {
   // the expected predecessor's measured analysis. Orders the finished
   // shortlist (orderByTransitionFit); absent, the plan's order stands.
   transitionTarget?: Analysis | null;
+  programmeTarget?: boolean;
   // queue.neighbourArtistRoots(artistVarietyWindow): the acts just played or
   // already queued. Absent (a prepared episode, the Discovery Bench), the
   // list is offered without spacing.
@@ -355,7 +356,13 @@ export async function executeShortlistPlan(
 // Native entry point: build the same source-owned registry the agent used,
 // plan only from sources it actually exposed, then reuse the shared filtered
 // accumulator for execution. No LLM calls, choice, or queue writes occur here.
-export async function buildShortlist(context: ShortlistPlanningContext, offers: CandidateOffers = shortlistOffers): Promise<ShortlistResult> {
+// `limits` is for a caller with someone waiting on the answer: a shorter
+// deadline per source, and a signal that ends the run with what it has found.
+export async function buildShortlist(
+  context: ShortlistPlanningContext,
+  offers: CandidateOffers = shortlistOffers,
+  limits: { sourceTimeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<ShortlistResult> {
   const { tools, seen } = buildPickerTools(context.scope);
   const plan = planShortlistSources(context, new Set(Object.keys(tools)));
   const topUps: ShortlistSourceCall[] = ['starredSongs', 'randomSongs']
@@ -367,11 +374,12 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     avoidArtist: shortlistAvoidArtist(context),
     recentArtistRoots: context.scope.episodeSource ? undefined : context.recentArtistRoots,
     offers,
+    ...limits,
   });
   if (!context.transitionTarget) return result;
   return {
     ...result,
-    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.bpmKeyFor(candidate), offers),
+    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.bpmKeyFor(candidate, context.programmeTarget ? 'track' : 'head'), offers),
   };
 }
 
@@ -443,7 +451,7 @@ export function withoutArtist<T extends PickerCandidate>(candidates: T[], avoidR
 // Shortlist picks. `fresh` is `other` minus the window; empty when the run found
 // no other artist, in which case the guard's own "spacing yields" posture
 // applies and the recent acts stay offered. An untagged track is never dropped.
-export function withRecentSpacing<T extends PickerCandidate>(
+function withRecentSpacing<T extends PickerCandidate>(
   { other, all }: { other: T[]; all: T[] }, recentRoots?: ReadonlySet<string>,
 ): { fresh: T[]; other: T[]; all: T[] } {
   if (!recentRoots?.size) return { fresh: other, other, all };

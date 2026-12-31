@@ -85,7 +85,7 @@ export default function DiscoveryPanel() {
         <p className="mt-1 text-[11px] leading-[1.6] text-muted">Tool checks are read-only. The paired comparison uses the live scope and current configured discovery rounds and shortlist passes, but never queues music.</p>
       </div>
       <div className="p-3 text-[12px]"><span className="text-muted">Current scope:</span> {title}</div>
-      <div className="border-t border-ink p-3"><Btn sm onClick={compare} disabled={running}>{running ? 'Running…' : 'Compare configured routes'}</Btn></div>
+      <div className="border-t border-ink bg-bar p-3"><Btn sm onClick={compare} disabled={running}>{running ? 'Running…' : 'Compare configured routes'}</Btn></div>
     </section>
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <Card title="Discovery tools" sub="available tools mirror this pick’s current scope">

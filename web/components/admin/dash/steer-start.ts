@@ -5,7 +5,7 @@
 // follows the steer's length too, because only the ones that start before the
 // steer ends are queued. Pure, so the wording is tested without rendering the
 // card.
-import { STEER_OPENING_TRACKS, STEER_PREVIEW_MS, steerPreviewKey, type SteerUntil } from '@/lib/schemas.generated';
+import { STEER_OPENING_TRACKS, STEER_PREVIEW_MS, STEER_PROMPT_MAX, steerPreviewKey, type SteerUntil } from '@/lib/schemas.generated';
 
 /** The card's inputs that decide what Start does. */
 export interface SteerStartInputs {
@@ -66,4 +66,22 @@ export function startSentence(preview: SteerPreview | null, inputs: SteerStartIn
   if (state === 'resized') return 'Opens with as many of these as fit the new length. No model call.';
   if (state === 'stale') return 'Out of date. Start picks a fresh list.';
   return `Picks up to ${STEER_OPENING_TRACKS} opening tracks (one model call).`;
+}
+
+// The card's one-press directions ("more upbeat"). A direction is a comma
+// list the operator can also type into, so a press adds its phrase as one more
+// item, or takes that item back out, and leaves the rest as written.
+const leanParts = (prompt: string): string[] => prompt.split(',').map(part => part.trim()).filter(Boolean);
+
+export function hasLean(prompt: string, lean: string): boolean {
+  return leanParts(prompt).some(part => part.toLowerCase() === lean.toLowerCase());
+}
+
+/** The direction with `lean` added, or removed when it is already there. A
+ *  phrase that would run past the direction's limit is not added. */
+export function toggleLean(prompt: string, lean: string): string {
+  const parts = leanParts(prompt);
+  if (hasLean(prompt, lean)) return parts.filter(part => part.toLowerCase() !== lean.toLowerCase()).join(', ');
+  const next = [...parts, lean].join(', ');
+  return next.length > STEER_PROMPT_MAX ? prompt : next;
 }

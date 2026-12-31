@@ -40,3 +40,44 @@ test('the date and time follow the station zone', () => {
   assert.equal(fmtRequestWhen(null), '');
   assert.equal(fmtRequestWhen('not a date'), '');
 });
+
+// ─── The request line's sums and grouping ───────────────────────────────────
+import { filterRequests, groupByDay, requestDayLabel, requestTally } from './request-row';
+
+const line = [
+  { t: '2026-11-19T20:00:00Z', status: 'resolved', ms: 3000 },
+  { t: '2026-11-19T08:00:00Z', status: 'failed', ms: 1000 },
+  { t: '2026-11-18T23:30:00Z', status: 'resolved', ms: null },
+  { t: '2026-11-10T12:00:00Z', status: 'resolved', ms: 9000 },
+];
+
+test('the tally counts answered and missed, and takes the middle answer time', () => {
+  assert.deepEqual(requestTally(line), { total: 4, answered: 3, missed: 1, medianMs: 3000 });
+  assert.deepEqual(requestTally(line.slice(0, 2)), { total: 2, answered: 1, missed: 1, medianMs: 2000 });
+  assert.deepEqual(requestTally([]), { total: 0, answered: 0, missed: 0, medianMs: null });
+});
+
+test('the filter splits on whether the request was answered', () => {
+  assert.equal(filterRequests(line, 'all').length, 4);
+  assert.equal(filterRequests(line, 'answered').length, 3);
+  assert.deepEqual(filterRequests(line, 'missed').map(r => r.status), ['failed']);
+});
+
+test('days are named on the station\'s calendar', () => {
+  const now = Date.parse('2026-11-19T21:00:00Z');
+  assert.equal(requestDayLabel('2026-11-19T20:00:00Z', now, 'UTC'), 'Today');
+  assert.equal(requestDayLabel('2026-11-18T23:30:00Z', now, 'UTC'), 'Yesterday');
+  // 23:30 UTC on the 18th is already the 19th in Kolkata.
+  assert.equal(requestDayLabel('2026-11-18T23:30:00Z', now, 'Asia/Kolkata'), 'Yesterday');
+  assert.equal(requestDayLabel('2026-11-18T23:30:00Z', Date.parse('2026-11-19T10:00:00Z'), 'Asia/Kolkata'), 'Today');
+  assert.equal(requestDayLabel('2026-11-10T12:00:00Z', now, 'UTC'), 'Tue 10 Nov');
+  assert.equal(requestDayLabel(undefined, now, 'UTC'), 'Undated');
+});
+
+test('consecutive requests gather under their day, in the order given', () => {
+  const now = Date.parse('2026-11-19T21:00:00Z');
+  assert.deepEqual(
+    groupByDay(line, now, 'UTC').map(g => [g.label, g.rows.length]),
+    [['Today', 2], ['Yesterday', 1], ['Tue 10 Nov', 1]],
+  );
+});

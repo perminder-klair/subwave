@@ -12,8 +12,8 @@
 //   * Any other write: `admin`.
 //
 // The admin password passes every route; a token with `admin` passes every
-// route but nothing the password alone may do (making tokens: access/tokens.ts
-// refuses a token there). `mic` is reserved for the live mic (S20).
+// route but nothing the password alone may do (making tokens, installing music
+// source plugins, trusting a skill's code: those routes refuse a token). `mic` is reserved for the live mic (S20).
 //
 // Pure: no request, settings or store imports.
 
@@ -26,11 +26,13 @@ export type RouteNeed = TokenScope | 'token';
 const STREAM = new Set(['POST /restart-mixer', 'POST /stream-stop', 'POST /stream-start']);
 
 /** Reads that need `admin`: settings and secrets, backups, debug and logs, the
- *  station list, webhooks, integrations, skill code, persona bundles, and the
- *  listeners' own connections (address, user agent, country). */
+ *  station list, webhooks, integrations, skill code, persona bundles, the
+ *  database maintenance card (state-dir paths, rollback copies, free disk) and
+ *  the listeners' own connections (address, user agent, country). */
 const SENSITIVE_READ = [
   /^\/settings(\/|$)/,
   /^\/backup(\/|$)/,
+  /^\/library\/db-maintenance(\/|$)/,
   /^\/debug(\/|$)/,
   /^\/sessions$/,
   /^\/requests$/,

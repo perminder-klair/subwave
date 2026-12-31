@@ -19,7 +19,8 @@ export default function AdminSettings() {
           <code className="bs-code-inline">ADMIN_PASS</code> set when the station was
           installed. In production those credentials are mandatory: the station won't
           start without them, because the admin surface reveals too much to leave open.
-          Signing in lands you on the Dash.
+          Signing in opens the page you asked for, and{' '}
+          <code className="bs-code-inline">/admin</code> on its own opens the Dash.
         </p>
       </section>
 
@@ -45,8 +46,8 @@ export default function AdminSettings() {
         </ul>
         <ManualFigure
           src="/screenshots/admin-dash.webp"
-          alt="The admin Dash: the track on air with a skip button, gauges for listeners, DJ latency and TTS fallback, the queue and booth log on the left, and manual voice, segment fire pads and broadcast switches on the right"
-          caption="The Dash. The track on air and its gauges across the top, the queue and the booth log down the left, and on the right the controls that let you speak through the DJ or fire a segment on demand."
+          alt="The admin Dash, scrolled to the Mixing Desk: a waveform running from the song on air into the next, the queue with a transition between each pair of songs, and below it the manual voice desk beside the booth log"
+          caption="The Dash, from the Mixing Desk down. The song on air runs into the next one, with the queue and its transitions underneath, then the desk for speaking through the DJ beside the booth log. The gauges sit above, and the segment buttons below."
           width={2732}
           height={2048}
         />
@@ -126,8 +127,8 @@ export default function AdminSettings() {
         <div className="bs-manual-figrow">
           <ManualFigure
             src="/screenshots/admin-library.webp"
-            alt="The admin Library page: a headline reading how much of the library the DJ knows, a mood-and-energy tagging progress bar, an acoustic-analysis coverage line, and a list of recently added tracks with their mood tags"
-            caption="Library — how much of the collection is tagged, what the analyzer has measured, and the recently-added tracks still waiting."
+            alt="The admin Library page: a headline reading how much of the library the DJ knows, a bar counting the tracks that can air, a short list of what needs attention, an acoustic-analysis coverage line, and buttons for the library jobs"
+            caption="Library — how much of the collection is tagged, what the analyzer has measured, what needs you, and the jobs you can start."
             width={2732}
             height={2048}
           />
@@ -264,8 +265,8 @@ export default function AdminSettings() {
         <div className="bs-manual-figrow">
           <ManualFigure
             src="/screenshots/admin-stats.webp"
-            alt="The admin Stats page: listeners over the last 24 hours as a line chart with now, peak, average and low, a breakdown of top referrers and countries, and an LLM usage panel below"
-            caption="Stats — listeners over the last day, where they arrived from, and, below the fold, the model calls behind every word the DJ said."
+            alt="The admin Stats page: a recap of the week with its busiest hour, top artist and top track, then listeners over the last 24 hours as a line chart and the busiest hours as columns; a listener’s name and a referrer are blurred"
+            caption="Stats — the week in one line, listeners over the last day, and, further down, where they arrived from and the model calls behind every word the DJ said."
             width={2732}
             height={2048}
           />

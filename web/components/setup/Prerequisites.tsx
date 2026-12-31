@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import SetupPage from './SetupPage';
+import { BrainNote } from './CloudNote';
 
 export default function Prerequisites() {
   return (
@@ -27,6 +28,11 @@ export default function Prerequisites() {
               <Link href="/setup/windows" className="bs-link">Windows</Link> or{' '}
               <Link href="/setup/linux" className="bs-link">Linux</Link> is the
               first step of each platform page.
+            </p>
+            <p>
+              Installing on a Mac with the{' '}
+              <Link href="/setup/desktop" className="bs-link">desktop app</Link>? Skip this
+              one: the app brings its own engine. On Linux it still needs Docker.
             </p>
           </li>
           <li>
@@ -59,8 +65,9 @@ export default function Prerequisites() {
               (<code>gemma4:12b</code> works well; so do qwen3.5 and qwen3.6).
               Note the URL and model name.
               Prefer a hosted model? Anthropic, OpenAI, Google, OpenRouter, and
-              DeepSeek all work. You pick the provider and supply its key
-              in the admin Settings UI after install, not during setup.{' '}
+              DeepSeek all work with your own key. The wizard asks for the
+              provider and its key, and you can change both later in
+              Admin → Settings.{' '}
               <a
                 href="https://ollama.com/"
                 target="_blank"
@@ -70,6 +77,7 @@ export default function Prerequisites() {
                 ollama.com ↗
               </a>
             </p>
+            <BrainNote lead="No GPU, and no key to manage?" />
           </li>
         </ul>
       </section>
@@ -80,8 +88,10 @@ export default function Prerequisites() {
         <p>
           With your music server (or the demo library) and an LLM reachable, head to{' '}
           <Link href="/setup/quick-start" className="bs-link">Quick Start</Link> for
-          the wizard, or <Link href="/setup/manual" className="bs-link">Manual
-          Install</Link> to run the commands yourself.
+          the wizard, <Link href="/setup/manual" className="bs-link">Manual
+          Install</Link> to run the commands yourself, or the{' '}
+          <Link href="/setup/desktop" className="bs-link">Desktop App</Link> page to do it
+          without a terminal on macOS or Linux.
         </p>
         <p>
           Want it spelled out for the machine in front of you? The platform pages

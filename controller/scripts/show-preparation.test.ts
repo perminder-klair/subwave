@@ -32,7 +32,7 @@ function fixture(name: string) {
     source: async () => {
       sourceCalls++;
       if (unavailable) throw new Error('Catalogue unavailable');
-      return { kind: 'artist' as const, identity: name, artist: { id: 'artist', name: 'Artist' }, tracks: [{ id: 'one', title: 'One', artist: 'Artist', album: undefined, albumId: undefined }], ids: new Set(['one']) };
+      return { kind: 'artist' as const, identity: name, artist: { id: 'artist', name: 'Artist' }, tracks: [{ id: 'one', title: 'One', artist: 'Artist', album: undefined, albumId: undefined }], ids: new Set(['one']), enforced: null };
     },
   };
   return { options, counts: () => ({ calls, sourceCalls }), move: (ms: number) => { clock += ms; },

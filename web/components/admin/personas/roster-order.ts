@@ -35,7 +35,7 @@ export interface PersonaRosterFilter {
   tags: string[];
 }
 
-export const EMPTY_PERSONA_FILTER: PersonaRosterFilter = { query: '', tags: [] };
+const EMPTY_PERSONA_FILTER: PersonaRosterFilter = { query: '', tags: [] };
 
 export function personaFilterActive(f: PersonaRosterFilter): boolean {
   return f.query.trim() !== '' || f.tags.length > 0;

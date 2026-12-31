@@ -20,7 +20,7 @@ import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { normalizeStationLocale, zonedDayHour } from '@/lib/format';
 import type { SchedulePayload, ScheduleShow, StationLocale } from '@/lib/types';
 import { boothLines, contextLine, lastVoiceLine, stationIdentity, turnClock } from '../shared';
-import type { RequestSlip } from '../sharedHooks';
+import { useDjOnAir, type RequestSlip } from '../sharedHooks';
 
 export type UnitModal = null | 'timeline' | 'booth' | 'req';
 
@@ -256,7 +256,7 @@ export function TimelineWindow({ onClose }: { onClose: () => void }) {
                 <span className="flex min-w-0 flex-col gap-1.5">
                   <span
                     className={cn(
-                      'truncate font-display text-[21px] leading-[1.05] font-extrabold',
+                      '-mb-[0.12em] truncate pb-[0.12em] font-display text-[21px] leading-[1.05] font-extrabold',
                       on ? 'text-[#f4f0e6]' : 'text-[#b8b1a4]',
                     )}
                   >
@@ -283,7 +283,7 @@ export function TimelineWindow({ onClose }: { onClose: () => void }) {
             <span className={cn(styles.doto, 'text-[20px] text-[var(--accent)]')}>
               {selected ? fmtHour(selected.hour, stationLocale) : '--:--'}
             </span>
-            <span className="min-w-0 truncate font-display text-[clamp(24px,2.6vw,34px)] leading-none font-extrabold text-[#f4f0e6]">
+            <span className="-mb-[0.16em] min-w-0 truncate pb-[0.16em] font-display text-[clamp(24px,2.6vw,34px)] leading-none font-extrabold text-[#f4f0e6]">
               {selected?.show ? selected.show.name : 'Autonomous'}
             </span>
             {selected && (
@@ -350,6 +350,7 @@ export function BoothWindow({ onClose }: { onClose: () => void }) {
   const stationLocale = normalizeStationLocale(locale);
   const { djName, showName } = stationIdentity(dj, activeShow, context);
   const offline = streamOnline === false;
+  const onMic = useDjOnAir() && !offline;
   const tagline = typeof dj?.tagline === 'string' ? dj.tagline : '';
   const voice = lastVoiceLine(session.messages);
   // The kind column prefers the turn's own segment kind over the coarse
@@ -379,24 +380,24 @@ export function BoothWindow({ onClose }: { onClose: () => void }) {
         />
         <div className="flex flex-none flex-col gap-3.5 border-b border-white/12 px-5 py-[22px]">
           <div className="flex items-baseline gap-3">
-            <span className="min-w-0 truncate font-display text-[30px] leading-none font-extrabold text-[#f4f0e6]">
+            <span className="-mb-[0.16em] min-w-0 truncate pb-[0.16em] font-display text-[30px] leading-none font-extrabold text-[#f4f0e6]">
               {djName}
             </span>
             <span
               className={cn(
                 'flex flex-none items-center gap-2 font-mono text-[9px] font-bold tracking-[0.18em] uppercase',
-                offline ? 'text-[#7c7669]' : 'text-[var(--accent)]',
+                onMic ? 'text-[var(--accent)]' : 'text-[#7c7669]',
               )}
             >
               <span
                 className={cn(
                   styles.lamp,
-                  offline ? styles.lampIdle : styles.lampLive,
+                  onMic ? styles.lampLive : styles.lampIdle,
                   'size-2',
                 )}
                 aria-hidden="true"
               />
-              {offline ? 'mic cold' : 'mic live'}
+              {offline ? 'mic cold' : onMic ? 'mic live' : 'mic standby'}
             </span>
           </div>
           {tagline && (

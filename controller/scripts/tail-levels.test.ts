@@ -51,14 +51,15 @@ const STORED = {
 };
 const EDGES = { decodedDurationMs: END, edgeTailMs: 0 };
 
-test('absent/malformed settings coerce to off', async () => {
+test('absent/malformed settings coerce to on (the default); a stored off stays off', async () => {
+  // defaultsRevision 1: past the recommended-defaults upgrade (settings/defaults-upgrade.ts).
   for (const stored of [{}, { transitions: {} }, { transitions: { tailFromCurve: 'yes' } }, { transitions: { tailFromCurve: 1 } }]) {
-    await coldLoadSettings(stored);
-    assert.equal(settings.get().transitions.tailFromCurve, false, JSON.stringify(stored));
-    assert.equal(tailFromCurveOn(), false);
+    await coldLoadSettings({ defaultsRevision: 1, ...stored });
+    assert.equal(settings.get().transitions.tailFromCurve, true, JSON.stringify(stored));
+    assert.equal(tailFromCurveOn(), true);
   }
-  await coldLoadSettings({ transitions: { tailFromCurve: true } });
-  assert.equal(tailFromCurveOn(), true);
+  await coldLoadSettings({ defaultsRevision: 1, transitions: { tailFromCurve: false } });
+  assert.equal(tailFromCurveOn(), false);
 });
 
 test('update is strict, saves, survives a restart, and needs no mixer restart', async () => {
@@ -177,7 +178,8 @@ test('the whole-series fallback never cuts a quiet coda past its reach', async (
   const { WHOLE_CURVE_REACH_SEC } = await import('../src/music/silence-trim.js');
   const o = curveOutro(null, curveJson(CODA_END, codaLevel, 205_000), { decodedDurationMs: 205_000, edgeTailMs: 5_000 })!;
   assert.equal(o.ending, 'fade', 'the coda tapers off, so it reads as a fade');
-  await coldLoadSettings({ transitions: { fadeAudibleEnd: true, fadeAudibleEndDb: 20, tailFromCurve: true } });
+  // The silence trim off, so the cut under test is the audible end's alone.
+  await coldLoadSettings({ defaultsRevision: 1, silenceTrim: { enabled: false }, transitions: { fadeAudibleEnd: true, fadeAudibleEndDb: 20, tailFromCurve: true } });
   const t = { ...droneTrack(o), tailStartMs: CODA_END };
   assert.equal(resolveAudibleEnd(t), null);
   assert.equal(resolveSilenceTrim(t).cueOutSec, null, 'the track ends as it does with the switch off');

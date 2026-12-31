@@ -5,7 +5,8 @@
 // one tag on a release: two primaries race for :latest, two owners of
 // :pascal race for :pascal, and whichever job finishes last owns it. The two
 // CUDA images must also agree tag for tag, or one card gets a different wheel
-// on the AIO and on the split stack.
+// on the AIO and on the split stack, and the two Dockerfiles behind them must
+// install the same onnxruntime on each build (#2567).
 //
 // Run: `npm test -- check-publish-matrix`.
 
@@ -13,7 +14,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkPublishMatrix, loadMatrix, missingLockstepImages, WORKFLOW, type MatrixEntry } from './check-publish-matrix.js';
+import {
+  AIO_DOCKERFILE,
+  ANALYZER_DOCKERFILE,
+  checkOnnxruntimeLockstep,
+  checkPublishMatrix,
+  loadMatrix,
+  missingLockstepImages,
+  onnxruntimeInstalls,
+  WORKFLOW,
+  type MatrixEntry,
+} from './check-publish-matrix.js';
 
 // Today's shape: a single-build image beside the two subwave-aio-cuda builds.
 function matrix(): MatrixEntry[] {
@@ -270,4 +281,110 @@ test("the Chatterbox worker's arch-tag table names exactly subwave-tts-heavy-cud
     .flatMap((e) => String(e.arch_tags ?? '').split(/\s+/).filter(Boolean));
   assert.ok(fromWorker.length > 0, 'the table parsed');
   assert.deepEqual([...fromWorker].sort(), [...published].sort());
+});
+
+// Rule 4 (#2567): the AIO and the analyzer image build the same analyzer venv
+// from two Dockerfiles, so each build gets the same onnxruntime in both. The
+// AIO kept the CPU wheel on its CUDA builds, and Beat This never reached the
+// GPU there.
+
+const AIO_SOURCE = readFileSync(AIO_DOCKERFILE, 'utf8');
+const ANALYZER_SOURCE = readFileSync(ANALYZER_DOCKERFILE, 'utf8');
+
+/** One edit to a Dockerfile source, asserting the text it replaces is there once. */
+function edit(source: string, from: string, to: string): string {
+  assert.equal(source.split(from).length, 2, `expected one ${JSON.stringify(from)}`);
+  return source.replace(from, to);
+}
+
+test('the real Dockerfile.aio and Dockerfile.analyzer install the same onnxruntime wheels', () => {
+  assert.deepEqual(checkOnnxruntimeLockstep(AIO_SOURCE, ANALYZER_SOURCE), []);
+  assert.deepEqual(onnxruntimeInstalls(ANALYZER_SOURCE), [
+    '[ "$WITH_CUDA" = "1" ] && [ "$TORCH_CUDA" = "cu128" ]: --no-deps onnxruntime-gpu==1.27.0 from https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/',
+    '!([ "$WITH_CUDA" = "1" ] && [ "$TORCH_CUDA" = "cu128" ]) && [ "$WITH_CUDA" = "1" ]: onnxruntime-gpu==1.20.2 from PyPI',
+    '!([ "$WITH_CUDA" = "1" ] && [ "$TORCH_CUDA" = "cu128" ]) && !([ "$WITH_CUDA" = "1" ]): onnxruntime==1.27.0 from PyPI',
+  ]);
+});
+
+test('the AIO before #2567, the CPU wheel on every build, fails', () => {
+  const before = [
+    'RUN python3 -m venv /opt/analyzer/venv && \\',
+    '    /opt/analyzer/venv/bin/pip install --no-cache-dir --upgrade pip && \\',
+    '    /opt/analyzer/venv/bin/pip install --no-cache-dir librosa==0.11.0 soundfile==0.14.0 pyloudnorm==0.2.0 onnxruntime==1.27.0 && \\',
+    '    /opt/analyzer/venv/bin/python -c "import onnxruntime"',
+  ].join('\n');
+  const errors = checkOnnxruntimeLockstep(before, ANALYZER_SOURCE);
+  assert.equal(errors.length, 4, errors.join('\n'));
+  assert.match(errors[0], /^Dockerfile\.aio lacks the analyzer's onnxruntime install \[.*cu128.*onnxruntime-gpu==1\.27\.0 from .*onnxruntime-cuda-12/);
+  assert.match(errors[3], /^Dockerfile\.aio has an onnxruntime install the analyzer lacks \[always: onnxruntime==1\.27\.0 from PyPI\]/);
+});
+
+test('a pin bumped in one Dockerfile only fails', () => {
+  const aio = edit(AIO_SOURCE, 'onnxruntime-gpu==1.20.2', 'onnxruntime-gpu==1.20.1');
+  const errors = checkOnnxruntimeLockstep(aio, ANALYZER_SOURCE);
+  assert.equal(errors.length, 2, errors.join('\n'));
+  assert.match(errors[0], /lacks the analyzer's onnxruntime install .*onnxruntime-gpu==1\.20\.2/);
+  assert.match(errors[1], /the analyzer lacks .*onnxruntime-gpu==1\.20\.1/);
+});
+
+test('the CUDA 12 feed swapped for PyPI in one Dockerfile only fails', () => {
+  const aio = edit(
+    AIO_SOURCE,
+    '--index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/ \\\n',
+    '\\\n',
+  );
+  const errors = checkOnnxruntimeLockstep(aio, ANALYZER_SOURCE);
+  assert.equal(errors.length, 2, errors.join('\n'));
+  assert.match(errors[1], /the analyzer lacks .*--no-deps onnxruntime-gpu==1\.27\.0 from PyPI/);
+});
+
+test('--no-deps dropped in one Dockerfile only fails', () => {
+  const aio = edit(AIO_SOURCE, '--no-cache-dir --no-deps \\', '--no-cache-dir \\');
+  assert.equal(checkOnnxruntimeLockstep(aio, ANALYZER_SOURCE).length, 2);
+});
+
+test('the same pins under swapped build branches fail', () => {
+  const aio = edit(
+    edit(AIO_SOURCE, 'pip install --no-cache-dir onnxruntime-gpu==1.20.2;', 'pip install --no-cache-dir SWAP;'),
+    'pip install --no-cache-dir onnxruntime==1.27.0;',
+    'pip install --no-cache-dir onnxruntime-gpu==1.20.2;',
+  ).replace('SWAP', 'onnxruntime==1.27.0');
+  const errors = checkOnnxruntimeLockstep(aio, ANALYZER_SOURCE);
+  assert.equal(errors.length, 4, errors.join('\n'));
+});
+
+test('a later RUN that reinstalls the CPU wheel into the analyzer venv fails', () => {
+  const aio = `${AIO_SOURCE}\nRUN /opt/analyzer/venv/bin/pip install --no-cache-dir onnxruntime==1.27.0\n`;
+  const errors = checkOnnxruntimeLockstep(aio, ANALYZER_SOURCE);
+  assert.deepEqual(errors, [
+    "Dockerfile.aio has an onnxruntime install the analyzer lacks [always: onnxruntime==1.27.0 from PyPI]; both CUDA images give each build the same onnxruntime (rule 4)",
+  ]);
+});
+
+test('an unpinned onnxruntime install still counts, and another venv does not', () => {
+  const stray = `${AIO_SOURCE}\nRUN /opt/analyzer/venv/bin/pip install "onnxruntime-gpu<1.24"\n`;
+  assert.match(checkOnnxruntimeLockstep(stray, ANALYZER_SOURCE)[0], /\[always: onnxruntime-gpu<1\.24 from PyPI\]/);
+  const kokoro = `${AIO_SOURCE}\nRUN /opt/kokoro/venv/bin/pip install onnxruntime==1.27.0\n`;
+  assert.deepEqual(checkOnnxruntimeLockstep(kokoro, ANALYZER_SOURCE), []);
+});
+
+test('a feed spelled --index-url=URL or -i URL, or a pip3, is read the same', () => {
+  const feed = 'https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/';
+  const equals = edit(AIO_SOURCE, `--index-url ${feed} \\`, `--index-url=${feed} \\`);
+  assert.deepEqual(checkOnnxruntimeLockstep(equals, ANALYZER_SOURCE), []);
+  const short = edit(AIO_SOURCE, `--index-url ${feed} \\`, `-i ${feed} \\`);
+  assert.deepEqual(checkOnnxruntimeLockstep(short, ANALYZER_SOURCE), []);
+  const other = edit(AIO_SOURCE, `--index-url ${feed} \\`, '--index-url=https://example.invalid/simple/ \\');
+  assert.equal(checkOnnxruntimeLockstep(other, ANALYZER_SOURCE).length, 2);
+  const pip3 = `${AIO_SOURCE}\nRUN /opt/analyzer/venv/bin/pip3 install onnxruntime==1.27.0\n`;
+  assert.match(checkOnnxruntimeLockstep(pip3, ANALYZER_SOURCE)[0], /\[always: onnxruntime==1\.27\.0 from PyPI\]/);
+});
+
+test('a Dockerfile with no onnxruntime install fails instead of passing with nothing compared', () => {
+  assert.deepEqual(checkOnnxruntimeLockstep('FROM debian\n', ANALYZER_SOURCE), [
+    'Dockerfile.aio: no onnxruntime install into /opt/analyzer/venv/bin/pip found to compare',
+  ]);
+  assert.deepEqual(checkOnnxruntimeLockstep(AIO_SOURCE, 'FROM debian\n'), [
+    'Dockerfile.analyzer: no onnxruntime install into /opt/analyzer/venv/bin/pip found to compare',
+  ]);
 });

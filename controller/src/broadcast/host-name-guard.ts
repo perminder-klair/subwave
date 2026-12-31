@@ -49,7 +49,7 @@ export function promptHandover(context: unknown): PromptHandover | undefined {
 }
 
 // The persona ids a nod offers: every persona whose name is the presenter's.
-export function offeredPresenterIds(
+function offeredPresenterIds(
   handover: PromptHandover | undefined,
   personas: readonly ({ id?: unknown; name?: unknown } | null | undefined)[],
 ): unknown[] {

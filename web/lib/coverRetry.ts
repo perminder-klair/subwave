@@ -21,7 +21,7 @@
 // through `hooks/useCoverSrc.ts`. A URL nobody shows any more stops retrying.
 // The native app reads the same header from the same route.
 
-export const COVER_MISSING_HEADER = 'x-cover-missing';
+const COVER_MISSING_HEADER = 'x-cover-missing';
 /** Waits before each retry; a track is 3–7 minutes, so the third ends ~3 min in. */
 export const COVER_RETRY_DELAYS_MS: readonly number[] = [15_000, 45_000, 120_000];
 

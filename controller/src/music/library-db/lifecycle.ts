@@ -5,9 +5,12 @@ import Database from 'better-sqlite3';
 import { instrumentalFromJson } from '../lyric-vocal.js';
 import * as sqliteVec from 'sqlite-vec';
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { DB_PATH, getDb, getEmbeddingDim, requireDb, setHandle } from './handle.js';
+import { libraryCreator } from './creator.js';
+import { LibraryMissingError, libraryOpenMode } from '../library-create-policy.js';
+import { fileIdAt } from '../../util/file-id.js';
 import { ensureStatsIndexes, invalidateStats } from './stats.js';
 import { migrate } from './schema.js';
 import { maybeMigrateFromMoodsJson } from './legacy.js';
@@ -31,11 +34,24 @@ export async function open(opts: {
     }
     return;
   }
-  const db = new Database(DB_PATH);
+  // Only a process that claimed creation (library-db/creator.ts) may make the
+  // file; any other opens the one that is there or stops (library-create-policy.ts).
+  const mode = libraryOpenMode({ exists: existsSync(DB_PATH), creator: libraryCreator() });
+  if (mode === 'refuse') throw new LibraryMissingError(DB_PATH);
+  let db: Database.Database;
+  try {
+    db = new Database(DB_PATH, { fileMustExist: mode === 'open-existing' });
+  } catch (err) {
+    // Gone between the check and the open: the same refusal, never a create.
+    if (mode === 'open-existing' && !existsSync(DB_PATH)) throw new LibraryMissingError(DB_PATH);
+    throw err;
+  }
+  const opened = fileIdAt(DB_PATH);
   setHandle({
     db,
     embeddingDim: opts.embeddingDim,
     nonce: randomUUID().slice(0, 8),
+    fileId: typeof opened === 'object' ? opened : null,
   });
   registerSearchSql(db);
   db.pragma('journal_mode = WAL');
@@ -71,7 +87,7 @@ export function close(): void {
       /* busy/readonly — the hourly checkpoint or next close gets it */
     }
     db.close();
-    setHandle({ db: null, embeddingDim: null });
+    setHandle({ db: null, embeddingDim: null, fileId: null });
     // A reopened library must not serve the previous handle's cached tallies.
     invalidateStats();
   }

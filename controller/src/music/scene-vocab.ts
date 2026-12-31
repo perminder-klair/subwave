@@ -61,7 +61,7 @@ export function aliasMapOf(list: readonly SceneAlias[]): Map<string, string> {
 }
 
 /** Resolve one value through the map. Unknown values pass through unchanged. */
-export function aliasValue(value: string, map: SceneAliasMap): string {
+function aliasValue(value: string, map: SceneAliasMap): string {
   return map.get(sceneKey(value)) ?? value;
 }
 

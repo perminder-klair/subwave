@@ -13,13 +13,13 @@ import { queue } from './queue.js';
  * it never acts on a steer another has just replaced. `endedSteer` says whether
  * one was ended.
  */
-export function updateEndingSteer(patch: Record<string, unknown>) {
+export function updateEndingSteer(patch: Record<string, unknown>, hooks?: Parameters<typeof settings.update>[1]) {
   return serialSteer(async () => {
     const steer = settings.activeSteer();
     const takeover = 'scheduleOverride' in patch
       && !!settings.getScheduleOverride(Date.now(), { ...settings.get(), ...patch });
     const endedSteer = !!steer && takeover;
-    const result = await settings.update(endedSteer ? { ...patch, steer: null } : patch);
+    const result = await settings.update(endedSteer ? { ...patch, steer: null } : patch, hooks);
     if (endedSteer) {
       queue.log('scheduler', '[steer] cleared — takeover started');
       // The takeover and the cleared steer are saved: taking back a track the

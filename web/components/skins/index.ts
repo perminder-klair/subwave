@@ -35,12 +35,12 @@ export const SKINS: SkinManifest[] = [
     load: () => import('./drift/DriftSkin'),
   },
   {
-    id: 'subamp',
-    name: 'Subamp',
+    id: 'glass',
+    name: 'Glass',
     description:
-      "A compact modular player — deck, booth and log stacked like it's 1998.",
+      'A wall of type drifts through fog over the cover, and one big glass lens clears and bends it.',
     skinApiVersion: SKIN_API_VERSION,
-    load: () => import('./subamp/SubampSkin'),
+    load: () => import('./glass/GlassSkin'),
   },
   {
     id: 'tty',
@@ -54,7 +54,7 @@ export const SKINS: SkinManifest[] = [
     id: 'platter',
     name: 'Platter',
     description:
-      'The flagship vinyl face — a reference turntable is the interface, needle and all.',
+      'One big record cut from the song on air, its loud parts there to see. Focus dives to the needle.',
     skinApiVersion: SKIN_API_VERSION,
     load: () => import('./platter/PlatterSkin'),
   },
@@ -81,7 +81,7 @@ export const SKINS: SkinManifest[] = [
 // registry's next/dynamic wrappers.
 export { DEFAULT_SKIN_ID };
 
-export function isKnownSkin(id: string | null | undefined): id is string {
+function isKnownSkin(id: string | null | undefined): id is string {
   return !!id && SKINS.some(s => s.id === id);
 }
 

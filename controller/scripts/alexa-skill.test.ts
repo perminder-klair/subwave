@@ -15,7 +15,6 @@ const { verifyAlexaStreamToken } = await import('../src/alexa/token.js');
 const { alexaStreamOptions, effectiveAlexaStreamMount } = await import('../src/alexa/stream.js');
 const { AlexaListenerFeatureService } = await import('../src/alexa/listener-features.js');
 const {
-  alexaIntentCapabilities,
   alexaIntentGroups,
   decideAlexaCapability,
   normalizeAlexaIntentPolicy,
@@ -114,10 +113,10 @@ test('Alexa intent policy normalizes unknown capabilities and keeps required beh
 });
 
 test('Alexa cancel stops playback as required behavior, not request management', () => {
-  const capabilities = alexaIntentCapabilities();
+  const groups = alexaIntentGroups();
+  const capabilities = groups.flatMap(group => group.capabilities);
   const cancelRequest = capabilities.find(capability => capability.id === 'request.cancel');
   const stopPlayback = capabilities.find(capability => capability.id === 'playback.stop');
-  const groups = alexaIntentGroups();
   const requestManagement = groups.find(group => group.id === 'request-management');
   const required = groups.find(group => group.id === 'required');
 

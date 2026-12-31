@@ -10,14 +10,20 @@
 // in `errors`, and one undeletable file does not abandon the rest of the prune.
 // Two guards stop a failing run from filling the disk it protects: every run
 // first sweeps its OWN half-written temps (a killed run gets no unlink), and a
-// free-space pre-flight declines a write that would not fit. That pre-flight
-// FAILS OPEN — an unmeasurable filesystem still gets the write attempted.
-import { readdir, statfs, unlink } from 'node:fs/promises';
+// free-space watch stops a write that would not fit. The archive is streamed,
+// so its size is not known until it is written: the watch measures the free
+// space before the first byte and again every FREE_SPACE_CHECK_BYTES, and each
+// measurement must cover everything written before the next one (the chunk in
+// hand plus a whole FREE_SPACE_CHECK_BYTES) on top of the headroom, or the run
+// stops and unlinks its temp. Asking only for the chunk in hand let the
+// unchecked stretch after a passing check run the volume to zero.
+// It FAILS OPEN — an unmeasurable filesystem still gets the write attempted.
+import { randomBytes } from 'node:crypto';
+import { open, readdir, rename, statfs, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import * as settings from '../settings.js';
-import { writeFileAtomic } from '../util/atomic-file.js';
-import { buildBackupZip } from './zip.js';
+import { writeBackupZip } from './zip.js';
 import {
   backupDue,
   backupsToPrune,
@@ -90,22 +96,14 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
   const name = scheduledBackupName(now);
   let bytes = 0;
   try {
-    // writeFileAtomic renames a `<name>.<hex>.tmp` into place, so a half-written
-    // archive is never listed by GET /backup/restorable and a crash mid-write
-    // leaves no corrupt restore point.
-    const buf = (await buildBackupZip()).toBuffer();
-    bytes = buf.length;
-    const shortfall = freeSpaceShortfall(await freeSpaceBytes(), bytes);
-    if (shortfall !== null) {
-      // No file is written, so no stamp is recorded and the next tick retries.
-      const why = `backup skipped — needs ${mb(bytes)} MB plus ${mb(FREE_SPACE_HEADROOM_BYTES)} MB `
-        + `headroom, ${mb(shortfall)} MB short on ${STATE_DIR}`;
-      return { ...failed(why), sweptTemps, errors: [...errors, why] };
-    }
-    await writeFileAtomic(join(STATE_DIR, name), buf);
+    // Streamed into a `<name>.<hex>.tmp` and renamed into place, so a
+    // half-written archive is never listed by GET /backup/restorable and a
+    // crash mid-write leaves no corrupt restore point (the sweep above removes
+    // it on a later tick).
+    bytes = await writeArchiveFile(join(STATE_DIR, name));
   } catch (err: any) {
     // No file was written, so no stamp was recorded and the next tick retries.
-    const why = `backup failed: ${err.message}`;
+    const why = err instanceof DiskShortError ? err.message : `backup failed: ${err.message}`;
     return { ...failed(why), sweptTemps, errors: [...errors, why] };
   }
 
@@ -128,6 +126,72 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
 }
 
 const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
+
+/** Archive bytes written between two free-space measurements. */
+export const FREE_SPACE_CHECK_BYTES = 64 * 1024 * 1024;
+
+/** The free-space watch stopped the write; its message is the operator's. */
+export class DiskShortError extends Error {}
+
+// The watch's two inputs, swappable so a test can run a disk low part-way
+// through a run without filling one.
+let probeFreeSpace: () => Promise<number> = freeSpaceBytes;
+let checkEveryBytes = FREE_SPACE_CHECK_BYTES;
+
+export function _setFreeSpaceWatchForTests(
+  patch: { probe?: () => Promise<number>; checkBytes?: number } | null,
+): void {
+  probeFreeSpace = patch?.probe ?? freeSpaceBytes;
+  checkEveryBytes = patch?.checkBytes ?? FREE_SPACE_CHECK_BYTES;
+}
+
+/**
+ * Stream the archive into `<target>.<hex>.tmp` (the grammar the sweep and
+ * `isScheduledBackupTempName` know), fsync it, and rename it into place.
+ * Returns the archive's size. Any failure, the free-space watch's included,
+ * unlinks the temp and rethrows.
+ */
+async function writeArchiveFile(target: string): Promise<number> {
+  const tmp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
+  let created = false;
+  try {
+    const fh = await open(tmp, 'wx', 0o666);
+    created = true;
+    let written = 0;
+    let nextCheck = 0;
+    try {
+      await writeBackupZip(async (chunk) => {
+        if (written >= nextCheck) {
+          // Room for everything written before the next measurement (this
+          // chunk, then up to a whole interval) plus the headroom.
+          const shortfall = freeSpaceShortfall(await probeFreeSpace(), checkEveryBytes + chunk.length);
+          if (shortfall !== null) {
+            throw new DiskShortError(
+              `backup skipped — the next ${mb(checkEveryBytes + chunk.length)} MB of the archive plus `
+              + `${mb(FREE_SPACE_HEADROOM_BYTES)} MB headroom is ${mb(shortfall)} MB short on ${STATE_DIR} `
+              + `after ${mb(written)} MB written`,
+            );
+          }
+          nextCheck = written + checkEveryBytes;
+        }
+        // A FileHandle write may land short; loop until the chunk is down.
+        for (let off = 0; off < chunk.length;) {
+          const { bytesWritten } = await fh.write(chunk, off, chunk.length - off);
+          off += bytesWritten;
+        }
+        written += chunk.length;
+      });
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, target);
+    return written;
+  } catch (err) {
+    if (created) await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
 
 /**
  * Free bytes on the state dir's volume, or NaN when `statfs` cannot answer. What

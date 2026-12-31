@@ -31,7 +31,7 @@ export type SortMode = 'az' | 'enabled' | 'cooldown';
 
 // Custom skills and any unmapped kind fall back to Sparkles, so this is not a
 // maintenance trap.
-export const KIND_ICONS: Record<string, LucideIcon> = {
+const KIND_ICONS: Record<string, LucideIcon> = {
   weather: CloudSun,
   news: Newspaper,
   traffic: TrafficCone,

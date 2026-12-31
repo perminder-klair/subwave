@@ -35,7 +35,7 @@ export const PLACE_K = 10;
 // Width of the best-first walk. On overlapping synthetic clusters (one graph
 // component) recall@10 against exact kNN was .81 at 16, .90 at 32, .925 at
 // 64 and .938 at 128, for .33/.33/.39/.54 ms per query.
-export const SEARCH_EF = 64;
+const SEARCH_EF = 64;
 // Evenly spaced pivots on top of one per graph component.
 const PIVOTS = 256;
 const SEEDS = 8;

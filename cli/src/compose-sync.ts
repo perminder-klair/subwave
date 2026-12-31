@@ -18,29 +18,29 @@ import { loadConfig } from './config.ts';
 import { isCloneMode } from './home.ts';
 
 // Standalone shapes only — a clone gets its compose from git.
-export type InstallMode = 'prod' | 'prod-byo';
+type InstallMode = 'prod' | 'prod-byo';
 
-export interface ExpectedFile {
+interface ExpectedFile {
   name: string; // basename in the install dir
   content: string; // the embedded copy this CLI would write
   backup: boolean;
 }
 
-export type DriftStatus = 'fresh' | 'drifted' | 'missing';
+type DriftStatus = 'fresh' | 'drifted' | 'missing';
 
 export interface DriftEntry {
   name: string;
   status: DriftStatus;
 }
 
-export interface SyncEntry {
+interface SyncEntry {
   name: string;
   action: 'created' | 'updated' | 'unchanged';
   backup?: string; // basename of the .bak written, when one was
 }
 
 // Keep in lockstep with init.ts:scaffold().
-export function expectedFiles(mode: InstallMode): ExpectedFile[] {
+function expectedFiles(mode: InstallMode): ExpectedFile[] {
   return [
     {
       name: 'docker-compose.yml',

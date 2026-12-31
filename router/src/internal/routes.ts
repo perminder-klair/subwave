@@ -4,7 +4,7 @@
 // through Caddy — only the controller talks to it, over the internal network.
 //
 // The response shapes here are mirrored by controller/src/schemas/music-source.ts
-// (routerStatusSchema / routerTestSchema); change both together.
+// (routerStatusSchema / routerTestResultSchema); change both together.
 
 import express, { type Router } from 'express';
 import { z } from 'zod';
@@ -90,7 +90,7 @@ function pluginInfos(): PluginInfo[] {
   });
 }
 
-export async function status(): Promise<RouterStatus> {
+async function status(): Promise<RouterStatus> {
   const serving = getSource();
   const active = await Promise.all(
     activeEntries().map(async (e): Promise<ActiveInfo> => ({
@@ -132,6 +132,13 @@ export function internalRoutes(): Router {
 
   router.get('/status', async (_req, res) => {
     res.json(await status());
+  });
+
+  // What is served now, from memory: `status` probes every source, which a
+  // caller deciding where to save a playlist cannot wait for.
+  router.get('/serving', (_req, res) => {
+    const serving = getSource();
+    res.json({ sources: activeEntries().length, playlists: serving?.capabilities.playlists ?? false });
   });
 
   // The admin Signal path monitor: recent /rest requests and the source calls

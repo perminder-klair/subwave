@@ -44,6 +44,8 @@ export interface DraftTrack {
   energy: string | null;
   moods: string[];
   instrumental: boolean | null;
+  bpm: number | null;
+  key: string | null;
 }
 
 // low 0, medium 1, high 2. Unknown sorts as medium so an un-analysed track

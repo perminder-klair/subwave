@@ -21,7 +21,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { V3AlertDialog } from '@/components/ui/alert-dialog';
 import { Btn, Card, Eyebrow, Pill } from '../ui';
 
-export const accessKeys = {
+const accessKeys = {
   all: ['access'] as const,
   tokens: () => ['access', 'tokens'] as const,
 };

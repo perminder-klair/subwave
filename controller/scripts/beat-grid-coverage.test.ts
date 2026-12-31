@@ -28,21 +28,21 @@ test('a library open counts in the background, and the status read only reads', 
   assert.equal(beatGridStatus().counts, null, 'no library open, nothing counted');
   await library.load();
   for (let i = 0; i < 50 && !coverage.beatGridCounts(); i++) await delay(20);
-  assert.deepEqual(beatGridStatus().counts, { total: 0, whole: 0, legacy: 0 });
+  assert.deepEqual(beatGridStatus().counts, { total: 0, whole: 0, legacy: 0, blendOutgoing: 0 });
 
   db.upsertTrackMeta('t1', { title: 'One', artist: 'A', album: 'B', duration: 200 });
   db.requireDb().prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[100]', 't1');
   for (let i = 0; i < 5; i++) {
-    assert.deepEqual(beatGridStatus().counts, { total: 0, whole: 0, legacy: 0 }, 'a read never recounts');
+    assert.deepEqual(beatGridStatus().counts, { total: 0, whole: 0, legacy: 0, blendOutgoing: 0 }, 'a read never recounts');
     await delay(20);
   }
   await coverage.refreshBeatGridCoverage();
-  assert.deepEqual(beatGridStatus().counts, { total: 1, whole: 0, legacy: 1 });
+  assert.deepEqual(beatGridStatus().counts, { total: 1, whole: 0, legacy: 1, blendOutgoing: 0 });
 
   // A reopen is a different library until it is counted, and its open counts it.
   await library.reload();
   for (let i = 0; i < 50 && !coverage.beatGridCounts(); i++) await delay(20);
-  assert.deepEqual(beatGridStatus().counts, { total: 1, whole: 0, legacy: 1 });
+  assert.deepEqual(beatGridStatus().counts, { total: 1, whole: 0, legacy: 1, blendOutgoing: 0 });
 });
 
 test('a refresh asked for during a walk runs once more after it', async () => {

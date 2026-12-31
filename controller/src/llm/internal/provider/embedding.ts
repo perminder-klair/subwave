@@ -247,7 +247,6 @@ export function buildEmbeddingModel(cfg: EmbeddingCfg) {
       // <provider>" (#493). Throw an honest error so the probe + tagger preflight
       // name the real problem. The picker already hides these
       // (settings.EMBEDDING_PROVIDERS) — this guards the API/JSON path.
-      // (openrouter used to be here too, but it shipped embeddings — see above, #522.)
       throw new Error(
         `Provider "${cfg.provider}" has no text-embedding support. Pick an ` +
           `embedding-capable provider in Settings → Library tagger → Embedding ` +

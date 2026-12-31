@@ -7,6 +7,7 @@ import { applyEdgeFades } from './wav-edges.js';
 import { measureClipLevel, voiceLevellingEnabled } from './clip-level.js';
 import * as chatterbox from './chatterbox.js';
 import * as pocketTts from './pocketTts.js';
+import { pocketTtsOverride, resolvePocketTtsLanguage } from './pocket-tts-language.js';
 import { heavyColdEngines, heavyEnabledEngines } from './ttsHeavyClient.js';
 import * as remoteTts from './remoteTts.js';
 import * as gemini from './gemini.js';
@@ -21,6 +22,7 @@ import * as cloud from '../llm/speech.js';
 import { resolvePersonaVoiceSlot } from './persona-engine.js';
 import { stripThinking } from '../llm/sdk.js';
 import * as settings from '../settings.js';
+import { MODEL_ID_MAX } from '../schemas/llm-call-models.js';
 import { recordTts } from '../stats.js';
 import { energyForDaypart } from '../context.js';
 
@@ -270,11 +272,14 @@ async function speakWith(engine: string, text: string, opts: any, personaTts: an
   }
   if (engine === 'pocket-tts') {
     // PocketTTS voice is a built-in id (alba, anna, …); persona override wins.
-    // The worker falls back to its default on an unknown id, never silence.
+    // The language model follows the station override, then the persona's
+    // language, never the voice (pocket-tts-language.ts).
     const voice = (personaTts && personaTts.engine === 'pocket-tts' && personaTts.voice)
       ? personaTts.voice
       : settings.get().tts?.pocketTts?.voice;
-    return pocketTts.speak(text, { ...opts, voice });
+    const override = pocketTtsOverride(opts.lang, settings.get().tts?.pocketTts?.lang);
+    const modelLanguage = resolvePocketTtsLanguage(override, opts.language);
+    return pocketTts.speak(text, { ...opts, voice, modelLanguage });
   }
   if (engine === 'cloud') {
     // Persona picks provider + voice; the shared tts.cloud holds key + model.
@@ -371,8 +376,8 @@ export async function synthesizeSample(
   let previewCloudModel: string | undefined;
   if (engine === 'cloud' && cloudModel !== undefined) {
     const v = String(cloudModel).trim();
-    if (v.length < 1 || v.length > 100 || /[\r\n]/.test(v)) {
-      throw new Error('Cloud preview model must be 1-100 characters with no line breaks');
+    if (v.length < 1 || v.length > MODEL_ID_MAX || /[\r\n]/.test(v)) {
+      throw new Error(`Cloud preview model must be 1-${MODEL_ID_MAX} characters with no line breaks`);
     }
     previewCloudModel = v;
   }

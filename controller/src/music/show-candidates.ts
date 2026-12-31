@@ -9,6 +9,7 @@ import { applyKnownTrackCeiling } from './track-duration.js';
 import { applyTrackFloor } from './track-floor.js';
 import { resolveExcludedPlaylistIds, resolveShowPlaylistPool } from './show-playlist.js';
 import { artistRootKey } from './recency.js';
+import { judgedOnPlaylist, judgeFilterCoverage, playlistCoverageRows, standDownWarnings } from './filter-coverage-policy.js';
 
 export type Candidate = { id?: string; title?: string | null; artist?: string | null; album?: string | null; albumId?: string | null; artistId?: string | null; lastfmTags?: string[] | null; year?: number | null; originalYear?: number | null; isCompilation?: boolean | null; yearUntrusted?: boolean | null; genres?: string[] | null; genre?: string | null; moods?: string[] | null; audioMoods?: string[] | null; energy?: string | null; duration?: number | null; durationSec?: number | null; explicitStatus?: string | null } & VocalEvidence;
 type Locks = { genres: string[]; eras: Array<{ fromYear?: number | null; toYear?: number | null }>; moods: string[]; energies: string[]; vocals: VocalMode | null };
@@ -70,30 +71,26 @@ export async function diagnoseShowCandidates(show: any, opts: { at?: number; sho
   const at = opts.at ?? Date.now();
   const showId = opts.showId === undefined ? show?.id ?? null : opts.showId;
   const libraryRows = blocklist.rejectBlockedAt(library.candidateFilterTracks(), { at, showId });
-  const coverage = candidateCoverage(libraryRows);
   const warnings: string[] = [];
   const genres: string[] = [];
   for (const requested of show?.genres ?? []) {
     try { const resolved = await subsonic.resolveGenreName(requested); if (resolved) genres.push(resolved); else warnings.push(`Genre “${requested}” is not present in the library, so it is not an active lock.`); }
     catch { warnings.push(`Could not resolve genre “${requested}”; it is not counted as an active lock.`); }
   }
-  const moodCovered = coverage.mood;
-  const energyCovered = coverage.energy;
-  const vocalCovered = coverage.vocal;
-  if (show?.moods?.length && !moodCovered) warnings.push('Mood tags have no library coverage, so the mood filter is not active.');
-  if (show?.energies?.length && !energyCovered) warnings.push('Energy tags have no library coverage, so the energy filter is not active.');
-  if (show?.vocals && !vocalCovered) warnings.push('Vocal analysis has no library coverage, so the vocal filter is not active.');
-  const locks: Locks = { genres, eras: hasEraBound(show?.eras) ? show.eras : [], moods: moodCovered ? (show?.moods ?? []) : [], energies: energyCovered ? (show?.energies ?? []) : [], vocals: vocalCovered ? (show?.vocals ?? null) : null };
+  const eras = hasEraBound(show?.eras) ? show.eras : [];
   const [rawPlaylistPool, excludedIds] = await Promise.all([
     resolveShowPlaylistPool(show, { includeBlocked: true }),
     resolveExcludedPlaylistIds(show, { includeBlocked: true }),
   ]);
   const unblockedPlaylistTracks = rawPlaylistPool
-    ? blocklist.rejectBlockedAt(rawPlaylistPool.tracks, { at, showId })
-    : [];
+    ? blocklist.rejectBlockedAt(rawPlaylistPool.tracks, { at, showId }) : [];
   const playlistPool = rawPlaylistPool && unblockedPlaylistTracks.length
-    ? { ...rawPlaylistPool, tracks: unblockedPlaylistTracks }
-    : null;
+    ? { ...rawPlaylistPool, tracks: unblockedPlaylistTracks } : null;
+  const playlistTracks = playlistPool?.tracks;
+  const onPlaylist = judgedOnPlaylist(show, playlistTracks);
+  const { coverage, enforced } = judgeFilterCoverage(show, onPlaylist ? playlistCoverageRows(playlistTracks, libraryRows) : libraryRows, { genres, eras });
+  warnings.push(...standDownWarnings(show, coverage, onPlaylist));
+  const locks: Locks = { genres, eras, moods: enforced.moods, energies: enforced.energies, vocals: enforced.vocals || null };
   if (show?.playlistIds?.length && !playlistPool) warnings.push('None of the pinned playlists could be resolved to tracks.');
   if (show?.filtersStrict !== true && hasMusicFilter(show)) warnings.push('Strict filter is off: matching filters is advisory; the show may draw from the wider library.');
   // The floor the pick paths run under (#1573), resolved through the same

@@ -32,7 +32,7 @@ import type { IdleWindow } from './types';
 
 export const SKIP_RATE = 8;
 /** The last stretch of the shed, in seconds, runs at SLOW_RATE. */
-export const SLOW_SHED_SECONDS = 1.5;
+const SLOW_SHED_SECONDS = 1.5;
 export const SLOW_RATE = 2;
 // How often the fast-forward re-checks, at most.
 const CHECK_MS = 50;

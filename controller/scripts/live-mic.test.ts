@@ -20,7 +20,13 @@
 //     and the next arm works;
 //   * a console that stops answering pings is closed as `disconnected`;
 //   * a controller restart undoes every hold left behind and frees the row
-//     that waited behind one.
+//     that waited behind one;
+//   * a talk-over (`over: true`) opens at once with no hold, at the depth the
+//     console named, closes at its limit, and gives the music back; a mixer
+//     without it refuses it as `mixer`;
+//   * automatic speech gives way to it at the handoff to the mixer (a line
+//     still rendering, a held segment, a link at its change), operator speech
+//     does not, and a bed already sent for a yielding link is taken back.
 //
 // Driven over a real WebSocket against the real router, with the mixer's
 // telnet and its harbor faked.
@@ -40,7 +46,11 @@ import { listen } from './test-utils/http.js';
 // prefetch (out of dj_queue's visible lists), and the one on air.
 // `deferred` is radio.liq's mic_hold_cancelled: a cancel that found nothing to
 // take out is remembered, and that hold is skipped when it airs.
-const mixerState = { built: true, pending: new Set<string>(), prefetched: new Set<string>(), deferred: new Set<string>(), onAir: '' };
+const mixerState = {
+  built: true, pending: new Set<string>(), prefetched: new Set<string>(), deferred: new Set<string>(), onAir: '',
+  // Talk-over: whether this mixer takes it, and the duck it was opened at.
+  takesOver: true, over: null as string | null,
+};
 const commands: string[] = [];
 const mixer = createServer(socket => socket.once('data', (data) => {
   const cmd = data.toString().trim();
@@ -48,7 +58,15 @@ const mixer = createServer(socket => socket.once('data', (data) => {
   const [verb, arg = ''] = cmd.split(' ');
   let answer = 'OK';
   if (verb === 'mic_status') {
-    answer = JSON.stringify({ enabled: mixerState.built, holdOnAir: mixerState.onAir !== '', holdId: mixerState.onAir });
+    answer = JSON.stringify({
+      enabled: mixerState.built, holdOnAir: mixerState.onAir !== '', holdId: mixerState.onAir,
+      ...(mixerState.takesOver ? { over: true, overOnAir: mixerState.over !== null } : {}),
+    });
+  } else if (verb === 'mic_over_open') {
+    if (!mixerState.takesOver) answer = 'ERROR: unknown command';
+    else mixerState.over = cmd.slice(verb.length + 1);
+  } else if (verb === 'mic_over_close') {
+    mixerState.over = null;
   } else if (verb === 'mic_hold_cancel') {
     if (mixerState.onAir === arg) answer = 'ON_AIR';
     else if (mixerState.pending.delete(arg)) answer = 'OK';
@@ -96,6 +114,7 @@ const settings = await import('../src/settings.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 const tokens = await import('../src/access/tokens.js');
 const { autoVoiceAllowed } = await import('../src/broadcast/voice-policy.js');
+const { withOperatorPress } = await import('../src/broadcast/operator-lines.js');
 const { micPassword } = await import('../src/settings/liquidsoap.js');
 const { default: express } = await import('express');
 const { attachMicSocket, router: micRouter, _micSessionForTests, _setMicTimingForTests } = await import('../src/routes/mic.js');
@@ -180,6 +199,13 @@ const row = (id: string, extra: Record<string, any> = {}) => ({
 });
 const item = (qid: string) => queue.upcoming.find((i: any) => i.qid === qid) as any;
 const publicMic = async () => ((await (await fetch(`${http.url}/state`)).json()) as any).mic;
+const until = async (pred: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
 
 const open: Client[] = [];
 beforeEach(async () => {
@@ -193,6 +219,8 @@ beforeEach(async () => {
   mixerState.prefetched.clear();
   mixerState.deferred.clear();
   mixerState.onAir = '';
+  mixerState.takesOver = true;
+  mixerState.over = null;
   _setMicTimingForTests(null);
   commands.length = 0;
   handoffs.length = 0;
@@ -273,6 +301,9 @@ test('with nothing queued the hold goes to the mixer at once', async () => {
 });
 
 test('the hold on air opens the mic; the audio reaches the harbor; the close ends the hold', async () => {
+  // The audio watchdog is the next test's: here a busy machine's pause between
+  // the pages must not close the mic before the test does.
+  _setMicTimingForTests({ stallMs: 60_000 });
   const c = await client();
   await arm(c);
   const holdId = _micSessionForTests()!.holdId;
@@ -283,14 +314,15 @@ test('the hold on air opens the mic; the audio reaches the harbor; the close end
   assert.equal((await publicMic()).state, 'open');
   assert.equal(autoVoiceAllowed(), false);
   const page = Buffer.from('OggS fake page');
+  const relayed = () => Buffer.concat(harborIn).toString('latin1').split('OggS fake page').length - 1;
   c.ws.send(page);
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await until(() => relayed() === 1);
   c.ws.send(page);
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await until(() => relayed() === 2);
   const sent = Buffer.concat(harborIn).toString('latin1');
   const auth = Buffer.from(`source:${await micPassword()}`).toString('base64');
   assert.ok(sent.startsWith(`SOURCE /mic HTTP/1.0\r\nAuthorization: Basic ${auth}\r\n`), sent.slice(0, 80));
-  assert.equal(sent.split('OggS fake page').length - 1, 2, 'both pages relayed, in order');
+  assert.equal(relayed(), 2, 'both pages relayed, in order');
   c.ws.send(JSON.stringify({ type: 'close' }));
   const closed = await c.next(s => s.state === 'closed');
   assert.equal(closed.reason, 'closed');
@@ -330,9 +362,10 @@ test('a dropped socket closes the mic', async () => {
   mixerState.onAir = holdId;
   await c.next(s => s.state === 'open');
   c.ws.terminate();
-  await new Promise(resolve => setTimeout(resolve, 200));
-  assert.equal(_micSessionForTests(), null);
-  assert.ok(commands.includes(`mic_hold_end ${holdId}`));
+  // Sooner than the no-audio watchdog (5 s), so only the drop can have closed it.
+  await until(() => _micSessionForTests() === null, 2_000);
+  // The session clears before the mixer is told, so the command is waited for too.
+  await until(() => commands.includes(`mic_hold_end ${holdId}`), 2_000);
 });
 
 test('a close before the change takes the hold out of the mixer\'s queue', async () => {
@@ -356,14 +389,6 @@ test('one mic at a time', async () => {
   const busy = await second.next(s => s.state === 'busy');
   assert.equal(busy.by, 'Desk read+air+mic');
 });
-
-const until = async (pred: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
-  while (!pred()) {
-    if (Date.now() > end) throw new Error('timed out waiting');
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-};
 
 test('a hold the mixer already took is cancelled for its air time, never ended or left to air', async () => {
   queue.upcoming = [] as any;
@@ -417,13 +442,19 @@ test('a console that stops answering pings is closed as disconnected', async () 
   await arm(quiet);
   const holdId = _micSessionForTests()!.holdId;
   await until(() => _micSessionForTests() === null, 2_000);
-  assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
+  // The session clears before the mixer is told, so the cancel is waited for too (#2702).
+  await until(() => commands.includes(`mic_hold_cancel ${holdId}`), 2_000);
   assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
 
-  // A console that does answer stays armed past the same deadline.
+  // A console that does answer has its pongs counted: the deadline moves on.
+  // When the deadline falls is micCloseDue's, pinned in mic-policy.test.ts; a
+  // wall-clock wait here broke on a busy machine, whose stalled ticks outran
+  // a deadline only one poll interval long (#2577).
+  _setMicTimingForTests({ pingMs: 50, pongDeadlineMs: 60_000 });
   const live = await client();
   await arm(live);
-  await new Promise(resolve => setTimeout(resolve, 600));
+  const armedAt = _micSessionForTests()!.lastPongAt;
+  await until(() => (_micSessionForTests()?.lastPongAt ?? 0) > armedAt, 2_000);
   assert.equal(_micSessionForTests()?.phase, 'armed');
 });
 
@@ -467,4 +498,207 @@ test('the relay never invents a password the mixer does not hold', async () => {
   assert.equal((await c.next(s => s.state === 'closed')).reason, 'mixer');
   assert.equal(existsSync(LIQ_MIC_PASSWORD_PATH), false);
   await micPassword();
+});
+
+// ------------------------------------------------------------- talk-over
+
+async function talkOver(c: Client, depth?: string) {
+  c.ws.send(JSON.stringify({ type: 'arm', over: true, ...(depth ? { depth } : {}) }));
+  return c.next(s => s.state === 'open' || s.state === 'closed' || s.state === 'armed');
+}
+const adminAuth = { authorization: `Basic ${Buffer.from('admin:password-for-tests').toString('base64')}` };
+
+test('a talk-over opens at once over the track on air, and the close gives the music back', async () => {
+  _setMicTimingForTests({ stallMs: 60_000 });
+  await settings.update({ ducking: { voice: 0.22, intro: 0.3 } });
+  const c = await client();
+  const opened = await talkOver(c, 'deep');
+  assert.equal(opened.state, 'open', 'no armed step: nothing waits for a change');
+  assert.equal(opened.over, true);
+  assert.equal(opened.depth, 'deep');
+  assert.equal(mixerState.over, '0.11 30', 'half the voice duck, for the mic\'s limit');
+  assert.equal(handoffs.length, 0, 'no hold is queued');
+  assert.deepEqual(takenBack, [], 'the queue is left alone');
+  assert.equal(autoVoiceAllowed(), false, 'no autonomous talk while it is open');
+  assert.equal((await publicMic()).state, 'open');
+  c.ws.send(Buffer.from('OggS fake page'));
+  await until(() => Buffer.concat(harborIn).toString('latin1').includes('OggS fake page'));
+  c.ws.send(JSON.stringify({ type: 'close' }));
+  assert.equal((await c.next(s => s.state === 'closed')).reason, 'closed');
+  assert.equal(mixerState.over, null, 'the mixer was told it closed');
+  assert.equal(commands.some(cmd => cmd.startsWith('mic_hold')), false, 'no hold to end');
+  assert.equal(autoVoiceAllowed(), true);
+});
+
+test('a talk-over\'s depth: Normal is the voice duck, Light the link duck, an unknown one Normal', async () => {
+  await settings.update({ ducking: { voice: 0.22, intro: 0.3 } });
+  for (const [depth, want] of [[undefined, '0.22'], ['normal', '0.22'], ['light', '0.3'], ['loud', '0.22']] as const) {
+    const c = await client();
+    assert.equal((await talkOver(c, depth)).state, 'open');
+    assert.equal(mixerState.over, `${want} 30`, String(depth));
+    c.ws.send(JSON.stringify({ type: 'close' }));
+    await c.next(s => s.state === 'closed');
+  }
+});
+
+// The queue's voice seams, faked for one test: `aired` is what reached the
+// mixer, and `beforeWrite` is honoured as airVoice honours it.
+async function withVoice(fn: (aired: string[]) => Promise<void>) {
+  const real = { speak: q._speak, air: q._airVoice, spoken: q.onSpoken };
+  const aired: string[] = [];
+  q._speak = async () => clip;
+  q._airVoice = async (_file: string, _wav: string, text: string, _gain: number, opts: any = {}) => {
+    if (opts.beforeWrite && !opts.beforeWrite()) return null;
+    aired.push(text);
+    return { voiceId: 'v', clipMs: 1, aired: Promise.resolve(null) };
+  };
+  q.onSpoken = async () => true;
+  try { await fn(aired); } finally {
+    q._speak = real.speak;
+    q._airVoice = real.air;
+    q.onSpoken = real.spoken;
+    q._pendingVoice = null;
+  }
+}
+const clip = join(root, 'line.wav');
+writeFileSync(clip, 'not really a wav');
+const closeMic = async (c: Client) => {
+  c.ws.send(JSON.stringify({ type: 'close' }));
+  await c.next(s => s.state === 'closed');
+};
+
+test('a link yields only at its change: a talk-over closed before it costs nothing', async () => {
+  await withVoice(async (aired) => {
+    const link = { introScript: 'Here comes A.', introWav: clip, introKind: 'link', operator: false, requestedBy: null };
+    queue.upcoming = [row('A', link)] as any;
+    let c = await client();
+    assert.equal((await talkOver(c)).state, 'open');
+    assert.equal(item('q-A').introScript, 'Here comes A.', 'kept as the mic opens');
+    await closeMic(c);
+    await q.airIntro(item('q-A'));
+    assert.deepEqual(aired, ['Here comes A.']);
+
+    queue.upcoming = [row('B', { ...link, introScript: 'Here comes B.' })] as any;
+    c = await client();
+    await talkOver(c);
+    await q.airIntro(item('q-B'));
+    assert.equal(item('q-B').introAired, true, 'spent');
+    await closeMic(c);
+    await q.airIntro(item('q-B'));
+    assert.deepEqual(aired, ['Here comes A.'], 'never over the DJ, nor late once the mic closed');
+
+    queue.upcoming = [row('C', { ...link, introScript: 'Asked by hand.', introByOperator: true })] as any;
+    c = await client();
+    await talkOver(c);
+    await q.airIntro(item('q-C'));
+    assert.equal(aired.at(-1), 'Asked by hand.', 'a manual trigger is exempt');
+    await closeMic(c);
+  });
+});
+
+test('a segment still rendering as a talk-over opens never airs over the DJ, an operator\'s does', async () => {
+  await withVoice(async (aired) => {
+    let release!: () => void;
+    q._speak = () => new Promise<string>(resolve => { release = () => resolve(clip); });
+    const said = queue.announce('The weather tonight.', 'weather');
+    await until(() => !!release);
+    const c = await client();
+    await talkOver(c);
+    release();
+    assert.equal((await said).accepted, false);
+    assert.deepEqual(aired, []);
+
+    q._speak = async () => clip;
+    const persona = { id: 'p', name: 'Host' } as any;
+    const exchange = await queue.deliverExchange([{ persona, text: 'One.' }, { persona, text: 'Two.' }], 'banter');
+    assert.deepEqual(exchange, { accepted: false, reason: 'boundary-taken' });
+    assert.deepEqual(aired, []);
+    const pressed = await withOperatorPress({ action: 'say' }, () => queue.announce('Say this now.', 'dj-speak'));
+    assert.equal(pressed.accepted, true);
+    assert.deepEqual(aired, ['Say this now.']);
+    await closeMic(c);
+  });
+});
+
+test('a held segment keeps its slot while a talk-over is open, and airs at the next change', async () => {
+  await withVoice(async (aired) => {
+    queue.upcoming = [] as any;
+    queue.holdForNextTrack('station-id', [{ text: 'You are listening.', wavPath: clip, persona: null, meta: {} }], { noClockClaim: true });
+    const c = await client();
+    await talkOver(c);
+    await q.airPendingVoice(null);
+    assert.deepEqual(aired, []);
+    assert.ok(q._pendingVoice, 'postponed, not dropped');
+    await closeMic(c);
+    await q.airPendingVoice(null);
+    assert.deepEqual(aired, ['You are listening.']);
+  });
+});
+
+test('a bed sent for the next link is taken back when its change may come under a talk-over', async () => {
+  const bedded = { sent: true, bedded: true, bedVoiceMs: 5000, introScript: 'Link.', introKind: 'link', operator: false, requestedBy: null };
+  queue.upcoming = [row('Z', bedded)] as any;
+  let c = await client();
+  await talkOver(c);
+  await until(() => takenBack.length === 1);
+  assert.deepEqual(takenBack, ['q-Z']);
+  assert.equal(item('q-Z').introScript, 'Link.', 'the link itself stays');
+  await closeMic(c);
+
+  takenBack.length = 0;
+  queue.upcoming = [row('Y', bedded)] as any;
+  const remaining = q.remainingSecOnAir;
+  q.remainingSecOnAir = () => 120;
+  try {
+    c = await client();
+    await talkOver(c);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(takenBack, [], 'its change is past the limit');
+    await closeMic(c);
+  } finally {
+    q.remainingSecOnAir = remaining;
+  }
+});
+
+test('a talk-over is refused over a pause-and-talk break already with the mixer', async () => {
+  q._pendingVoice = { kind: 'segment', clips: [], t: Date.now(), pauseTalk: true, pauseId: 'x', pauseArmedAt: Date.now() };
+  try {
+    const c = await client();
+    const refused = await talkOver(c);
+    assert.equal(refused.state, 'closed');
+    assert.equal(refused.reason, 'break');
+    assert.equal(mixerState.over, null);
+    assert.equal(_micSessionForTests(), null);
+  } finally {
+    q._pendingVoice = null;
+  }
+});
+
+test('a talk-over closes at the mic\'s limit, with no hold to run out', async () => {
+  const c = await client();
+  await talkOver(c);
+  _micSessionForTests()!.openedAt = Date.now() - 31_000;
+  assert.equal((await c.next(s => s.state === 'closed')).reason, 'limit');
+  assert.equal(mixerState.over, null);
+});
+
+test('a mixer without talk-over refuses it, and still takes a break between tracks', async () => {
+  mixerState.takesOver = false;
+  const c = await client();
+  const refused = await talkOver(c);
+  assert.equal(refused.state, 'closed');
+  assert.equal(refused.reason, 'mixer', 'never turned into a break that stops the music');
+  assert.equal(_micSessionForTests(), null);
+  assert.equal((await arm(c)).state, 'armed');
+});
+
+test('GET /dj/mic says whether this station takes a talk-over', async () => {
+  const read = async () => (await (await fetch(`${http.url}/dj/mic`, { headers: adminAuth })).json()) as any;
+  assert.equal((await read()).talkOver, true);
+  assert.deepEqual((await read()).depths, ['light', 'normal', 'deep']);
+  mixerState.takesOver = false;
+  assert.equal((await read()).talkOver, false);
+  await settings.update({ mic: { enabled: false } });
+  mixerState.takesOver = true;
+  assert.equal((await read()).talkOver, false, 'the mic off: no talk-over either');
 });

@@ -378,15 +378,15 @@ test('a vocal-off re-analyze keeps a sung tail: no flip, no mark, no re-measure'
   assert.deepEqual(drain(), [], 'no embed call');
 });
 
-test('a stems-only or loudness-only write never marks, even after a replaced file', async () => {
+test('an edges-only or loudness-only write never marks, even after a replaced file', async () => {
   addTrack('replaced');
   db.upsertTrackAnalysis('replaced', { bpm: 124, musicalKey: '8A', source: 'full' });
   await phaseEmbed(['replaced'], 8, 'plain');
   drain();
   // A replaced file clears every measurement, so the row's words no longer match
-  // its vector's; pick-time stems (#2197) then write that facet alone.
+  // its vector's; a later plan then writes one facet alone.
   db.clearTrackAudio('replaced');
-  db.writeFacetResults('replaced', { source: 'full', stems: { attempted: true } });
+  db.writeFacetResults('replaced', { source: 'full', edges: { leadMs: 0, tailMs: 0, durationMs: 200_000 } });
   db.writeFacetResults('replaced', { source: 'full', loudness: { loudnessLufs: -9, peakDb: -1 } });
   assert.deepEqual(dirty(), [], 'neither facet writes a word');
   const head = (bpm: number) => ({
@@ -425,17 +425,17 @@ test('a vector from before the upgrade is never marked, and the upgrade re-embed
 
   // The upgrade itself, from a database at 35 and from one wound back below it.
   const raw = db.requireDb();
-  assert.equal(raw.pragma('user_version', { simple: true }), 37);
+  assert.equal(raw.pragma('user_version', { simple: true }), 38);
   raw.exec('ALTER TABLE tracks DROP COLUMN text_vector_sound');
   raw.pragma('user_version = 35');
   db.close();
   await open();
-  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 37);
+  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 38);
   assert.equal(builtFrom('new-a'), null, 'every existing vector reads as unknown');
   db.requireDb().pragma('user_version = 35');
   db.close();
   await open();
-  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 37);
+  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 38);
 
   // Old vectors keep their old Sound: line until a manual Re-embed.
   heads.set('new-c', { bpm: 70, key: '8B' });

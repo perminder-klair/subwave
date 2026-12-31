@@ -7,7 +7,7 @@ import { showKeys } from './shows/queries';
 
 /**
  * `/playlists` and `/dj/playlists` expose different envelopes for the same
- * Navidrome catalogue. A write receipt is not a complete summary, so mark all
+ * music-server catalogue. A write receipt is not a complete summary, so mark all
  * four route owners stale and let only currently mounted consumers refetch.
  */
 export async function refreshPlaylistCatalogues(

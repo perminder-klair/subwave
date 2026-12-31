@@ -10,7 +10,7 @@ process.env.STATE_DIR = stateDir;
 
 const db = await import('../src/music/library-db.js');
 const { trackEraYear, trackInstrumental } = await import('../src/music/show-filter.js');
-const { candidateCoverage } = await import('../src/music/show-candidates.js');
+const { measureFilterCoverage } = await import('../src/music/filter-coverage-policy.js');
 
 await db.open({ embeddingDim: 768 });
 
@@ -32,7 +32,7 @@ test('candidate projection preserves vocal analysis as unknown, instrumental, or
   assert.equal(trackInstrumental(rows.get('unknown')), null);
   assert.equal(trackInstrumental(rows.get('instrumental')), true);
   assert.equal(trackInstrumental(rows.get('vocal')), false);
-  assert.deepEqual(candidateCoverage([...rows.values()]), { mood: true, energy: true, vocal: true });
+  assert.deepEqual(measureFilterCoverage([...rows.values()], {}), { total: 3, mood: 1, energy: 1, vocal: 2 });
 });
 
 test('candidate projection carries the derived era-trust verdict', () => {

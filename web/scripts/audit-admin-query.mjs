@@ -23,39 +23,50 @@ const defaultOwnershipRegistry = [
     reads: [
       { callee: 'adminJson', method: 'GET', path: '/now-playing', signal: 'signal' },
       { callee: 'adminJson', method: 'GET', path: '/state', signal: 'signal' },
+      { callee: 'adminJson', method: 'GET', path: '/dj/session', signal: 'signal' },
       { callee: 'adminJson', method: 'GET', path: '/session', signal: 'signal' },
     ],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashContext.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+  },
+  {
+    file: 'dash/queries.ts', function: 'fetchDashLayout',
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/dash/layout', signal: 'signal' }],
+    consumers: [{ file: 'dash/DashLayout.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchConnections',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/listeners/connections', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/ListenersWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchHealthStats',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/stats', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashHeader.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchNowPlayingFile',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/now-playing/file?id=${}', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/DashHeader.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchRequests',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/requests', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/RequestsWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchSuggestions',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/generate/say-suggestions', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/TalkDeskWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeover',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/shows/takeover', signal: 'signal' }],
-    consumers: [{ file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [
+      { file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/ScheduleTodayWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/SkylineWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+    ],
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeoverWindow',
@@ -68,7 +79,7 @@ const defaultOwnershipRegistry = [
   {
     file: 'dash/queries.ts', function: 'fetchStationMode',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/dj/mode', signal: 'signal' }],
-    consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+    consumers: [{ file: 'dash/widgets/BroadcastWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
     file: 'dash/queries.ts', function: 'fetchSeam',
@@ -80,7 +91,8 @@ const defaultOwnershipRegistry = [
     reads: [{ callee: 'adminJson', method: 'GET', path: '/steer', signal: 'signal' }],
     consumers: [
       { file: 'dash/SteerCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
-      { file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/widgets/MixingDeskWidget.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {
@@ -100,7 +112,7 @@ const defaultOwnershipRegistry = [
   },
   {
     file: 'debug/queries.ts', function: 'fetchDebug',
-    reads: [{ callee: 'adminJson', method: 'GET', path: '/debug', signal: 'signal' }],
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/debug?have=${}', signal: 'signal' }],
     consumers: [{ file: 'DebugPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
@@ -113,6 +125,9 @@ const defaultOwnershipRegistry = [
     reads: [{ callee: 'adminJson', method: 'GET', path: '/playlists/${}', signal: 'signal' }],
     consumers: [
       { file: 'PlaylistBuilderPanel.tsx', owner: 'fetchQuery', property: 'queryFn', count: 2 },
+      { file: 'playlist-builder/Crate.tsx', owner: 'fetchQuery', property: 'queryFn', count: 1 },
+      { file: 'playlist-builder/queries.ts', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'StemBeatsCueReadyList.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {
@@ -222,13 +237,6 @@ const allowed = new Map([
       path: /^\/library\/tagger\/logs\/\$\{\}$/,
     }],
   ])],
-  ['personas/helpers.ts', new Map([
-    ['random-avatar-download', {
-      callee: 'nativeFetch',
-      method: 'GET',
-      path: /^https:\/\/api\.dicebear\.com\/9\.x\/\$\{\}\/png\?seed=\$\{\}&size=\$\{\}$/,
-    }],
-  ])],
   ['playlist-builder/generate.ts', new Map([
     ['generation-job-start', { callee: 'rawFetcher', method: 'POST', path: /^\/playlists\/generate\/jobs$/ }],
     ['generation-sync-fallback', { callee: 'rawFetcher', method: 'POST', path: /^\/playlists\/generate$/ }],
@@ -243,6 +251,10 @@ const allowed = new Map([
       method: 'GET',
       path: /^\/settings\/llm\/swap\/fit$/,
     }],
+  ])],
+  ['mixing-desk/NowPlayingWaveform.tsx', new Map([
+    // Waveform and rendered stem audio are loaded into WaveSurfer, then released.
+    ['now-playing-waveform-peaks', { callee: 'adminResponse', method: 'GET', path: /^endpoint$/ }],
   ])],
   ['settings/LibrarySection.tsx', new Map([
     ['locca-discovery-probe', {

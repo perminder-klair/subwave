@@ -53,7 +53,10 @@ export interface LlmStats {
   deadlineHits?: number | null;
   agentTimeoutMs?: number;
   provider?: string;
+  // The model the picks run on; legModel is the leg's own when per-call
+  // models (Context routing) send the picks elsewhere.
   activeModel?: string;
+  legModel?: string;
   agent: { calls: number; avgSteps?: number; avgTools?: number };
   byKind: ByKindRow[];
   // Which model answered: the primary, or a fallback leg that stepped in.

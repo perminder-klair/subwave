@@ -37,7 +37,7 @@ delete process.env.EMBEDDING_API_KEY;
 const settings = await import('../src/settings.js');
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 const { applyLlmLegPatch, EMBEDDING_API_KEY_MAX } = await import('../src/settings/vocab.js');
-const { buildLlmSwapPatch, planLlmSwap, LLM_LEG_FIELDS, LlmSwapError } = await import('../src/settings/llm-swap.js');
+const { planLlmSwap, LLM_LEG_FIELDS, LlmSwapError } = await import('../src/settings/llm-swap.js');
 const { resolveEmbeddingCfg, embeddingInfoOf, embeddingBaseUrl } = await import('../src/llm/provider.js');
 
 const PRIMARY = {
@@ -86,7 +86,7 @@ async function reset(extra: Record<string, unknown> = {}) {
 }
 
 async function swap() {
-  const patch = buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg(), !!process.env.EMBEDDING_API_KEY);
+  const { patch } = planLlmSwap(settings.get(), resolveEmbeddingCfg(), !!process.env.EMBEDDING_API_KEY);
   return (await settings.update(patch)).saved;
 }
 
@@ -140,7 +140,7 @@ test('LLM_LEG_FIELDS is every field applyLlmLegPatch reads, less the derived bas
   assert.deepEqual([...read].sort(), [...LLM_LEG_FIELDS].sort(), 'a per-leg field the swap would leave behind');
 
   // The three-edits rule gives every per-leg field a DEFAULTS entry too.
-  const perLeg = Object.keys(DEFAULTS.llm.fallback).filter(k => !['enabled', 'apiKey', 'baseUrl'].includes(k));
+  const perLeg = Object.keys(DEFAULTS.llm.fallback).filter(k => !['enabled', 'shareTagging', 'apiKey', 'baseUrl'].includes(k));
   assert.deepEqual(perLeg.sort(), [...LLM_LEG_FIELDS].sort());
 });
 
@@ -170,7 +170,7 @@ test('an embedding leg set in the Library tagger is untouched', async () => {
 test('no enabled backup refuses to build a swap', async () => {
   await reset();
   await settings.update({ llm: { fallback: { enabled: false } } });
-  assert.throws(() => buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()), LlmSwapError);
+  assert.throws(() => planLlmSwap(settings.get(), resolveEmbeddingCfg()), LlmSwapError);
 });
 
 // The backup (an openai-compatible gateway) made primary, with an inline key

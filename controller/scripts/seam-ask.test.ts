@@ -223,6 +223,14 @@ test('the press refuses what the drain would strip, in the drain\'s own code', a
   stage({}, { onAir: { washout: true } });
   await refused('yields-to-exit', { effect: 'dissolve' });
 
+  // A cold ending's 4 s exit is too short a seam for any entry gesture.
+  stage({}, { onAir: { crossSec: 4 } });
+  await refused('short-canvas', { effect: 'sweep' });
+  await refused('short-canvas', { effect: 'chop' });
+  assert.equal((await ask({ expectId: 'next', effect: 'washout' })).status, 200, 'the track\'s own exit is another seam');
+  stage({}, { onAir: { crossSec: 6 } });
+  assert.equal((await ask({ expectId: 'next', effect: 'sweep' })).status, 200, 'six seconds carries it');
+
   stage({}, { onAir: { showFade: true } });
   await refused('show-boundary', { effect: 'chop' });
   assert.equal((await ask({ expectId: 'next', effect: 'washout' })).status, 200, 'a show-change cut leaves the track\'s own exit');
@@ -455,6 +463,35 @@ test('the drain judges the ask again: a pair that changed since the press is a r
   queue.applyMixTransition(item as never);
   assert.equal(item.track.sweep, undefined);
   assert.deepEqual(item.track.mixDrops, [{ effect: 'sweep', reason: 'pair-fit' }]);
+});
+
+test('an entry gesture needs six seconds of the previous exit, or the station\'s own crossfade', async () => {
+  const short = { crossSec: 4 } as never;
+  const fits = () => true;
+  for (const kind of ENTRY_EFFECTS) {
+    assert.equal(policy.entryVeto(kind, short, fits, 10), 'short-canvas', `${kind} over a 4 s exit`);
+    assert.equal(policy.entryVeto(kind, { crossSec: 6 } as never, fits, 10), null, `${kind} over a 6 s exit`);
+    // No stamp yet (the drain has not reached the predecessor) or none at all
+    // (it airs the station crossfade): nothing to judge.
+    assert.equal(policy.entryVeto(kind, {} as never, fits, 10), null);
+  }
+  // A station that runs 4 s crossfades chose short seams: a seam as long as
+  // the station's is not refused for length, a shorter one still is.
+  assert.equal(policy.entryVeto('sweep', short, fits, 4), null);
+  assert.equal(policy.entryVeto('sweep', { crossSec: 3 } as never, fits, 4), 'short-canvas');
+  // The previous exit owning the seam is still the first reason, and the pair
+  // is only asked about once the seam has room.
+  assert.equal(policy.entryVeto('sweep', { crossSec: 4, loop: true } as never, fits, 10), 'yields-to-exit');
+  let asked = false;
+  policy.entryVeto('sweep', short, () => { asked = true; return false; }, 10);
+  assert.equal(asked, false, 'the pair is not read for a seam already refused');
+
+  // At the drain: the DJ's sweep over a cold ending's 4 s exit is a recorded drop.
+  const item = stage({ sweep: true }, { onAir: { crossSec: 4 } });
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.sweep, undefined);
+  assert.deepEqual(item.track.mixDrops, [{ effect: 'sweep', reason: 'short-canvas' }]);
+  assert.equal(schemas.MIX_DROP_REASON_LABELS['short-canvas'], 'Seam too short');
 });
 
 test('a resent row keeps what its first pass stripped, as the DJ\'s does', async () => {

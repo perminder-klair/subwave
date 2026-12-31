@@ -111,7 +111,9 @@ test('the sticky window (#1923) is reported with when the primary is tried again
 test('the first call the primary answers clears the line', async () => {
   resetFailoverStickyForTest();
   await configure({ ...base, fallback });
-  await call(retired);
+  // A one-off rate limit: it fails over, but unlike a retired model it does
+  // not hold the primary (core/hold.ts), so the next call asks it again.
+  await call(() => Object.assign(new Error('Rate limit reached, slow down'), { statusCode: 429, responseHeaders: { 'retry-after': '1' }, __via: 'test-primary' }));
   assert.ok(failoverRoutingSnapshot());
   assert.equal(await call(null), 'primary');
   assert.equal(failoverRoutingSnapshot(), null);

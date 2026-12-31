@@ -21,6 +21,13 @@
 //      subwave-tts-heavy-cuda is outside the lockstep on purpose (#2527): its
 //      torch is Chatterbox's own upstream pin, not the analyzer's, so a wheel
 //      can move for one without the other. Rules 1 and 2 still hold for it.
+//   4. Those two images build the analyzer venv from two Dockerfiles
+//      (docker/Dockerfile.aio and docker/Dockerfile.analyzer), so the same tag
+//      must also get the same onnxruntime: each `pip install` of an
+//      onnxruntime wheel into /opt/analyzer/venv, with its pin, its feed, its
+//      flags and the build branch it runs under, is the same in both. The AIO
+//      once kept the CPU wheel on its CUDA builds, so Beat This could never
+//      reach the GPU there (#2567).
 // The workflow's tagplan step checks only what one entry can show (a
 // cuda_family build says primary: true or false; arch_tags needs a
 // cuda_family). This checks the rest, from the controller leg of lint.yml:
@@ -36,7 +43,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const WORKFLOW = join(HERE, '..', '..', '.github', 'workflows', 'publish-images.yml');
+const ROOT = join(HERE, '..', '..');
+export const WORKFLOW = join(ROOT, '.github', 'workflows', 'publish-images.yml');
+export const AIO_DOCKERFILE = join(ROOT, 'docker', 'Dockerfile.aio');
+export const ANALYZER_DOCKERFILE = join(ROOT, 'docker', 'Dockerfile.analyzer');
 
 /** One `strategy.matrix.include` entry as YAML parsed it; nothing is assumed. */
 export type MatrixEntry = Record<string, unknown>;
@@ -173,6 +183,145 @@ export function missingLockstepImages(include: MatrixEntry[]): string[] {
   );
 }
 
+/** The analyzer venv's pip, the only one rule 4 reads (the AIO's Kokoro venv is its own). */
+const ANALYZER_PIP = '/opt/analyzer/venv/bin/pip';
+const IS_ANALYZER_PIP = /^\/opt\/analyzer\/venv\/bin\/pip3?$/;
+
+/**
+ * Each RUN instruction of a Dockerfile as one line of shell: continuation
+ * lines joined, and the comment lines Docker drops from inside one removed.
+ */
+function runInstructions(source: string): string[] {
+  const runs: string[] = [];
+  let current: string[] | null = null;
+  for (const raw of source.split('\n')) {
+    const line = raw.trim();
+    if (current === null) {
+      if (!/^RUN\s/i.test(line)) continue;
+      current = [];
+    } else if (line.startsWith('#')) {
+      continue;
+    }
+    const continues = line.endsWith('\\');
+    current.push(continues ? line.slice(0, -1) : line);
+    if (!continues) {
+      runs.push(current.join(' ').replace(/^RUN\s+/i, ''));
+      current = null;
+    }
+  }
+  if (current !== null) runs.push(current.join(' ').replace(/^RUN\s+/i, ''));
+  return runs;
+}
+
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * Every `pip install` of an onnxruntime wheel into the analyzer venv, in file
+ * order, as `<branch>: <flags> <spec> from <feed>`. The branch is the chain of
+ * if/elif/else tests it runs under (an elif or else carries the tests before it,
+ * negated), so a pin moved to another build reads as a difference too. Only the
+ * shell shapes these Dockerfiles use are read: `&&` and `;` lists and
+ * if/elif/else/fi.
+ */
+export function onnxruntimeInstalls(source: string): string[] {
+  const installs: string[] = [];
+  for (const run of runInstructions(source)) {
+    // Each level: the tests of the chain so far and the branch now taken.
+    const levels: { tests: string[]; branch: string }[] = [];
+    let collecting: { kind: 'if' | 'elif'; parts: string[] } | null = null;
+    const open = (kind: 'if' | 'elif', test: string) => {
+      if (kind === 'if') levels.push({ tests: [test], branch: test });
+      else {
+        const level = levels[levels.length - 1];
+        if (!level) return;
+        level.branch = [...level.tests.map((t) => `!(${t})`), test].join(' && ');
+        level.tests.push(test);
+      }
+    };
+    for (let seg of run.split(/\s*(?:&&|;)\s*/)) {
+      seg = squash(seg);
+      if (!seg) continue;
+      if (collecting) {
+        if (seg === 'then' || seg.startsWith('then ')) {
+          open(collecting.kind, collecting.parts.join(' && '));
+          collecting = null;
+          seg = seg.slice(4).trim();
+          if (!seg) continue;
+        } else {
+          collecting.parts.push(seg);
+          continue;
+        }
+      }
+      const head = /^(if|elif)\s+(.*)$/.exec(seg);
+      if (head) {
+        collecting = { kind: head[1] as 'if' | 'elif', parts: [head[2]] };
+        continue;
+      }
+      if (seg === 'else' || seg.startsWith('else ')) {
+        const level = levels[levels.length - 1];
+        if (level) level.branch = level.tests.map((t) => `!(${t})`).join(' && ');
+        seg = seg.slice(4).trim();
+        if (!seg) continue;
+      }
+      if (seg === 'fi') {
+        levels.pop();
+        continue;
+      }
+      const words = seg.split(' ');
+      const pip = words.findIndex((w) => IS_ANALYZER_PIP.test(w));
+      if (pip === -1 || words[pip + 1] !== 'install') continue;
+      // `--index-url=URL` and `-i URL` read as `--index-url URL`, so a spelling
+      // never hides a feed.
+      const args = words
+        .slice(pip + 2)
+        .map((w) => w.replace(/^["']|["']$/g, ''))
+        .flatMap((w) => (/^--[a-z-]+=/.test(w) ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w]))
+        .map((w) => (w === '-i' ? '--index-url' : w));
+      const specs = args.filter((w) => /^onnxruntime(-gpu)?\b/.test(w));
+      if (!specs.length) continue;
+      const feed = (flag: string) => {
+        const i = args.indexOf(flag);
+        return i === -1 ? null : args[i + 1];
+      };
+      const flags = args.filter((w) => w === '--no-deps' || w === '--pre').join(' ');
+      const from = [feed('--index-url') ?? 'PyPI', feed('--extra-index-url')].filter(Boolean).join(' + ');
+      const branch = levels.map((l) => l.branch).join(' && ') || 'always';
+      for (const spec of specs) installs.push(`${branch}: ${flags ? `${flags} ` : ''}${spec} from ${from}`);
+    }
+  }
+  return installs;
+}
+
+/**
+ * Rule 4: the AIO and the analyzer image install the same onnxruntime wheels
+ * under the same build branches. Empty when they agree; a Dockerfile with no
+ * onnxruntime install at all fails, so a restructured RUN is never passed with
+ * nothing compared.
+ */
+export function checkOnnxruntimeLockstep(aioSource: string, analyzerSource: string): string[] {
+  const aio = onnxruntimeInstalls(aioSource);
+  const analyzer = onnxruntimeInstalls(analyzerSource);
+  const errors: string[] = [];
+  if (!analyzer.length) errors.push(`Dockerfile.analyzer: no onnxruntime install into ${ANALYZER_PIP} found to compare`);
+  if (!aio.length) errors.push(`Dockerfile.aio: no onnxruntime install into ${ANALYZER_PIP} found to compare`);
+  if (errors.length) return errors;
+  const missing = (from: string[], other: string[]) => {
+    const left = [...other];
+    return from.filter((x) => {
+      const i = left.indexOf(x);
+      if (i === -1) return true;
+      left.splice(i, 1);
+      return false;
+    });
+  };
+  for (const x of missing(analyzer, aio)) errors.push(`Dockerfile.aio lacks the analyzer's onnxruntime install [${x}]`);
+  for (const x of missing(aio, analyzer)) errors.push(`Dockerfile.aio has an onnxruntime install the analyzer lacks [${x}]`);
+  if (!errors.length && aio.join('\n') !== analyzer.join('\n')) {
+    errors.push('Dockerfile.aio installs the same onnxruntime wheels as Dockerfile.analyzer, in another order');
+  }
+  return errors.map((e) => `${e}; both CUDA images give each build the same onnxruntime (rule 4)`);
+}
+
 function main() {
   let errors: string[];
   let include: MatrixEntry[] = [];
@@ -182,8 +331,15 @@ function main() {
   } catch (err) {
     errors = [(err as Error).message];
   }
-  if (errors.length) {
+  let dockerErrors: string[];
+  try {
+    dockerErrors = checkOnnxruntimeLockstep(readFileSync(AIO_DOCKERFILE, 'utf8'), readFileSync(ANALYZER_DOCKERFILE, 'utf8'));
+  } catch (err) {
+    dockerErrors = [(err as Error).message];
+  }
+  if (errors.length || dockerErrors.length) {
     for (const e of errors) console.error(`publish-images.yml: ${e}`);
+    for (const e of dockerErrors) console.error(e);
     process.exit(1);
   }
   const multi = [...new Set(include.filter((e) => text(e.cuda_family)).map((e) => text(e.image)))];
@@ -191,6 +347,7 @@ function main() {
     `publish-images.yml: ${include.length} builds pass` +
       (multi.length ? ` (one primary and one owner per tag for ${multi.join(', ')}; ${LOCKSTEP_IMAGES.join(' and ')} in lockstep)` : ''),
   );
+  console.log('Dockerfile.aio and Dockerfile.analyzer install the same onnxruntime wheels');
 }
 
 // Importable by scripts/check-publish-matrix.test.ts without exiting.

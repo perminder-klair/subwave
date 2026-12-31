@@ -31,8 +31,11 @@ import { requireAdmin } from '../../middleware/auth.js';
 import { validateSettingsBody } from '../../middleware/validate.js';
 import { saveSecrets, SECRET_ENV_KEYS } from '../../setup/secrets.js';
 import { forgetDiscogsRefusal } from '../../music/discogs.js';
+import { forgetLastfmRefusal } from '../../music/lastfm.js';
 import { stripSecretControlChars } from '../../schemas/settings.js';
+import { takeoverShowId } from '../../schemas/schedule.js';
 import { taggerView } from '../../broadcast/tagger.js';
+import { wholeFileDecision } from '../../music/whole-file-switch.js';
 import { scheduledTagView } from '../../broadcast/tag-schedule.js';
 import { currentMode as budgetCurrentMode } from '../../broadcast/dj-budget.js';
 import { skillCatalog } from '../../skills/_agent.js';
@@ -86,6 +89,10 @@ router.get('/settings', requireAdmin, async (req, res) => {
       taggerSchedule: await scheduledTagView().catch(() => null),
       // Daily-token-budget tier (normal|soft|hard); 'normal' when the cap is off.
       budget: { mode: budgetCurrentMode() },
+      // The whole-file analysis lane as it runs (music/whole-file-switch.ts):
+      // `source: 'env'` locks the Library toggle, since ANALYZE_WHOLE_FILE set
+      // either way overrules values.audio.wholeFile.
+      wholeFileLane: wholeFileDecision(),
       ollama: { url: config.ollama.url, model: config.ollama.model },
       // Password never leaves the process (passSet only). Env flags are
       // per-field because server.ts applies setup-config per-field. This is
@@ -111,6 +118,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         handover: { offsetMinutes: handoverOffsetMinutes() },
         // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
         autoReturn: { minutes: autoReturnMinutes() },
+        // The DJ Behaviour form saves and hydrates both live-mic controls here.
+        mic: s.mic,
         djBehaviour: s.djBehaviour,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,
@@ -194,6 +203,11 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // Alias of voiceDir, kept for older UI builds.
         chatterboxVoiceDir: voiceDir,
         pocketTtsVoices: settings.POCKET_TTS_VOICES,
+        pocketTtsLanguages: settings.POCKET_TTS_LANGUAGES.map(id => ({
+          id,
+          label: settings.POCKET_TTS_LANGUAGE_LABELS[id],
+        })),
+        pocketTtsVoiceLanguages: settings.POCKET_TTS_VOICE_LANGUAGES,
         pocketTtsCustomVoices: customVoices,
         cloudProviders: settings.TTS_CLOUD_PROVIDERS,
         frequencies: settings.FREQUENCIES,
@@ -246,13 +260,13 @@ function compatDetectionView() {
   return { primary: view(llm), fallback: llm?.fallback?.enabled ? view(llm.fallback) : null };
 }
 
-// One booth line per `auto` openai-compatible leg naming the mode it resolved
-// to and why. Shared by boot (server.ts) and the save below, so both say it
+// One booth line per `auto` openai-compatible leg, and per per-call model it
+// routes to, naming the mode it resolved to and why. Shared by boot (server.ts) and the save below, so both say it
 // the same way. Never throws.
 export async function logCompatDetection(): Promise<void> {
   try {
-    for (const { leg, detection } of await llmProvider.warmCompatDetection()) {
-      queue.log('scheduler', `LLM connection mode (${leg}): auto → ${detection.mode ?? 'local'} · ${detection.server ?? 'undetected'} (${detection.evidence})`);
+    for (const { leg, model, detection } of await llmProvider.warmCompatDetection()) {
+      queue.log('scheduler', `LLM connection mode (${leg}${model ? `, per-call model ${model}` : ''}): auto → ${detection.mode ?? 'local'} · ${detection.server ?? 'undetected'} (${detection.evidence})`);
     }
   } catch { /* detection is advisory */ }
 }
@@ -275,15 +289,27 @@ router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) 
     const { patch: body, dropped } = stripManagedSettings(req.body || {}, {
       defaultEngine: (settings.get() as any)?.tts?.defaultEngine,
     });
+    const previous = settings.get();
+    const validate = (before: any, next: any) => {
+      const target = takeoverShowId(next.scheduleOverride);
+      const show = next.shows?.find((item: any) => item.id === target);
+      if (show?.generation?.mode !== 'generated') return;
+      const oldShow = before.shows?.find((item: any) => item.id === target);
+      if (JSON.stringify(before.scheduleOverride) !== JSON.stringify(next.scheduleOverride)
+        || JSON.stringify(oldShow) !== JSON.stringify(show)) {
+        throw new Error('Prepare a Sub/Show template before starting its takeover.');
+      }
+    };
     // A takeover saved here ends a running steer, as one pinned through
     // /schedule/override does (broadcast/takeover-steer.ts).
     const result = 'scheduleOverride' in body
-      ? (await updateEndingSteer(body)).result
-      : await settings.update(body);
-    if (artistSpacing !== settings.get().llm.artistVarietyWindow || (body?.subShows && (
-      'eligibleHostPersonaIds' in body.subShows
-      || 'eligibleGuestPersonaIds' in body.subShows
-    ))) {
+      ? (await updateEndingSteer(body, { validate })).result
+      : await settings.update(body, { validate });
+    const preparationInputs = (s: any) => JSON.stringify([
+      s.schedule, s.scheduleOverride, s.shows, s.personas, s.subShows,
+      s.timezone, s.locale, s.moods, s.llm.artistVarietyWindow,
+    ]);
+    if (artistSpacing !== settings.get().llm.artistVarietyWindow || preparationInputs(previous) !== preparationInputs(settings.get())) {
       void prepareUpcomingGeneratedShows()
         .catch(err => queue.log('error', `[shows] generated show preparation failed after Sub/Shows settings change: ${err.message}`));
     }
@@ -301,6 +327,9 @@ router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) 
     // Re-detect a changed LLM connection in the background: the save must not
     // wait on a probe of a server that may be down.
     if (body?.llm !== undefined) void logCompatDetection();
+    // A Last.fm key saved here (Listeners → Last.fm) is asked again, even one
+    // Last.fm refused before: its owner may have taken Pro since (lastfm.ts).
+    if (body?.scrobble?.lastfm?.apiKey !== undefined) forgetLastfmRefusal();
     // Re-probe now so the admin badge doesn't wait out the 30s probe tick.
     if (body?.tts?.remote?.url !== undefined) {
       await remoteTts.refresh();
@@ -408,6 +437,8 @@ router.post('/settings/secrets', requireAdmin, async (req, res) => {
     await saveSecrets(allowed);
     // A saved Discogs token is asked again, even one Discogs refused before.
     if ('DISCOGS_TOKEN' in allowed) forgetDiscogsRefusal();
+    // And a saved Last.fm key, even the same one: its owner may have taken Pro.
+    if ('LASTFM_API_KEY' in allowed) forgetLastfmRefusal();
     res.json({ saved: Object.keys(allowed), ...managed });
   } catch (err: unknown) {
     console.error('[settings/secrets]', err);
@@ -529,5 +560,7 @@ router.post('/settings/navidrome/test', requireAdmin, async (req, res) => {
   if (!url || !user || !pass) {
     return res.json({ ok: false, error: 'url, user, and pass are required' });
   }
-  res.json(await subsonic.pingWith({ url, user, pass, client: 'sub-wave-admin' }));
+  const target = { url, user, pass, client: 'sub-wave-admin' };
+  const ping = await subsonic.pingWith(target);
+  res.json(ping.ok ? { ...ping, ...(await subsonic.libraryWith(target)) } : ping);
 });

@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { SOURCE_API_VERSION, type SourceFactory, type SourceManifest, type SourcePlugin } from '../sdk/types.js';
 import { parseManifest } from './manifest.js';
 
-export const MANIFEST = 'subwave-source.json';
+const MANIFEST = 'subwave-source.json';
 
 export interface LoadedPlugin {
   /** Directory name until the manifest is read; the manifest's name afterwards. */

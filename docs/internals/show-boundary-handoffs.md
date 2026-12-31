@@ -132,6 +132,13 @@ while that intro is pending, the old runner yields to the newer track.
   persona deleted before the pair renders drops the pair. The greeting's prompt
   context and show preparation still come from the context the caller passes,
   which is the live one on a record with no confirmed final track.
+- Neither half states a clock time (#2724). Both prompts used to show the raw
+  reading (`Local time: 16:00`) and say nothing about it, and a handoff aired
+  "Six-forty Pee-Emm" at 16:00. `buildContextLines` now gets
+  `clockReading: false`, which keeps the tags ("after dark"), and
+  `handoffClockClause` allows only the part of the day. The two go together: a
+  model that is only denied the time invents one. With the clock switched off,
+  or a boundary whose time is unknown, the clause is a flat ban.
 - The outgoing half reads the still-live outgoing session; the incoming half
   starts with clean prompt memory. If the incoming show is a programme, its plan
   is prepared onto the boundary record and transferred at the real roll so the

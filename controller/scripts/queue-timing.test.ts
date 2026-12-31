@@ -487,3 +487,29 @@ test('effectiveStartedAtMs folds the heard delay beside an idle pause', () => {
   assert.equal(effectiveStartedAtMs(paused, now), now - 70_000);
   assert.equal(effectiveStartedAtIso({ startedAt: paused.startedAt }, now), paused.startedAt);
 });
+
+// The on-air track's published length. `duration` stays its own file's span:
+// consoles add the clips to it themselves, and would count them twice.
+test('onAirSec: a track in or out of a stem clip is on air for longer than its duration', async () => {
+  const current = () => publicQueueState(queue.snapshot()).current as { duration?: number; onAirSec?: number };
+  onAir(240);
+  queue.history = [];
+  assert.equal(current().onAirSec, undefined, 'no clip: absent');
+
+  // In by a 16 s clip whose first 0.3 s overlaps the track before it.
+  queue.history = [{ track: { id: 'before', title: 'Before', crossSec: 0.3 }, stemBlend: { clipPath: '/c.wav', clipSec: 16 } }] as any;
+  Object.assign(queue.current as any, { stemSeam: true, cueInSec: 20 });
+  assert.equal(current().duration, 220);
+  assert.equal(current().onAirSec, 235.7);
+  assert.equal(queue.seamRead().current?.onAirSec, 235.7);
+  assert.ok(Math.abs(queue.remainingSecOnAir()! - 235.7) < 0.5, 'the forecasts count from the same end');
+
+  // And out by a split one, which plays 4 s of it before the next song enters.
+  Object.assign(queue.current as any, { cueOutSec: 200, stemBlend: {
+    clipPath: '/d.wav', leadPath: '/lead.wav', entryPath: '/entry.wav', clipSec: 30,
+    beatsPlayback: { timing: { incomingEntryFrame: 176_400, sampleRate: 44_100 } },
+  } });
+  assert.equal(current().duration, 180);
+  assert.equal(current().onAirSec, 199.7);
+  queue.history = [];
+});

@@ -34,7 +34,7 @@ import { config } from '../config.js';
 import { SOURCE_SWITCH_PATH } from '../setup/music-source.js';
 import { writeFileAtomicSync } from '../util/atomic-file.js';
 
-export const HELD_ROWS_FILE = 'held-rows.json';
+const HELD_ROWS_FILE = 'held-rows.json';
 
 interface HeldRowsDoc {
   at: string;
@@ -83,7 +83,7 @@ export function heldIds(): ReadonlySet<string> {
   }
 }
 
-export const SWITCH_VOUCHED_FILE = 'switch-vouched.json';
+const SWITCH_VOUCHED_FILE = 'switch-vouched.json';
 
 interface SwitchVouchedDoc {
   /** The `at` of the switch marker this walk answered. */

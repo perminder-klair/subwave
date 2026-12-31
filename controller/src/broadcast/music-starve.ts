@@ -5,8 +5,6 @@ import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { starveState, type StarveState } from './music-starve-pure.js';
 
-export type { StarveState };
-
 // A 2s memo rather than util/ttl-cache.ts, which wraps an ASYNC producer; this
 // is a sync readFileSync behind a sync /state handler.
 const MEMO_MS = 2_000;

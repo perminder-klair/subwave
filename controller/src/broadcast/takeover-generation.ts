@@ -113,22 +113,16 @@ async function activate(draft: Draft): Promise<Activated> {
     source: 'takeover' as const, startsAt: startedAt, endsAt: expiresAt };
   const snapshot = buildGeneratedSnapshot(draft.show, occurrence, draft.snapshot.castSeed, draft.snapshot.castOrigin);
   if (!snapshot) throw new Error('The prepared cast is no longer available. Retry generation.');
-  // Publish first: settings observers must see the prepared plan at the instant
-  // the override becomes visible. A failed write leaves current programming on.
-  await showPreparation.acceptPreparedGenerated(snapshot, draft.plan);
-  try {
-    const shows = settings.get().shows ?? [];
-    const existing = shows.find(show => show.id === draft.show.id);
-    if (existing && existing.generation?.mode !== 'generated') throw new Error('The takeover template id is already used by a regular show.');
-    const found = !!existing;
-    if (!found && shows.length >= settings.SHOWS_LIMIT) throw new Error('The show list is full. Remove a show before starting this takeover.');
-    await updateEndingSteer({
-      shows: found ? shows.map(show => show.id === draft.show.id ? draft.show : show) : [...shows, draft.show],
-      scheduleOverride: override,
-    });
-  } catch (error) {
-    await showPreparation.discardPreparedGenerated(occurrence.id);
-    throw error;
-  }
+  // Persist the plan after settings files succeed and before publishing the
+  // settings cache, so observers can resolve the plan on the first notification.
+  const shows = settings.get().shows ?? [];
+  const existing = shows.find(show => show.id === draft.show.id);
+  if (existing && existing.generation?.mode !== 'generated') throw new Error('The takeover template id is already used by a regular show.');
+  const found = !!existing;
+  if (!found && shows.length >= settings.SHOWS_LIMIT) throw new Error('The show list is full. Remove a show before starting this takeover.');
+  await updateEndingSteer({
+    shows: found ? shows.map(show => show.id === draft.show.id ? draft.show : show) : [...shows, draft.show],
+    scheduleOverride: override,
+  }, { beforePublish: () => showPreparation.acceptPreparedGenerated(snapshot, draft.plan) });
   return { override, shows: settings.get().shows ?? [] };
 }

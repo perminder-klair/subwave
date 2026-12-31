@@ -85,6 +85,10 @@ export interface AdminQueryOpts<T> {
   placeholderData?: UseQueryOptions<T>['placeholderData'];
   refetchOnMount?: UseQueryOptions<T>['refetchOnMount'];
   toastOnError?: boolean;
+  /** Off for an answer too large to compare with the last one field by field. */
+  structuralSharing?: false;
+  /** The read's deadline, for a read known to run long (ADMIN_READ_TIMEOUT_MS when absent). */
+  timeoutMs?: number;
 }
 
 /** Toasts one notification per distinct query error. */
@@ -108,12 +112,14 @@ export function useAdminQuery<T>(opts: AdminQueryOpts<T>): UseQueryResult<T> {
     queryFn: ({ signal }) => runAdminRead({
       signal,
       request: requestSignal => opts.request(opts.adminFetch, requestSignal),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     }),
     enabled: opts.enabled ?? true,
     ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
     ...(opts.refetchInterval !== undefined ? { refetchInterval: opts.refetchInterval } : {}),
     ...(opts.placeholderData !== undefined ? { placeholderData: opts.placeholderData } : {}),
     ...(opts.refetchOnMount !== undefined ? { refetchOnMount: opts.refetchOnMount } : {}),
+    ...(opts.structuralSharing !== undefined ? { structuralSharing: opts.structuralSharing } : {}),
   });
   useQueryErrorToast(query.error, opts.toastOnError ?? false);
   return query;

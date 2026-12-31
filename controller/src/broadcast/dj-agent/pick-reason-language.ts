@@ -30,7 +30,7 @@
 import * as settings from '../../settings.js';
 
 /** True for an English (or unset) language name or tag: "English", "en", "en-GB", "English (UK)". */
-export function isEnglishSpeech(language: unknown): boolean {
+function isEnglishSpeech(language: unknown): boolean {
   if (language == null) return true;
   if (typeof language !== 'string') return false;
   const t = language.trim().toLowerCase();
@@ -99,7 +99,7 @@ const DENSE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Sc
 // A model note closed with its own punctuation. A non-English note may end in
 // a full stop of its own script ("。", "؟"), which never takes a second one,
 // and a note ending in a dense script is left unclosed rather than given ".".
-export function terminatedNote(note: string, language: PickNoteLanguage | undefined): string {
+function terminatedNote(note: string, language: PickNoteLanguage | undefined): string {
   if (isEnglishNote(language)) return ENGLISH_END.test(note) ? note : `${note}.`;
   return ANY_END.test(note) || DENSE_SCRIPT.test(note.slice(-1)) ? note : `${note}.`;
 }

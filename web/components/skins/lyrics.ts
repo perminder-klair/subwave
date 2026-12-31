@@ -33,7 +33,7 @@ const LYRICS_PREF_KEY = 'subwave:lyrics';
 // How long a skin stays laid out for lyrics after they stop showing. Between
 // two tracks that both have them the new lines take a moment to load, and
 // dropping out of the lyrics layout for that moment would flick the page.
-export const LYRICS_LAYOUT_HOLD_MS = 1500;
+const LYRICS_LAYOUT_HOLD_MS = 1500;
 
 // Backoff for a station that did not answer: 5s, 10s, 20s, 40s, then every
 // 60s while the panel stays open. Never sooner than the station's Retry-After.
@@ -94,7 +94,7 @@ export function plainLyricsReady({ status, lyrics }: Pick<TrackLyrics, 'status' 
 }
 
 /** One line for the lyrics settings on what this track has, or why nothing. */
-export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown: boolean): string {
+export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown: boolean, timedOnly = false): string {
   if (!shown) return 'Hidden on this device.';
   const { status, lyrics } = track;
   if (status === 'disabled') return 'The station has lyrics switched off.';
@@ -108,7 +108,9 @@ export function lyricsNote(track: Pick<TrackLyrics, 'status' | 'lyrics'>, shown:
   if (plainLyricsReady(track)) {
     return lyrics.pending
       ? 'Untimed for now, still looking for synced ones.'
-      : 'Not timed, so they don’t follow the song. Scroll through them.';
+      : timedOnly
+        ? 'This song’s lyrics aren’t timed, so they can’t play here.'
+        : 'Not timed, so they don’t follow the song. Scroll through them.';
   }
   return lyrics.pending ? 'Looking for lyrics…' : 'No lyrics for this song.';
 }
@@ -152,6 +154,12 @@ const MIN_SUNG_MS = 900;
 export const LINE_HOLD_MS = 9_000;
 export const TEASE_MS = 3_500;
 
+/** How long a line is sung for, with `gapMs` until the next one starts. */
+export function lineSungMs(text: string, gapMs: number): number {
+  const words = text.split(/\s+/).filter(Boolean).length || 1;
+  return Math.min(Math.max(words * WORD_MS, MIN_SUNG_MS), gapMs);
+}
+
 export interface LyricMoment {
   /** The line being sung, or -1 in an intro, a break, or after the last line. */
   current: number;
@@ -194,8 +202,7 @@ export function lyricMoment(lyrics: PublicLyricsPayload | null, positionMs: numb
   if (positionMs - start > LINE_HOLD_MS && nextStart - start > LINE_HOLD_MS) {
     return { current: -1, progress: 0, next: teased(following), resting: true };
   }
-  const words = lines[active]?.text.split(/\s+/).filter(Boolean).length || 1;
-  const sungMs = Math.min(Math.max(words * WORD_MS, MIN_SUNG_MS), nextStart - start);
+  const sungMs = lineSungMs(lines[active]?.text ?? '', nextStart - start);
   const progress = Math.min(1, Math.max(0, (positionMs - start) / sungMs));
   return { current: active, progress, next: following, resting: false };
 }

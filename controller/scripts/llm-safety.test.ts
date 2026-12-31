@@ -31,6 +31,7 @@ const { setCache } = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
 const { googleSafetyOptions } = await import('../src/llm/internal/provider/capabilities.js');
 const { fallbackLeg } = await import('../src/llm/internal/provider/legs.js');
+const { resetHoldsForTest } = await import('../src/llm/internal/core/hold.js');
 const { djText } = await import('../src/llm/internal/strategy/text.js');
 const { djObject } = await import('../src/llm/internal/strategy/object.js');
 const { djAgent } = await import('../src/llm/internal/strategy/agent.js');
@@ -72,6 +73,9 @@ test('every other provider gets an empty object', () => {
 // Load a hand-written settings.json the way a controller restart would.
 const SETTINGS_PATH = path.join(stateRoot, 'settings.json');
 async function coldLoad(llm: Record<string, unknown>) {
+  // No cross-call holds (core/hold.ts) carried over from the previous test's
+  // failed primary.
+  resetHoldsForTest();
   return (await coldLoadSettings({
     llm: { provider: 'google', model: 'gemini-2.5-flash', ...llm },
   })).llm;

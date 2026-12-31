@@ -14,13 +14,16 @@ export function setMicState(next: MicState) {
   since = next === 'idle' ? null : new Date().toISOString();
 }
 
-export function micState(): MicState {
-  return state;
-}
-
 /** A mic is armed or open: no autonomous talk may start (voice-policy.ts). */
 export function micBusy(): boolean {
   return state !== 'idle';
+}
+
+/** A DJ is on air through the mic now: nothing automatic may be handed to the
+ *  mixer (voice-policy.ts micYields). An armed mic is not here: the track
+ *  before its break still carries what was already written for it. */
+export function micOpen(): boolean {
+  return state === 'open';
 }
 
 /** What /state publishes: whether a mic is live and since when, never whose. */

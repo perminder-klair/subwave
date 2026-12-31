@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
+const realFetch = globalThis.fetch;
 const root = createTempDir(join(tmpdir(), 'subwave-takeover-generation-'));
 process.env.STATE_DIR = root;
 process.env.NAVIDROME_URL = 'http://127.0.0.1:9';
 process.env.NAVIDROME_USER = 'fixture';
 process.env.NAVIDROME_PASS = 'fixture';
+const { resetHoldsForTest } = await import('../src/llm/internal/core/hold.js');
 const settings = await import('../src/settings.js');
 const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
@@ -41,6 +43,7 @@ const editorial = { name: plan.name, topic: plan.topic, talkingPoint: plan.talki
   moods: plan.moods, energies: plan.energies, rationale: plan.rationale };
 
 beforeEach(async () => {
+  resetHoldsForTest();
   mock.timers.enable({ apis: ['Date'], now: epoch });
   modelCalls = 0; refuse = false; genresUnavailable = false; unavailableStage = null;
   datedBrief = false; invalidRepair = false; repairCalls = 0;
@@ -423,6 +426,7 @@ test('unavailable genre metadata cannot turn strict takeover filters into an ina
 
 test('provider failures in either call leave programming and accepted episodes untouched', async () => {
   for (const stage of ['concept', 'compiler'] as const) {
+    resetHoldsForTest();
     unavailableStage = stage; modelCalls = 0;
     await assert.rejects(prepareTakeoverPreview(request()), /Fixture provider unavailable/);
     assert.equal(modelCalls, stage === 'concept' ? 2 : 3, 'shared SDK recovery may repeat the failed call; no coverage correction starts');
@@ -485,4 +489,157 @@ test('indexed tracks without genre metadata cannot fabricate a genre palette', a
   await assert.rejects(prepareTakeoverPreview(request()), /no available genre palette/);
   assert.equal(modelCalls, 0);
   assert.equal(settings.get().scheduleOverride, null);
+});
+
+test('failed pre-publication preserves cache and durable settings, and later writes recover', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const settingsFile = join(root, 'settings.json');
+  const scheduleFile = join(root, 'schedule.json');
+  const previousSettings = await readFile(settingsFile);
+  const previousSchedule = await readFile(scheduleFile);
+  const previous = settings.get();
+  let notifications = 0;
+  const unsubscribe = settings.onCacheChange(() => { notifications++; });
+  try {
+    await assert.rejects(settings.update({ station: 'Unpublished fixture' }, {
+      beforePublish: async () => { throw new Error('fixture persistence failure'); },
+    }), /fixture persistence failure/);
+    assert.equal(settings.get(), previous);
+    assert.equal(notifications, 0);
+    assert.deepEqual(await readFile(settingsFile), previousSettings);
+    assert.deepEqual(await readFile(scheduleFile), previousSchedule);
+    await settings.update({ station: 'Recovered fixture' });
+    assert.equal(settings.get().station, 'Recovered fixture');
+    assert.equal(notifications, 1);
+  } finally { unsubscribe(); }
+});
+
+test('concurrent settings updates compose against the latest committed state', async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = settings.update({ station: 'First fixture' }, {
+    beforePublish: async () => { entered(); await gate; },
+  });
+  await ready;
+  const second = settings.update({ timezone: 'Europe/London' });
+  release();
+  await Promise.all([first, second]);
+  assert.equal(settings.get().station, 'First fixture');
+  assert.equal(settings.get().timezone, 'Europe/London');
+});
+
+
+test('generic settings cannot start or alter a generated takeover', async () => {
+  const preview = await prepareTakeoverPreview(request());
+  const activated = await activateTakeoverPreview(preview.token);
+  const express = (await import('express')).default;
+  const { router } = await import('../src/routes/settings/core.js');
+  const app = express();
+  app.use(express.json(), router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address() as import('node:net').AddressInfo;
+  const post = (body: unknown) => realFetch(`http://127.0.0.1:${address.port}/settings`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await post({ scheduleOverride: activated.override })).status, 200);
+    const changed = { ...activated.override, expiresAt: activated.override.expiresAt + 60_000 };
+    assert.equal((await post({ scheduleOverride: changed })).status, 400);
+    const shows = settings.get().shows.map((show: any) => show.id === activated.override.showId
+      ? { ...show, topic: 'Changed topic' } : show);
+    assert.equal((await post({ shows })).status, 400);
+    assert.deepEqual(settings.get().scheduleOverride, activated.override);
+    assert.equal((await post({ scheduleOverride: { ...activated.override, showId: null } })).status, 200);
+    assert.equal((await post({ scheduleOverride: null })).status, 200);
+    assert.equal((await post({ scheduleOverride: activated.override })).status, 400);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test('distinct concurrent episode saves retain both shows', async () => {
+  const { createHash } = await import('node:crypto');
+  const preview = await prepareTakeoverPreview(request());
+  await activateTakeoverPreview(preview.token);
+  const [original] = await showPreparation.generatedRecords();
+  assert.equal(original.kind, 'ready');
+  if (original.kind !== 'ready') throw new Error('Expected a ready fixture');
+  const occurrences = ['episode-a', 'episode-b'];
+  const ids = occurrences.map(id => `s_episode_${createHash('sha256').update(id).digest('hex').slice(0, 20)}`);
+  for (const id of occurrences) {
+    await showPreparation.acceptPreparedGenerated({
+      occurrence: { ...original.occurrence, id }, configuration: original.configuration,
+      template: 'dj-choice', cast: { hostPersonaId: persona.id, guestPersonaIds: [] },
+      show: {},
+    } as unknown as Parameters<typeof showPreparation.acceptPreparedGenerated>[0], original.plan);
+  }
+  const express = (await import('express')).default;
+  const { router } = await import('../src/routes/shows.js');
+  const app = express();
+  app.use(express.json(), router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address() as import('node:net').AddressInfo;
+  try {
+    const results = await Promise.all(occurrences.map((occurrenceId, i) =>
+      realFetch(`http://127.0.0.1:${address.port}/shows/generated/save`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ occurrenceId, generatedAt: original.generatedAt,
+          show: { ...regular(ids[i]), name: `Episode ${i}` } }),
+      })));
+    assert.deepEqual(results.map(r => r.status), [200, 200]);
+    for (const id of ids) assert.ok(settings.get().shows.some((s: any) => s.id === id));
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test('generic settings changes request upcoming preparation for schedule and cast edits', async () => {
+  const express = (await import('express')).default;
+  const { router } = await import('../src/routes/settings/core.js');
+  let calls = 0;
+  mock.method(showPreparation, 'reconcileGenerated', async () => { calls++; });
+  const app = express();
+  app.use(express.json(), router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address() as import('node:net').AddressInfo;
+  const post = (body: unknown) => realFetch(`http://127.0.0.1:${address.port}/settings`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  try {
+    const show = regular('s_schedule');
+    await settings.update({ shows: [show] });
+    const schedule = structuredClone(settings.get().schedule);
+    schedule[0][1] = show.id;
+    assert.equal((await post({ schedule })).status, 200);
+    assert.equal(calls, 1);
+    assert.equal((await post({ personas: [{ ...persona, soul: 'A changed musical perspective.' }] })).status, 200);
+    assert.equal(calls, 2);
+    assert.equal((await post({ station: 'Unrelated station name' })).status, 200);
+    assert.equal(calls, 2);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test('an unavailable schedule file leaves the previous settings published', async () => {
+  const { mkdir, rename, rmdir, readFile } = await import('node:fs/promises');
+  const schedule = join(root, 'schedule.json');
+  const backup = join(root, 'schedule.fixture-backup');
+  const previous = settings.get();
+  const previousSettings = await readFile(join(root, 'settings.json'));
+  let notifications = 0;
+  const unsubscribe = settings.onCacheChange(() => { notifications++; });
+  await rename(schedule, backup);
+  await mkdir(schedule);
+  try {
+    await assert.rejects(settings.update({ station: 'Must not publish' }));
+    assert.equal(settings.get(), previous);
+    assert.equal(notifications, 0);
+    assert.deepEqual(await readFile(join(root, 'settings.json')), previousSettings);
+  } finally {
+    unsubscribe();
+    await rmdir(schedule);
+    await rename(backup, schedule);
+  }
+  await settings.update({ station: 'Schedule recovered' });
+  assert.equal(settings.get().station, 'Schedule recovered');
 });

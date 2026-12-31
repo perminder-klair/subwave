@@ -24,7 +24,6 @@
 
 import importlib.util
 import io
-import math
 import os
 import sys
 import tempfile
@@ -43,6 +42,7 @@ sys.path.insert(0, HERE)
 os.environ.pop("ANALYZE_DOWNBEATS", None)
 import analyze_worker as aw  # noqa: E402
 import beat_this_grid as grid  # noqa: E402
+from synthetic_band import band_track  # noqa: E402
 
 failures = 0
 
@@ -277,53 +277,16 @@ def t_peaks_and_snapping():
     assert set(downs) <= set(beats)
 
 
-def _band_track(sr=22050, bpm=120.0, seconds=30.0, lead_beats=1):
-    """A small band in 4/4: kick on 1 and 3, snare on 2 and 4, eighth-note
-    hats, and a bass note plus chord that change on every downbeat (a crash
-    every fourth bar). The first downbeat is `lead_beats` in, so a grid that
-    starts at the first beat is out of phase. Returns (samples, downbeats_s).
-    A bare accented metronome is not enough: Beat This reads its accents
-    poorly (precision 0.12 when this was written), so the downbeats here are
-    marked the way music marks them, by harmony and the kick."""
-    rng = np.random.default_rng(3)
-    y = np.zeros(int(seconds * sr))
-    beat_s = 60.0 / bpm
-    roots = (110.0, 87.3, 130.8, 98.0)
-
-    def env(n, rate):
-        return np.exp(-np.arange(n) / sr * rate)
-
-    def add(at, x):
-        x = x[: max(0, len(y) - at)]
-        y[at:at + len(x)] += x
-
-    downbeats = []
-    for k in range(int(seconds / beat_s)):
-        at = int(k * beat_s * sr)
-        pos = (k - lead_beats) % 4
-        bar = (k - lead_beats) // 4
-        n = int(0.35 * sr)
-        t = np.arange(n) / sr
-        if pos in (0, 2):
-            sweep = 60.0 * np.exp(-t * 20.0) + 45.0
-            add(at, np.sin(2 * math.pi * np.cumsum(sweep) / sr) * env(n, 12.0))
-        else:
-            add(at, 0.5 * rng.standard_normal(n) * env(n, 25.0)
-                + 0.3 * np.sin(2 * math.pi * 190.0 * t) * env(n, 30.0))
-        for half in (0, 1):
-            m = int(0.05 * sr)
-            add(at + int(half * beat_s / 2 * sr), 0.12 * rng.standard_normal(m) * env(m, 80.0))
-        if pos == 0 and k >= lead_beats:
-            downbeats.append(k * beat_s)
-            length = int(4 * beat_s * sr)
-            tb = np.arange(length) / sr
-            root = roots[bar % 4]
-            add(at, 0.35 * np.sin(2 * math.pi * root * tb) * np.exp(-tb * 1.5)
-                + 0.08 * sum(np.sin(2 * math.pi * root * m * tb) for m in (2.0, 2.52, 3.0)) * np.exp(-tb * 0.6))
-            if bar % 4 == 0:
-                m = sr
-                add(at, 0.25 * rng.standard_normal(m) * env(m, 4.0))
-    return (y / np.max(np.abs(y)) * 0.8).astype(np.float32), np.array(downbeats)
+def t_no_beats_means_no_downbeats():
+    # Speech or ambient audio: no beat peak, but the downbeat head still finds
+    # a few. The grid is empty, which validates (the worker stores it as
+    # sparse), instead of unsnapped downbeats that validate_grid refuses.
+    x = np.full(60, -5.0, np.float32)
+    d = np.full(60, -5.0, np.float32)
+    d[[13, 41]] = 3.0
+    beats, downs = grid.bt_beats_downbeats(x, d)
+    assert len(beats) == 0 and len(downs) == 0, (list(beats), list(downs))
+    grid.validate_grid(beats, downs, 60 / 50)
 
 
 def t_real_model_finds_band_downbeats():
@@ -334,7 +297,7 @@ def t_real_model_finds_band_downbeats():
         return
     import librosa
 
-    y, truth = _band_track()
+    y, truth = band_track()
 
     def run(logs):
         out = aw.facet_head(y, 22050, librosa)
@@ -536,7 +499,75 @@ def t_flat_route_hashes_only_a_learned_grid():
 def t_model_registry_accepts_both_pinned_exports():
     assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
     assert grid.model_name_for_sha256(grid.FINAL0_SHA256) == "final0"
+    assert grid.model_name_for_sha256(grid.FINAL0_RELEASE_SHA256) == "final0"
     assert grid.model_name_for_sha256("0" * 64) is None
+    for sha in (grid.SMALL0_SHA256, grid.FINAL0_SHA256, grid.FINAL0_RELEASE_SHA256):
+        assert grid.model_may_measure(sha), sha
+    assert not grid.model_may_measure("0" * 64)
+    assert grid.PREPROCESSING_VERSION == 1
+
+
+# A register as a release after an upgrade would ship it: small0 superseded,
+# the first final0 export found faulty, the release export current.
+_UPGRADED = (
+    ("small0", grid.SMALL0_SHA256, "older"),
+    ("final0", grid.FINAL0_SHA256, "revoked"),
+    ("final0", grid.FINAL0_RELEASE_SHA256, "current"),
+)
+
+
+def t_register_states_split_measuring_from_reading():
+    with patch.object(grid, "MODEL_REGISTER", _UPGRADED):
+        assert grid.model_may_measure(grid.FINAL0_RELEASE_SHA256)
+        assert not grid.model_may_measure(grid.SMALL0_SHA256), "older measured"
+        assert not grid.model_may_measure(grid.FINAL0_SHA256), "revoked measured"
+        assert not grid.model_may_measure("0" * 64), "unregistered measured"
+        # An older file still names its grids; a revoked one names nothing.
+        assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
+        assert grid.model_name_for_sha256(grid.FINAL0_SHA256) is None
+        assert grid.grid_model_readable("small0", grid.SMALL0_SHA256), "older grid dropped"
+        assert not grid.grid_model_readable("final0", grid.FINAL0_SHA256), "revoked grid read"
+        assert grid.grid_model_readable("final0", grid.FINAL0_RELEASE_SHA256)
+        assert not grid.grid_model_readable("final0", grid.SMALL0_SHA256), "model name ignored"
+        assert not grid.grid_model_readable("small0", "0" * 64)
+    with patch.object(grid, "PREPROCESSING_REGISTER", ((1, "older"), (2, "current"), (3, "revoked"))):
+        assert grid.preprocessing_readable(1), "older preprocessing dropped"
+        assert grid.preprocessing_readable(2)
+        assert not grid.preprocessing_readable(3), "revoked preprocessing read"
+        assert not grid.preprocessing_readable(4)
+        assert not grid.preprocessing_readable(True)
+        assert not grid.preprocessing_readable("1")
+
+
+def t_whole_grid_measure_gate_takes_only_a_current_model():
+    """analyze_worker measures a whole-track grid only with a current file."""
+    import struct
+    import wave
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "tone.wav")
+        with wave.open(path, "wb") as handle:
+            handle.setparams((1, 2, 22050, 2205, "NONE", "not compressed"))
+            handle.writeframes(struct.pack("<2205h", *([1000] * 2205)))
+
+        def facet(sha):
+            tracker = types.SimpleNamespace(model_sha256=sha)
+            request = {"path": path, "complete": True, "whole_beat_grid_opt_in": True}
+            with patch.object(grid, "MODEL_REGISTER", _UPGRADED), \
+                    patch.object(aw, "get_downbeat_tracker", return_value=tracker), \
+                    patch.object(aw.subprocess, "run", side_effect=RuntimeError("past the gate")):
+                return aw.whole_beat_grid_facet(_FakeLibrosa(), request, "beat_grid")
+
+        assert facet(grid.FINAL0_RELEASE_SHA256) == {"status": "failed", "reason": "past the gate"}
+        # An older file is named as one, so the operator knows to mount a
+        # current file rather than look for a missing or broken one.
+        older = facet(grid.SMALL0_SHA256)
+        assert older["status"] == "unavailable", older
+        assert older["reason"].startswith("The mounted Beat This model is an older small0 file"), older
+        assert grid.SMALL0_SHA256[:12] in older["reason"], older
+        for sha in (grid.FINAL0_SHA256, "0" * 64):
+            got = facet(sha)
+            assert got == {"status": "unavailable", "reason": "A supported Beat This model is unavailable"}, (sha, got)
 
 
 test("flag values: unset/empty/off are off, beat-this is on, silently", t_flag_values)
@@ -550,6 +581,7 @@ test("tracker on: beats and bars from it, bars ⊂ beats, offset applied", t_tra
 test("chunk starts and padding follow upstream's split_piece", t_chunk_starts)
 test("aggregation writes every frame from the earliest chunk", t_frame_logits_cover_every_frame_once)
 test("peak picking, plateau dedup and downbeat snapping", t_peaks_and_snapping)
+test("no beats means no downbeats: an empty grid, never a rejected one", t_no_beats_means_no_downbeats)
 test("tail learned grid survives librosa tempo failure; legacy tail still degrades", t_tail_grid_survives_librosa_failure)
 test("hybrid evidence never vetoes; legacy/fallback grids have no learned label", t_evidence_never_vetoes_and_fallback_is_unlabelled)
 test("invalid timestamp output is rejected; absent evidence stays unknown", t_invalid_output_and_missing_evidence)
@@ -557,6 +589,8 @@ test("facet windows share one source fingerprint and preserve unknown/capped ide
 test("source fingerprint is captured before an owned download is deleted", t_source_fingerprint_survives_owned_cleanup)
 test("the flat route hashes the source only for a learned grid, and still cleans up", t_flat_route_hashes_only_a_learned_grid)
 test("pinned Beat This model hashes retain their model identity", t_model_registry_accepts_both_pinned_exports)
+test("register states: only current measures, older still reads, revoked never", t_register_states_split_measuring_from_reading)
+test("the whole-track measure gate takes only a current model", t_whole_grid_measure_gate_takes_only_a_current_model)
 test("real model: bars land on a synthetic band's downbeats", t_real_model_finds_band_downbeats)
 
 if failures:

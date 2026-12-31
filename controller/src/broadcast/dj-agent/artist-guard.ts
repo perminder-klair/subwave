@@ -6,6 +6,7 @@
 // testable without a model call.
 
 import { artistCreditsOverlap, artistRootKey, creditedActKeys, creditInRoots, type CandidateLike } from '../../music/recency.js';
+import { HARD_DEADLINE_SEC } from '../drain-policy.js';
 
 // Re-exported so the guard's tests read its comparison key from here rather
 // than reaching past into music/recency.
@@ -24,18 +25,20 @@ export const ARTIST_VARIETY_WINDOW = 5;
 // playlist show). The guard stays the enforcement; this is the same rule
 // stated where the choice is made, never a filter on the discovery tools
 // (#618). "Unless nothing else fits" matches the guard's own posture, which
-// lets a repeat through when the run surfaced no alternative.
+// lets a repeat through when neither the run nor the pool has an alternative.
 export function recentArtistsClause(credits: readonly string[]): string {
   const names = credits.map(c => String(c ?? '').trim()).filter(Boolean);
   if (!names.length) return '';
   return ` Artists just played or already queued, so choose someone else unless nothing else fits: ${names.join('; ')}.`;
 }
 
-// Why the guard fired. The caller escalates the two differently: a match with
-// the pick-cycle anchor is worth a pool rescue, while spacing is a preference
-// that yields to whatever the run already surfaced. `onair` is the historical
-// telemetry spelling and is kept for compatibility; it does not assert that
-// the anchor is still on air or remains the FIFO predecessor after awaits.
+// Why the guard fired. The two escalate differently: a match with the
+// pick-cycle anchor takes whatever the pool rescue finds, while spacing is a
+// preference: it asks the pool only for an artist outside the window
+// (FreshRescue, #2688), and otherwise yields to what the run surfaced.
+// `onair` is the historical telemetry spelling and is kept for compatibility;
+// it does not assert that the anchor is still on air or remains the FIFO
+// predecessor after awaits.
 export type ArtistGuardCause = 'onair' | 'recent' | null;
 
 // `recentRoots` (queue.neighbourArtistRoots) already CONTAINS the logical
@@ -208,6 +211,21 @@ export function drawRequestCandidate<T extends CandidateLike>(
   return { pick: first, withheld: null, skipped: 0, starved: true };
 }
 
+// The same draw over a pool that is already best-first, such as named
+// similarity: the best candidate that passes spacing wins, not a random one.
+export function drawRankedRequestCandidate<T extends CandidateLike>(
+  pool: readonly T[],
+  recentRoots: Set<string>,
+  isStandIn: (song: T) => boolean,
+): RequestDraw<T> {
+  const passes = (song: T) => !spacedOut(song, recentRoots, (s) => !isStandIn(s));
+  const first = pool[0] ?? null;
+  if (!first || passes(first)) return { pick: first, withheld: null, skipped: 0, starved: false };
+  const next = pool.findIndex(passes);
+  if (next < 0) return { pick: first, withheld: null, skipped: 0, starved: true };
+  return { pick: pool[next]!, withheld: first, skipped: next, starved: false };
+}
+
 // What the guard did, split by OUTCOME not cause: the call site only needs
 // "did the pick change, and does the slot still need filling". Every relaxation
 // reason is logged here.
@@ -220,6 +238,31 @@ export type ArtistGuardOutcome<T> =
   // The pool rescue filled the slot itself (it enqueues, links and records its
   // own session turn), so the caller has nothing left to do for this pick.
   | { kind: 'rescued' };
+
+// Why the spacing rescue was not tried. Spacing is a preference, so it never
+// spends a pool build and a model call on a model that just failed, nor past the
+// hard deadline: the mark at which maybeDeadlinePick stops starting picks and
+// the drain stops waiting for one. An unknown clock is not a short one, as in
+// drain-policy.introRenderBudgetSec.
+export type FreshRescueStandDown = 'model-failed' | 'little-runway';
+
+export function freshRescueStandDown(
+  { modelFailed, remainingSec }: { modelFailed: boolean; remainingSec: number | null },
+): FreshRescueStandDown | null {
+  if (modelFailed) return 'model-failed';
+  return remainingSec != null && remainingSec < HARD_DEADLINE_SEC ? 'little-runway' : null;
+}
+
+// The spacing cause's own pool rescue (#2688). "No fresher artist" is the RUN's
+// view, not the show's: a few narrow searches answered with the same two acts on
+// a 10,000-track playlist. Apart from `poolRescue` because it must come back
+// 'empty' unless the pick is by an artist outside the window: an ordinary pool
+// pick relaxes spacing itself, and could be heard more recently than the pick
+// it replaces.
+export interface FreshRescue {
+  standDown: () => FreshRescueStandDown | null;
+  pick: (avoidArtist: string, avoidAnchorArtist: string) => Promise<'queued' | 'empty' | 'collision'>;
+}
 
 // Everything injected — no queue, no settings, no model — so the wiring between
 // these decisions is testable without a model call.
@@ -256,6 +299,10 @@ export interface ArtistGuardDeps<T> {
   // called on the pick-anchor cause. Both credits stay excluded through the
   // pool's recency relaxation, since overlap is not transitive.
   poolRescue: (avoidArtist: string, avoidAnchorArtist: string) => Promise<'queued' | 'empty' | 'collision'>;
+  // PICK path only, like recentDistances: a pool pick is not a listener's
+  // request, so runRequestViaAgent must never pass it. Absent, spacing yields to
+  // the run without asking the pool.
+  freshRescue?: FreshRescue;
   log: (line: string) => void;
   logEvent: (name: string, payload: Record<string, unknown>) => void;
 }
@@ -278,17 +325,29 @@ export async function runArtistGuard<T extends CandidateLike>(
     basis: cause === 'onair' ? 'pick-anchor' : 'recent-window',
   };
 
-  // Spacing yields to the run: no fresher artist exists to re-pick, so don't
-  // spend a re-pick plus a pool rescue arriving back here. An anchor match
-  // still escalates through both. Yielding takes the candidate heard longest
-  // ago when that beats the pick (leastRecentAlternative), else keeps it.
+  // The run holds no fresher artist, so there is nothing to re-pick from. Ask
+  // the pool once for one (FreshRescue); when it has none either, spacing yields
+  // to the run: the candidate heard longest ago when that beats the pick
+  // (leastRecentAlternative), else the pick itself.
   if (cause === 'recent' && (starved || !alt.size)) {
+    const rescue = deps.freshRescue
+      ? deps.freshRescue.standDown() ?? await deps.freshRescue.pick(song.artist || '', pickAnchor?.artist || '')
+      : null;
+    if (rescue === 'queued') {
+      logEvent('pick.artistGuard', {
+        ...telemetry, relaxed: false, reason: 'fresh-pool-rescue',
+        artist: song.artist, candidates: alt.size, window,
+      });
+      log(`recently-played artist "${song.artist}" avoided — no fresher artist among the run's candidates (spacing window ${window} slots), so the pick came from the fallback pool instead`);
+      return { kind: 'rescued' };
+    }
+    const poolTelemetry = rescue ? { poolRescue: rescue } : {};
     const older = starved ? leastRecentAlternative(alt, song, deps.recentDistances, anchorRoot) : null;
     if (older) {
       logEvent('pick.artistGuard', {
         ...telemetry, relaxed: true, reason: 'all-recent', swapped: 'least-recent',
         from: song.artist, to: older.song.artist, fromSlots: older.from, toSlots: older.to,
-        candidates: alt.size, window,
+        candidates: alt.size, window, ...poolTelemetry,
       });
       log(`recently-played artist "${song.artist}" (${older.from} slot(s) ago) swapped for "${older.song.title}" by ${older.song.artist} (${older.to} slots ago) — every candidate was inside the spacing window (${window} slots), so the one heard longest ago plays`);
       return {
@@ -300,7 +359,7 @@ export async function runArtistGuard<T extends CandidateLike>(
     }
     logEvent('pick.artistGuard', {
       ...telemetry, relaxed: true, reason: alt.size ? 'all-recent' : 'no-other-artist',
-      artist: song.artist, candidates: alt.size, window,
+      artist: song.artist, candidates: alt.size, window, ...poolTelemetry,
     });
     log(`recently-played artist "${song.artist}" allowed — no fresher artist among the run's candidates (spacing window ${window} slots)`);
     return { kind: 'kept' };
@@ -317,15 +376,14 @@ export async function runArtistGuard<T extends CandidateLike>(
     // something it was offered even if the schema ever loosens.
     const altSong = repicked?.id ? alt.get(repicked.id) : null;
     if (altSong && repicked && alternativeArtist(altSong, pickRoot, avoidAnchorRoot)) {
-      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window });
-      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
+      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window, ...(repicked.soleCandidate ? { modelCall: false } : {}) });
+      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${repicked.soleCandidate ? ' (the only one, taken without a model call)' : ''}${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
       return { kind: 'repicked', object: repicked, song: altSong };
     }
   }
 
-  // A failed spacing re-pick keeps the pick. The pool rescue below answers
-  // "does another artist exist at all", which is only in doubt for the
-  // pick-anchor cause; here the run surfaced one and the model declined it.
+  // A failed spacing re-pick keeps the pick and asks no pool: the run did
+  // surface a fresher artist, and the model declined it.
   if (cause === 'recent') {
     logEvent('pick.artistGuard', {
       ...telemetry, relaxed: true, reason: 'repick-failed',

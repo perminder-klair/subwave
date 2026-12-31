@@ -78,8 +78,20 @@ const OUTLOOK_MAX_AGE_MS = WEATHER_TTL_MS + 60 * 60 * 1000;
 // rate-limited address rate-limited.
 const WEATHER_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
 let weatherFailure: { at: number; configKey: string } | null = null;
+// How far past its TTL a reading is still handed out at once while one shared
+// refresh runs behind it. Every listener poll reaches getWeather, so a refresh
+// they all wait on turns a slow Open-Meteo into a slow /now-playing. Short,
+// because a station nobody polls gets here only when the DJ is about to speak
+// the temperature: past this it waits for a fresh reading.
+const WEATHER_REFRESH_GRACE_MS = 10 * 60 * 1000;
+// Covers the body as well as the headers: every caller shares the one fetch, so
+// a reply that stalled after its headers held them all for undici's ~300s.
+const WEATHER_TIMEOUT_MS = 10_000;
 // One fetch at a time: concurrent callers on an expired cache share it.
 let weatherInFlight: { promise: Promise<any>; configKey: string } | null = null;
+// The newest fetch. An older one still in flight (the location was changed, or
+// the cache invalidated, under a background refresh) must not write its answer.
+let weatherAttempt = 0;
 
 // Weather is settings-layer state, so read the live settings cache directly.
 // The old config.weather mirror was refreshed by POST /settings and at boot,
@@ -113,6 +125,8 @@ function weatherConfigKey(weather: ReturnType<typeof weatherConfig>) {
 export function invalidateWeatherCache() {
   weatherCache = { data: null, fetchedAt: 0, configKey: '', hourly: null, readingTime: '' };
   weatherFailure = null;
+  weatherInFlight = null;
+  weatherAttempt++;
 }
 
 // The place the weather readout is ATTRIBUTED to — the broad on-air location,
@@ -144,14 +158,26 @@ export async function getWeather() {
     && Date.now() - weatherFailure.at < WEATHER_FAILURE_BACKOFF_MS) {
     return cached ?? unknownWeather(weather);
   }
-  if (weatherInFlight && weatherInFlight.configKey === configKey) return weatherInFlight.promise;
-  const promise = fetchWeather(weather, configKey, cached);
-  weatherInFlight = { promise, configKey };
-  try {
-    return await promise;
-  } finally {
-    if (weatherInFlight?.promise === promise) weatherInFlight = null;
+  const refresh = weatherInFlight?.configKey === configKey
+    ? weatherInFlight.promise
+    : startWeatherFetch(weather, configKey, cached);
+  // During an outage the last good reading is what a failed refresh would
+  // answer anyway, so nobody waits out the timeout to be told so.
+  const retryingOutage = weatherFailure?.configKey === configKey
+    && Date.now() - weatherFailure.at < WEATHER_FAILURE_BACKOFF_MS * 2;
+  if (cached && (retryingOutage || Date.now() - weatherCache.fetchedAt < WEATHER_TTL_MS + WEATHER_REFRESH_GRACE_MS)) {
+    return cached;
   }
+  return refresh;
+}
+
+// fetchWeather never rejects, so a caller may leave this running behind it.
+function startWeatherFetch(weather: ReturnType<typeof weatherConfig>, configKey: string, stale: any): Promise<any> {
+  const promise: Promise<any> = fetchWeather(weather, configKey, stale).finally(() => {
+    if (weatherInFlight?.promise === promise) weatherInFlight = null;
+  });
+  weatherInFlight = { promise, configKey };
+  return promise;
 }
 
 // The next few hours of the forecast, for the weather skill only (station
@@ -192,6 +218,7 @@ function unknownWeather(weather: ReturnType<typeof weatherConfig>) {
 async function fetchWeather(weather: ReturnType<typeof weatherConfig>, configKey: string, stale: any) {
   const imperial = weather.units === 'imperial';
   const tempUnit = imperial ? 'F' : 'C';
+  const attempt = ++weatherAttempt;
   try {
     const unitParam = imperial ? '&temperature_unit=fahrenheit' : '';
     // The next hours ride the same call, in the location's own time zone so the
@@ -202,7 +229,7 @@ async function fetchWeather(weather: ReturnType<typeof weatherConfig>, configKey
     // hour more of a reading getWeather serves stale through a failure backoff.
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${weather.lat}&longitude=${weather.lng}&current=temperature_2m,weather_code,is_day`
       + `&hourly=temperature_2m,weather_code,precipitation_probability&forecast_hours=${OUTLOOK_HOURS + 3}&timezone=auto${unitParam}`;
-    const res = await fetchWithTimeout(url, { timeoutMs: 10_000 });
+    const res = await fetchWithTimeout(url, { timeoutMs: WEATHER_TIMEOUT_MS, bodyDeadline: true });
     if (!res.ok) throw new Error(`weather upstream ${res.status}`);
     const data = await res.json() as any;
     const code = data.current.weather_code;
@@ -220,11 +247,13 @@ async function fetchWeather(weather: ReturnType<typeof weatherConfig>, configKey
     };
     const hourly = data.hourly && Array.isArray(data.hourly.time) ? data.hourly as HourlyForecast : null;
     const readingTime = typeof data.current.time === 'string' ? data.current.time : '';
-    weatherCache = { data: result, fetchedAt: Date.now(), configKey, hourly, readingTime };
-    weatherFailure = null;
+    if (attempt === weatherAttempt) {
+      weatherCache = { data: result, fetchedAt: Date.now(), configKey, hourly, readingTime };
+      weatherFailure = null;
+    }
     return result;
   } catch {
-    weatherFailure = { at: Date.now(), configKey };
+    if (attempt === weatherAttempt) weatherFailure = { at: Date.now(), configKey };
     // A slightly old forecast beats 'unknown' flapping in and out.
     return stale ?? unknownWeather(weather);
   }
@@ -280,7 +309,7 @@ export async function geocodePlace(query: string): Promise<GeocodeResult[]> {
   // Bounded so a stalled upstream cannot park a handler until undici's ~300s
   // default; unique queries all miss the 200-entry cache. Matches the deadline
   // /cover/:id already puts on its proxy fetch.
-  const res = await fetchWithTimeout(url, { timeoutMs: 10_000 });
+  const res = await fetchWithTimeout(url, { timeoutMs: 10_000, bodyDeadline: true });
   if (!res.ok) throw new Error(`geocoding upstream ${res.status}`);
   const data = (await res.json()) as { results?: any[] };
   const results: GeocodeResult[] = (data.results || []).map((r: any) => {

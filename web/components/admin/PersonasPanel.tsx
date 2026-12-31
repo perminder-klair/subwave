@@ -24,9 +24,9 @@ import { Modal } from '../ui/modal';
 import type {
   Persona, SettingsResponse, CommunityPersona, PersonasFormValues,
 } from './personas/types';
-import { DIAL_NEUTRAL, HOUSE_RULES_MAX, PERSONA_MAX } from './personas/constants';
+import { DIAL_NEUTRAL, HOUSE_RULES_MAX, PERSONA_MAX, type WinkfoldPack } from './personas/constants';
 import {
-  clientMintId, fetchDicebearAvatar, fileToAvatarDataUrl,
+  clientMintId, generateWinkfoldAvatar, fileToAvatarDataUrl,
   voiceForSave, cloudIssue, formFromSettings, personaFromSettings, personasEqual,
   promptLibraryFromSettings, personaRemovalImpact, activeAfterDelete,
 } from './personas/helpers';
@@ -442,10 +442,10 @@ export default function PersonasPanel() {
     }
   };
 
-  const generateAvatar = async (personaId: string) => {
+  const generateAvatar = async (personaId: string, pack: WinkfoldPack, seed: string) => {
     setUploadingId(personaId);
     try {
-      const dataUrl = await fetchDicebearAvatar();
+      const dataUrl = await generateWinkfoldAvatar(pack, seed);
       const j = await personaMutation.mutateAsync({
         path: `/personas/${encodeURIComponent(personaId)}/avatar`,
         init: {

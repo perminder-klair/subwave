@@ -19,7 +19,7 @@ export const AGENT_NUM_CTX_FLOOR = 8192;
 
 /** A model below this many billions of parameters is flagged for Agentic Tools
  *  track selection (it wants a ~12B-class or capable cloud model). */
-export const AGENT_PICKS_MIN_SIZE_B = 11;
+const AGENT_PICKS_MIN_SIZE_B = 11;
 
 /** Measured p90 latency at or above this share of the agent deadline warns; at
  *  or above the whole deadline, DJ Doc fails it. */

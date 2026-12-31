@@ -18,8 +18,7 @@ interface ManualFigureProps {
 }
 
 // A screenshot inside a manual page: thin ink frame, broadsheet caption. Server
-// component on purpose, so a static manual page pulls in no client chunk; the
-// animated marketing variant is components/what/Figure.tsx.
+// component on purpose, so a static manual page pulls in no client chunk.
 export default function ManualFigure({
   src,
   alt,

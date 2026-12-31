@@ -5,8 +5,6 @@
 
 import { jinglePlacementSchema, type JinglePlacement, type JingleRotateOwner } from '../schemas/settings.js';
 
-export type { JingleRotateOwner };
-
 type JingleSettings = { jingleRatio?: unknown; jingleRotate?: unknown; jinglePlacement?: unknown };
 
 // Malformed/absent placement preserves the existing station.

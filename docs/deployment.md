@@ -1,6 +1,6 @@
 # Deploying SUB/WAVE
 
-Three things to pick:
+The shortest path is the standalone CLI (`curl -fsSL https://cli.getsubwave.com | sh`, see [`cli/README.md`](../cli/README.md)). This page covers doing it with `docker compose` yourself. Three things to pick:
 
 1. **Mode** — `dev` (local hacking), `prod` (single-host, bundled Caddy), or `prod-byo` (you bring your own reverse proxy).
 2. **Install style** — `no-clone` (curl two files) or `cloned` (git clone the repo).
@@ -31,8 +31,9 @@ The three compose files at the repo root.
 ### `docker-compose.yml` — production with bundled Caddy (default)
 
 For a public single-host deploy — the file a fresh `docker compose up -d`
-picks up. Spins up **5 containers** (Caddy + Icecast + Liquidsoap +
-Controller + Web). **Only Caddy binds a host port** (default `:7700`);
+picks up. Spins up Caddy, Broadcast (Icecast + Liquidsoap in one container),
+Controller, Web, the acoustic analyzer, the music router and a Docker socket
+proxy. **Only Caddy binds a host port** (default `:7700`);
 everything else is internal to the docker network and reachable through
 Caddy's reverse proxy. Cloudflare is expected to terminate TLS in front.
 `radio.liq`, `sounds/`, and the Caddyfile are **baked into images** — no
@@ -65,7 +66,7 @@ Icecast falls through to the Next.js catch-all and 404s. On one hostname:
 | `/api/*` | Controller `:7701` | Strip the `/api` prefix (Caddy `handle_path`). |
 | everything else | Web `:7700` | |
 
-A path-prefix rule matching `^/stream` covers the first row and any mount
+A path-prefix rule matching `^/stream` covers the stream row and any mount
 added later. Splitting the player across two hostnames is a different job —
 it needs a web rebuild with `NEXT_PUBLIC_*` pointing at each.
 
@@ -74,15 +75,14 @@ configurations live in [Reverse-proxy recipes](reverse-proxy.md).
 
 ### `docker-compose.dev.yml` — local development
 
-For local hacking. Spins up **3 containers** (Icecast + Liquidsoap +
-Controller). The web UI runs **outside Docker** as a Next.js dev server
+For local hacking. The same services as prod without Caddy and Web. The web UI runs **outside Docker** as a Next.js dev server
 (`npm run dev` on :7700) so JSX edits hot-reload instantly.
 `controller/src/`, `radio.liq`, and `sounds/` are **bind-mounted** so
 editing the controller, the mixer script, or dropping in new audio doesn't
 need a rebuild — the controller container runs under `tsx watch`.
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d   # icecast + liquidsoap + controller
+docker compose -f docker-compose.dev.yml up -d   # broadcast, controller, analyzer, router
 cd web && npm run dev                             # web UI on :7700, separate process
 ```
 
@@ -186,8 +186,8 @@ npm start                       # status + menu
 npm start -- status             # snapshot of stack + now-playing + recent events
 npm start -- doctor             # full diagnostic sweep
 npm start -- logs controller    # tail one service
-npm start -- restart liquidsoap # plain restart (radio.liq is bind-mounted in dev)
-npm start -- restart controller # rebuild + recreate (source is COPY-d at build)
+npm start -- restart broadcast  # plain restart (radio.liq is bind-mounted in dev)
+npm start -- restart controller # prod: rebuild + recreate (source is COPY-d at build)
 
 # Updates (cloned prod installs)
 ./scripts/update.sh             # git pull + rebuild changed services + recreate
@@ -253,13 +253,42 @@ Then start an analysis run from the admin Library page. To clear and measure in
 one go, send the same body to `/api/tag-library` instead, for a full tagger run.
 That run needs embeddings on, and stops before the walk without them.
 
-Both answers cover every file the walk finds that time, not just a held batch.
-Only one run happens at a time, and a request made during another answers 409.
-The same answers work from inside the controller container, as flags:
+**Some of each.** The hold message says how the files were found, for example
+`67 by size, 222 by change time`. A file whose size stayed the same but whose
+change time moved is almost always a tag write in place: Lidarr's "keep in sync
+with MusicBrainz", or a tagger "save all" that fits the existing padding. A file
+whose size changed is often a real replacement, such as a quality upgrade at the
+same path or a re-rip. To clear the files whose size changed and keep the
+analysis of the rest:
+
+```bash
+curl -u "$ADMIN_USER:$ADMIN_PASS" -X POST https://radio.example.com/api/library/reconcile \
+  -H 'Content-Type: application/json' -d '{"confirmReplaced": "size"}'
+```
+
+`{"acceptReplaced": "time"}` is the same answer. `{"confirmReplaced": "time"}`
+is the other way round: it clears the change-time files and keeps the files
+whose size changed. A file found both ways counts as a size change. If two
+answers disagree about one kind of file, it is accepted, since that loses
+nothing: naming both (`--confirm-replaced=size --confirm-replaced=time`) accepts
+everything, not clears it, so use the bare `--confirm-replaced` to clear all.
+Any other value is no answer: a held walk stays held, and below the threshold
+the files clear as they would with no answer at all. On the command line the
+value may follow a space too (`--confirm-replaced size`). While a run
+is held, `GET /api/library/tagger` has the split as `tagger.replacedHold`
+(`{"bySize": 67, "byChangeTime": 222}`), until the next run starts.
+
+These answers cover every file the walk finds that time, not just a held batch.
+A named answer counts even when nothing is held: below the threshold, files
+nobody answered for are cleared, as they always were, while
+`{"acceptReplaced": "time"}` keeps the change-time ones. Only one run happens
+at a time, and a request made during another answers 409. The same answers
+work from inside the controller container, as flags:
 
 ```bash
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --accept-replaced
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced
+docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced=size
 ```
 
 ### What it can miss
@@ -290,14 +319,14 @@ Everything that survives `docker compose down` lives in `state/`:
 | `setup-config.json` | Wizards | Navidrome creds + setup-complete timestamp |
 | `secrets.env` (0600) | Wizards | Cloud LLM/TTS API keys, sourced into the controller's `process.env` on boot |
 | `settings.json` | Admin UI / wizard | DJ personas, shows, schedule, TTS choices, weather location |
-| `icecast-secrets.env` | `subwave-icecast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
+| `icecast-secrets.env` | `subwave-broadcast` image | Auto-generated Icecast passwords on first boot (mode 0600 — only the root broadcast entrypoint + controller read it) |
 | `session.json` + `sessions/` | Controller | Live DJ session + archived past sessions |
 | `queue.json` | Controller | Track queue snapshot (survives a controller restart) |
 | `jingles/`, `jingles.m3u`, `jingles.json` | Controller / `generate-jingles.sh` | Rendered station idents |
 | `voice/` | Controller | TTS WAVs rendered for each spoken segment |
 | `archive/` | Liquidsoap | Hourly MP3 archive (`YYYY-MM-DD/HH-00.mp3`) |
 | `logs/` | Controller + Liquidsoap | Event logs |
-| `stems/` | Analyzer | Cached Demucs stem windows for stem-blend transitions — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
+| `stems/` | Analyzer | Stem windows kept for Stem mixes, and per-track stems an older version saved — byte-budgeted by `audio.stemCacheGb` (Settings → Stems) |
 | `stem-cache-usage.json`, `stem-cache-usage.journal` | Controller + tagger | The stem cache's stored size, so the hourly sweep need not walk it, and the journal of stem-folder changes that keeps it true. Not backed up (re-measured on the next walk); safe to delete, which costs one walk |
 | `transitions/` | Analyzer | Rendered stem-blend clips (swept after ~1h) |
 | `next.txt`, `jingle-now.txt`, `say.txt`, `intro.txt`, `auto.m3u`, `now-playing.json` | Controller ⇄ Liquidsoap | File-based IPC (see `CLAUDE.md`) |
@@ -305,6 +334,14 @@ Everything that survives `docker compose down` lives in `state/`:
 Back up `state/` to back up everything. Don't `git clean -dffx` without
 checking — `state/` lives inside the repo by default (`STATE_DIR=./state`)
 and contains all of the above.
+
+Docker's images are outside `state/`, and they grow too: an update never deletes
+the release it replaced, so old SubWave images can outweigh everything above (one
+station had 167 GB of them). `subwave doctor` reports how much there is, and
+`subwave update --prune` (or `SUBWAVE_PRUNE_ON_UPDATE=1` in `.env`) removes the
+releases older than the one before the running release
+([Old images](updating.md#old-images)). On a clone, `docker builder prune` clears
+the build cache, which nothing here touches.
 
 ### Putting the stem cache or the archive on another disk
 
@@ -365,16 +402,16 @@ Before you do it, know this:
   and, when `STEMS_DIR` is set, the relocated root as well, which the in-state
   loop never reaches.
 - **What the analyzer writes inside the cache stays deletable.** The
-  per-track folders (`stems/<id>/`) and the stem files are created 777 / 666
-  whatever the analyzer's umask, so a controller that is a different user on
+  stem files are created 666 in folders opened to 777, whatever the analyzer's
+  umask, so a controller that is a different user on
   the share (a remote analyzer, or NFS squashing root to `nobody`) can still
-  evict them. Before, they came out 755 / 644 and eviction failed with
+  evict them. The per-track folders (`stems/<id>/`) of older versions could
+  come out 755 / 644, and eviction failed with
   `dir delete(s) failed — check ownership/permissions on state/stems`; a
   `umask 0000` override on the analyzer's command was the workaround, and can
   go.
 
-  Folders already on disk keep their old mode, because a cached track is not
-  written again. If you saw that error, open them once after upgrading, from
+  Those folders keep their old mode. If you saw that error, open them once after upgrading, from
   inside the analyzer, which is the user that owns them. Run this wherever the
   analyzer runs. With a remote analyzer that is the GPU host, not the station:
   `ANALYZER_REPLICAS=0` removes the station's `analyzer` container, and the
@@ -393,8 +430,7 @@ Before you do it, know this:
   as used. A folder the sweep's permission check catches costs no other track.
   One that passes the check and then refuses its delete leaves the budget check
   only when that delete fails, so the tracks the sweep deleted before reaching
-  it may have gone in its place. A cache held over budget by stuck folders alone
-  writes no new stems.
+  it may have gone in its place.
 - **Transition clips are not part of this cache.** The rendered clips live in
   `state/transitions` (multi-station: `state/stations/<id>/transitions`), so
   `STEMS_DIR` does not move them and they do not count against the stem
@@ -419,14 +455,13 @@ Before you do it, know this:
   can't write just means transitions fall back to a plain crossfade, but the
   same warning on `voice/` or `logs/` is worth acting on.
 - **An unmounted share is not read as an empty cache.** The cache root
-  carries a marker file, `.subwave-stems`, written the first time the analysis
-  pass uses the cache (an existing cache gets one on its next pass). If the
+  carries a marker file, `.subwave-stems`, written the first time a stem mix
+  uses the cache. If the
   share is not mounted, the mount point is still there with no marker and no
   stems in it while the library still has stems recorded, so the controller
-  treats the cache as offline: no stems are written, backfilled or swept, the
-  analysis pass and the hourly sweep log why, and the doctor warns. Mount the
-  share and everything resumes. An analyzer on another machine checks the
-  same marker on its own mount before writing. If you emptied the cache on
+  treats the cache as offline: no stems are written or swept, the
+  hourly sweep logs why, and the doctor warns. Mount the
+  share and everything resumes. If you emptied the cache on
   purpose and want to start again, create the file yourself:
   `touch /mnt/bigdisk/subwave-stems/.subwave-stems`.
 
@@ -635,13 +670,14 @@ tree — each is a miss that falls through, never an error.
 
 Nothing is bundled. Every IP-to-country database is a licensed download with its
 own attribution terms, so you fetch one yourself. Any file in **MaxMind's MMDB
-format** works, which includes the free tiers of all three of the usual sources:
+format** works, which includes the free tiers of all the usual sources:
 
 | Database | Cost | Notes |
 | --- | --- | --- |
 | [MaxMind GeoLite2 Country](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) | Free, account + licence key | Weekly updates; attribution required |
 | [DB-IP IP-to-Country Lite](https://db-ip.com/db/download/ip-to-country-lite) | Free, no account | Monthly; CC-BY 4.0 attribution |
 | [IP2Location LITE DB1](https://lite.ip2location.com/database/db1-ip-country) | Free, account | Monthly; attribution required |
+| [InternetData IP Country](https://internetdata.io/databases/ip-country) | Free, account | Daily; CC BY-SA 4.0 attribution |
 
 Put the `.mmdb` file somewhere the **controller** container can read — the state
 dir is already mounted, so that is the easy answer:
@@ -701,6 +737,5 @@ in-memory and since-boot: a restart empties it, and call 121 pushes call 1 out.
 
 ## What's intentionally not included
 
-- **A `curl | sh` installer.** The two-file install (`curl docker-compose.yml` + `curl .env.example`) is the deliberate "as simple as it can be without piping random scripts into your shell" line.
 - **A fully arm64 stack.** The split-stack core — `subwave-{caddy,broadcast,controller,web}` — and the lean `subwave-analyzer` ARE published for `linux/arm64` as well as `linux/amd64`, so a Pi 5 / arm64 NAS runs them natively (Dockerfile.controller picks its Piper build off `$TARGETARCH`; Kokoro/onnx have arm64 wheels). What is amd64-only: the `subwave-aio` all-in-one images (the bundled Next.js build fails its arm64 cross-build under QEMU), `subwave-tts-heavy` (Chatterbox), and the heavy/CUDA analyzer variants. On arm64, run the split stack and leave those opt-ins off — or set `DOCKER_DEFAULT_PLATFORM=linux/amd64` and accept emulation.
 - **Multi-host / k8s.** SUB/WAVE is a personal radio station — one Icecast mount, one broadcast. Scaling horizontally would mean per-listener streams, which defeats the design.

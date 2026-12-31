@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   isCarriedTurn,
+  isCutTurn,
   isOperatorTurn,
   isShowBoundary,
   isVoiceTurn,
@@ -93,4 +94,10 @@ test('an operator press is a quiet system line, never the host speaking', () => 
   assert.equal(splitAudibleTurns([skip], 22_000, at + 1_000).visible.length, 0);
   assert.equal(splitAudibleTurns([skip], 22_000, at + 22_000).visible.length, 1);
   assert.equal(isOperatorTurn(boundary), false);
+});
+
+test('only a line stamped cut reads as cut short (#2759)', () => {
+  assert.equal(isCutTurn({ role: 'segment', text: 'stopped', meta: { cut: true } }), true);
+  assert.equal(isCutTurn({ role: 'segment', text: 'whole', meta: { durationMs: 900 } }), false);
+  assert.equal(isCutTurn(null), false);
 });

@@ -51,7 +51,7 @@ function blank(events: WebhookEvent[]): WebhookRow & { id: string } {
 }
 
 // Every payload below mirrors what broadcast/webhooks.ts actually POSTs. All
-// carry `event` + `t` (ISO timestamp); the rest is event-specific.
+// carry `event`, `t` (ISO timestamp) and `station`; the rest is event-specific.
 
 interface PayloadDoc {
   event: string;
@@ -72,7 +72,8 @@ const PAYLOADS: PayloadDoc[] = [
   "sourceTrackId": "4f2c1a9b8e3d",
   "source": "auto",
   "requestedBy": null,
-  "listeners": 1
+  "listeners": 1,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -87,7 +88,8 @@ const PAYLOADS: PayloadDoc[] = [
   "channel": "intro",
   "durationMs": 6200,
   "airedAt": "2026-06-02T19:07:54.980Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -102,7 +104,8 @@ const PAYLOADS: PayloadDoc[] = [
   "channel": "say",
   "durationMs": 4100,
   "airedAt": "2026-06-02T20:00:01.260Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -119,7 +122,8 @@ const PAYLOADS: PayloadDoc[] = [
   "estimatedAirInMs": 1300,
   "expectedAirAt": "2026-06-02T19:07:55.000Z",
   "estimated": true,
-  "streamBufferSeconds": 22
+  "streamBufferSeconds": 22,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -136,12 +140,13 @@ const PAYLOADS: PayloadDoc[] = [
   "airedAt": "2026-06-02T19:07:54.980Z",
   "endsAt": "2026-06-02T19:08:01.180Z",
   "estimated": false,
-  "streamBufferSeconds": 22
+  "streamBufferSeconds": 22,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
     event: 'voice.end',
-    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer.',
+    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer. If the operator stops the line it fires at once, with `cut: true` and the length that aired.',
     json: `{
   "event": "voice.end",
   "t": "2026-06-02T19:08:01.190Z",
@@ -151,17 +156,34 @@ const PAYLOADS: PayloadDoc[] = [
   "durationMs": 6200,
   "airedAt": "2026-06-02T19:07:54.980Z",
   "endedAt": "2026-06-02T19:08:01.180Z",
-  "estimated": false
+  "estimated": false,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
     event: 'request.received',
-    blurb: 'A listener submitted a request. `text` is their raw ask; the picker resolves it to a track separately.',
+    blurb: 'A listener submitted a request. `text` is their raw ask; the picker resolves it to a track separately. A request made through Alexa also carries `source: "alexa"`.',
     json: `{
   "event": "request.received",
   "t": "2026-06-02T19:10:33.412Z",
   "requestedBy": "ada",
-  "text": "something by Aphex Twin please"
+  "text": "something by Aphex Twin please",
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
+}`,
+  },
+  {
+    event: 'track.like',
+    blurb: 'A song was liked. Fires once per new heart, from a listener (`via: "listener"`) or the operator (`via: "operator"`); a duplicate, an unlike and a refused like send nothing. One song can be hearted again on a later airing or by another listener, so a script that keeps a list must skip repeats (`count` is the song\'s total, not a dedup key). The track fields match track.play (`sourceTrackId` is always the id in your music backend; `artist`/`album` may be null). `count` is the song\'s total likes after this one. Nothing in the payload identifies the listener. Fires whether or not likes mirror to Navidrome.',
+    json: `{
+  "event": "track.like",
+  "t": "2026-06-02T19:06:40.120Z",
+  "title": "Teardrop",
+  "artist": "Massive Attack",
+  "album": "Mezzanine",
+  "sourceTrackId": "4f2c1a9b8e3d",
+  "via": "listener",
+  "count": 3,
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
   {
@@ -170,7 +192,8 @@ const PAYLOADS: PayloadDoc[] = [
     json: `{
   "event": "test",
   "t": "2026-06-02T19:00:00.000Z",
-  "note": "sub-wave webhook test fire"
+  "note": "sub-wave webhook test fire",
+  "station": { "id": null, "name": "SUB/WAVE", "url": "https://radio.example.com" }
 }`,
   },
 ];
@@ -217,11 +240,141 @@ action:
     data: { flash: short }`,
   },
   {
+    title: 'Run your own script on every heart',
+    blurb: <>A dependency-free Node script. Run it with <code>HOOK_TOKEN=&quot;Bearer &lt;long random text&gt;&quot; node heart-log.js</code>, point a <code>track.like</code> hook at its port, and put the same text in the hook&apos;s Authorization header. It checks the header before it reads the body, logs each heart to a CSV, and marks the line where your own action goes. The same song can be hearted again, so a script that keeps a list should skip repeats.</>,
+    lang: 'js',
+    code: `const http = require('http');
+const fs = require('fs');
+
+// Set HOOK_TOKEN="Bearer <long random text>" and put the same text in the hook's Authorization header.
+const TOKEN = process.env.HOOK_TOKEN;
+const FILE = process.env.LIKES_CSV || 'hearts.csv';
+
+// A cell that starts with = + - @ tab or CR would run as a formula in a spreadsheet.
+const csv = (v) => {
+  let s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^[=+\\-@\\t\\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+};
+
+// Checks the header first, reads at most 100 kB, and hands over a JSON object.
+function readEvent(req, res, done) {
+  if (!TOKEN || req.headers.authorization !== TOKEN) {
+    res.writeHead(401, { Connection: 'close' });
+    return res.end();
+  }
+  const chunks = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (c) => {
+    if (over) return;
+    size += c.length;
+    if (size > 1e5) {
+      over = true;
+      res.writeHead(413, { Connection: 'close' });
+      return res.end(() => req.destroy());
+    }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (over) return;
+    let e;
+    try { e = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+    if (!e || typeof e !== 'object') { res.writeHead(400); return res.end(); }
+    res.writeHead(200);
+    res.end('ok');
+    done(e);
+  });
+}
+
+http.createServer((req, res) => {
+  readEvent(req, res, (e) => {
+    if (e.event !== 'track.like') return;
+    const row = [e.t, e.artist, e.title, e.sourceTrackId, e.via, e.count];
+    fs.appendFile(FILE, row.map(csv).join(',') + '\\n', (err) => {
+      if (err) console.error('could not write ' + FILE + ': ' + err.message);
+    });
+    // >>> Your own action goes here: run a command, call an API, flash a light.
+  });
+}).listen(Number(process.env.PORT) || 8080);`,
+  },
+  {
+    title: 'Keep a playlist of hearted songs in Navidrome',
+    blurb: <>A relay that adds each hearted song to a Subsonic playlist (Navidrome is the example) with <code>updatePlaylist</code>. It skips a song already in the playlist (<code>getPlaylist</code> first), since one song can be hearted many times. Make the playlist first and pass its id as <code>PLAYLIST_ID</code>. <code>SUBSONIC_URL</code> must be the same music server address the station uses, because track ids differ between a music router and the server behind it. With several music sources merged, a heart from another source may not land in the playlist; check it there. It uses the same <code>HOOK_TOKEN</code> check as the script above.</>,
+    lang: 'js',
+    code: `const http = require('http');
+
+// HOOK_TOKEN="Bearer <long random text>", the same text as the hook's Authorization header.
+// SUBSONIC_URL is the music server address the station itself uses: track ids differ
+// between a music router and the server behind it.
+// SUBSONIC_TOKEN = md5(password + SUBSONIC_SALT); the password itself never leaves your shell.
+const { HOOK_TOKEN, SUBSONIC_URL, SUBSONIC_USER, SUBSONIC_TOKEN, SUBSONIC_SALT, PLAYLIST_ID } = process.env;
+const auth = new URLSearchParams({ u: SUBSONIC_USER, t: SUBSONIC_TOKEN, s: SUBSONIC_SALT, v: '1.16.1', c: 'subwave-hearts', f: 'json' });
+
+async function call(method, params) {
+  const url = SUBSONIC_URL + '/rest/' + method + '?' + new URLSearchParams(params) + '&' + auth;
+  const res = await fetch(url, { signal: AbortSignal.timeout(10000) }); // a stalled call must not block the queue
+  const body = (await res.json())['subsonic-response'];
+  if (body.status !== 'ok') throw new Error(method + ': ' + (body.error?.message || 'failed'));
+  return body;
+}
+
+async function addOnce(songId) {
+  const { playlist } = await call('getPlaylist', { id: PLAYLIST_ID });
+  if ((playlist.entry || []).some((s) => s.id === songId)) return 'already there';
+  await call('updatePlaylist', { playlistId: PLAYLIST_ID, songIdToAdd: songId });
+  return 'added';
+}
+
+let queue = Promise.resolve(); // one at a time, so two quick hearts of one song add it once
+
+// Checks the header first, reads at most 100 kB, and hands over a JSON object.
+function readEvent(req, res, done) {
+  if (!HOOK_TOKEN || req.headers.authorization !== HOOK_TOKEN) {
+    res.writeHead(401, { Connection: 'close' });
+    return res.end();
+  }
+  const chunks = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (c) => {
+    if (over) return;
+    size += c.length;
+    if (size > 1e5) {
+      over = true;
+      res.writeHead(413, { Connection: 'close' });
+      return res.end(() => req.destroy());
+    }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (over) return;
+    let e;
+    try { e = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+    if (!e || typeof e !== 'object') { res.writeHead(400); return res.end(); }
+    res.writeHead(200);
+    res.end('ok');
+    done(e);
+  });
+}
+
+http.createServer((req, res) => {
+  readEvent(req, res, (e) => {
+    if (e.event !== 'track.like' || typeof e.sourceTrackId !== 'string') return;
+    queue = queue
+      .then(() => addOnce(e.sourceTrackId))
+      .then((r) => console.log(e.sourceTrackId, r))
+      .catch((err) => console.error(err.message));
+  });
+}).listen(Number(process.env.PORT) || 8081);`,
+  },
+  {
     title: 'n8n / Pipedream: durable relay with retries',
     blurb: <>sub-wave fires once with no retry queue. When delivery matters, put a workflow in front: add a Webhook node, subscribe the events you need, and branch on the event name.</>,
     lang: 'text',
     code: `Webhook node  →  Switch on {{ $json.event }}
   ├─ track.play        → append row in a sheet / log
+  ├─ track.like        → add to a favourites sheet, or post to a chat channel
   ├─ request.received  → notify you in Slack
   └─ dj.say            → ignore`,
   },
@@ -245,7 +398,10 @@ function ExamplesSection() {
       sub="reference: what each event sends, and how to wire it"
     >
       <div className="text-[12px] leading-[1.6] text-muted">
-        Every payload is JSON, fire-and-forget, with <code>event</code> and an ISO <code>t</code> timestamp.
+        Every payload is JSON, fire-and-forget, with <code>event</code>, an ISO <code>t</code> timestamp
+        and the <code>station</code> that sent it. To tell separate installs apart, match on
+        its <code>url</code> (your <code>SITE_URL</code>, or null when unset): the name can be edited,
+        and <code>id</code> is null unless one install runs several stations.
         Most targets want a different shape than sub-wave emits, so point hooks at a relay that reshapes
         the body. The examples below do exactly that.
       </div>
@@ -390,7 +546,7 @@ export default function WebhooksPanel() {
             <code> controller/src/routes/webhooks.ts </code> for the payload shapes.
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-3 bg-bar p-3.5">
           <span className="caption">{fields.length} hook{fields.length === 1 ? '' : 's'}</span>
           <span className="caption text-vermilion">
             {form.watch('webhooks').filter(h => h.enabled).length} enabled

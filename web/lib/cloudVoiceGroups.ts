@@ -21,7 +21,7 @@ function curatedFor(provider: string) {
 
 /** Every voice id the picker can offer, so callers can tell a known voice from
  *  a custom one without clobbering a valid selection on a provider change. */
-export function knownCloudVoiceIds(provider: string, discovered: DiscoveredVoice[]): Set<string> {
+function knownCloudVoiceIds(provider: string, discovered: DiscoveredVoice[]): Set<string> {
   const ids = new Set<string>();
   for (const v of curatedFor(provider)) ids.add(v.id);
   for (const v of discovered) ids.add(v.id);

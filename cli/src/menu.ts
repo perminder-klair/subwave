@@ -42,7 +42,6 @@ export async function runMenu(): Promise<void> {
   }
   console.log();
 
-  // Built from stack state so the operator only sees what makes sense now.
   const options: Array<{ value: string; label: string; hint?: string }> = [];
 
   options.push({ value: 'status', label: 'status', hint: 'compose + now-playing + recent events' });
@@ -92,6 +91,8 @@ export async function runMenu(): Promise<void> {
     if (e !== MENU_BACK) throw e;
     // Esc inside a command — just loop back.
   }
+  // A failed action was shown on screen; quitting the menu later is no failure.
+  process.exitCode = 0;
   console.log();
   return runMenu();
 }

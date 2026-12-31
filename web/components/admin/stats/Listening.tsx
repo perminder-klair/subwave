@@ -28,7 +28,7 @@ import { Bar, Cell, CellGrid, DurationBar, Hint, LABEL, MetricCell, NOTE, Panel,
 import { fmtAvg, fmtInt, fmtShare } from './format';
 import type { AudienceResponse, ConnectionsResponse } from './types';
 
-export const RANGE_OPTIONS = [
+const RANGE_OPTIONS = [
   { id: '1440', label: '24h' },
   { id: '10080', label: '7d' },
 ];

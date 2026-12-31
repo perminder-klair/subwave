@@ -56,14 +56,14 @@ const musicServerCache = new BoundedLyricsCache<StructuredLyricsInput>({
 });
 
 /** The music server's lyrics for a track. Throws when it did not answer. */
-export function musicServerLyrics(songId: string): Promise<StructuredLyricsInput | null> {
+function musicServerLyrics(songId: string): Promise<StructuredLyricsInput | null> {
   return musicServerCache.get(songId, () => subsonic.fetchStructuredLyrics(songId));
 }
 
 const sung = (l: { text: string }) => !!l.text.trim() && !isInstrumentalMarker(l.text);
 
 /** Lyrics a player can highlight line by line. */
-export function isTimed(lyrics: StructuredLyricsInput | null | undefined): lyrics is StructuredLyricsInput {
+function isTimed(lyrics: StructuredLyricsInput | null | undefined): lyrics is StructuredLyricsInput {
   return lyrics?.synced === true && lyrics.lines.some((l) => Number.isFinite(l.startMs) && sung(l));
 }
 
@@ -150,7 +150,7 @@ function toStored(record: LrclibRecord | null): Omit<ExternalLyrics, 'checkedAt'
  * none is owed, decided before returning so a caller can tell a listener
  * whether to ask again. Never rejects.
  */
-export function ensureLookup(
+function ensureLookup(
   trackId: string | null | undefined,
   stored: ExternalLyrics | null,
   { pastBackoff = false }: { pastBackoff?: boolean } = {},
@@ -216,7 +216,7 @@ export function onTrackStarted(trackId: string | null | undefined): void {
   lookupUnlessTimed(trackId, 'on-air', true);
 }
 
-export class LyricsServerDown extends Error {
+class LyricsServerDown extends Error {
   constructor() {
     super('The music server did not answer for lyrics');
   }

@@ -33,8 +33,13 @@ import {
   SETTINGS_MOOD_PROMPT_MAX,
 } from '@/lib/schemas.generated';
 import { VoicePreviewButton } from './tts/VoicePreviewButton';
-import { defaultEngineVoice } from './tts/defaultVoice';
-import { ENGINE_META } from './tts/engineMeta';
+import {
+  correctionTestVoices,
+  defaultCorrectionTestVoiceId,
+  STATION_DEFAULT_VOICE_ID,
+  type CorrectionTestSettings,
+  type CorrectionTestVoice,
+} from './tts/correctionTestVoices';
 import {
   settingsKeys,
   useSettingsMutation,
@@ -55,19 +60,11 @@ interface MoodsFormValues {
   weather: Record<string, string>;
   corrections: Correction[];
 }
-interface TestVoiceDefaults {
-  engine: string;
-  voice: string;
-  cloudProvider?: string;
-  cloudModel?: string;
-  speed?: number;
-  // Kokoro's language code, so the test sample auditions the same voice the
-  // Settings → TTS "Play sample" button does.
-  lang?: string;
-}
-
 interface MoodSettingsData {
+  // The persona on air now, which the "Test corrections" voice starts on.
+  onAir?: CorrectionTestSettings['onAir'];
   values?: {
+    personas?: unknown;
     moods?: unknown;
     moodSchedule?: unknown;
     weatherMoods?: unknown;
@@ -189,8 +186,11 @@ export default function MoodsPanel() {
   const rawTab = searchParams.get('tab');
   const tab: TabId = (TAB_IDS as string[]).includes(rawTab ?? '') ? (rawTab as TabId) : 'vocab';
 
-  // The station's default voice, used to speak the "Test corrections" sample.
-  const [previewVoice, setPreviewVoice] = useState<TestVoiceDefaults>({ engine: 'piper', voice: '' });
+  // The voices the "Test corrections" sample can be spoken in (#2675): each
+  // persona as it speaks on air, then the station default.
+  const [testVoices, setTestVoices] = useState<CorrectionTestVoice[]>([]);
+  const [testVoiceId, setTestVoiceId] = useState(STATION_DEFAULT_VOICE_ID);
+  const testVoice = testVoices.find(v => v.id === testVoiceId) ?? testVoices[testVoices.length - 1];
   const [testText, setTestText] = useState('');
 
   // The PERSISTED mood list, deliberately not the live Vocabulary tab value.
@@ -275,18 +275,17 @@ export default function MoodsPanel() {
     setSavedMoodNames(loadedMoods.map(m => m.name));
     setLoaded(true);
 
-    // Which voice the "Test corrections" sample uses, resolved through the one
-    // shared ladder (admin/tts/defaultVoice.ts).
-    const rawTts = v.tts || {};
-    const previewEngine = rawTts.defaultEngine || 'piper';
-    setPreviewVoice({
-      engine: previewEngine,
-      voice: defaultEngineVoice(previewEngine, rawTts),
-      cloudProvider: rawTts.cloud?.provider,
-      cloudModel: previewEngine === 'cloud' ? rawTts.cloud?.model : undefined,
-      speed: rawTts.speed?.[previewEngine],
-      lang: rawTts.kokoro?.lang || undefined,
-    });
+    // The "Test corrections" voices. A later read (a save, a refetch) keeps the
+    // operator's pick while it still exists; the first starts on the persona on
+    // air. The flag is read now: the updater runs at the next render, after the
+    // caller has stamped appliedRevisionRef with this revision.
+    const firstRead = appliedRevisionRef.current === 0;
+    const voices = correctionTestVoices(j);
+    setTestVoices(voices);
+    setTestVoiceId(prev =>
+      !firstRead && voices.some(o => o.id === prev)
+        ? prev
+        : defaultCorrectionTestVoiceId(j, voices));
     setErr(null);
     // `form` is stable and this callback only maps one accepted server revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -649,13 +648,23 @@ export default function MoodsPanel() {
             </div>
           </Card>
 
-          <Card title="Test corrections" sub="hear a rule before saving, with the station's default voice">
+          <Card title="Test corrections" sub="hear a rule before saving, in the voice that will say it">
             <div className="field">
               <div className="field-hint">
                 Uses the corrections list above exactly as it stands right now, unsaved
-                changes included, spoken by the station&apos;s default voice
-                ({ENGINE_META[previewVoice.engine]?.label || previewVoice.engine}).
+                changes included. Each persona speaks with its own engine and voice, as
+                on air; the list starts on the persona on air now.
               </div>
+              <Select value={testVoice?.id ?? STATION_DEFAULT_VOICE_ID} onValueChange={setTestVoiceId}>
+                <SelectTrigger aria-label="Voice to test in" className="mb-3">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {testVoices.map(o => (
+                    <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Input
                 aria-label="Test sentence"
                 value={testText}
@@ -663,19 +672,23 @@ export default function MoodsPanel() {
                 placeholder="Type a line using a word you corrected…"
                 maxLength={200}
               />
-              <VoicePreviewButton
-                className="mt-3"
-                engine={previewVoice.engine}
-                voice={previewVoice.voice}
-                cloudProvider={previewVoice.cloudProvider}
-                cloudModel={previewVoice.cloudModel}
-                speed={previewVoice.speed}
-                lang={previewVoice.lang}
-                text={testText}
-                corrections={effectiveCorr}
-                disabled={!testText.trim()}
-                adminFetch={adminFetch}
-              />
+              {testVoice && (
+                <VoicePreviewButton
+                  className="mt-3"
+                  engine={testVoice.preview.engine}
+                  voice={testVoice.preview.voice}
+                  cloudProvider={testVoice.preview.cloudProvider}
+                  cloudModel={testVoice.preview.cloudModel}
+                  speed={testVoice.preview.speed}
+                  lang={testVoice.preview.lang}
+                  language={testVoice.preview.language}
+                  voiceStyle={testVoice.preview.voiceStyle}
+                  text={testText}
+                  corrections={effectiveCorr}
+                  disabled={!testText.trim()}
+                  adminFetch={adminFetch}
+                />
+              )}
             </div>
           </Card>
         </>

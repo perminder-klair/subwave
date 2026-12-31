@@ -1,12 +1,13 @@
 'use client';
 
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useDebounceValue } from 'usehooks-ts';
-import { Tags, Loader2, X, AlertTriangle } from 'lucide-react';
+import { Loader2, X, AlertTriangle } from 'lucide-react';
 import { adminJson } from '../../../lib/admin-query';
 import { notify } from '../../../lib/notify';
-import { Btn } from '../ui';
+import { Btn, Card, Pill } from '../ui';
+import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { Input } from '../../ui/input';
 import { Checkbox } from '../../ui/checkbox';
 import { V3Alert } from '../../ui/alert';
@@ -39,6 +40,8 @@ interface ReferencesResponse {
 }
 
 type Sort = 'tracks' | 'name';
+// Which genres the list shows: all of them, the one-offs, or the look-alikes.
+type View = 'all' | 'rare' | 'alike';
 
 // Below this a scene is a one-off worth looking at. Display only.
 const TAIL_MAX = 3;
@@ -78,8 +81,24 @@ function ReferenceLines({ items }: { items: readonly SceneReference[] }) {
   );
 }
 
+// Two spellings that differ only in case, spacing or punctuation ("Hip-Hop",
+// "hip hop", "HipHop") are almost always one genre. Display only: it decides
+// which rows the Look-alikes view lists, never what a merge does.
+const alikeKey = (value: string) =>
+  value.toLowerCase().replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, '');
+
+function CountBar({ share }: { share: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useDynamicStyle(ref, { width: `${Math.max(1, share * 100)}%` });
+  return <span className="lib-genre-bar" aria-hidden><span ref={ref} /></span>;
+}
+
+// The Library page's Genres tab (`/library/scenes`: the controller calls a genre
+// tag a "scene"). A clean-up tool like the Era tab beside it: nothing here runs
+// or reports on tagging, so it lives with the tabs, not in the tagging card.
 export default function SceneVocabSection() {
-  const [open, setOpen] = useState(false);
+  const open = true;
+  const [view, setView] = useState<View>('all');
   const [sort, setSort] = useState<Sort>('tracks');
   const [filter, setFilter] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
@@ -101,14 +120,32 @@ export default function SceneVocabSection() {
   const scenes = vocab.data?.scenes ?? NO_SCENES;
   const aliases = vocab.data?.aliases ?? NO_ALIASES;
   const tail = scenes.filter(s => s.tracks <= TAIL_MAX).length;
+  const top = scenes.reduce((m, s) => Math.max(m, s.tracks), 0);
+  // Keys shared by two or more stored spellings.
+  const alike = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const s of scenes) {
+      const k = alikeKey(s.value);
+      if (k) seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    return new Set([...seen].filter(([, n]) => n > 1).map(([k]) => k));
+  }, [scenes]);
+  const alikeCount = scenes.filter(s => alike.has(alikeKey(s.value))).length;
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const rows = q ? scenes.filter(s => s.value.toLowerCase().includes(q)) : scenes.slice();
+    const inView = view === 'rare'
+      ? scenes.filter(s => s.tracks <= TAIL_MAX)
+      : view === 'alike'
+        ? scenes.filter(s => alike.has(alikeKey(s.value)))
+        : scenes;
+    const rows = q ? inView.filter(s => s.value.toLowerCase().includes(q)) : inView.slice();
+    // Look-alikes sit next to each other whatever the sort, so a group reads as one.
+    if (view === 'alike') return rows.sort((a, b) => alikeKey(a.value).localeCompare(alikeKey(b.value)) || b.tracks - a.tracks);
     // The server already sorts by count; only the A-Z view re-sorts, via
     // localeCompare so accented tags file where a reader expects them.
     return sort === 'name' ? rows.sort((a, b) => a.value.localeCompare(b.value)) : rows;
-  }, [scenes, filter, sort]);
+  }, [scenes, filter, sort, view, alike]);
 
   const pickedSet = new Set(picked);
   // The default survivor is the biggest of the ticked values. Typing over it is
@@ -202,52 +239,42 @@ export default function SceneVocabSection() {
   const toggle = (value: string) =>
     setPicked(prev => (prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]));
 
-  const summary = !open
-    ? 'merge near-duplicate genre tags'
-    : vocab.isPending
-      ? 'loading…'
-      : `${scenes.length} scene${scenes.length === 1 ? '' : 's'}${tail ? ` · ${tail} with ${TAIL_MAX} tracks or fewer` : ''}`;
+  const viewPill = (id: View, label: string, n: number) => (
+    <Pill onClick={() => setView(id)} pressed={view === id} tone={view === id ? 'accent' : 'ink'}>
+      {label} <span className="mono-num">{n}</span>
+    </Pill>
+  );
 
   return (
     <>
-      <div className="border-b border-ink px-4 py-3.5 sm:px-6">
-        <button
-          type="button"
-          className={cn(
-            'inline-flex cursor-pointer flex-wrap items-center gap-1.5 text-[11px] font-bold',
-            open ? 'text-ink' : 'text-muted hover:text-ink',
-          )}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <Tags size={13} /> Scene vocabulary
-          <span className="caption mono-num font-normal !tracking-[0.04em] text-muted !normal-case">
-            — {summary}
-          </span>
-          <span aria-hidden>{open ? '▾' : '▸'}</span>
-        </button>
-      </div>
+      {/* A Card like every other tab's body, so the list sits on the paper surface
+          and not on the page's own background. */}
+      <Card title="Genres" sub="merge spellings that mean the same thing" bodyClass="flex flex-col gap-3">
+        <p className="max-w-[90ch] text-[12px] leading-[1.55] text-muted">
+          Every genre your files carry. Tick the spellings that mean the same thing and merge
+          them into one: the tracks are re-tagged in place, and every later library scan folds
+          them the same way.
+        </p>
 
-      {open && (
-        <div className="flex flex-col gap-3 border-b border-ink px-4 py-4 sm:px-6">
-          <span className="caption !tracking-[0.04em] !normal-case">
-            Every genre tag your library carries, straight from the files. Tick the spellings that
-            mean the same thing and merge them into one — the tracks are re-tagged in place, and the
-            same fold is applied to every future library scan so it stays merged.
-          </span>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              className="h-7 w-44 px-2 text-xs"
-              placeholder="Filter scenes…"
-              value={filter}
-              aria-label="Filter scenes"
-              onChange={e => setFilter(e.currentTarget.value)}
-            />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="h-7 w-44 px-2 text-xs"
+            placeholder="Filter genres…"
+            value={filter}
+            aria-label="Filter genres"
+            onChange={e => setFilter(e.currentTarget.value)}
+          />
+          {viewPill('all', 'All', scenes.length)}
+          {alikeCount > 0 && viewPill('alike', 'Look-alikes', alikeCount)}
+          {tail > 0 && viewPill('rare', `${TAIL_MAX} tracks or fewer`, tail)}
+          {vocab.isFetching && <Loader2 size={13} className="animate-spin text-muted" />}
+          <span className="ml-auto flex items-center gap-2">
+            <span className="caption !tracking-[0.04em]">Sort</span>
             <Btn
               sm
               tone={sort === 'tracks' ? 'accent' : undefined}
               onClick={() => setSort('tracks')}
+              disabled={view === 'alike'}
               title="Most-used first"
             >
               By tracks
@@ -256,26 +283,33 @@ export default function SceneVocabSection() {
               sm
               tone={sort === 'name' ? 'accent' : undefined}
               onClick={() => setSort('name')}
+              disabled={view === 'alike'}
               title="Alphabetical — near-duplicates sit next to each other"
             >
               A–Z
             </Btn>
-            {vocab.isFetching && <Loader2 size={13} className="animate-spin text-muted" />}
-            <span className="caption mono-num ml-auto !tracking-[0.04em]">
-              {shown.length} shown
-            </span>
-          </div>
+          </span>
+        </div>
+        {view === 'alike' && (
+          <p className="text-[11px] leading-[1.5] text-muted">
+            Spellings that differ only in case, spacing or punctuation, listed side by side. A
+            guess to save you hunting: check each pair before you merge it.
+          </p>
+        )}
 
-          {vocab.isPending ? (
-            <span className="caption !normal-case">Reading the tag set…</span>
-          ) : scenes.length === 0 ? (
-            <span className="caption !normal-case">
-              No genre tags yet — run a library scan first.
-            </span>
-          ) : (
-            <ul className="max-h-72 divide-y divide-separator-strong overflow-y-auto border border-separator-strong">
-              {shown.map(s => (
-                <li key={s.value} className="flex items-center gap-2.5 px-2.5 py-1.5">
+        {vocab.isPending ? (
+          <span className="caption !normal-case">Reading the genre tags…</span>
+        ) : scenes.length === 0 ? (
+          <span className="caption !normal-case">
+            No genre tags yet — run a library scan first.
+          </span>
+        ) : shown.length === 0 ? (
+          <span className="caption !normal-case">No genre matches.</span>
+        ) : (
+          <ul className="max-h-[min(60vh,560px)] divide-y divide-separator-strong overflow-y-auto border border-separator-strong">
+            {shown.map(s => (
+              <li key={s.value}>
+                <label className={cn('lib-genre-row', pickedSet.has(s.value) && 'on')}>
                   <Checkbox
                     checked={pickedSet.has(s.value)}
                     disabled={busy}
@@ -283,30 +317,36 @@ export default function SceneVocabSection() {
                     onCheckedChange={() => toggle(s.value)}
                   />
                   <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{s.value}</span>
+                  <CountBar share={top > 0 ? s.tracks / top : 0} />
                   <span
                     className={cn(
-                      'mono-num text-[11px]',
+                      'mono-num w-14 text-right text-[11px]',
                       s.tracks <= TAIL_MAX ? 'text-vermilion' : 'text-muted',
                     )}
+                    title={s.tracks <= TAIL_MAX ? 'A one-off: worth a look' : undefined}
                   >
-                    {s.tracks}
+                    {s.tracks.toLocaleString('en-GB')}
                   </span>
-                </li>
-              ))}
-            </ul>
-          )}
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        {picked.length === 0 && scenes.length > 0 && (
+          <p className="text-[11px] text-muted">Tick two or more genres to merge them, or one to rename it.</p>
+        )}
 
           {picked.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 border border-ink bg-ink-soft px-2.5 py-2">
               <span className="caption !tracking-[0.04em] !normal-case">
-                Merge <b className="mono-num">{picked.length}</b> scene
+                Merge <b className="mono-num">{picked.length}</b> genre
                 {picked.length === 1 ? '' : 's'} into
               </span>
               <Input
                 className="h-7 w-52 px-2 text-xs"
                 value={target}
                 placeholder={suggested}
-                aria-label="Surviving scene name"
+                aria-label="Surviving genre name"
                 disabled={busy}
                 onChange={e => setTarget(e.currentTarget.value)}
               />
@@ -317,7 +357,7 @@ export default function SceneVocabSection() {
                 onClick={() => setConfirming(true)}
                 title={
                   sources.length === 0
-                    ? 'Pick a second scene, or type a different name to rename this one'
+                    ? 'Pick a second genre, or type a different name to rename this one'
                     : `Rewrite ${affected} track tag${affected === 1 ? '' : 's'}`
                 }
               >
@@ -403,8 +443,7 @@ export default function SceneVocabSection() {
               </ul>
             </div>
           )}
-        </div>
-      )}
+      </Card>
 
       <V3AlertDialog
         open={confirming}
