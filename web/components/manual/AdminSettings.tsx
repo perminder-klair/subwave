@@ -111,7 +111,8 @@ export default function AdminSettings() {
             track is tagged with, each with an optional sound description for audio
             tagging), <strong>Moments</strong> (which mood each part of the day and each
             weather condition leans into), <strong>Festivals</strong> (the calendar that
-            nudges the mood on the day), and <strong>Speech</strong> (pronunciation fixes
+            nudges the mood on the day: a fixed date, a run of dates, or a holiday that moves
+            every year, such as the fourth Thursday of November or Good Friday), and <strong>Speech</strong> (pronunciation fixes
             applied to every spoken line). Edit the vocabulary and every show, festival,
             and auto-DJ pick draws from it.
           </li>

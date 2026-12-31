@@ -18,7 +18,9 @@ import {
 } from '../ui/select';
 import { Modal } from '../ui/modal';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
-import { festivalSpanLabel, festivalTiming } from '@/lib/festivalTiming';
+import {
+  festivalListDate, festivalNextLabel, festivalSpanLabel, festivalTiming,
+} from '@/lib/festivalTiming';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -30,6 +32,7 @@ import {
 import {
   festivalsSchema,
   SETTINGS_FESTIVAL_DESCRIPTION_MAX,
+  SETTINGS_FESTIVAL_EASTER_OFFSET_MAX,
   SETTINGS_FESTIVAL_NAME_MAX,
   SETTINGS_FESTIVAL_RANGE_DAYS_MAX,
   SETTINGS_FESTIVAL_WINDOW_DAYS_MAX,
@@ -51,6 +54,17 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+const WEEKDAY_NAMES = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+];
+const WEEK_NAMES: Array<{ value: number; label: string }> = [
+  { value: 1, label: 'First' },
+  { value: 2, label: 'Second' },
+  { value: 3, label: 'Third' },
+  { value: 4, label: 'Fourth' },
+  { value: -1, label: 'Last' },
+];
+
 const DAYS_IN_MONTH = (m: number) => {
   if (m === 2) return 29;
   if ([4, 6, 9, 11].includes(m)) return 30;
@@ -69,8 +83,18 @@ const EMPTY_FESTIVAL: Festival = {
 // The bound ToggleGroupField's item look, for the unbound Dates switch.
 const MODE_ITEM = 'min-h-9 rounded-none border-ink px-2 text-[12px] hover:bg-[var(--ink-soft)] data-[state=on]:bg-ink data-[state=on]:text-bg';
 
-const sortFestivals = (list: Festival[]) =>
-  [...list].sort((a, b) => a.month - b.month || a.day - b.day);
+type DateMode = 'day' | 'range' | 'weekday' | 'easter';
+
+// Where the calendar lists a festival: its own date, or this time round's for
+// one that moves every year.
+const listDate = (f: Festival, now: Date) => festivalListDate(f, now) ?? f;
+
+const sortFestivals = (list: Festival[], now = new Date()) =>
+  [...list].sort((a, b) => {
+    const x = listDate(a, now);
+    const y = listDate(b, now);
+    return x.month - y.month || x.day - y.day;
+  });
 
 // The modal's fields, bound into the `festivals` field array at `idx`. Its own
 // component so its hooks are unconditional; the parent mounts it only while a
@@ -92,25 +116,49 @@ function FestivalModalFields({
   const windowField = useController({ control, name: `festivals.${idx}.windowDays` });
   const endMonthField = useController({ control, name: `festivals.${idx}.endMonth` });
   const endDayField = useController({ control, name: `festivals.${idx}.endDay` });
+  const weekField = useController({ control, name: `festivals.${idx}.week` });
+  const weekdayField = useController({ control, name: `festivals.${idx}.weekday` });
+  const easterField = useController({ control, name: `festivals.${idx}.easterOffset` });
+  const draft = useWatch({ control, name: `festivals.${idx}` });
 
   const monthAria = fieldAria(`${fieldId}-month`, monthField.fieldState.error);
   const dayAria = fieldAria(`${fieldId}-day`, dayField.fieldState.error);
   const windowAria = fieldAria(`${fieldId}-window`, windowField.fieldState.error);
   const endMonthAria = fieldAria(`${fieldId}-end-month`, endMonthField.fieldState.error);
   const endDayAria = fieldAria(`${fieldId}-end-day`, endDayField.fieldState.error);
+  const weekAria = fieldAria(`${fieldId}-week`, weekField.fieldState.error);
+  const weekdayAria = fieldAria(`${fieldId}-weekday`, weekdayField.fieldState.error);
+  const easterAria = fieldAria(`${fieldId}-easter`, easterField.fieldState.error);
 
   const month = monthField.field.value;
-  // One model at a time (#2112): a festival is a day ± a window, or a
-  // from/to range. The mode is whether an end date is set; a single-day
-  // festival saves no end keys at all.
-  const ranged = endMonthField.field.value != null;
+  // One model at a time (#2112, #2443): a festival is a day ± a window, a
+  // from/to range, or a rule for a date that moves every year. The mode is
+  // which of the optional keys are set; a single-day festival saves none.
+  const mode: DateMode =
+    endMonthField.field.value != null ? 'range'
+      : easterField.field.value != null ? 'easter'
+        : weekField.field.value != null ? 'weekday'
+          : 'day';
+  const ranged = mode === 'range';
+  const moves = mode === 'weekday' || mode === 'easter';
   const endMonth = endMonthField.field.value ?? month;
-  const setRanged = (on: boolean) => {
-    if (on === ranged) return;
+  const setMode = (next: DateMode) => {
+    if (next === mode) return;
+    // Back to a fixed date from a rule: the date it was next on, not the
+    // nominal one it was saved with.
+    const was = draft ? festivalListDate(draft, new Date()) : null;
+    if (was) {
+      monthField.field.onChange(was.month);
+      dayField.field.onChange(was.day);
+    }
     // A fresh range starts as the one day already chosen.
-    endMonthField.field.onChange(on ? month : undefined);
-    endDayField.field.onChange(on ? dayField.field.value : undefined);
+    endMonthField.field.onChange(next === 'range' ? was?.month ?? month : undefined);
+    endDayField.field.onChange(next === 'range' ? was?.day ?? dayField.field.value : undefined);
+    weekField.field.onChange(next === 'weekday' ? 1 : undefined);
+    weekdayField.field.onChange(next === 'weekday' ? 1 : undefined);
+    easterField.field.onChange(next === 'easter' ? 0 : undefined);
   };
+  const nextOn = moves && draft ? festivalNextLabel(draft, new Date()) : null;
   const moodOptions = moods.map(m => ({ value: m, label: m }));
 
   return (
@@ -130,17 +178,84 @@ function FestivalModalFields({
           variant="outline"
           aria-labelledby={`${fieldId}-mode`}
           className="w-fit flex-wrap justify-start"
-          value={ranged ? 'range' : 'day'}
-          onValueChange={v => { if (v) setRanged(v === 'range'); }}
+          value={mode}
+          onValueChange={v => { if (v) setMode(v as DateMode); }}
         >
           <ToggleGroupItem value="day" className={MODE_ITEM}>A day (± window)</ToggleGroupItem>
           <ToggleGroupItem value="range" className={MODE_ITEM}>From / to dates</ToggleGroupItem>
+          <ToggleGroupItem value="weekday" className={MODE_ITEM}>A weekday of a month</ToggleGroupItem>
+          <ToggleGroupItem value="easter" className={MODE_ITEM}>Days from Easter</ToggleGroupItem>
         </ToggleGroup>
       </Field>
 
-      <div className="grid grid-cols-2 gap-3">
+      {mode === 'weekday' && (
+        <div className="grid grid-cols-2 gap-3">
+          <Field data-invalid={weekAria.invalid || undefined}>
+            <FieldLabel {...weekAria.labelProps}>Which</FieldLabel>
+            <Select
+              value={String(weekField.field.value ?? 1)}
+              onValueChange={v => weekField.field.onChange(Number(v))}
+            >
+              <SelectTrigger {...weekAria.controlProps} onBlur={weekField.field.onBlur} ref={weekField.field.ref}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {WEEK_NAMES.map(w => (
+                  <SelectItem key={w.value} value={String(w.value)}>{w.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldError {...weekAria.errorProps} errors={weekField.fieldState.error ? [weekField.fieldState.error] : undefined} />
+          </Field>
+
+          <Field data-invalid={weekdayAria.invalid || undefined}>
+            <FieldLabel {...weekdayAria.labelProps}>Weekday</FieldLabel>
+            <Select
+              value={String(weekdayField.field.value ?? 1)}
+              onValueChange={v => weekdayField.field.onChange(Number(v))}
+            >
+              <SelectTrigger {...weekdayAria.controlProps} onBlur={weekdayField.field.onBlur} ref={weekdayField.field.ref}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {WEEKDAY_NAMES.map((name, i) => (
+                  <SelectItem key={name} value={String(i)}>{name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldError {...weekdayAria.errorProps} errors={weekdayField.fieldState.error ? [weekdayField.fieldState.error] : undefined} />
+          </Field>
+        </div>
+      )}
+
+      {mode === 'easter' && (
+        <Field data-invalid={easterAria.invalid || undefined}>
+          <FieldLabel {...easterAria.labelProps}>
+            Days from Easter Sunday <span className="text-muted">(minus is before)</span>
+          </FieldLabel>
+          <Input
+            {...easterAria.controlProps}
+            type="number"
+            min={-SETTINGS_FESTIVAL_EASTER_OFFSET_MAX}
+            max={SETTINGS_FESTIVAL_EASTER_OFFSET_MAX}
+            value={Number.isNaN(easterField.field.value) ? '' : String(easterField.field.value ?? 0)}
+            // NaN while the box is empty or holds a lone minus: the rule refuses
+            // it, so a half-typed offset can't be saved as Easter Sunday.
+            onChange={e => easterField.field.onChange(e.target.value === '' ? NaN : Number(e.target.value))}
+            onBlur={easterField.field.onBlur}
+            ref={easterField.field.ref}
+          />
+          <FieldError {...easterAria.errorProps} errors={easterField.fieldState.error ? [easterField.fieldState.error] : undefined} />
+          <div className="field-hint">
+            Good Friday is &minus;2, Easter Monday 1, Ascension Day 39, Pentecost 49. This is the
+            Western Easter; the Orthodox one usually falls on another date.
+          </div>
+        </Field>
+      )}
+
+      {mode !== 'easter' && <div className="grid grid-cols-2 gap-3">
         <Field data-invalid={monthAria.invalid || undefined}>
-          <FieldLabel {...monthAria.labelProps}>{ranged ? 'From month' : 'Month'}</FieldLabel>
+          <FieldLabel {...monthAria.labelProps}>{ranged ? 'From month' : mode === 'weekday' ? 'Of' : 'Month'}</FieldLabel>
           <Select
             value={String(month)}
             onValueChange={v => {
@@ -164,7 +279,7 @@ function FestivalModalFields({
           <FieldError {...monthAria.errorProps} errors={monthField.fieldState.error ? [monthField.fieldState.error] : undefined} />
         </Field>
 
-        <Field data-invalid={dayAria.invalid || undefined}>
+        {mode !== 'weekday' && <Field data-invalid={dayAria.invalid || undefined}>
           <FieldLabel {...dayAria.labelProps}>{ranged ? 'From day' : 'Day'}</FieldLabel>
           <Select
             value={String(dayField.field.value)}
@@ -180,8 +295,10 @@ function FestivalModalFields({
             </SelectContent>
           </Select>
           <FieldError {...dayAria.errorProps} errors={dayField.fieldState.error ? [dayField.fieldState.error] : undefined} />
-        </Field>
-      </div>
+        </Field>}
+      </div>}
+
+      {nextOn && <div className="field-hint -mt-2">Next on <strong>{nextOn}</strong>.</div>}
 
       {ranged && (
         <div className="grid grid-cols-2 gap-3">
@@ -427,11 +544,12 @@ export default function FestivalsSection() {
   const nextIdx = timings.length
     ? timings.reduce((best, t, i) => (t.until < (timings[best]?.until ?? Infinity) ? i : best), 0)
     : -1;
-  const months: Array<{ month: number; rows: Array<{ f: Festival; idx: number }> }> = [];
+  const months: Array<{ month: number; rows: Array<{ f: Festival; idx: number; day: number }> }> = [];
   watchedFestivals.forEach((f, idx) => {
+    const { month, day } = listDate(f, now);
     const last = months[months.length - 1];
-    if (last && last.month === f.month) last.rows.push({ f, idx });
-    else months.push({ month: f.month, rows: [{ f, idx }] });
+    if (last && last.month === month) last.rows.push({ f, idx, day });
+    else months.push({ month, rows: [{ f, idx, day }] });
   });
 
   return (
@@ -467,12 +585,13 @@ export default function FestivalsSection() {
           ) : (
             <div className="grid">
               {months.map(({ month, rows }) => (
-                <div key={month}>
+                // By first row, not month: an entry still being added can repeat one.
+                <div key={rows[0]!.idx}>
                   <div className="mt-4 mb-1 flex items-center gap-3 first:mt-0">
                     <span className="caption">{MONTH_NAMES[month - 1]}</span>
                     <span className="flex-1 border-t border-dashed border-separator-strong" />
                   </div>
-                  {rows.map(({ f, idx }) => (
+                  {rows.map(({ f, idx, day }) => (
                     <button
                       key={idx}
                       type="button"
@@ -483,7 +602,7 @@ export default function FestivalsSection() {
                       className="grid w-full cursor-pointer grid-cols-[30px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 px-1.5 py-2 text-left hover:bg-[var(--ink-soft)] sm:grid-cols-[30px_1fr_auto] sm:gap-y-0"
                     >
                       <span className="mono-num col-start-1 row-start-1 text-[12px] text-muted">
-                        {String(f.day).padStart(2, '0')}
+                        {String(day).padStart(2, '0')}
                       </span>
                       <span className="col-start-2 row-start-1 min-w-0">
                         <span className="flex items-baseline gap-2.5">
