@@ -237,7 +237,10 @@ async function main() {
 
   const promptHash = tagPromptStamp();
   // The tagging row's model (context routing), else the primary's: the label
-  // every answer is stamped with, so the stale check and the stamps agree.
+  // the primary's answers and the propagated rows are stamped with, so the
+  // stale check and the stamps agree. A row the backup tagged carries the
+  // backup's label (dual-LLM mode, or a failed-over call, #2929), so Re-decide
+  // reads it as stale.
   const modelLabel = tagModelLabel();
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner

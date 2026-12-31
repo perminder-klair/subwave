@@ -34,8 +34,16 @@ export async function djObject({
   telemetry = {},
   // Includes the tighter simple-segment caller budget; never reset for failover.
   signal = undefined,
+  // Called once, after the call succeeds, with the label of the leg whose
+  // answer it returns (the label withFailover records the call under): the
+  // backup's after a failover, never the leg that was asked first. For a
+  // caller that stores who answered, the tagger's row stamps (#2929).
+  onAnsweredBy = undefined as ((label: string) => void) | undefined,
 }: any): Promise<any> {
-  return withFailover(
+  // Set by the one attempt that returns: withFailover hands back the value of
+  // the attempt that resolved, and at most one does.
+  let answeredBy: string | undefined;
+  const value = await withFailover(
     kind,
     (err) => ({ user: prompt, ...failureDiagnostics(err), ...telemetry }),
     async (l) => {
@@ -102,6 +110,7 @@ export async function djObject({
             perf = perfOf(result);
             warnings = warningsOf(result);
           }
+          answeredBy = l.label;
           return {
             value: object,
             via: lastVia,
@@ -132,4 +141,6 @@ export async function djObject({
     leg,
     signal,
   );
+  if (answeredBy) onAnsweredBy?.(answeredBy);
+  return value;
 }

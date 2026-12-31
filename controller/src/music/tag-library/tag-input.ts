@@ -23,10 +23,15 @@
 // loop and the admin Retag route alike, so neither can save an empty answer, or
 // one with no energy, as a tag.
 //
-// `model` is the label of the leg the caller asked: in dual-LLM mode each pinned
-// leg's own, otherwise the primary's, even when the unpinned call failed over and
-// the fallback answered. The LLM layer does not report which leg answered, and
-// the same label is the `model` stamp on a tagged row.
+// An answer is stored under the label of the leg that gave it, the one the LLM
+// layer reports (`TagResult.answeredBy`, djObject `onAnsweredBy`): in dual-LLM
+// mode each pinned leg's own, otherwise the primary's, or the backup's when the
+// unpinned call failed over (#2929). The same label is the `model` stamp on a
+// tagged row. The stamp's `model` is the leg the caller asked, used only for an
+// answer that names no leg (none from tagOne or tagBatch). So a "can't tell"
+// from a backup is never remembered as the primary's: with sharing off
+// (`sharedTagLeg`) the run and the schedule's count leave the backup's label
+// out, and the primary asks about the track again.
 //
 // `recordTagAnswer` also writes the measured stamp (tracks.tagged_measured,
 // #2281) from the same input, so it says what this answer heard. An untaggable
@@ -97,7 +102,16 @@ export function untaggableKey(input: TaggableSong, promptHash: string, model: st
 export interface TagStamp {
   source: db.TagSource;
   promptHash: string;
+  // The label of the leg the caller asked; an answer naming the leg that gave
+  // it (`answeredBy`) is stored under that one instead.
   model: string;
+}
+
+// The label an answer is stored and counted under: the leg that gave it, else
+// the one asked. recordTagAnswer stores under it and the run's per-leg tally
+// (tag.ts) counts by it, so the row stamp and the panel name one model.
+export function answeredLabel(result: TagResult, asked: string): string {
+  return result.answeredBy ?? asked;
 }
 
 // Store one LLM answer for `id`, asked with `input`. An answer with no usable
@@ -111,8 +125,9 @@ export type TagAnswerOutcome = 'tagged' | 'untaggable' | 'no-energy';
 export function recordTagAnswer(
   id: string, input: TaggableSong, result: TagResult, stamp: TagStamp,
 ): TagAnswerOutcome {
+  const model = answeredLabel(result, stamp.model);
   if (result.moods.length === 0) {
-    db.markTrackUntaggable(id, untaggableKey(input, stamp.promptHash, stamp.model));
+    db.markTrackUntaggable(id, untaggableKey(input, stamp.promptHash, model));
     return 'untaggable';
   }
   if (result.energy == null) return 'no-energy';
@@ -122,7 +137,7 @@ export function recordTagAnswer(
     source: stamp.source,
     confidence: null,
     promptHash: stamp.promptHash,
-    model: stamp.model,
+    model,
     taggedMeasured: hasTaggerSoundWords(input.acoustics),
   });
   return 'tagged';

@@ -24,7 +24,8 @@ export interface TaggerProgress {
   round?: number;
   // Cumulative failures within the current phase.
   errors?: number;
-  // Per-leg tagged counts when dual-LLM mode is draining the batch queue.
+  // Tagged counts by the model that answered: one per leg in dual-LLM mode,
+  // and the backup beside the primary when a one-worker run failed over (#2929).
   llm?: { legs: Record<string, number> };
   // Cumulative wall-clock per phase in ms. Attached to the terminal 'done' event
   // only; absent on in-flight events.
