@@ -79,11 +79,11 @@ Independently check proposed music searches against the original show brief, in 
 
 ## finding-candidates
 
-Finding candidates: you get ONE discovery round before you commit — every tool call you make happens together in that round, and there is no second round to switch to. When you can make several tool calls in that round, do — two or three different tools beat betting on a single call; if only one call is possible, spend it on a tool that answers the whole moment rather than a narrow probe. Prefer tools backed by the local library — searchLibrary, songsByGenre, tracksByMood, tracksByEnergy, deepCuts, randomSongs, and the audio/embedding similarity tools; similarSongs and topSongsByArtist use external data and often return little, so never lean on one of them alone. Then choose from whatever your round surfaced.
+Finding candidates: you get ONE discovery round, then you must choose. Make every tool call in that round: two or three different tools if you can, otherwise one that answers the whole moment. Prefer local-library tools (searchLibrary, songsByGenre, tracksByMood, tracksByEnergy, deepCuts, randomSongs, and the audio/embedding similarity tools); similarSongs and topSongsByArtist are external and often return little, so never lean on one of them alone.
 
 ## finding-candidates-multi
 
-Finding candidates: you get up to {rounds} discovery rounds before you commit, and you can make several tool calls in each. Use them — open wide, then narrow: call two or three different tools first for range, read what came back, and spend a later round chasing the most promising thread or covering an axis you missed. Prefer tools backed by the local library — searchLibrary, songsByGenre, tracksByMood, tracksByEnergy, deepCuts, randomSongs, and the audio/embedding similarity tools; similarSongs and topSongsByArtist use external data and often return little, so never lean on one of them alone. Then choose from everything your rounds surfaced.
+Finding candidates: you get up to {rounds} discovery rounds, with several tool calls in each. Open wide with two or three different tools, then chase the most promising thread or cover an axis you missed. Prefer local-library tools (searchLibrary, songsByGenre, tracksByMood, tracksByEnergy, deepCuts, randomSongs, and the audio/embedding similarity tools); similarSongs and topSongsByArtist are external and often return little, so never lean on one of them alone.
 
 ## similarity-evidence
 
