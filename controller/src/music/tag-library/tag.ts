@@ -7,7 +7,7 @@ import { isUnreachable, isQuotaOrAuthError, isHoldError, errReason } from '../..
 import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
 import { logEvent } from './log.js';
-import { tagInputFor, recordTagAnswer } from './tag-input.js';
+import { tagInputFor, recordTagAnswer, sharedTagLeg } from './tag-input.js';
 
 // One LLM worker the batch loop pulls through. `pin` selects the leg (undefined
 // = normal primary/fallback failover, single-LLM mode); `label` is stamped on
@@ -269,12 +269,18 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
   }
 }
 
-// Dual-LLM mode activates when a fallback is configured, distinct from the
-// primary, and answers a cheap probe; otherwise one failover-capable consumer.
+// Dual-LLM mode activates when a fallback is configured, shares tagging, is
+// distinct from the primary, and answers a cheap probe; otherwise one
+// failover-capable consumer.
 export async function resolveTagConsumers(): Promise<TagConsumer[]> {
   const primary = primaryLeg(TAG_CALL_KIND);
-  const fb = fallbackLeg(TAG_CALL_KIND);
-  if (!fb) return [{ label: primary.label }];
+  const fb = sharedTagLeg();
+  if (!fb) {
+    if (fallbackLeg(TAG_CALL_KIND)) {
+      logEvent('info', 'Backup LLM is set not to share library tagging — single-LLM mode');
+    }
+    return [{ label: primary.label }];
+  }
 
   const sameHost =
     (primary.cfg.ollamaUrl || '') === (fb.cfg.ollamaUrl || '') &&

@@ -277,6 +277,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Reasoning', section: 'llm', card: 'Reasoning', keywords: 'thinking trace chain of thought' },
   { label: 'Backup provider', section: 'llm', card: 'Fallback', keywords: 'fallback secondary offline' },
   { label: 'Backup model', section: 'llm', card: 'Fallback', keywords: 'fallback secondary model id' },
+  { label: 'Share library tagging', section: 'llm', card: 'Fallback', keywords: 'fallback backup dual llm tagger moods primary only' },
   { label: 'Track selection', section: 'selection', card: 'Track selection', keywords: 'route agentic tools shortlist local model picker' },
   { label: 'Prepare targeted searches', section: 'selection', card: 'Track selection', keywords: 'optional opt in show brief search preparation' },
   { label: 'Shortlist passes', section: 'selection', card: 'Track selection', keywords: 'controller discovery candidates' },

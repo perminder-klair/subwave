@@ -135,6 +135,8 @@ export function headerMap(rows: LlmHeaderRow[]): Record<string, string> {
 
 export interface LlmFallbackForm {
   enabled: boolean;
+  // Whether a tagging run also uses the backup (#2453).
+  shareTagging: boolean;
   provider: string;
   model: string;
   ollamaUrl: string;

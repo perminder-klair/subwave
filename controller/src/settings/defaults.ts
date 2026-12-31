@@ -630,10 +630,14 @@ export const DEFAULTS = {
     // retries once here, then routes straight back to the primary next call
     // (stateless fail-back). Built for "primary is a GPU box that's sometimes
     // powered off" (discussion #320). Station-level toggles (pickerAgent,
-    // pauseWhenEmpty) are not per-leg, and heavy work (library tagging via
-    // embeddings) does NOT fail over.
+    // pauseWhenEmpty) are not per-leg, and the embedding calls do NOT fail over.
     fallback: {
       enabled: false,
+      // A tagging run hands its batches to both LLMs at once. Off keeps them on
+      // the primary, for a smaller or metered backup (#2453); the backup then
+      // tags only when the primary can't be reached. Like `enabled`, it is about
+      // the backup's role and not its connection, so a swap leaves it alone.
+      shareTagging: true,
       provider: 'ollama',
       model: '',
       apiKey: '',
