@@ -96,9 +96,24 @@ SUB/WAVE:
   the parent hostname across all ports, which easily crosses that limit on a
   homelab host sharing other web apps. Icecast does not read cookies (listener
   auth uses `?auth=` or HTTP Basic), so both bundled Caddyfiles strip `Cookie`
-  before proxying to Icecast (`header_up -Cookie`). On a BYO nginx proxy, add
-  `proxy_set_header Cookie "";` and `proxy_redirect http:// https://;` to both
-  `/stream` locations if you see Safari stalls or `502` resets on stream opens.
+  before proxying to Icecast (`header_up -Cookie`).
+
+On a BYO nginx proxy, if you see Safari stalls or `502` resets on stream opens,
+add these lines to both stream locations of the nginx or Nginx Proxy Manager
+recipe below (`location ^~ /stream` and `location @stream-media`). The last
+four repeat the forwarding headers, because a location that sets any header of
+its own inherits none from the server block. Without them Icecast sees nginx's
+upstream address as the host and redirects Safari there, and once nginx is a
+trusted proxy it takes a listener's own `X-Forwarded-For` as their address.
+
+```nginx
+proxy_set_header Cookie "";
+proxy_redirect http:// https://;
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
 
 ### Optional: a listener-country header
 
@@ -118,7 +133,9 @@ Put these directives inside the existing `server` block for
 The trailing slash on the controller `proxy_pass` is what removes `/api/`.
 
 ```nginx
-# Forward the public request identity to every upstream.
+# Forward the public request identity to every upstream. nginx passes these
+# down only to a location that sets no proxy_set_header of its own, so one
+# that does (location /api/ below) repeats all four.
 proxy_http_version 1.1;
 proxy_set_header Host $host;
 proxy_set_header X-Real-IP $remote_addr;
@@ -180,12 +197,27 @@ location /api/ {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $http_connection;
+    # The two lines above stop this location inheriting the server-level
+    # headers. Without these the controller would take a client's own
+    # X-Forwarded-For as its address.
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 
 location / {
     proxy_pass http://127.0.0.1:7700;
 }
 ```
+
+**Copied this recipe before #2928?** It left those four headers out of
+`location /api/`, so nginx passed on whatever `X-Forwarded-For` the client
+sent. A client that sent none looked like nginx itself, sharing one address
+with every other listener, and one that sent its own was taken at its word.
+Request limits, the station-password throttle, likes and the admin lockout all
+key on that address. Add the four lines to your `location /api/`, and to any
+other location where you set a header of your own, then reload.
 
 If this nginx server is itself behind another trusted edge, configure nginx's
 real-IP module with only that edge's addresses first. `$remote_addr` will then
@@ -231,7 +263,8 @@ Then open its **Advanced** tab and paste the block below. Replace
 the Docker host's LAN address, not `127.0.0.1`.
 
 ```nginx
-proxy_http_version 1.1;
+# No proxy_http_version here: with Websockets Support on, NPM sets it at this
+# level itself, and nginx refuses a second one.
 proxy_set_header Host $host;
 proxy_set_header X-Real-IP $remote_addr;
 # Overwrite, rather than append, so a client cannot seed a forged address.
@@ -282,6 +315,13 @@ location /api/ {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $http_connection;
+    # The two lines above stop this location inheriting the four at the top.
+    # Without these the controller would take a client's own X-Forwarded-For
+    # as its address.
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
@@ -290,6 +330,10 @@ port `7700`. The Advanced locations override only the API, tune-in files, and
 stream mounts. `@stream-media` is
 [the stream without its 401 challenge](#the-streams-401-challenge), so repeat
 there anything you add to `location ^~ /stream`.
+
+**Copied this block before #2928?** Add the four lines to your
+`location /api/`, for the reason given under [nginx](#nginx), and delete the
+`proxy_http_version 1.1;` line at the top if you still have it.
 
 Set `ICECAST_TRUSTED_PROXY_IPS` for real listener IPs here too — the NPM
 container's own address, exactly as in [nginx](#nginx) above.
