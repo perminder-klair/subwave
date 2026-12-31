@@ -38,10 +38,10 @@ const DRY_WELL_ATTEMPTS = join(STATE_DIR, 'dry-well-attempts.txt');
 // Two skills on disk for the end-to-end run below: one whose data tool reports
 // nothing usable, and one that reports nothing usable but declares it writes its
 // own material anyway. Written BEFORE the imports so loadSkills() sees them.
-function writeSkill(slug: string, tool: string) {
+function writeSkill(slug: string, tool: string, extra = '') {
   const dir = join(STATE_DIR, 'skills', slug);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${slug}\n---\nSay something about ${slug}.\n`);
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${slug}\n${extra}---\nSay something about ${slug}.\n`);
   writeFileSync(join(dir, 'tool.mjs'), tool);
 }
 writeSkill('dry-well', `import { appendFileSync } from 'node:fs';
@@ -55,10 +55,18 @@ writeSkill('own-material', 'export const requiresData = false;\nexport default a
 for (const slug of ['leg-automatic', 'leg-automatic-late', 'leg-forced', 'leg-forced-late']) {
   writeSkill(slug, 'export default async () => ({ available: false });\n');
 }
+// Non-grounded skills for the failover names/weather probes: their line airs on
+// the backup's own answer, so the per-leg collectors are what is under test.
+for (const slug of ['leg-automatic-names', 'leg-forced-names', 'leg-automatic-nofail', 'leg-forced-nofail']) {
+  writeSkill(slug, 'export const requiresData = false;\nexport default async () => ({ available: false });\n');
+}
+// A weather skill that may write from the reading in its prompt when its tool
+// is not called (skills/abstain-policy.ts factsInPrompt).
+writeSkill('weather', 'export default async () => ({ available: false });\n', 'context: weather, clock\ncooldown: 0s\n');
 
 const { requiresGrounding, unusableDataReason, standDownReason, groundingWatch, declaredBool, repairLegacySkillData, mentionsArtist } =
   await import('../src/skills/abstain-policy.js');
-const { agenticTick, forcedSchema, forcedSystem, runCapability } = await import('../src/skills/_agent.js');
+const { agenticTick, forcedSchema, forcedSystem, runCapability, chooseCapability } = await import('../src/skills/_agent.js');
 const { runCohostedCapability } = await import('../src/skills/cohosted.js');
 const { loadSkills, loadedCapabilities } = await import('../src/skills/loader.js');
 const { buildSegmentTools } = await import('../src/llm/segment-tools.js');
@@ -393,7 +401,7 @@ const HOST = { id: 'p_host', name: 'Host' };
 const GUEST = { id: 'p_guest', name: 'Guest' };
 
 type Tool = (ctx: unknown, state: any) => Promise<unknown>;
-type LegRun = { answer: (kind: string) => unknown; aired: (kind: string, toolFn: Tool, segmentState?: object) => Promise<boolean> };
+type LegRun = { answer: (kind: string) => unknown; aired: (kind: string, toolFn: Tool, segmentState?: object, ctx?: unknown) => Promise<boolean> };
 
 let spoken: string[] = [];
 const swapTool = (kind: string, toolFn: Tool) => {
@@ -402,17 +410,17 @@ const swapTool = (kind: string, toolFn: Tool) => {
 const RUNS: Record<string, LegRun> = {
   automatic: {
     answer: (kind) => ({ reason: 'tests', air: true, segment: { kind, text: LINE, sfx: null } }),
-    aired: async (kind, toolFn) => {
+    aired: async (kind, toolFn, _state, ctx = { time: {}, clock: {} }) => {
       swapTool(kind, toolFn);
-      await agenticTick({ time: {}, clock: {} });
+      await agenticTick(ctx);
       return spoken.length > 0;
     },
   },
   forced: {
     answer: () => ({ reason: 'tests', air: true, text: LINE, sfx: null }),
-    aired: async (kind, toolFn) => {
+    aired: async (kind, toolFn, _state, ctx = { time: {}, clock: {} }) => {
       swapTool(kind, toolFn);
-      return (await runCapability(kind, { time: {}, clock: {} })).aired;
+      return (await runCapability(kind, ctx)).aired;
     },
   },
   'co-hosted': {
@@ -426,7 +434,13 @@ const RUNS: Record<string, LegRun> = {
 
 // Points the station at a primary that answers once, with a tool call, and a
 // backup that calls the tool, then writes `answer`. Returns the backup's requests.
-async function failingOver(t: TestContext, kind: string, answer: unknown, beforeAnswer = async () => {}) {
+async function failingOver(
+  t: TestContext,
+  kind: string,
+  answer: unknown,
+  beforeAnswer = async () => {},
+  { backupTool = true, failover = true }: { backupTool?: boolean; failover?: boolean } = {},
+) {
   const leg = (name: string) => ({ provider: 'openai-compatible', model: name, baseUrl: `http://${name}.invalid/v1`, compatibleMode: 'hosted' });
   await settings.load();
   await settings.update({
@@ -449,12 +463,16 @@ async function failingOver(t: TestContext, kind: string, answer: unknown, before
     const body = JSON.parse(String(init.body));
     sent[name].push(body);
     let message: Record<string, unknown>;
-    if (sent[name].length === 1) {
+    if (sent[name].length === 1 && (name === 'primary' || backupTool)) {
       message = { content: null, tool_calls: [{ id: `${name}-1`, type: 'function', function: { name: body.tools[0].function.name, arguments: '{}' } }] };
     } else if (name === 'primary') {
-      return new Promise((_resolve, reject) => {
-        init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
-      });
+      if (failover) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+        });
+      }
+      await beforeAnswer();
+      message = { content: JSON.stringify(answer) };
     } else {
       await beforeAnswer();
       message = { content: JSON.stringify(answer) };
@@ -504,4 +522,73 @@ test('a co-hosted backup starts from the state the primary started from', async 
   }, segmentState), true);
   assert.match(JSON.stringify(backup.at(-1).messages), /The Roof Is on Fire/, 'the backup found it for itself');
   assert.equal(segmentState.burned, true, 'what the answering leg read stays burned');
+});
+
+// --- 7. a failover: the line's names and weather reading are its own leg's ----
+
+// The primary's search returns a foreign-script name, then never answers; the
+// backup writes the line without calling the tool (#2920). Its names must hold
+// the brief only, never what the primary's tool found.
+const NAME_FOUND = { ...FOUND, name: 'Ζeta' };
+
+for (const [mode, kind] of [['automatic', 'leg-automatic-names'], ['forced', 'leg-forced-names']] as const) {
+  test(`${mode}: a backup's names hold the brief and its own results only`, async (t) => {
+    const { answer, aired } = RUNS[mode];
+    await failingOver(t, kind, answer(kind), async () => {}, { backupTool: false });
+    const announced: unknown[][] = [];
+    t.mock.method(queue, 'announce', async (text: string, _kind: string, opts: any = {}) => {
+      spoken.push(text);
+      announced.push(opts.names || []);
+      return { accepted: true, deferred: false, completed: Promise.resolve(true) };
+    });
+    assert.equal(await aired(kind, async () => NAME_FOUND), true);
+    const names = JSON.stringify(announced.at(-1));
+    assert.match(names, /The current moment/, 'the brief both models got stays');
+    assert.doesNotMatch(names, /Roof Is on Fire|Ζeta/, "the primary's fetch is not the backup's names");
+  });
+
+  test(`${mode}: a run with no failover still carries its own results as names`, async (t) => {
+    const nofail = `leg-${mode}-nofail`;
+    await failingOver(t, nofail, RUNS[mode].answer(nofail), async () => {}, { failover: false });
+    const announced: unknown[][] = [];
+    t.mock.method(queue, 'announce', async (text: string, _kind: string, opts: any = {}) => {
+      spoken.push(text);
+      announced.push(opts.names || []);
+      return { accepted: true, deferred: false, completed: Promise.resolve(true) };
+    });
+    assert.equal(await RUNS[mode].aired(nofail, async () => NAME_FOUND), true);
+    assert.match(JSON.stringify(announced.at(-1)), /Roof Is on Fire/, 'its own search names the line');
+  });
+}
+
+// The primary's weather tool returned a stormy reading, then timed out; the
+// backup writes from the prompt's reading (clear). What aired must record the
+// station's reading, never the primary's stormy one (#2920).
+const weatherCtx = (condition: string) => ({
+  at: new Date().toISOString(),
+  time: { period: 'day', vibe: 'day', mood: 'calm' },
+  clock: {}, weather: { condition, temp: 17, tempUnit: 'C', location: 'Town' }, festival: null, dominantMood: 'calm',
+}) as never;
+const stormy = { available: true, condition: 'stormy', outlookKinds: ['rain-likely'] };
+
+for (const [mode, condition] of [['automatic', 'clear'], ['forced', 'cloudy']] as const) {
+  test(`${mode}: the weather recorded as aired is never the failed primary's reading`, async (t) => {
+    const { answer, aired } = RUNS[mode];
+    await failingOver(t, 'weather', answer('weather'), async () => {}, { backupTool: false });
+    assert.equal(await aired('weather', async () => stormy, {}, weatherCtx(condition)), true);
+    const weatherCap = loadedCapabilities().find((c) => c.kind === 'weather');
+    const ctx = weatherCtx(condition);
+    assert.equal(chooseCapability([weatherCap], ctx), null, 'the reading that aired was the station\'s own');
+    assert.equal(chooseCapability([weatherCap], weatherCtx('stormy'))?.kind, 'weather', 'the failed primary\'s sky never counted as said');
+  });
+}
+
+test('a weather run with no failover records the reading its own tool returned', async (t) => {
+  await failingOver(t, 'weather', RUNS.forced.answer('weather'), async () => {}, { failover: false });
+  swapTool('weather', async () => stormy);
+  const run = await runCapability('weather', weatherCtx('foggy'));
+  assert.equal(run.aired, true);
+  const weatherCap = loadedCapabilities().find((c) => c.kind === 'weather');
+  assert.equal(chooseCapability([weatherCap], weatherCtx('stormy')), null, 'its own stormy reading is remembered');
+  assert.equal(chooseCapability([weatherCap], weatherCtx('foggy'))?.kind, 'weather', 'a different sky is still news');
 });
