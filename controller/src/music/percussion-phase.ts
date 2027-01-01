@@ -21,6 +21,12 @@ import { spawn } from 'node:child_process';
 
 export const PHASE_SR = 22050;
 export const FOLD_SEC = 0.12;
+export const ON_BEAT_SEC = 0.06;
+// Fitted on 15 seams judged blind: real music puts
+// the fold's peak at 0.3-0.9 of the beats. At 0.35 the correction agrees with
+// the ear on 13 of 15; at 0.5 it left four seams heard offbeat on their grids.
+export const PEAK_MIN_SHARE = 0.35;
+export const SHIFT_MAX_SEC = 0.03;
 export const MIN_BEATS = 8;
 const SMOOTH_SEC = 0.002;
 
@@ -64,6 +70,30 @@ export function beatOffset(pcm: Int16Array | Float64Array, sr: number, fromSec: 
   return { offsetSec: (best - W) / sr, share: Math.round((acc[best] / used) * 100) / 100, beats: used };
 }
 
+export type PhaseVerdict =
+  | { ok: true; driftSec: number; cueShiftSec: number }
+  | { ok: false; reason: string };
+
+// How far B's on-beat percussion lands after A's in OUTPUT seconds through the
+// overlap (`driftSec`, B - A: positive, B is late), and the move of B's
+// cue-in, in B's FILE seconds, that
+// cancels it (`cueShiftSec`, positive: start later in the file, so B plays
+// earlier). `r` is B's tempo factor through the overlap (liq_mix_tempo: output
+// seconds = file seconds / r); `q` is A's (1 unless A ramps on a split seam).
+export function percussionPhase(a: BeatOffset | null, b: BeatOffset | null, r: number, q = 1): PhaseVerdict {
+  for (const [side, o] of [['outgoing', a], ['incoming', b]] as const) {
+    if (!o) return { ok: false, reason: `no ${side} beats to measure` };
+    if (o.share < PEAK_MIN_SHARE) return { ok: false, reason: `no clear on-beat percussion in the ${side} track` };
+    if (Math.abs(o.offsetSec) > ON_BEAT_SEC) return { ok: false, reason: `the ${side} track's percussion is off the beat` };
+  }
+  const drift = b!.offsetSec / r - a!.offsetSec / q;
+  if (Math.abs(drift) > SHIFT_MAX_SEC) {
+    const ms = Math.round(drift * 1000);
+    return { ok: false, reason: `drift ${ms >= 0 ? '+' : ''}${ms} ms (B - A), past the ${SHIFT_MAX_SEC * 1000} ms cap` };
+  }
+  return { ok: true, driftSec: Math.round(drift * 1e6) / 1e6, cueShiftSec: Math.round(drift * r * 1e6) / 1e6 };
+}
+
 // Decode [fromSec, toSec] of `source` (a file or an http URL) as mono s16 at
 // PHASE_SR, above 2 kHz. Null on any failure, `reason` saying which, with any
 // credential in a URL redacted. Aborting `signal` kills the decode at once.
@@ -103,4 +133,16 @@ export function decodeHighBand(source: string, fromSec: number, toSec: number, t
       done(null, `ffmpeg failed to start: ${(e as Error)?.message ?? e}`);
     }
   });
+}
+
+// One side's percussion offset over `beats` (file seconds, ascending). Never throws.
+export async function measureBeatOffset(source: string, beats: readonly number[], { timeoutMs = 8000 } = {}):
+  Promise<{ offset: BeatOffset | null; reason: string }> {
+  if (!source || beats.length < MIN_BEATS) return { offset: null, reason: 'no beats to measure' };
+  const from = Math.max(0, beats[0] - 2 * FOLD_SEC);
+  const to = beats[beats.length - 1] + 2 * FOLD_SEC;
+  const { pcm, reason } = await decodeHighBand(source, from, to, timeoutMs);
+  if (!pcm) return { offset: null, reason };
+  const offset = beatOffset(pcm, PHASE_SR, from, beats);
+  return { offset, reason: offset ? 'ok' : 'too few whole beats decoded' };
 }

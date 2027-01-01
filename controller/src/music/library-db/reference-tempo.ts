@@ -1,6 +1,6 @@
 // The tempo a fitted whole-track grid is judged against (fitted-grid-policy.ts,
 // its optional reference), from what the library row stores. The one rule for
-// every reader of a trusted bar line.
+// every reader: the bar-line measurements, the picks, the seams and the coast.
 //
 // The reference vouches for a grid that covers too little of its track, so it
 // must never come from a grid. `tracks.bpm` normally does not: it is a Librosa
@@ -23,7 +23,7 @@
 // none, and may halve or double it, so on a Hybrid-based review such a head is
 // no reference either.
 
-import { requireDb } from './handle.js';
+import { statementFor } from './handle.js';
 
 export interface ReferenceTempoRow {
   bpm: number | null;
@@ -57,11 +57,12 @@ const REFERENCE_SQL = `SELECT t.bpm, t.head_bpm AS headBpm, t.track_bpm_estimate
     ON r.track_id = t.id AND r.decision = 'accept' AND r.chosen_bpm = t.bpm
   WHERE t.id = ?`;
 
-// One track's reference, null for none or an unknown track. Never throws: with no library open, or one
+// One track's reference, null for none or an unknown track. A small read, made
+// once per candidate of a pick. Never throws: with no library open, or one
 // whose review table is missing, there is no reference.
 export function referenceTempoFor(trackId: string): number | null {
   try {
-    return referenceTempoOf(requireDb().prepare(REFERENCE_SQL).get(trackId) as ReferenceTempoRow | undefined);
+    return referenceTempoOf(statementFor(REFERENCE_SQL).get(trackId) as ReferenceTempoRow | undefined);
   } catch {
     return null;
   }

@@ -11,6 +11,8 @@ import type { TransitionEffect } from '../../settings/vocab.js';
 import type { StemBeatsPlayback } from '../stem-beats.js';
 import type { StemBeatsPreview, StemPreparationTiming } from '../../music/stem-beats-extraction.js';
 import type { ClipQa, MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
+import type { MixInStamps, MixOutStamps } from '../../music/hot-mix-seam.js';
+import type { SafeFallback, SafeOutStamps } from '../../music/safe-out-policy.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -339,6 +341,37 @@ export interface QueueItem {
     originalExit?: Pick<Track, 'washout' | 'washoutAuto' | 'washoutDelay' | 'loop' | 'loopBar' | 'crossSec'>;
   } | null;
   stemSeam?: boolean;
+  // DJ Hot Mix seam (music/hot-mix-seam.ts). `mixOut` rides the OUTGOING item:
+  // its cut on a bar line, the overlap and, on a split seam, its end ramp.
+  // `mixIn` rides the INCOMING one: its downbeat cue-in and its start stretch.
+  // Both carry the pair's id, which radio.liq matches before it stretches the
+  // incoming track; planned when the outgoing item drains with its successor.
+  // With the mixer's bass pots (music/bass-pot-policy.ts) the seam also stamps
+  // `bassBuild` on A (its bass tamed over the build, liq_mix_bass="build") and
+  // `punchSec` on B (output seconds after B starts at which its bass swaps
+  // in, liq_mix_punch).
+  // `safeFallback`: the safe transition measured to the planned cut, for a
+  // partner that does not arrive (safe-out-policy.ts fallbackForPlannedCut),
+  // annotated beside the mix stamps as liq_safe_out/liq_safe_lead; it never
+  // moves the cut. Every planned mixOut carries one.
+  mixOut?: (MixOutStamps & { outCueSec: number; safeFallback: SafeFallback }) | null;
+  // `waitSec`: the beat-phase shift its cue-in could not take (hotMixSeam.shiftInCue).
+  mixIn?: (MixInStamps & { inCueSec: number; waitSec?: number }) | null;
+  // DJ Hot Mix safe transition (music/safe-out-policy.ts), for a Hot Mix seam
+  // that could not be beat-matched: `safeOut` rides the OUTGOING item (its cut
+  // one bar after the bar line, its bar, the lead from the incoming start to
+  // its end; annotated liq_safe_out/liq_safe_lead for radio.liq's HOT MIX SAFE
+  // OUT), `safeIn` the incoming one (its cue-in, its first downbeat less the
+  // pre-roll), matched by id like mixIn.
+  safeOut?: SafeOutStamps | null;
+  safeIn?: { id: string; inCueSec: number } | null;
+  // The pick's phrase-ready tier (music/phrase-ready-policy.ts), stamped by
+  // enqueuePick on a Hot Mix show with that preference on: 0 phrase-ready, 1
+  // structure without a fitting intro, 2 no usable structure. Telemetry.
+  phraseReadyTier?: 0 | 1 | 2;
+  // The exit's crossfade before a Hot Mix plan sized it (planHotMixSeam keeps
+  // the first), so a re-plan (settleUnknownLanding) starts from the plain seam.
+  crossSecBeforeSeam?: number | null;
   // Outgoing music already committed an early ending into this clip/track.
   lengthPolicyCommitted?: boolean;
   stemCueInSec?: number;

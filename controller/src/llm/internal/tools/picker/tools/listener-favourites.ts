@@ -16,7 +16,7 @@ export default definePickerTool({
     execute: async () => {
       try {
         const tracks = (scope.listenerFavourites ?? []).map((favourite) => favourite.track);
-        const out = collect(tracks);
+        const out = await collect(tracks);
         if (out.length) return out;
         return emptyResult(tracks.length, 'every listener favourite aired recently or falls outside this pick\'s filters — choose from your other tool results this round');
       } catch (err) { return { error: (err as Error).message }; }

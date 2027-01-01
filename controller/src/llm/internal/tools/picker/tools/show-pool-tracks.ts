@@ -28,7 +28,7 @@ export default definePickerTool({
       inputSchema: z.object({}),
       execute: async () => {
         try {
-          const out = collect(pool, SHOW_POOL_CAP);
+          const out = await collect(pool, SHOW_POOL_CAP);
           if (out.length) return out;
           return emptyResult(pool.length, 'every track this show allows has played recently — choose from your other tool results this round');
         }

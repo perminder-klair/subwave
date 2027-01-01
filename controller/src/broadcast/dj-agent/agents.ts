@@ -43,8 +43,10 @@ export interface PickerExtras {
 export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   kind: 'djAgentPick',
   // Function form: resolved per run so the transition coaching follows the
-  // on-air persona's djMode and the say length its scriptLength.
-  schema: () => agenticDiscoverySchema(),
+  // on-air persona's djMode, the say length its scriptLength, and the effects
+  // choice the pick's own show (showAt): none for a DJ Hot Mix show, as its
+  // system prompt says (settings.pickEffectsActive).
+  schema: (args?: PickerRunArgs) => agenticDiscoverySchema(settings.resolvePickShow(args?.showAt ?? new Date())),
   // Advisory floor only — on the done-tool path the cap is DERIVED per provider
   // (gatedMaxStepsFor in provider/capabilities.ts), so this reaches the model
   // only as the Math.max floor on the native leg.
