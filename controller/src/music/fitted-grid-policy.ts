@@ -97,9 +97,17 @@
 // it two beats, never by one, and never touch a line already trusted. With
 // the option on:
 //   bars = todayBars || (kick case && kicks accepted, shift 0 or 2)
-// and the decision's `kick.shift` says how far every segment's bar line moves
-// (kickShiftedSegments). kickEvidenceDue is the one rule that says which grids
+// and the decision's `kick.shift` says how far the bar line moves
+// (trustedBarSegments). kickEvidenceDue is the one rule that says which grids
 // want their kicks measured.
+//
+// WHICH SEGMENTS. Downbeats that agree over the whole track trust every
+// segment's bar line. A drop and the kicks are measured on the main segment
+// alone, and say nothing about a part the fit split off (an intro, or an outro
+// after a break): its bar line is still the model's guess between beat 1 and
+// beat 3, and can be two beats off. `barSegment` names the one segment they
+// placed, and trustedBarSegments holds the bars of the rest. Its beats stay
+// good, so a reader that matches no bar line can still use them.
 
 import type { FittedGrid } from './grid-fit.js';
 import { kickBarsOf, resolveBarPhase, type KickGroup, type PhaseScore } from './bar-phase-policy.js';
@@ -156,7 +164,12 @@ export interface KickDecision {
 
 export interface FittedGridDecision {
   bpm: boolean;
+  // The bar line is trusted: on `barSegment` alone when it is set, else on
+  // every segment. Read the segments through trustedBarSegments.
   bars: boolean;
+  // The one segment a drop or the kicks placed the bar line on (header, WHICH
+  // SEGMENTS). Null: the downbeats agree over the track, or the bars are held.
+  barSegment: number | null;
   steadyShare: number | null;
   // Why each part is held, in words (empty: both trusted).
   held: string[];
@@ -169,8 +182,8 @@ export interface FittedGridDecision {
   // main-segment case; only with `barsOnMainSegment` on).
   mainSegment: boolean;
   // The kick case (header; null with `barsFromKicks` off or outside its
-  // groups). An accepted shift moves every segment's bar line by that many
-  // beats (kickShiftedSegments).
+  // groups). An accepted shift moves the bar line by that many beats
+  // (trustedBarSegments).
   kick: KickDecision | null;
 }
 
@@ -223,7 +236,7 @@ export function fittedGridDecision(
   opts: FittedGridPolicyOptions = {},
 ): FittedGridDecision {
   if (!g || g.bpm == null || !Number.isFinite(g.bpm) || !g.segments.length) {
-    return { bpm: false, bars: false, steadyShare: null, held: ['no fitted grid'], refined: false, halfBarHeld: false, mainSegment: false, kick: null };
+    return { bpm: false, bars: false, barSegment: null, steadyShare: null, held: ['no fitted grid'], refined: false, halfBarHeld: false, mainSegment: false, kick: null };
   }
   const steady = steadyShare(g);
   const held: string[] = [];
@@ -244,8 +257,8 @@ export function fittedGridDecision(
   const mainSegment = misses != null && misses.length === 0;
   const barLine = covered || mainSegment;
   const phased = !!g.beatsPerBar && g.segments.some((s) => s.downbeatMs != null);
-  const todayBars = bpm && barLine && phased &&
-    ((g.downbeatAgreement ?? 0) >= FITTED_GRID_TRUST.minDownbeatAgreement || halfbarTrusted(g));
+  const agreed = (g.downbeatAgreement ?? 0) >= FITTED_GRID_TRUST.minDownbeatAgreement;
+  const todayBars = bpm && barLine && phased && (agreed || halfbarTrusted(g));
   const kick = opts.barsFromKicks === true ? kickDecisionOf(g, bpm && barLine && phased, todayBars) : null;
   const bars = todayBars || kick?.shift != null;
   if (bpm && !barLine) {
@@ -258,7 +271,8 @@ export function fittedGridDecision(
   }
   const halfBarHeld = bpm && barLine && phased && !bars && g.beatsPerBar === 4 &&
     g.downbeatHalfbar != null && g.downbeatHalfbar >= FITTED_GRID_TRUST.minHalfbar && g.downbeatPhase !== 'drop';
-  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, halfBarHeld, mainSegment: bars && mainSegment, kick };
+  const barSegment = bars && !agreed ? mainSegmentIndex(g.segments) : null;
+  return { bpm, bars, barSegment, steadyShare: steady, held, refined: bpm && !covered, halfBarHeld, mainSegment: bars && mainSegment, kick };
 }
 
 // The kick case's group of a grid (header), or null. `lineable`: the tempo
@@ -293,7 +307,27 @@ function kickDecisionOf(g: FittedGridShape, lineable: boolean, todayBars: boolea
     : { group, verdict: 'unconfirmed', shift: null, why: `${v.why}, not confirmed on the moved line (${moved.why})`, scores: v.scores };
 }
 
-// Each segment's bar line moved by `shift` beats (an accepted kick verdict).
+// The segment a drop and the kicks are measured on: the most beats, the first
+// on a tie (grid-fit.ts fitGrid's mainSegment).
+function mainSegmentIndex(segments: ReadonlyArray<{ beats: number }>): number {
+  let main = 0;
+  for (let i = 1; i < segments.length; i++) if (segments[i].beats > segments[main].beats) main = i;
+  return main;
+}
+
+// The segments with only the bar lines the decision trusts (header, WHICH
+// SEGMENTS): moved by the kicks' accepted shift, and no downbeat where the bar
+// line is held. A reader that lines bars up reads these, never `segments`.
+export function trustedBarSegments<S extends { periodUs: number; downbeatMs: number | null }>(
+  segments: readonly S[],
+  d: Pick<FittedGridDecision, 'bars' | 'barSegment' | 'kick'>,
+): S[] {
+  return kickShiftedSegments(segments, d.kick?.shift ?? 0)
+    .map((s, i) => (d.bars && (d.barSegment == null || d.barSegment === i) ? s : { ...s, downbeatMs: null }));
+}
+
+// Each segment's bar line moved by `shift` beats (an accepted kick verdict),
+// trusted or not: trustedBarSegments says which may be read.
 export function kickShiftedSegments<S extends { periodUs: number; downbeatMs: number | null }>(segments: readonly S[], shift: number): S[] {
   if (!shift) return [...segments];
   return segments.map((s) => (s.downbeatMs == null ? s : { ...s, downbeatMs: s.downbeatMs + (shift * s.periodUs) / 1000 }));

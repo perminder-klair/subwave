@@ -32,11 +32,16 @@
 //     line held on coverage and any metre but 4/4 are never read. Off, the
 //     decision is the one before, kicks stored or not. kickEvidenceDue says
 //     which grids want them measured.
+//   - A drop and the kicks are measured on the main segment, so they trust its
+//     bar line alone: an intro or an outro the fit split off keeps its beats
+//     and has its bars held (`barSegment`, trustedBarSegments). Downbeats that
+//     agree over the track trust every segment.
 // Run: npm test -- fitted-grid-policy
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FITTED_GRID_TRUST, fittedGridDecision, kickEvidenceDue, kickShiftedSegments, steadyShare } from '../src/music/fitted-grid-policy.js';
+import { fitWholeTrackGrid } from '../src/music/grid-fit.js';
+import { FITTED_GRID_TRUST, fittedGridDecision, kickEvidenceDue, kickShiftedSegments, steadyShare, trustedBarSegments } from '../src/music/fitted-grid-policy.js';
 
 const base = {
   bpm: 124, beatsPerBar: 4, decodedMs: 340_000, coverage: 0.97,
@@ -407,4 +412,58 @@ test('kickEvidenceDue: grids held only for their downbeat phase, without kicks',
   // The half-bar case without a drop wants them; with a clear drop it does not.
   assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, downbeatHalfbar: 0.98 }, 120), true);
   assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, downbeatHalfbar: 0.98, downbeatPhase: 'drop', downbeatDropDb: 20 }, 120), false);
+});
+
+// A half-bar track in two parts split by a break off the beat (so the fit
+// cannot join them). In both, the bar really starts on beat 2 of the part, and
+// the model's downbeats put most bars on beat 0: two beats off.
+function twoParts(firstBeats: number, secondBeats: number, drop: 'first' | 'second') {
+  const part = (from: number, n: number) => {
+    const beats = Array.from({ length: n }, (_, i) => from + i * 500);
+    return { beats, downs: Array.from({ length: n / 4 }, (_, j) => beats[j * 4 + (j % 8 < 5 ? 0 : 2)]) };
+  };
+  const a = part(0, firstBeats);
+  const b = part(firstBeats * 500 + 1680, secondBeats);
+  const fit = fitWholeTrackGrid({
+    beatsMs: [...a.beats, ...b.beats], downbeatsMs: [...a.downs, ...b.downs], durationMs: b.beats[secondBeats - 1] + 1000,
+    halfBarDrop: { beatMs: (drop === 'first' ? a : b).beats[130], jumpDb: 20 },
+  })!;
+  assert.equal(fit.segments.length, 2);
+  return fit;
+}
+const phases = (segments: ReadonlyArray<{ anchorMs: number; periodUs: number; downbeatMs: number | null }>) =>
+  segments.map((s) => (s.downbeatMs == null ? null : Math.round((s.downbeatMs - s.anchorMs) / (s.periodUs / 1000)) % 4));
+
+test('a drop trusts the bars of the segment it was measured on, never an intro or outro split off it', () => {
+  for (const [fit, main] of [[twoParts(256, 96, 'first'), 0], [twoParts(96, 256, 'second'), 1]] as const) {
+    const d = fittedGridDecision(fit);
+    assert.deepEqual([d.bars, d.barSegment], [true, main]);
+    const other = 1 - main;
+    assert.equal(phases(fit.segments)[other], 0, 'the other part is fitted two beats off');
+    const read = trustedBarSegments(fit.segments, d);
+    assert.equal(phases(read)[main], 2, 'the drop placed this one');
+    assert.equal(read[other].downbeatMs, null, 'nothing placed this one: its bars are held');
+    assert.deepEqual({ ...read[other], downbeatMs: 0 }, { ...fit.segments[other], downbeatMs: 0 }, 'its beats stay');
+  }
+});
+
+test('the kicks trust the bars of the segment they were measured on alone, moved or confirmed', () => {
+  for (const shift of [0, 2]) {
+    const g = kicked(hitsOf([shift, shift]));
+    const outro = { anchorMs: 90_000, periodUs: 500_000, beats: 40, downbeatMs: 90_000 };
+    const two = { ...g, decodedMs: g.decodedMs + 20_000, segments: [...g.segments, outro] };
+    const d = fittedGridDecision(two, 120, KICKS);
+    assert.deepEqual([d.bars, d.kick?.shift, d.barSegment], [true, shift, 0]);
+    assert.deepEqual(trustedBarSegments(two.segments, d).map((s) => s.downbeatMs), [480 + shift * 500, null]);
+  }
+});
+
+test('downbeats that agree trust every segment; held bars trust none', () => {
+  const segments = [...base.segments, { anchorMs: 345_000, periodUs: 483871, beats: 40, downbeatMs: 345_000 }];
+  const agreed = fittedGridDecision({ ...base, segments });
+  assert.deepEqual([agreed.bars, agreed.barSegment], [true, null]);
+  assert.deepEqual(trustedBarSegments(segments, agreed), segments);
+  const held = fittedGridDecision({ ...base, segments, downbeatAgreement: 0.5 });
+  assert.deepEqual([held.bars, held.barSegment], [false, null]);
+  assert.deepEqual(trustedBarSegments(segments, held).map((s) => s.downbeatMs), [null, null]);
 });
