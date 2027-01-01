@@ -3720,10 +3720,7 @@ class Queue {
           this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
         }
       }
-      webhooks.notify('dj.say', {
-        text: rendered.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
-        kind,
-      });
+      webhooks.notifyDjExchange(rendered, kind);
       return { accepted: true };
     }
     // The handoff can claim the boundary while the exchange is being rendered;
@@ -3781,10 +3778,7 @@ class Queue {
     if (droppedForHandoff) return { accepted: false, reason: 'boundary-taken' };
     // One webhook for the whole exchange — per-line events would read as five
     // separate segments to a Discord pipe.
-    webhooks.notify('dj.say', {
-      text: rendered.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
-      kind,
-    });
+    webhooks.notifyDjExchange(rendered, kind);
     return { accepted: true };
   }
 
@@ -3898,10 +3892,7 @@ class Queue {
       }
     }
     if (!aired.length) return { accepted: false, reason: stopReason };
-    webhooks.notify('dj.say', {
-      text: aired.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
-      kind,
-    });
+    webhooks.notifyDjExchange(aired, kind);
     return stopReason ? { accepted: true, reason: stopReason } : { accepted: true };
   }
 
@@ -4479,10 +4470,7 @@ class Queue {
     // announceExchange fires, moved to where the words actually reached the
     // stream. A single-clip segment's event rides onSpoken like every other.
     if (p.exchange) {
-      webhooks.notify('dj.say', {
-        text: clips.map(c => `${c.persona?.name || 'DJ'}: ${c.text}`).join('\n'),
-        kind: p.kind,
-      });
+      webhooks.notifyDjExchange(clips, p.kind);
     }
   }
 
@@ -4666,6 +4654,18 @@ class Queue {
     const liveSessionId = session.getSession()?.id ?? null;
     const skipped = new Set<string>();
     const drops = item.drops ?? [];
+    const expectedExchanges = new Map<string, number>();
+    const completedExchanges = new Map<string, { kind: string; lines: { persona: Persona | null; text: string }[] }>();
+    for (const candidate of drops) {
+      if (!candidate.line || candidate.line.legacy !== false) continue;
+      expectedExchanges.set(candidate.id, (expectedExchanges.get(candidate.id) ?? 0) + 1);
+    }
+    const recordExchangeLine = (id: string, line: PlacedLine) => {
+      if (line.legacy !== false || (expectedExchanges.get(id) ?? 0) < 2) return;
+      const exchange = completedExchanges.get(id) ?? { kind: line.kind, lines: [] };
+      exchange.lines.push({ persona: line.persona as Persona | null, text: line.text });
+      completedExchanges.set(id, exchange);
+    };
     for (let cursor = 0; cursor < drops.length;) {
       const drop = drops[cursor];
       const pressDrops: PlacedDrop[] = [drop];
@@ -4719,7 +4719,10 @@ class Queue {
             })),
           );
           for (const [index, handoff] of handoffs.entries()) {
-            if (handoff) void this.onSpoken(handoff, segs[index]);
+            if (handoff) {
+              void this.onSpoken(handoff, segs[index]);
+              recordExchangeLine(drop.id, pressDrops[index].line!);
+            }
           }
           if (first.sfx) {
             void this.playSfx(first.sfx, { underVoice: true })
@@ -4771,6 +4774,7 @@ class Queue {
       try {
         const handoff = await this._airVoice(targetFile, drop.wavPath, text, line ? line.gainDb : 0, { onQueued: q => this.onQueued(q, seg) });
         void this.onSpoken(handoff, seg);
+        if (line) recordExchangeLine(drop.id, line);
         // Not awaited, as the say route's own effect never was: the next clip
         // does not wait on it, and its failure is not the line's.
         if (line?.sfx) {
@@ -4779,6 +4783,11 @@ class Queue {
         }
       } catch (err) {
         this.log('error', `Air ${line ? 'placed line' : 'voice drop'} failed: ${(err as Error).message}`);
+      }
+    }
+    for (const [id, exchange] of completedExchanges) {
+      if (exchange.lines.length === expectedExchanges.get(id)) {
+        webhooks.notifyDjExchange(exchange.lines, exchange.kind);
       }
     }
   }
@@ -7702,10 +7711,7 @@ class Queue {
       }
       if (aired) {
         // One webhook for the whole exchange, as deliverExchange sends it.
-        webhooks.notify('dj.say', {
-          text: p.clips.map(c => `${c.persona?.name || 'DJ'}: ${c.text}`).join('\n'),
-          kind: p.kind,
-        });
+        webhooks.notifyDjExchange(p.clips, p.kind);
       }
       p.pauseAcknowledgedAt = Date.now();
       await writePauseTalkCommit(p);
