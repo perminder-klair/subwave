@@ -32,7 +32,9 @@ export function slicedSubWindowOffsets(pcm: Int16Array, fromSec: number, beats: 
 
 export type PhaseMeasure = { ok: true; phase: StoredPhase } | { ok: false; reason: string };
 
-export async function measureStoredPhase(source: string, segments: readonly GridSegment[], bars: BarStructure): Promise<PhaseMeasure> {
+export async function measureStoredPhase(
+  source: string, segments: readonly GridSegment[], bars: BarStructure, signal?: AbortSignal,
+): Promise<PhaseMeasure> {
   const windows = phaseWindowsOf(structurePoints(bars), bars.runs);
   const beats = gridBeats(segments);
   const phase: StoredPhase = { entry: null, open: null, exit: null };
@@ -50,7 +52,7 @@ export async function measureStoredPhase(source: string, segments: readonly Grid
     // ffmpeg reads it (0.1 ms text), so the folds count from that sample.
     const from = Number(Math.max(0, Math.min(...used.map((p) => p.beats[0])) - 2 * FOLD_SEC).toFixed(4));
     const to = Math.max(...used.map((p) => p.beats[p.beats.length - 1])) + 2 * FOLD_SEC;
-    const { pcm, reason } = await decodeHighBand(source, from, to, DECODE_TIMEOUT_MS);
+    const { pcm, reason } = await decodeHighBand(source, from, to, DECODE_TIMEOUT_MS, signal);
     if (!pcm) return { ok: false, reason };
     const origin = Math.round(from * PHASE_SR) / PHASE_SR;
     for (const p of used) phase[p.k] = storedWindowOf(p.w, robustPhase(slicedSubWindowOffsets(pcm, origin, p.beats)));

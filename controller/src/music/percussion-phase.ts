@@ -66,8 +66,8 @@ export function beatOffset(pcm: Int16Array | Float64Array, sr: number, fromSec: 
 
 // Decode [fromSec, toSec] of `source` (a file or an http URL) as mono s16 at
 // PHASE_SR, above 2 kHz. Null on any failure, `reason` saying which, with any
-// credential in a URL redacted.
-export function decodeHighBand(source: string, fromSec: number, toSec: number, timeoutMs: number):
+// credential in a URL redacted. Aborting `signal` kills the decode at once.
+export function decodeHighBand(source: string, fromSec: number, toSec: number, timeoutMs: number, signal?: AbortSignal):
   Promise<{ pcm: Int16Array | null; reason: string }> {
   return new Promise((resolve) => {
     let settled = false;
@@ -82,7 +82,7 @@ export function decodeHighBand(source: string, fromSec: number, toSec: number, t
         '-ss', Math.max(0, fromSec).toFixed(4), '-t', Math.max(0.1, toSec - fromSec).toFixed(4),
         '-ac', '1', '-ar', String(PHASE_SR), '-af', 'highpass=f=2000,highpass=f=2000',
         '-f', 's16le', '-',
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      ], { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
       const chunks: Buffer[] = [];
       let err = '';
       proc.stdout.on('data', (d: Buffer) => chunks.push(d));

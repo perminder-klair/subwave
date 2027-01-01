@@ -700,9 +700,12 @@ async function measureBarStructure(
 
 // The percussion phase of the bars just stored, or stored before without it
 // (percussion-phase-measure.ts): the controller's own ffmpeg, two decodes, so
-// it asks nothing of the analyzer, but the preparation it runs in still holds
-// up any other. Null when the row wants none, or when a coming mix waits for a
-// grid: the phase then stays due, with no attempt counted.
+// it asks nothing of the analyzer and runs after its slot is released (a Stem
+// Beats render asks for the slot once and gives up), but the preparation it runs
+// in still holds up any other. Null when the row wants none, or when a coming
+// mix waits for a grid, before the decodes or during them: they are stopped
+// then, and the phase stays due with no attempt counted.
+const PHASE_YIELD_CHECK_MS = 100;
 async function measurePercussionPhase(
   trackId: string, revision: string, grid: WholeTrackBeatGrid, path: string | null,
 ): Promise<PhaseMeasure | null> {
@@ -710,7 +713,15 @@ async function measurePercussionPhase(
   const due = percussionPhaseDue(trackId, revision, gridSideOf(fitStoredGrid(grid), headBpmOf(trackId)));
   if (!due) return null;
   const started = performance.now();
-  const measured = await measureStoredPhase(path ?? subsonic.getRawStreamUrl(trackId), due.line.segments, due.bars);
+  const stop = new AbortController();
+  const watch = setInterval(() => { if (analyzerJobWaiting('pick-time-grid')) stop.abort(); }, PHASE_YIELD_CHECK_MS);
+  let measured: PhaseMeasure;
+  try {
+    measured = await measureStoredPhase(path ?? subsonic.getRawStreamUrl(trackId), due.line.segments, due.bars, stop.signal);
+  } finally {
+    clearInterval(watch);
+  }
+  if (!measured.ok && stop.signal.aborted) return null;
   writePercussionPhase(trackId, due.line.stamp, measured.ok ? storedPhaseJson(measured.phase) : null);
   logEvent('beatGrid.percussionPhase', {
     trackId, elapsedMs: Math.round(performance.now() - started), outcome: measured.ok ? 'ok' : 'failed',
@@ -774,6 +785,11 @@ export async function prepareHalfBarDrop(
     preparing = false;
     return analyzerConflict();
   }
+  let slotHeld = true;
+  const releaseSlot = () => {
+    if (slotHeld) releaseAnalyzerJob(job);
+    slotHeld = false;
+  };
   try {
     const path = localAudioPath(before, trackId);
     let added: ReturnType<typeof evidenceOf> = {};
@@ -811,12 +827,15 @@ export async function prepareHalfBarDrop(
     if (!due && structure && structure.status !== 'ok') {
       return { outcome: structure.status === 'failed' ? 'failed' : 'skipped', reason: `No bar structure: ${structure.reason}` };
     }
+    releaseSlot();
     const phase = structures ? await measurePercussionPhase(trackId, revision, placed, path) : null;
+    // Only the phase was wanted, and it gave way to a coming mix: ask again.
+    if (!due && !structure && !phase) return analyzerConflict();
     if (!due && !structure && phase && !phase.ok) return { outcome: 'failed', reason: `No percussion phase: ${phase.reason}` };
     return { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null, structure, phase };
   } finally {
     preparing = false;
-    releaseAnalyzerJob(job);
+    releaseSlot();
   }
 }
 

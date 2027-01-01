@@ -21,7 +21,9 @@
 //   - the percussion phase (percussion-phase-policy.ts) is measured with the
 //     bars, by the controller itself, in the same preparation or run, and for
 //     bars stored without it; it is cleared with its bars, and its own failures
-//     stop after three without touching them;
+//     stop after three without touching them; it holds no analyzer slot, and a
+//     coming mix that starts waiting stops it, with no attempt counted;
+//   - storing either never makes the Observatory's map look changed;
 //   - nothing is measured or read with whole-track grids off.
 // Run: npm test -- bar-structure
 import assert from 'node:assert/strict';
@@ -42,9 +44,14 @@ process.env.STATE_DIR = state;
 // The recordings: 128 s with hats 12 ms after every 120 BPM beat, or nothing.
 const recording = wavOf(hats(Array.from({ length: 256 }, (_, i) => i * 0.5 + 0.012), 128));
 let audible = true;
+// A stream that stops half-way and never ends, and how often it was asked for.
+let stalled = false;
+let streamed = 0;
 const music = await listen((req, res) => {
   if (!audible || !req.url?.includes('/stream')) { res.statusCode = 404; return void res.end(); }
+  streamed++;
   res.setHeader('Content-Length', recording.length);
+  if (stalled) return void res.write(recording.subarray(0, 4096));
   res.end(recording);
 });
 music.server.unref();
@@ -108,6 +115,7 @@ const whole = await import('../src/music/whole-beat-grid.js');
 const { trackBarsFor } = await import('../src/music/track-bars.js');
 const backfill = await import('../src/music/beat-grid-backfill.js');
 const slot = await import('../src/music/analyzer-job-slot.js');
+const { mapToken } = await import('../src/music/library-db/map-token.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
 await db.open({ embeddingDim: 8 });
 await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false } });
@@ -117,6 +125,7 @@ test.after(async () => {
   backfill._setBackfillPacingForTests(null);
   db.close();
   sidecar.closeAllConnections();
+  music.server.closeAllConnections();
   await new Promise<void>(resolve => sidecar.close(() => resolve()));
   await removeTempDir(state);
 });
@@ -147,6 +156,7 @@ test.beforeEach(() => {
   down = false;
   answer = measured;
   audible = true;
+  stalled = false;
   measureGrid = gridOf(agreeing);
 });
 
@@ -280,6 +290,69 @@ test('the percussion phase stands aside for a grid a coming mix waits for, and s
   assert.equal((await run()).ready, 1);
   const { structure } = trackBarsFor('aside');
   assert.ok(structure.ok && structure.phase);
+});
+
+test('a coming mix that starts waiting mid-decode stops the percussion phase, which holds no analyzer slot', async () => {
+  const decoding = async () => {
+    const before = streamed;
+    for (let i = 0; i < 500 && streamed === before; i++) await delay(10);
+    assert.ok(streamed > before, 'the decode started');
+  };
+  // Without the stop each of these would wait out the 120 s decode limit.
+  const soon = async <T>(work: Promise<T>): Promise<T> => {
+    const r = await Promise.race([work, delay(10_000, 'late' as const, { ref: false })]);
+    assert.notEqual(r, 'late', 'the decode was not stopped');
+    return r as T;
+  };
+  store('late', agreeing);
+  stalled = true;
+  let work: Promise<unknown> = whole.prepareHalfBarDrop('late', 'beat-grid', true);
+  await decoding();
+  // A Stem Beats render asks for the slot once: it gets it.
+  assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
+  slot.prioritizeAnalyzerJob('pick-time-grid');
+  const first = await soon(work) as Awaited<ReturnType<typeof whole.prepareHalfBarDrop>>;
+  assert.equal(slot.analyzerJobActive('pick-time-stems'), true, "another job's slot is not released");
+  slot.releaseAnalyzerJob('pick-time-stems');
+  slot.cancelAnalyzerJobWait('pick-time-grid');
+  assert.ok(first.outcome === 'measured' && first.structure?.status === 'ok' && first.phase === null, JSON.stringify(first));
+  assert.equal(db.barStructureRow('late')!.phaseAttempts, 0, 'no attempt counted');
+
+  // Only the phase left to measure: the run asks again rather than count it done.
+  work = whole.prepareHalfBarDrop('late', 'beat-grid', true);
+  await decoding();
+  slot.prioritizeAnalyzerJob('pick-time-grid');
+  assert.equal((await soon(work) as { outcome: string }).outcome, 'conflict');
+  slot.cancelAnalyzerJobWait('pick-time-grid');
+
+  // A new grid's own decode gives way to a real pick-time request too.
+  for (const id of ['new', 'mix']) db.upsertTrackMeta(id, { title: id, artist: 'Fixture', fileSize: BYTES });
+  work = whole.prepareWholeBeatGrid('new', 'cpu');
+  await decoding();
+  const asked = async () => {
+    for (;;) {
+      const r = await whole.prepareWholeBeatGrid('mix', 'cpu', false, 'pick-time-grid');
+      if (r.outcome !== 'conflict') return r.outcome;
+      await delay(20);
+    }
+  };
+  assert.equal(await soon(asked()), 'measured');
+  assert.equal((await soon(work) as { outcome: string }).outcome, 'measured');
+  stalled = false;
+  assert.equal((await run()).failed, 0);
+  const { structure } = trackBarsFor('late');
+  assert.ok(structure.ok && structure.phase, 'measured by the next run');
+});
+
+test('storing bars and their phase never makes the Observatory map look changed', async () => {
+  store('mapped', agreeing);
+  const before = mapToken();
+  assert.equal((await run()).structuresMeasured, 1);
+  const { structure } = trackBarsFor('mapped');
+  assert.ok(structure.ok && structure.phase);
+  assert.equal(mapToken(), before);
+  db.upsertTrackMeta('mapped', { title: 'Renamed', artist: 'Fixture', fileSize: BYTES });
+  assert.notEqual(mapToken(), before, 'a track that changed still moves it');
 });
 
 test('bars without the per-beat hits are read; bars that no longer read are measured again', async () => {

@@ -607,6 +607,7 @@ async def main():
     await test_facet_contract()
     await test_pool_size_contract()
     await test_half_bar_drop_contract()
+    await test_stored_grid_request_contract()
     await test_bar_structure_capability()
 
 

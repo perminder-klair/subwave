@@ -16,9 +16,13 @@
 // drops it. `stamp` names the grid and the bar line it was measured on; what
 // the triggers cannot see (a drop or kicks that move the bar line of the same
 // grid) makes the stamp differ, and the row is then unread and due again.
+//
+// The Observatory's map reads none of this, so both writers run inside
+// offMapWrite (map-token.ts): a long bar-line run never has it built again.
 
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
+import { offMapWrite } from './map-token.js';
 
 export interface BarStructureRow {
   stamp: string;
@@ -86,20 +90,20 @@ export function writeBarStructure(
   gridRevision: string,
   row: Pick<BarStructureRow, 'stamp' | 'status' | 'reason' | 'bars'>,
 ): boolean {
-  return requireDb().prepare(`INSERT INTO track_bar_structures (track_id, stamp, status, reason, attempts, bars, measured_at)
+  return offMapWrite(() => requireDb().prepare(`INSERT INTO track_bar_structures (track_id, stamp, status, reason, attempts, bars, measured_at)
     SELECT track_id, @stamp, @status, @reason, @status = 'failed', @bars, @at
     FROM whole_track_beat_grids WHERE track_id = @trackId AND revision = @gridRevision
     ON CONFLICT(track_id) DO UPDATE SET
       attempts = excluded.attempts + CASE WHEN excluded.attempts > 0 AND stamp = excluded.stamp THEN attempts ELSE 0 END,
       stamp = excluded.stamp, status = excluded.status, reason = excluded.reason, bars = excluded.bars,
       measured_at = excluded.measured_at, phase = NULL, phase_attempts = 0`)
-    .run({ ...row, trackId, gridRevision, at: new Date().toISOString() }).changes === 1;
+    .run({ ...row, trackId, gridRevision, at: new Date().toISOString() })).changes === 1;
 }
 
 // Store the percussion phase measured on the bars of `stamp`, or count one
 // failure (null), only while those are still the row's bars.
 export function writePercussionPhase(trackId: string, stamp: string, phase: string | null): boolean {
-  return requireDb().prepare(`UPDATE track_bar_structures
+  return offMapWrite(() => requireDb().prepare(`UPDATE track_bar_structures
     SET phase = @phase, phase_attempts = CASE WHEN @phase IS NULL THEN phase_attempts + 1 ELSE 0 END
-    WHERE track_id = @trackId AND stamp = @stamp AND status = 'ok'`).run({ trackId, stamp, phase }).changes === 1;
+    WHERE track_id = @trackId AND stamp = @stamp AND status = 'ok'`).run({ trackId, stamp, phase })).changes === 1;
 }
