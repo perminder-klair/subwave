@@ -796,6 +796,15 @@ export async function rollSessionNow(
   { airHandoff = true, manual: _manual = false, reason = 'session roll' }:
     { airHandoff?: boolean; manual?: boolean; reason?: string } = {},
 ) {
+  const finalTrackBarrier = session.programmeFinalTrackBarrier();
+  if (finalTrackBarrier.pending) {
+    queue.log(
+      'scheduler',
+      `Session roll deferred — ${finalTrackBarrier.reason}; waiting for natural final-track end`,
+      { reason: finalTrackBarrier.reason, phase: finalTrackBarrier.phase },
+    );
+    return { ctx: null, introAired: false, showStarted: false };
+  }
   // Whoever rolls, the talk tick now knows the station is rolled for this
   // hour and show, so a takeover route's roll is not repeated on the next tick
   // (session-roll-policy.ts).
@@ -920,6 +929,20 @@ export async function runBanter() {
     });
     if (!lines) throw new Error('banter generation returned no usable exchange');
     const castNames = [host, ...guests].map(p => p.name);
+    const fallbackReason = dj.banterFallbackReason(lines);
+    if (fallbackReason) {
+      const outcome = await queue.announce(lines[0].text, 'banter', {
+        persona: host,
+        meta: { personaId: host?.id, personaName: host?.name },
+      });
+      queue.log(
+        'scheduler',
+        `[banter] host fallback — reason=${fallbackReason} queued=${outcome.accepted}`,
+        { reason: fallbackReason, fallback: 'host', accepted: outcome.accepted },
+      );
+      if (!outcome.accepted) throw new Error('banter host fallback failed to render');
+      return lines[0].text;
+    }
     const ok = await queue.announceExchange(lines, 'banter', {
       castNames,
       minLines: episodeBrief ? 4 : undefined,
@@ -1264,6 +1287,28 @@ const TALK_FAILURE_LABEL: Record<TalkKind, (slot: string) => string> = {
 async function talkTick() {
   const now = new Date();
 
+  // Programme outro is generated and rendered one 5-minute sample early,
+  // then owns the next track seam. This is outside the normal talk row so the
+  // established :55 handover window and its stride stay unchanged.
+  if (
+    zonedParts(now).minute === 60 - handoverOffsetMinutes() - HANDOVER_OFFSET_STEP_MINUTES
+    && programme.onAir(now)
+  ) {
+    const ctx = await prepareEpisodeContext(await getFullContext());
+    await queue.whileTalkInFlight(
+      () => withTalkAir('next-track', () => programme.outroTick(queue, ctx, now)),
+    );
+  }
+
+  // If no seam arrived, release the already rendered clip at the configured
+  // handover minute instead of spending another model call at :55.
+  if (
+    zonedParts(now).minute >= 60 - handoverOffsetMinutes()
+    && queue.pendingVoiceTalk()?.kind === 'programme-outro'
+  ) {
+    await queue.airPendingVoice();
+  }
+
   // A new station hour, or a new active show, is the natural boundary for
   // STATE. UNCONDITIONAL and deliberately outside the table — not a talk
   // action, so a muted, empty or over-budget station must still roll (#1500
@@ -1273,7 +1318,7 @@ async function talkTick() {
   // tick" rather than "minute 0" (#2254, session-roll-policy.ts).
   const position = currentStationPosition(now);
   if (sessionRollDue(lastTickPosition(), position)) {
-    markRolledPosition(position);
+    if (!session.programmeFinalTrackBarrier().pending) markRolledPosition(position);
     // rollSessionNow traps each step, but a rejection here must not take the
     // minute every scheduled segment shares — or the process — with it.
     const roll = await rollSessionNow({ airHandoff: false, reason: 'scheduled boundary' }).catch(err => {

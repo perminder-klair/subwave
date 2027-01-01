@@ -132,7 +132,11 @@ test('an unready preparation holds the plan; the greeting names the chosen subje
   } as unknown as Parameters<typeof programme.runIntro>[0], incoming, new Date(String(incoming.at)), {}, {
     generateProgrammeExchange: async (args) => {
       exchange = exchangeContextLines(args).join('\n');
-      return [{ persona: host, text: 'Welcome in.' }, { persona: outgoing, text: 'Glad to be here.' }];
+      return [
+        { persona: host, text: 'Welcome in.' },
+        { persona: outgoing, text: 'Glad to be here.' },
+        { persona: host, text: 'Let us begin.' },
+      ];
     },
     generateProgrammeIntro: async () => { throw new Error('the exchange should have aired'); },
   });

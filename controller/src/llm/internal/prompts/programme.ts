@@ -16,6 +16,7 @@ import { clipEpisodeBriefDraft, episodeBriefDraftSchema, episodeBriefPrompt, typ
 import { programmeFormatPrompt } from '../../../broadcast/programme-format.js';
 import { impressionGroundingRule } from './dialogue.js';
 import { stripEpisodeCta } from '../../../broadcast/episode-cta.js';
+import { completeProgrammeExchange } from '../../../broadcast/programme-exchange-policy.js';
 
 // Same field set as the free-text script generators (scripts.ts): ambient
 // weather stays out (issue #471); the dedicated weather skill owns that beat.
@@ -315,7 +316,7 @@ export async function generateProgrammeFeature({ show, topic, plan = null, episo
 // framing is a show open / close rather than mid-show chat.
 // ---------------------------------------------------------------------------
 
-const MIN_EXCHANGE_LINES = 2;
+const MIN_EXCHANGE_LINES = 3;
 const MAX_EXCHANGE_LINES = 5;
 
 // The exchange's system prompt. Exported pure for the same reason as the solo
@@ -486,8 +487,6 @@ export async function generateProgrammeExchange({
       }
     }
   }
-  // Unlike banter, a single-voice result is still a usable open/close — it
-  // just airs as the host alone. Only an empty exchange is a failure.
-  if (!lines.length) return null;
+  if (!completeProgrammeExchange(lines, host?.id)) return null;
   return lines;
 }

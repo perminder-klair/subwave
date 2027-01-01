@@ -64,6 +64,8 @@ export function notifyQueued(seg: QueuedSegment): void {
     kind: seg.kind,
     channel: seg.channel,
     text: seg.text,
+    aired: false,
+    skipReason: null,
     durationMs,
     estimatedAirInMs,
     expectedAirAt: new Date(Date.now() + estimatedAirInMs).toISOString(),
@@ -96,6 +98,8 @@ export function notifySpoken(seg: SpokenSegment): void {
     voiceId: seg.voiceId,
     kind: seg.kind,
     channel,
+    aired: true,
+    skipReason: null,
     durationMs,
     // Omitted rather than nulled when unknown — see the header.
     ...(seg.airedAt != null ? { airedAt: new Date(seg.airedAt).toISOString() } : {}),
@@ -105,6 +109,8 @@ export function notifySpoken(seg: SpokenSegment): void {
   webhooks.notify('voice.start', {
     ...identity,
     text: seg.text,
+    aired: true,
+    skipReason: null,
     ...(endsAtMs != null ? { endsAt: new Date(endsAtMs).toISOString() } : {}),
     // The listener's offset from the live edge (#1114, #2142).
     streamBufferSeconds: advertisedBufferSeconds(),
@@ -115,13 +121,20 @@ export function notifySpoken(seg: SpokenSegment): void {
   // The original pair, kept for relays already subscribed. Existing fields stay
   // exactly where they were; everything else is additive.
   if (seg.legacy !== false) {
-    webhooks.notify(seg.kind === 'link' ? 'dj.link' : 'dj.say', { text: seg.text, ...identity });
+    webhooks.notify(seg.kind === 'link' ? 'dj.link' : 'dj.say', {
+      text: seg.text,
+      ...identity,
+      aired: true,
+      skipReason: null,
+    });
   }
 
   const delay = endsAtMs != null ? Math.max(0, endsAtMs - Date.now()) : durationMs;
   const timer = setTimeout(() => {
     webhooks.notify('voice.end', {
       ...identity,
+      aired: true,
+      skipReason: null,
       ...(endsAtMs != null ? { endedAt: new Date(endsAtMs).toISOString() } : {}),
     });
   }, Math.min(MAX_SEGMENT_MS, delay));

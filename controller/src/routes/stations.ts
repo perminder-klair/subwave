@@ -15,6 +15,7 @@ import { MAX_STATIONS } from '../stations/pure.js';
 import * as settings from '../settings.js';
 import * as manager from '../stations/manager.js';
 import { restartLiquidsoap } from '../broadcast/liquidsoap-control.js';
+import { queue } from '../broadcast/queue.js';
 
 export const router = express.Router();
 
@@ -163,9 +164,23 @@ router.delete('/stations/:id', requireAdmin, (req, res) => {
 router.post('/stations/:id/activate', requireAdmin, (req, res) => {
   try {
     const id = String(req.params.id);
-    manager.activateStation(STATE_ROOT, id);
+    const activate = () => {
+      manager.activateStation(STATE_ROOT, id);
+      scheduleSwitchExit();
+    };
+    if (queue.deferAfterProgrammeFinalTrack(`station-activate:${id}`, `station switch to ${id}`, activate)) {
+      res.status(202).json({
+        ok: true,
+        switching: true,
+        deferred: true,
+        activeId: manager.activeIdOnDisk(STATE_ROOT),
+        targetId: id,
+        reason: 'mandatory-outro-final-track',
+      });
+      return;
+    }
+    activate();
     res.status(202).json({ ok: true, switching: true, activeId: id });
-    scheduleSwitchExit();
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

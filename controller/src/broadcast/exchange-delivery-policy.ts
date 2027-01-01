@@ -3,6 +3,7 @@
 
 export const EXCHANGE_COMPLETE_BUDGET_MS = 45_000;
 export const PROGRAMME_INTRO_FIRST_VOICE_BUDGET_MS = 25_000;
+export const PROGRAMME_OUTRO_BUDGET_MS = 180_000;
 
 export interface ExchangeDeliveryDeadline {
   triggeredAtMs: number;
@@ -16,11 +17,16 @@ export function exchangeDeliveryDeadline(
 ): ExchangeDeliveryDeadline {
   const firstVoiceBudgetMs = kind === 'programme-intro'
     ? PROGRAMME_INTRO_FIRST_VOICE_BUDGET_MS
+    : kind === 'programme-outro'
+      ? PROGRAMME_OUTRO_BUDGET_MS
+      : EXCHANGE_COMPLETE_BUDGET_MS;
+  const completeBudgetMs = kind === 'programme-outro'
+    ? PROGRAMME_OUTRO_BUDGET_MS
     : EXCHANGE_COMPLETE_BUDGET_MS;
   return {
     triggeredAtMs,
     firstVoiceByMs: triggeredAtMs + firstVoiceBudgetMs,
-    completeByMs: triggeredAtMs + EXCHANGE_COMPLETE_BUDGET_MS,
+    completeByMs: triggeredAtMs + completeBudgetMs,
   };
 }
 

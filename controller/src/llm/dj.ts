@@ -22,7 +22,7 @@ export {
   generateLink,
   generateHourlyTime,
 } from './internal/prompts/scripts.js';
-export { generateBanter } from './internal/prompts/banter.js';
+export { banterFallbackReason, generateBanter } from './internal/prompts/banter.js';
 export {
   generateProgrammePlan,
   generateProgrammeIntro,

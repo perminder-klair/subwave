@@ -30,6 +30,7 @@ const { default: express } = await import('express');
 const { publicQueueState, publicSessionTurn } = await import('../src/util/public-feed.js');
 const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
+const settings = await import('../src/settings.js');
 const { router: publicRouter } = await import('../src/routes/public.js');
 const { router: debugRouter } = await import('../src/routes/debug.js');
 const { SubwaveClient } = await import('../src/mcp/client.js');
@@ -112,16 +113,23 @@ test('GET /state carries no booth log, so no operator line reaches it', async ()
 });
 
 test('GET /now-playing omits the internal cue-out stamp', async () => {
+  await settings.update({ djBehaviour: { trackLinkEvery: 1 } } as never);
   const prior = { value: queue._nowPlaying, fresh: queue._nowPlayingFresh };
   queue._nowPlaying = { title: 'Fixture', artist: 'Fixture', cueOutSec: 112.75, gridCrossSec: 8.75 } as never;
   queue._nowPlayingFresh = true;
   try {
     const res = await fetch(`${base}/now-playing`);
     assert.equal(res.status, 200);
-    const body = await res.json() as { nowPlaying: Record<string, unknown> };
+    const body = await res.json() as {
+      nowPlaying: Record<string, unknown>;
+      runtime?: { djBehaviour?: { trackLinkEvery?: number } };
+      context?: { djBehaviour?: { trackLinkEvery?: number } };
+    };
     assert.equal(body.nowPlaying.title, 'Fixture');
     assert.ok(!('cueOutSec' in body.nowPlaying));
     assert.ok(!('gridCrossSec' in body.nowPlaying));
+    assert.equal(body.runtime?.djBehaviour?.trackLinkEvery, 1);
+    assert.equal(body.context?.djBehaviour?.trackLinkEvery, 1);
   } finally {
     queue._nowPlaying = prior.value;
     queue._nowPlayingFresh = prior.fresh;

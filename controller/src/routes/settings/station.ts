@@ -38,9 +38,20 @@ router.post('/restart-mixer', requireAdmin, async (req, res) => {
 
 // Stops the Icecast output only; the mixer process keeps running.
 router.post('/stream-stop', requireAdmin, async (req, res) => {
-  try {
+  const stop = async () => {
     await stopStream();
-    queue.log('scheduler', 'stream stopped — off air');
+    queue.log('scheduler', 'stream stopped — off air after programme outro and final track');
+  };
+  if (queue.deferAfterProgrammeFinalTrack('stream-stop', 'stream stop', stop)) {
+    res.status(202).json({
+      ok: true,
+      deferred: true,
+      reason: 'mandatory-outro-final-track',
+    });
+    return;
+  }
+  try {
+    await stop();
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

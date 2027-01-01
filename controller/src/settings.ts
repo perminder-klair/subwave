@@ -1911,6 +1911,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       recapLimit?: number;
       recapMinutes?: number;
       recapChars?: number;
+      trackLinkEvery?: number;
     }>(
       'djBehaviour', patch.djBehaviour,
     );
@@ -1920,7 +1921,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     if (behaviour.releaseYearMentions !== undefined) {
       next.djBehaviour.releaseYearMentions = behaviour.releaseYearMentions as typeof next.djBehaviour.releaseYearMentions;
     }
-    for (const key of ['recapLimit', 'recapMinutes', 'recapChars'] as const) {
+    for (const key of ['recapLimit', 'recapMinutes', 'recapChars', 'trackLinkEvery'] as const) {
       if (behaviour[key] !== undefined) next.djBehaviour[key] = behaviour[key];
     }
   }

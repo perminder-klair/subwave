@@ -27,6 +27,23 @@ const BANTER_CONTEXT_FIELDS = ['date', 'clock', 'time', 'festival', 'show'];
 // lines stops being a break and starts being a podcast.
 const MIN_LINES = 3;
 const MAX_LINES = 6;
+const FALLBACK_REASONS = new WeakMap<object, string>();
+
+export function banterFallbackReason(lines: unknown): string | null {
+  return lines && typeof lines === 'object'
+    ? FALLBACK_REASONS.get(lines as object) ?? null
+    : null;
+}
+
+function hostFallback(host: any, reason: string) {
+  const language = String(host?.language || '').toLowerCase();
+  const text = language.startsWith('ru')
+    ? 'Музыка продолжается. Оставайтесь с нами.'
+    : 'The music continues. Stay with us.';
+  const lines = [{ persona: host, text }];
+  FALLBACK_REASONS.set(lines, reason);
+  return lines;
+}
 
 // Souls ride as briefs, not in full: this block repeats once per cast member
 // (host + up to GUESTS_PER_SHOW guests), and it exists to tell the model who
@@ -76,7 +93,9 @@ Rules:
 export async function generateBanter({
   host, guests, show = null, current = null,
   context = null, recap = null, recentOpeners = null, episodeBrief = null,
-}: any) {
+}: any, {
+  request = djObject,
+}: { request?: typeof djObject } = {}) {
   const cast = [host, ...guests];
   const ids = cast.map((p: any) => p.id);
   const isRu = isRussianPersona(host);
@@ -151,13 +170,31 @@ export async function generateBanter({
     return isRu ? normalizeRuExchangeLines(mapped) : mapped;
   };
 
-  const out = await djObject({
-    system,
-    prompt,
-    schema,
-    temperature: isRu ? 0.88 : 0.95,
-    kind: 'generateBanter',
-  });
+  let out: any;
+  try {
+    out = await request({
+      system,
+      prompt,
+      schema,
+      temperature: isRu ? 0.88 : 0.95,
+      kind: 'generateBanter',
+    });
+  } catch (err) {
+    try {
+      out = await request({
+        system: `${system}\n\nCRITICAL OUTPUT CONTRACT: return exactly one valid JSON object matching the supplied schema, with no prose, Markdown fence, commentary, or trailing text.`,
+        prompt: `${prompt}\n\nReturn strict schema-valid JSON only.`,
+        schema,
+        temperature: 0,
+        kind: 'generateBanterStrictRetry',
+      });
+    } catch (retryErr) {
+      return hostFallback(
+        host,
+        `structured-json-retry-failed: ${(retryErr as Error).message || (err as Error).message}`,
+      );
+    }
+  }
 
   let lines = mapLines(out);
   if (lines.length >= 2) {
@@ -181,7 +218,7 @@ export async function generateBanter({
         const structureNote = validationIssues.length
           ? `\n\nREWRITE THE INVALID DIALOGUE. Keep the evidence and linked conversation, but vary each turn's meaning, stay within the schema's two-sentence and length bounds, and do not repeat the opening topic. Validation failures: ${validationIssues.join('; ')}.`
           : '';
-        const retried = await djObject({
+        const retried = await request({
           system,
           prompt: `${prompt}${structureNote}${violations.length ? ruSpeechRetryNote(violations, draftText) : ''}`,
           schema,

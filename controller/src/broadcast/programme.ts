@@ -21,7 +21,6 @@ import { zonedParts } from '../time.js';
 import { takeoverShowId } from '../schemas/schedule.js';
 import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
 import { handoverOffsetMinutes } from './handover-policy.js';
-import { nextShowBoundaryMs } from './show-boundary.js';
 import { standInToken, withoutStandIns } from './stand-in-policy.js';
 import { placementRefused } from './placed-line.js';
 import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
@@ -30,6 +29,7 @@ import { resolveProgrammeFormat } from './programme-format.js';
 import { buildEpisodeBrief, episodeBriefIsCurrent, episodeBriefPrompt, type EpisodeBrief } from './episode-brief.js';
 import { finalizeEpisodeLines, finalizeEpisodeText, stripEpisodeCta } from './episode-cta.js';
 import { isSourceRubric } from '../skills/abstain-policy.js';
+import { completeProgrammeExchange } from './programme-exchange-policy.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -462,13 +462,14 @@ export async function runIntro(
         // rendered, the rest of the dialog pipelining behind it — the atomic
         // render of a five-line exchange put the first word minutes into the
         // hour (queue.ts deliverExchangeStreaming).
-        const delivery = lines && await deliverProgrammeExchange(queue, lines, 'programme-intro', {
+        const complete = lines && completeProgrammeExchange(lines, roster.host.id);
+        const delivery = complete ? await deliverProgrammeExchange(queue, lines, 'programme-intro', {
           castNames,
-          minLines: episodeBrief ? 4 : undefined,
-          minSpeakers: episodeBrief ? 2 : undefined,
+          minLines: 3,
+          minSpeakers: 2,
           streamLines: true,
           triggeredAtMs,
-        });
+        }) : null;
         if (delivery?.accepted) {
           return exchangeText(lines, castNames);
         }
@@ -723,16 +724,6 @@ export async function outroTick(queue: QueueApi, ctx: SessionContext, now = new 
   if (!prog || prog.beats?.outro) return;
   const span = episodeSpan(now);
   if (span.index !== span.total - 1) return;  // not the final hour yet
-  // A persona-changing show boundary has its own final-track sign-off and
-  // greeting. Do not also say goodbye at the configurable programme-outro
-  // minute: that is the upstream spacer model this branch replaces.
-  const boundaryAt = nextShowBoundaryMs(now.getTime(), 2 * 3600);
-  const outgoingId = session.getSession()?.persona?.id ?? null;
-  const incomingPersona = boundaryAt == null
-    ? null
-    : settings.getEffectivePersona(new Date(boundaryAt));
-  const incomingId = incomingPersona?.id ?? null;
-  if (outgoingId && incomingId && outgoingId !== incomingId && incomingPersona?.frequency !== 'silent') return;
   if (!autoVoiceAllowed()) return;  // station voice is off (manual /dj/segment still runs the beat)
   if (!djCallsAllowed() || !optionalSegmentsAllowed()) return;
   session.markProgrammeBeat('outro');
@@ -773,18 +764,18 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
         const lines = needsCta && spokenLines.length
           ? finalizeEpisodeLines(spokenLines, roster.host)
           : spokenLines;
-        const delivery = lines && await deliverProgrammeExchange(queue, lines, 'programme-outro', {
+        const complete = lines && completeProgrammeExchange(lines, roster.host.id);
+        const delivery = complete ? await deliverProgrammeExchange(queue, lines, 'programme-outro', {
           castNames,
-          minLines: episodeBrief ? 4 : undefined,
-          minSpeakers: episodeBrief ? 2 : undefined,
+          minLines: 3,
+          minSpeakers: 2,
           streamLines: true,
           triggeredAtMs,
-        });
+        }) : null;
         if (delivery?.accepted) {
           if (needsCta) session.markProgrammeCtaQueued(now);
           return exchangeText(lines, castNames);
         }
-        if (delivery?.reason === 'deadline') return null;
       } catch (err) {
         queue.log('error', `Programme outro exchange failed, falling back solo: ${(err as Error).message}`);
       }
@@ -793,7 +784,15 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(soloHost, now)
       : { persona: soloHost, hostSpeech: null };
-    const rawScript = await dj.generateProgrammeOutro({ persona: speechOwner.persona, ...common });
+    let rawScript: string;
+    try {
+      rawScript = await dj.generateProgrammeOutro({ persona: speechOwner.persona, ...common });
+    } catch (err) {
+      rawScript = isRussianPersona(speechOwner.persona)
+        ? 'Спасибо, что были с нами в этом совместном эфире.'
+        : 'Thank you for joining us for this show together.';
+      queue.log('error', `Programme outro generation failed — airing host fallback: ${(err as Error).message}`);
+    }
     const needsCta = !session.programmeCtaQueued();
     const cleanScript = stripEpisodeCta(rawScript);
     const isSpeakable = !standInToken(cleanScript);

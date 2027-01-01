@@ -72,6 +72,15 @@ interface ProgrammeEpisode {
   episodeBrief?: EpisodeBrief;
   beats?: Record<string, boolean>;
   introAiredAt: string | null;
+  outroArmedAt?: string | null;
+  outroAiredAt?: string | null;
+  outroEndsAt?: string | null;
+  finalTrack?: {
+    id: string | null;
+    title: string | null;
+    artist: string | null;
+  } | null;
+  finalTrackEndedAt?: string | null;
   ctaQueuedAt?: string;
 }
 
@@ -526,6 +535,16 @@ export async function maybeRoll(ctx: SessionContext): Promise<Session> {
   const nextKey = sessionKeyFor(ctx);
   const aged = Date.now() - new Date(_session.startedAt).getTime() > MAX_SESSION_MS;
   const at = contextDate(ctx);
+  const finalTrackBarrier = programmeFinalTrackBarrier();
+  if (finalTrackBarrier.pending && nextKey !== _session.key) {
+    logEvent('programme.finalTrack.wait', {
+      sessionId: _session.id,
+      nextKey,
+      reason: finalTrackBarrier.reason,
+      phase: finalTrackBarrier.phase,
+    });
+    return _session;
+  }
   // A look-ahead context has already advanced ownership; an older caller must
   // not reset it simply because continuity cannot run backwards.
   if (!aged && rollIsBackward(at, _session.ctxAt)) return _session;
@@ -949,7 +968,113 @@ export function markProgrammeBeat(beat: string) {
   if (!_session?.programme) return;
   _session.programme.beats = _session.programme.beats || {};
   _session.programme.beats[beat] = true;
+  if (beat === 'outro' && !_session.programme.outroArmedAt) {
+    _session.programme.outroArmedAt = new Date().toISOString();
+  }
   schedulePersist();
+}
+
+export function clearProgrammeBeat(beat: string) {
+  if (!_session?.programme?.beats) return;
+  delete _session.programme.beats[beat];
+  if (beat === 'outro') {
+    delete _session.programme.outroArmedAt;
+    delete _session.programme.outroAiredAt;
+    delete _session.programme.outroEndsAt;
+    delete _session.programme.finalTrack;
+    delete _session.programme.finalTrackEndedAt;
+  }
+  schedulePersist();
+}
+
+export const PROGRAMME_FINAL_TRACK_WATCHDOG_MS = 2 * 60 * 60 * 1000;
+
+export interface ProgrammeFinalTrackBarrier {
+  pending: boolean;
+  watchdog: boolean;
+  phase: 'none' | 'outro-pending' | 'outro-airing' | 'final-track' | 'complete';
+  reason: string | null;
+  armedAt: number | null;
+  waitsUntil: number | null;
+}
+
+export function programmeFinalTrackBarrier(now = Date.now()): ProgrammeFinalTrackBarrier {
+  const prog = _session?.programme;
+  if (!prog?.beats?.outro || !prog.outroArmedAt) {
+    return { pending: false, watchdog: false, phase: 'none', reason: null, armedAt: null, waitsUntil: null };
+  }
+  const armedAt = Date.parse(prog.outroArmedAt || '') || now;
+  const waitsUntil = prog.outroEndsAt ? Date.parse(prog.outroEndsAt) : null;
+  if (now - armedAt >= PROGRAMME_FINAL_TRACK_WATCHDOG_MS) {
+    return {
+      pending: false,
+      watchdog: true,
+      phase: prog.finalTrackEndedAt ? 'complete' : 'final-track',
+      reason: 'emergency-watchdog',
+      armedAt,
+      waitsUntil,
+    };
+  }
+  if (prog.finalTrackEndedAt && (waitsUntil == null || waitsUntil <= now)) {
+    return { pending: false, watchdog: false, phase: 'complete', reason: null, armedAt, waitsUntil };
+  }
+  if (!prog.outroAiredAt) {
+    return {
+      pending: true, watchdog: false, phase: 'outro-pending',
+      reason: 'mandatory-outro-pending', armedAt, waitsUntil,
+    };
+  }
+  if (waitsUntil != null && waitsUntil > now) {
+    return {
+      pending: true, watchdog: false, phase: 'outro-airing',
+      reason: 'mandatory-outro-playing', armedAt, waitsUntil,
+    };
+  }
+  return {
+    pending: true, watchdog: false, phase: 'final-track',
+    reason: 'mandatory-final-track-pending', armedAt, waitsUntil,
+  };
+}
+
+export function markProgrammeOutroAired(
+  track: { id?: string | null; title?: string | null; artist?: string | null } | null,
+  durationMs: number,
+  airedAt: number | null,
+) {
+  const prog = _session?.programme;
+  if (!prog?.beats?.outro) return;
+  const start = airedAt ?? Date.now();
+  prog.outroAiredAt = new Date(start).toISOString();
+  prog.outroEndsAt = new Date(start + Math.max(0, durationMs || 0)).toISOString();
+  prog.finalTrack = track ? {
+    id: track.id ?? null,
+    title: track.title ?? null,
+    artist: track.artist ?? null,
+  } : null;
+  prog.finalTrackEndedAt = null;
+  schedulePersist();
+  logEvent('programme.outro.aired', {
+    track: prog.finalTrack,
+    airedAt: prog.outroAiredAt,
+    endsAt: prog.outroEndsAt,
+  });
+}
+
+export function markProgrammeFinalTrackEnded(
+  track: { id?: string | null; title?: string | null; artist?: string | null } | null,
+  endedAt = Date.now(),
+): boolean {
+  const prog = _session?.programme;
+  const expected = prog?.finalTrack;
+  if (!prog?.beats?.outro || !expected || !track) return false;
+  const matches = expected.id && track.id
+    ? expected.id === track.id
+    : expected.title === (track.title ?? null) && expected.artist === (track.artist ?? null);
+  if (!matches || prog.finalTrackEndedAt) return false;
+  prog.finalTrackEndedAt = new Date(endedAt).toISOString();
+  schedulePersist();
+  logEvent('programme.finalTrack.ended', { track: expected, endedAt: prog.finalTrackEndedAt });
+  return true;
 }
 
 // Soft continuation across an autonomous daypart/mood turnover: same session id

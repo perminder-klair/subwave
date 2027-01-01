@@ -78,6 +78,11 @@ router.get('/settings', requireAdmin, async (req, res) => {
       autoPick: queue.effectiveAutoPick(),
       pickerBusy: queue.pickerBusy,
       streamOnAir,
+      runtime: {
+        djBehaviour: {
+          trackLinkEvery: settings.get().djBehaviour?.trackLinkEvery,
+        },
+      },
       onAir,
       jingles: await jingles.list(),
       libraryStats: library.stats(),

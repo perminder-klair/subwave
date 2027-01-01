@@ -235,6 +235,7 @@ import {
   exchangeFirstVoiceInTime,
 } from './exchange-delivery-policy.js';
 import { awaitIntroRender, IntroRenderTracker } from './queue/intro-render.js';
+import { pendingTalkYieldsLink } from './track-link-priority.js';
 import { playSource } from './play-source-policy.js';
 import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
@@ -651,6 +652,11 @@ class Queue {
   _micHold: { holdId: string; path: string; before: QueueItem | null; pushed: boolean } | null = null;
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
   _handoffGenerationTimer: NodeJS.Timeout | null = null;
+  _programmeBoundaryTimer: NodeJS.Timeout | null = null;
+  _programmeBoundaryActions = new Map<string, {
+    label: string;
+    action: () => void | Promise<void>;
+  }>();
   _lengthDropped = new WeakSet<QueueItem>();
   _renderBlend = stemBlend.maybeRenderBlend;
   _pickStems = pickStems.maybeSeparateAtPick;
@@ -762,6 +768,63 @@ class Queue {
     }
     if (dropped) this.persist();
     return dropped;
+  }
+
+  deferAfterProgrammeFinalTrack(
+    key: string,
+    label: string,
+    action: () => void | Promise<void>,
+  ): boolean {
+    const barrier = session.programmeFinalTrackBarrier();
+    if (!barrier.pending) {
+      if (barrier.watchdog) {
+        this.log('error', `${label} released by emergency programme watchdog (${barrier.phase})`);
+      }
+      return false;
+    }
+    this._programmeBoundaryActions.set(key, { label, action });
+    this.log(
+      'scheduler',
+      `Deferred ${label} — ${barrier.reason}; final track must finish naturally before ${label}`,
+      { reason: barrier.reason, phase: barrier.phase },
+    );
+    this.releaseProgrammeBoundaryActions();
+    return true;
+  }
+
+  releaseProgrammeBoundaryActions() {
+    if (!this._programmeBoundaryActions.size) return;
+    if (this._programmeBoundaryTimer) clearTimeout(this._programmeBoundaryTimer);
+    this._programmeBoundaryTimer = null;
+    const barrier = session.programmeFinalTrackBarrier();
+    if (barrier.pending) {
+      const watchdogAt = (barrier.armedAt ?? Date.now())
+        + session.PROGRAMME_FINAL_TRACK_WATCHDOG_MS;
+      const wakeAt = Math.min(
+        watchdogAt,
+        barrier.waitsUntil ?? Number.POSITIVE_INFINITY,
+      );
+      if (Number.isFinite(wakeAt)) {
+        this._programmeBoundaryTimer = setTimeout(
+          () => this.releaseProgrammeBoundaryActions(),
+          Math.max(0, wakeAt - Date.now()),
+        );
+        this._programmeBoundaryTimer.unref();
+      }
+      return;
+    }
+    const actions = [...this._programmeBoundaryActions.values()];
+    this._programmeBoundaryActions.clear();
+    for (const { label, action } of actions) {
+      if (barrier.watchdog) {
+        this.log('error', `Executing ${label} under emergency programme watchdog`);
+      } else {
+        this.log('scheduler', `${label} released — outro complete and final track ended naturally`);
+      }
+      void Promise.resolve(action()).catch(err => {
+        this.log('error', `${label} after programme barrier failed: ${(err as Error).message}`);
+      });
+    }
   }
 
   armHandoffBoundaryFallback(p: PendingVoice) {
@@ -2259,6 +2322,10 @@ class Queue {
     maxDurationSec: number | null,
   ): showBoundary.BoundaryCut | null {
     if (item.requestedBy) return null;
+    if (this.mustFinishProgrammeTrackNaturally(item, durSec, trim)) {
+      this.log('mix', `show boundary fade withheld for programme final track "${item.track.title}" — natural completion is mandatory`);
+      return null;
+    }
     // The running-order clock's fade-start for this item: the same forecast
     // /state publishes, with each seam's overlap taken off and the bed counted.
     // The drain only asks about its first unsent item, so nothing unsent is
@@ -2294,6 +2361,22 @@ class Queue {
       this.log('mix', `show boundary fade: "${item.track.title}" cued out at ${cut.cueOutSec}s — it would have run ${Math.round(cut.overshootSec)}s into the next show`);
     }
     return cut;
+  }
+
+  mustFinishProgrammeTrackNaturally(
+    item: QueueItem,
+    durSec: number,
+    trim: { cueInSec: number | null; cueOutSec: number | null },
+  ): boolean {
+    const airsInSec = this.airForecastSec(item);
+    if (airsInSec == null || !Number.isFinite(durSec) || durSec <= 0) return false;
+    const startMs = Date.now() + airsInSec * 1000;
+    const show = settings.resolveActiveShow(new Date(startMs));
+    if (!show?.programme) return false;
+    const playable = playableDurationSec(durSec, trim.cueOutSec, trim.cueInSec);
+    if (playable == null || playable <= 0) return false;
+    const boundaryMs = showBoundary.nextShowBoundaryMs(startMs, playable);
+    return boundaryMs != null && startMs + playable * 1000 > boundaryMs;
   }
 
   // Stamp (or un-stamp) an armed boundary cut on the item, and return the cue
@@ -2655,11 +2738,7 @@ class Queue {
         if (!micHoldInserted && !pauseTalkInserted) await this.maybePushBed(item);
         if (await this.dropAboveCeiling(item)) continue;
 
-        const lengthLimits = settings.effectiveTrackLengthLimits();
-        const maxDurationSec = item.requestedBy ? null : lengthLimits.playbackMaxSec;
         const itemDurSec = knownDurationSec(item.track);
-        const cappedExit = !!(maxDurationSec && itemDurSec > maxDurationSec);
-
         // Dead-air trim: cut the near-silent head/tail off this track so a bad
         // rip's leading blank doesn't air as silence. Resolved through the
         // policy module, never inlined — the auto.m3u rewrite asks the same
@@ -2669,6 +2748,15 @@ class Queue {
         // Resolved HERE, above the stem-blend attempt, because the blend is
         // rendered FROM the two regions the trim can remove and has to be told.
         const trim = silenceTrim.resolveSilenceTrim(item.track);
+        const naturalFinalTrack = this.mustFinishProgrammeTrackNaturally(item, itemDurSec, trim);
+        const lengthLimits = settings.effectiveTrackLengthLimits();
+        const maxDurationSec = item.requestedBy || naturalFinalTrack
+          ? null
+          : lengthLimits.playbackMaxSec;
+        const cappedExit = !!(maxDurationSec && itemDurSec > maxDurationSec);
+        if (naturalFinalTrack) {
+          this.log('mix', `track-length cap withheld for programme final track "${item.track.title}" — natural completion is mandatory`);
+        }
 
         // Show-boundary fade (#1574): a show built on 20-30 minute material
         // picks one last track minutes before its slot ends and is still
@@ -3431,6 +3519,13 @@ class Queue {
       // confirms that it reached listeners. A multi-line handoff settles on
       // its final line only.
       if (kind === 'handoff' && settlesHandoff) session.markHandoffAired();
+      if (kind === 'programme-outro' && settlesHandoff) {
+        const airConfirmed = airedAt != null || !markerFilePresent();
+        if (airConfirmed) {
+          session.markProgrammeOutroAired(this.current?.track ?? null, handoff.clipMs, airedAt);
+          this.releaseProgrammeBoundaryActions();
+        }
+      }
       // The clip's length rides along so a player can tell when the words end
       // (the app's lock-screen "on the mic" window, #1848) — the same figure
       // notifySpoken publishes below.
@@ -3679,7 +3774,9 @@ class Queue {
           wavPath: l.wavPath,
           persona: l.persona,
           meta: {},
-          settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
+          settlesHandoff: (kind === 'handoff' || kind === 'programme-outro')
+            ? index === rendered.length - 1
+            : undefined,
         })),
         {
           exchange: true,
@@ -3695,7 +3792,9 @@ class Queue {
     }
     const segs: SegmentDesc[] = rendered.map((l, index) => ({
       ...exchangeSegment(l, kind),
-      settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
+      settlesHandoff: (kind === 'handoff' || kind === 'programme-outro')
+        ? index === rendered.length - 1
+        : undefined,
     }));
     // An operator's segment or skill rides the exchange's first line.
     segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
@@ -4336,12 +4435,15 @@ class Queue {
       // Banter, programme-feature, and programme-outro are time-sensitive and
       // lose track context if deferred behind pre-queued track links; yield an
       // ordinary link (never a listener request intro) so the segment airs now.
-      const isTimeSensitive = p.kind === 'banter' || p.kind === 'programme-feature' || p.kind === 'programme-outro';
-      if (isTimeSensitive && incoming && incoming.introKind === 'link') {
+      if (pendingTalkYieldsLink(p.kind) && incoming && incoming.introKind === 'link') {
         incoming.introScript = null;
         incoming.introWav = null;
         incoming.introAired = true;
-        this.log('scheduler', `Yielding track link on this boundary to ${p.kind}`);
+        this.log('scheduler', `Yielding track link on this boundary to mandatory ${p.kind}`);
+        webhooks.notify('dj.link', {
+          aired: false,
+          skipReason: `mandatory-${p.kind}`,
+        });
       } else {
         this.log('scheduler',
           `Holding ${p.kind} — the track's own ${KIND_LABEL[incoming!.introKind || 'dj-speak'] || 'intro'} takes this boundary`);
@@ -5504,6 +5606,10 @@ class Queue {
     const outgoingPrev = this.current
       ? { track: this.current.track, startedAt: this.current.startedAt }
       : null;
+    if (outgoingPrev?.track && session.markProgrammeFinalTrackEnded(outgoingPrev.track)) {
+      this.log('scheduler', 'Programme final track completed naturally — boundary may now proceed');
+      this.releaseProgrammeBoundaryActions();
+    }
 
     // Roll previous current into history
     if (this.current) {
@@ -6016,14 +6122,17 @@ class Queue {
         wantLink = true;
       }
     }
-    // A boundary that carries the track's own line cannot carry boundary-
-    // deferred speech too (airPendingVoice holds for any boundary with a track
-    // line), so the boundary this link would take belongs to whoever is
-    // already waiting: an ident, banter, a feature or the sign-off. And in the
-    // run-up to the outro minute it belongs to the sign-off itself. Skip the
-    // link in both cases; the cadence re-arms on the next pick.
-    if (wantLink && (this.pendingVoiceTalk() || this.outroZoneNow())) {
+    // The track link owns its track seam unless a mandatory programme
+    // intro/outro or atomic handoff is already waiting. Optional idents,
+    // banter and features cannot suppress a due link.
+    const pending = this.pendingVoiceTalk();
+    if (wantLink && pending && pendingTalkYieldsLink(pending.kind)) {
       wantLink = false;
+      this.log('scheduler', `Track link deferred to ${pending.kind} — mandatory boundary speech owns this seam`);
+      webhooks.notify('dj.link', {
+        aired: false,
+        skipReason: `mandatory-${pending.kind}`,
+      });
     }
     this.pickerBusy = true;
     (async () => {

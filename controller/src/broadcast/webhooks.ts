@@ -29,15 +29,21 @@ export interface DjExchangeTurn {
 export function djExchangePayload(lines: readonly DjExchangeLine[], kind: string): {
   text: string;
   kind: string;
+  aired: boolean;
+  skipReason: null;
   turns?: DjExchangeTurn[];
 } {
   const text = lines.map(line => `${line.persona?.name || 'DJ'}: ${line.text}`).join('\n');
   const speakers = new Set(lines.map(line => line.persona?.id || line.persona?.name).filter(Boolean));
-  if (lines.length < 2 || speakers.size < 2) return { text, kind };
+  if (lines.length < 2 || speakers.size < 2) {
+    return { text, kind, aired: true, skipReason: null };
+  }
 
   return {
     text,
     kind,
+    aired: true,
+    skipReason: null,
     turns: lines.map((line, position) => {
       const clean = normalizeForDisplay(String(line.text ?? ''))
         .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');

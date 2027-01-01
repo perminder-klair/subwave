@@ -361,6 +361,20 @@ evidence actually establishes them. Normalisation must leave at least four
 turns and two speakers or the exchange stands down. Queue placement still owns
 one atomic exchange, one measured duration and one per-line post-air event.
 
+At a programme's scheduled end, the closing sequence is a barrier, not a
+best-effort show fade. The controller pre-arms the mandatory programme outro
+five minutes early, renders it before the handover minute when possible, and
+requires it to reach a real air marker by the three-minute deadline. An
+unavailable structured exchange gets a localized solo host fallback, and the
+pending barrier survives restarts. After the outro airs, the confirmed final
+outgoing track must run to natural completion: a forecast-identified programme
+final track crossing the real show boundary is exempt from both the show fade
+and the ordinary `maxTrackSeconds` cut. Session roll, station switch and stream
+stop all wait for that track's natural end; their requests return deferred
+rather than cutting it. The two-hour emergency watchdog is the only fallback
+that releases a stuck barrier. Legacy programme outro beats without the armed
+outro marker retain the old handoff behaviour.
+
 Preparation runs with station voice off too because it can constrain music. It
 executes one configured data tool, behind its existing eight-second deadline,
 and bounds catalogue lookup to twelve seconds. Purpose-aware `skillEligible`

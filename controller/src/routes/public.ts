@@ -310,6 +310,8 @@ router.get('/now-playing', async (req, res) => {
         description: storedShowDescription(stationSettings, (ctx.activeShow as any).id),
       };
     }
+    const trackLinkEvery = Number(stationSettings.djBehaviour?.trackLinkEvery) || 0;
+    publicContext.djBehaviour = { trackLinkEvery };
     res.json({
       nowPlaying,
       context: publicContext,
@@ -320,6 +322,9 @@ router.get('/now-playing', async (req, res) => {
         station: stationSettings.station,
       },
       activeShow,
+      runtime: {
+        djBehaviour: { trackLinkEvery },
+      },
       session: s ? { id: s.id, kind: s.kind, startedAt: s.startedAt, show: s.show?.name || null } : null,
       listeners: stream.listeners,
       streamOnline: stream.online,
