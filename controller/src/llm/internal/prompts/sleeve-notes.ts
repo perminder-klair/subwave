@@ -170,6 +170,9 @@ export function musicalFactsFor(track: any): string[] {
   const sound = soundWords(trackAcoustics({
     bpm: read('bpm', null),
     musicalKey: read('musicalKey', null),
+    // Empty: soundWords() is read for `.measured` alone (the mood labels are
+    // deliberately left out, above), and the field is required by the type.
+    audioMoods: [],
     vocalRanges: track?.vocalRanges ?? rec?.vocalRanges ?? null,
     vocalRangesInvalid: track?.vocalRangesInvalid ?? rec?.vocalRangesInvalid,
     tailVocalRanges: track?.tailVocalRanges ?? rec?.tailVocalRanges ?? null,
