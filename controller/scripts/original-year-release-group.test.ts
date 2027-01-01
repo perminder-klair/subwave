@@ -38,7 +38,7 @@ beforeEach(() => {
   replies = [];
   seen = [];
   db.requireDb().exec(`DELETE FROM track_facet_status; DELETE FROM tracks; DELETE FROM album_year_lookup;`);
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     seen.push(url.pathname + url.search);
     const r = replies.shift();
