@@ -288,8 +288,9 @@ needs the station password.
   `cueInMs + elapsedMs` on the bars. For `play: "next"` they are a forecast
   until the track airs.
 - `peaks: null` with a `reason` (`not-measured`, `no-curve` or `too-short`)
-  means the station has no curve for this track: keep a stand-in. The curve
-  comes from the whole-file analysis pass, which is opt-in
+  means the station has no bars for this track: keep a stand-in. A track
+  measured as silence from end to end is `no-curve`, never a row of zeros. The
+  curve comes from the whole-file analysis pass, which is opt-in
   (`ANALYZE_WHOLE_FILE=1`), so on a station that has not run it every track
   answers `not-measured`. `404` means the track is not in the library.
 - The answer holds for the whole play. It carries an `ETag` and
