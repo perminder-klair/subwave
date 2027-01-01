@@ -68,8 +68,26 @@ async function untilHandoff(t: { mock: { timers: { tick: (ms: number) => void } 
   }
 }
 
-function clearHandoff() {
-  if (existsSync(config.liquidsoap.sayFile)) unlinkSync(config.liquidsoap.sayFile);
+async function consumeHandoff(): Promise<string | null> {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      if (!existsSync(config.liquidsoap.sayFile)) return null;
+      const uri = readFileSync(config.liquidsoap.sayFile, 'utf8');
+      unlinkSync(config.liquidsoap.sayFile);
+      return uri;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return null;
+      if (code !== 'EBUSY' && code !== 'EPERM') throw error;
+      // Windows keeps a file owned while waitForConsumed's async stat closes.
+      await flush();
+    }
+  }
+  throw new Error(`handoff stayed locked: ${config.liquidsoap.sayFile}`);
+}
+
+async function clearHandoff() {
+  await consumeHandoff();
 }
 
 test('the next line is handed over before the current one finishes', async t => {
@@ -78,7 +96,7 @@ test('the next line is handed over before the current one finishes', async t => 
   const second = join(STATE, 'second.wav');
   writeWav(first, 8000, 8000);
   writeWav(second, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
 
   const queued: { voiceId: string; clipMs: number; estimatedAirInMs: number }[] = [];
   const exchange = airVoiceExchange(config.liquidsoap.sayFile, [
@@ -100,7 +118,7 @@ test('the next line is handed over before the current one finishes', async t => 
 
   // poll_voice consumes the file. The next line must land straight away: the
   // first is still inside its playback hold (clip + lead-in + tail > 1s).
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   t.mock.timers.tick(150);   // the handoff reader's 100 ms consumption poll
   await flush();
 
@@ -120,7 +138,7 @@ test('the next line is handed over before the current one finishes', async t => 
   assert.equal(handoffs[1]!.clipMs, 1000);
   assert.equal(voiceBusy(), true, 'one reservation covers the whole conversation');
 
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   t.mock.timers.tick(10_000);
   await flush();
   assert.equal(voiceBusy(), false, 'the lock is released after the last line');
@@ -133,7 +151,7 @@ test('streamed transport publishes the opener before a later render resolves', a
   const second = join(STATE, 'stream-second.wav');
   writeWav(first, 8000, 8000);
   writeWav(second, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
   let releaseSecond: (value: { wavPath: string; text: string; gainDb: number }) => void = () => {};
   const secondRender = new Promise<{ wavPath: string; text: string; gainDb: number }>(
     resolve => { releaseSecond = resolve; },
@@ -149,12 +167,12 @@ test('streamed transport publishes the opener before a later render resolves', a
   assert.equal(voiceBusy(), true, 'one reservation owns the growing exchange');
 
   releaseSecond({ wavPath: second, text: 'Answering voice.', gainDb: -3 });
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   await untilHandoff(t);
   const continuation = readFileSync(config.liquidsoap.sayFile, 'utf8');
   assert.match(continuation, /stream-second\.wav/);
   assert.match(continuation, /subwave_exchange_gap="true"/);
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   const handoffs = await exchange;
   assert.ok(handoffs[0] && handoffs[1], 'render order and handoff order are both preserved');
   t.mock.timers.tick(10_000);
@@ -169,7 +187,7 @@ test('a render that misses the refill window is not queued after a gap', async t
   const second = join(STATE, 'late-second.wav');
   writeWav(first, 8000, 8000);
   writeWav(second, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
   let releaseSecond: (value: { wavPath: string; text: string; gainDb: number }) => void = () => {};
   const late = new Promise<{ wavPath: string; text: string; gainDb: number }>(
     resolve => { releaseSecond = resolve; },
@@ -181,7 +199,7 @@ test('a render that misses the refill window is not queued after a gap', async t
   ], { onWriteError: err => errors.push(err) });
   await untilHandoff(t);
   assert.match(readFileSync(config.liquidsoap.sayFile, 'utf8'), /late-first\.wav/);
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   t.mock.timers.tick(3_000);
   await flush();
   releaseSecond({ wavPath: second, text: 'Too late.', gainDb: 0 });
@@ -198,7 +216,7 @@ test('a later render rejection stops at the opener without an unhandled rejectio
   resetVoiceMarkers();
   const first = join(STATE, 'rejected-first.wav');
   writeWav(first, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
   const errors: unknown[] = [];
   const exchange = airVoiceExchangeStreaming(config.liquidsoap.sayFile, [
     Promise.resolve({ wavPath: first, text: 'Opening voice.', gainDb: 0 }),
@@ -206,7 +224,7 @@ test('a later render rejection stops at the opener without an unhandled rejectio
   ], { onWriteError: err => errors.push(err) });
   await untilHandoff(t);
   assert.match(readFileSync(config.liquidsoap.sayFile, 'utf8'), /rejected-first\.wav/);
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   const handoffs = await exchange;
   assert.ok(handoffs[0]);
   assert.equal(handoffs[1], null);
@@ -219,7 +237,7 @@ test('a boundary claimed mid-exchange drops the lines that have not landed', asy
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   const wav = join(STATE, 'gate.wav');
   writeWav(wav, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
 
   let checks = 0;
   const exchange = airVoiceExchange(config.liquidsoap.sayFile, [
@@ -229,7 +247,7 @@ test('a boundary claimed mid-exchange drops the lines that have not landed', asy
   ], { beforeWrite: () => ++checks === 1 });
   await flush();
 
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   t.mock.timers.tick(150);
   await flush();
 
@@ -257,10 +275,10 @@ function fakeMixer(durations: Map<string, number>) {
   const starts: number[] = [];
   return {
     starts,
-    step(now: number) {
+    async step(now: number) {
       if (existsSync(config.liquidsoap.sayFile)) {
-        const uri = readFileSync(config.liquidsoap.sayFile, 'utf8');
-        unlinkSync(config.liquidsoap.sayFile);
+        const uri = await consumeHandoff();
+        if (!uri) return;
         const voiceId = /subwave_voice="([^"]+)"/.exec(uri)![1];
         const wav = uri.slice(uri.lastIndexOf(':') + 1);
         const leadin = uri.includes('subwave_no_leadin="true"') ? EXCHANGE_GAP_MS : VOICE_LEADIN_MS;
@@ -286,7 +304,7 @@ test('short middle lines keep ordered air acknowledgements without a lead-in wor
   // length moves line 2's moment on air across every phase of that poll.
   for (const firstMs of [1000, 1100, 1200, 1300, 1400]) {
     resetVoiceMarkers();
-    clearHandoff();
+    await clearHandoff();
     // A mixer that has spoken before, so every line waits for its marker.
     writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: 'earlier', startedAt: Date.now() / 1000 }));
     const durations = new Map<string, number>();
@@ -312,7 +330,7 @@ test('short middle lines keep ordered air acknowledgements without a lead-in wor
     for (let ms = 0; ms < 6_000; ms += 25) {
       t.mock.timers.tick(25);
       await flush();
-      mixer.step(Date.now());
+      await mixer.step(Date.now());
       await flush();
     }
     assert.equal(delivered ? (delivered as (unknown | null)[]).filter(Boolean).length : 0, 3,
@@ -335,7 +353,7 @@ test('every continuation skips the 800 ms lead-in and takes one short gap', asyn
   writeWav(short, 2400, 8000);   // 0.3 s
   const notAWav = join(STATE, 'missing.wav'); // unmeasurable: its length is only an estimate
   writeFileSync(notAWav, 'not audio');
-  clearHandoff();
+  await clearHandoff();
   const uris: string[] = [];
   const exchange = airVoiceExchange(config.liquidsoap.sayFile, [
     { wavPath: long, text: 'One.', gainDb: 0 },
@@ -347,8 +365,7 @@ test('every continuation skips the 800 ms lead-in and takes one short gap', asyn
   await flush();
   for (let i = 0; i < 5; i++) {
     await untilHandoff(t);
-    uris.push(readFileSync(config.liquidsoap.sayFile, 'utf8'));
-    unlinkSync(config.liquidsoap.sayFile);
+    uris.push((await consumeHandoff())!);
   }
   await exchange;
   assert.deepEqual(
@@ -371,7 +388,7 @@ test('an unconsumed handoff stops the exchange without overwriting a turn', asyn
   const second = join(STATE, 'stalled-second.wav');
   writeWav(first, 8000, 8000);
   writeWav(second, 8000, 8000);
-  clearHandoff();
+  await clearHandoff();
   const exchange = airVoiceExchange(config.liquidsoap.sayFile, [
     { wavPath: first, text: 'The host opens.', gainDb: 0 },
     { wavPath: second, text: 'The guest answers.', gainDb: 0 },
@@ -390,7 +407,7 @@ test('an unconsumed handoff stops the exchange without overwriting a turn', asyn
   assert.doesNotMatch(uri, /stalled-second/, 'the later line is not queued out of order');
   assert.ok(handoffs[0]);
   assert.equal(handoffs[1], null);
-  unlinkSync(config.liquidsoap.sayFile);
+  await consumeHandoff();
   t.mock.timers.tick(3_000);
   await flush();
   assert.equal(voiceBusy(), false, 'only the landed opener holds the chain');
