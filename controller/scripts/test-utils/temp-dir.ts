@@ -54,5 +54,21 @@ export async function removeTempDir(directory: string, timeoutMs = 5_000): Promi
     }
     await sleep(1);
   }
-  rmSync(directory, { recursive: true, force: true });
+  for (;;) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        !['EBUSY', 'EPERM', 'EACCES'].includes(code || '')
+        || Date.now() >= deadline
+      ) throw error;
+      // Windows can briefly retain a directory or database file after the last
+      // reported fs request has completed. Retry the same bounded cleanup
+      // instead of failing a passing test or leaving the next run with stale
+      // state.
+      await sleep(10);
+    }
+  }
 }

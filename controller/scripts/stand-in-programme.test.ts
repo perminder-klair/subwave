@@ -23,6 +23,7 @@ delete process.env.ADMIN_PASS;
 const settings = await import('../src/settings.js');
 const session = await import('../src/broadcast/session.js');
 const programme = await import('../src/broadcast/programme.js');
+const library = await import('../src/music/library.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { primaryLeg } = await import('../src/llm/internal/provider/legs.js');
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
@@ -101,6 +102,7 @@ after(async () => {
   queue.senderBusy = false;
   await http.close();
   await new Promise(resolve => setTimeout(resolve, 1_100));
+  library.shutdown();
   await removeTempDir(root);
 });
 

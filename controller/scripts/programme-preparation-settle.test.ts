@@ -16,6 +16,7 @@ process.env.STATE_DIR = root;
 const settings = await import('../src/settings.js');
 const session = await import('../src/broadcast/session.js');
 const programme = await import('../src/broadcast/programme.js');
+const library = await import('../src/music/library.js');
 const { showPreparation, preparationPlanStamp, preparedPlanAngle } = await import('../src/broadcast/show-preparation.js');
 const { runPersonaHandoff } = await import('../src/broadcast/dj-agent.js');
 const registry = await import('../src/skills/registry.js');
@@ -24,7 +25,10 @@ const { handoffGreetingPrompt } = await import('../src/llm/internal/prompts/scri
 const { buildContextLines } = await import('../src/llm/internal/prompts/context.js');
 const { introTask, exchangeContextLines } = await import('../src/llm/internal/prompts/programme.js');
 const { NO_SUBJECT_LINE, namedSubjectLine } = await import('../src/broadcast/preparation-subject-wording.js');
-after(() => removeTempDir(root));
+after(() => {
+  library.shutdown();
+  return removeTempDir(root);
+});
 
 type PlanDeps = NonNullable<Parameters<typeof programme.prepareBoundaryPlan>[1]>;
 type Plan = Awaited<ReturnType<NonNullable<PlanDeps['generateProgrammePlan']>>>;

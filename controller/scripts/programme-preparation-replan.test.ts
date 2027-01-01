@@ -17,8 +17,12 @@ const settings = await import('../src/settings.js');
 const session = await import('../src/broadcast/session.js');
 const programme = await import('../src/broadcast/programme.js');
 const scheduler = await import('../src/broadcast/scheduler.js');
+const library = await import('../src/music/library.js');
 const { getFullContext } = await import('../src/context.js');
-after(() => removeTempDir(root));
+after(() => {
+  library.shutdown();
+  return removeTempDir(root);
+});
 
 type PlanDeps = NonNullable<Parameters<typeof programme.prepareBoundaryPlan>[1]>;
 
