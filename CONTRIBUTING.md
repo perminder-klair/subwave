@@ -64,6 +64,23 @@ Open an issue with:
 - Don't commit secrets. `.env` files are gitignored; update the `.env.example`
   files instead when you add config.
 
+## AI-assisted pull requests
+
+Using AI to write code is fine here. You are still the author, so:
+
+- **Say so.** If AI wrote most of the change, add a line to the description
+  naming the tool.
+- **Understand it.** Read the whole diff before you open the PR, and be ready to
+  explain why it works. Answer review questions yourself rather than pasting
+  them into a tool and posting the reply.
+- **Run it.** If the change affects what a station does, try it on a running one
+  and say what you saw under "How tested". Passing tests are not enough. If you
+  don't have the hardware or the service it needs, say what you couldn't test.
+- **Keep to three open PRs at a time.** Review is the slow part, so wait for some
+  to be merged or closed before opening more.
+
+PRs that skip these may be closed without a full review.
+
 ## Commit messages
 
 We use [Conventional Commits](https://www.conventionalcommits.org/) so
