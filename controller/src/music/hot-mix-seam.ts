@@ -33,6 +33,12 @@
 // incoming track's own beat, so an incoming tempo folded an octave would put
 // its first hard kick off the cut, and is refused too.
 //
+// The search never passes over a long part to reach a bar line. A part the fit
+// split off can come without one (fitted-grid-policy.ts trustedBarSegments), and the
+// latest trusted downbeat is then before it: a track whose long second half is
+// held would be cut minutes early. Past EXIT_MAX_BARS left unplayed with such a
+// part in them, the seam is refused and the safe transition plays the track out.
+//
 // Timelines. Liquidsoap stretches by OUTPUT seconds since the track started
 // (the factor is a function of what the stretch has emitted, never of input
 // time, which soundtouch reads ahead). An outgoing track that was itself the
@@ -61,6 +67,11 @@ export const GLIDE_SEC = 16;
 // The incoming track's first usable downbeat must come within this of where
 // it would otherwise start: past it the seam would skip the record's opening.
 export const IN_DOWNBEAT_MAX_SEC = 30;
+// The most an exit may leave unplayed after its cut, to the outgoing track's
+// effective end, in its own bars: a 64-bar outro left 8 bars after its kick.
+// Every phrase exit keeps to it (phrase-mix-policy.ts); the search, where the
+// cut would pass over a part with no bar line (header).
+export const EXIT_MAX_BARS = 56;
 // A grid whose median beat residual is past this times no seam (header).
 export const MAX_RESIDUAL_MS = 25;
 // A segment's period must agree with the track's tempo to within this.
@@ -301,6 +312,11 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
         end = { tempo: round(q, 6), fromSec: round(fromSec, 4), rampSec: round(rampOut, 4) };
       } else if (outAt(startProfile, relD) < startDoneOut) {
         break;
+      }
+      const cut = D + overlapSrc;
+      if (!win && aEnd - cut > (EXIT_MAX_BARS + 1) * aBar * pA
+        && input.a.segments.some((s) => s.downbeatMs == null && s.beats >= 8 && segStart(s) >= cut - pA && segStart(s) < aEnd)) {
+        return { ok: false, reason: `the cut would leave ${Math.round(aEnd - cut)}s of the outgoing track unplayed, past a part with no trusted bar line` };
       }
       // The incoming track must outlast the hold and the glide.
       const bNeedsSrc = leadSec * r + GLIDE_SEC;

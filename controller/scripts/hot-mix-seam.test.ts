@@ -328,3 +328,22 @@ test('a phrase window the grids do not hold is no windowed seam', () => {
   assert.equal(half.ok, false);
   assert.match((half as { reason: string }).reason, /octave/);
 });
+
+test('a cut never passes over a long part with no bar line; a short one is left behind', () => {
+  // 120 BPM: a trusted body of 400 beats (200 s), then a part the fit split off.
+  const plan = (rest: number, downbeatMs: number | null) => planHotMixSeam({
+    stepPct: 3, overlapBeats: 64,
+    a: {
+      segments: [{ anchorMs: 0, periodUs: 500_000, beats: 400, downbeatMs: 0 }, { anchorMs: 201_000, periodUs: 500_000, beats: rest, downbeatMs }],
+      beatsPerBar: 4, bpm: 120, cueInSec: 0, endSec: 201 + rest / 2, start: null,
+    },
+    b: { segments: [{ anchorMs: 0, periodUs: 500_000, beats: 600, downbeatMs: 0 }], beatsPerBar: 4, bpm: 120, cueInSec: 0, durationSec: 300 },
+  });
+  const long = plan(300, null);
+  assert.ok(!long.ok);
+  assert.match(long.reason, /leave 151s of the outgoing track unplayed, past a part with no trusted bar line/);
+  const short = plan(100, null);
+  assert.ok(short.ok && short.plan.outCueSec === 200, 'an outro of 25 bars is left, as a DJ would');
+  const placed = plan(300, 201_000);
+  assert.ok(placed.ok && placed.plan.outCueSec === 351, 'with its bar line the long part is played and mixed out of');
+});

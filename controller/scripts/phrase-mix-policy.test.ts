@@ -12,7 +12,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ENTRY_MAX_BARS, EXIT_MAX_BARS, planPhraseWindow, type PhraseInput, type PhraseSide } from '../src/music/phrase-mix-policy.js';
+import { ENTRY_MAX_BARS, planPhraseWindow, type PhraseInput, type PhraseSide } from '../src/music/phrase-mix-policy.js';
+import { EXIT_MAX_BARS } from '../src/music/hot-mix-seam.js';
 import { rawFullBars, structurePoints, type StructurePoints } from '../src/music/structure-policy.js';
 
 // Four-beat bars at 120 BPM (2 s), bar 1 at 0.5 s: bar k starts at 0.5 + 2(k-1).
