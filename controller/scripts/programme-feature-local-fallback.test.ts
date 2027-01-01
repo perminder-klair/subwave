@@ -140,7 +140,7 @@ beforeEach(async () => {
 after(() => removeTempDir(root));
 
 for (const kind of kinds) {
-  test(`${kind} stands down when web evidence is absent`, async t => {
+  test(`${kind} falls back to local programme evidence when web evidence is absent`, async t => {
     await configure(kind);
     capability(kind, () => ({
       found: false,
@@ -162,15 +162,16 @@ for (const kind of kinds) {
       meta: { trackId: 'current', title: 'Трек current', artist: 'Группа Тест' },
     });
 
+    acceptedSpeech(t);
     await programme.featureTick(queue, ctx);
 
-    assert.equal(calls(), 0);
-    assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+    assert.ok(calls() >= 1);
+    assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
     assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'no_data'));
   });
 }
 
-test('a source failure stands down and is still observable', async t => {
+test('a source failure falls back locally and is still observable', async t => {
   const kind = kinds[0];
   await configure(kind);
   capability(kind, () => { throw new Error('search provider offline'); });
@@ -181,10 +182,11 @@ test('a source failure stands down and is still observable', async t => {
   });
   const ctx = await startEpisode();
 
+  acceptedSpeech(t);
   await programme.featureTick(queue, ctx);
 
-  assert.equal(calls(), 0);
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.ok(calls() >= 1);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
   assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure'));
 });
 
@@ -200,29 +202,31 @@ test('a not-ready web source stands down without calling its tool', async t => {
   const calls = stubModel(t, { reason: 'Локальная замена ключу.', air: true, text: 'Очередь даёт проверяемый локальный контекст.', sfx: null });
   const ctx = await startEpisode();
 
+  acceptedSpeech(t);
   await programme.featureTick(queue, ctx);
 
   assert.equal(toolCalls, 0);
-  assert.equal(calls(), 0);
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.ok(calls() >= 1);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
   assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'source_failure'));
 });
 
-test('no local data keeps the programme beat pending', async t => {
+test('no external data still uses the programme topic as local evidence', async t => {
   const kind = kinds[0];
   await configure(kind);
   capability(kind, () => ({ found: false, webAnswer: null, webSources: [] }));
   const calls = stubModel(t, { reason: 'unreachable', air: true, text: 'No.', sfx: null });
   const ctx = await startEpisode();
 
+  acceptedSpeech(t);
   await programme.featureTick(queue, ctx);
 
-  assert.equal(calls(), 0);
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.ok(calls() >= 1);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
   assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'no_data'));
 });
 
-test('a model standdown keeps the programme beat pending', async t => {
+test('a capability model standdown keeps a local feature on air', async t => {
   const kind = kinds[0];
   await configure(kind);
   capability(kind, () => ({ found: true, webAnswer: 'Проверенный факт.', webSources: ['Источник'] }));
@@ -230,9 +234,10 @@ test('a model standdown keeps the programme beat pending', async t => {
   stubModel(t, { reason: 'Недостаточно материала.', air: false, text: '', sfx: null });
   const ctx = await startEpisode();
 
+  acceptedSpeech(t);
   await programme.featureTick(queue, ctx);
 
-  assert.equal(session.getProgramme()?.beats?.['feature:0'], undefined);
+  assert.equal(session.getProgramme()?.beats?.['feature:0'], true);
   assert.ok(queue.djLog.some(entry => entry.meta?.reason === 'model_standdown'));
 });
 

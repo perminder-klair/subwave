@@ -16,6 +16,7 @@ writeFileSync(join(root, 'club-track-meta.json'), JSON.stringify({
 const settings = await import('../src/settings.js');
 const {
   EPISODE_CTA_CONFIG,
+  finalizeEpisodeIntroLines,
   finalizeEpisodeLines,
   finalizeEpisodeText,
   stripEpisodeCta,
@@ -56,6 +57,15 @@ try {
   );
   assert.equal(stripEpisodeCta('Пишите в чат лобби клуба. Остаётся вывод.'), 'Остаётся вывод.');
   assert.equal(stripEpisodeCta('That is the callback. Tell us what you think in the lobby chat.'), 'That is the callback.');
+  assert.deepEqual(finalizeEpisodeIntroLines([
+    { persona: host, text: 'Открываем программу.' },
+    { persona: guest, text: 'Вот вопрос выпуска.' },
+    { persona: host, text: 'Пишите в чат лобби клуба.' },
+  ], host).map(line => line.text), [
+    'Открываем программу.',
+    'Вот вопрос выпуска.',
+    EPISODE_CTA_CONFIG.ru.text,
+  ], 'a CTA-only closing host turn becomes the canonical intro CTA without breaking the exchange');
   const personaPrompt = settings.renderDjPrompt({
     id: 'host',
     name: 'Host',

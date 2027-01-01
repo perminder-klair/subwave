@@ -9,6 +9,49 @@ export function fallbackTextFor(requested: string, cloudCueFamily: string | null
   return text.replace(/\s*\[[^\]\r\n]{1,80}\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const LATIN_RU: Record<string, string> = {
+  a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х',
+  i: 'и', j: 'дж', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п',
+  q: 'к', r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', w: 'в', x: 'кс',
+  y: 'и', z: 'з',
+};
+
+// A Russian Piper voice cannot phonemize every Latin/IPA token that a cloud
+// model may produce. Rescues trade exact Latin spelling for a pronounceable
+// display-preserving script rather than crashing on a missing phoneme.
+export function piperSafeText(text: string, language?: unknown): string {
+  const clean = String(text || '')
+    .replace(/[ˈˌ]/g, '')
+    .replace(/aɪ/giu, 'ай')
+    .replace(/eɪ/giu, 'эй')
+    .replace(/oʊ/giu, 'оу')
+    .replace(/aʊ/giu, 'ау')
+    .replace(/ɔɪ/giu, 'ой')
+    .replace(/[ɪ]/g, 'и')
+    .replace(/[ʊ]/g, 'у')
+    .replace(/[əɐɑɒʌæ]/g, 'а')
+    .replace(/[ʃ]/g, 'ш')
+    .replace(/[ʒ]/g, 'ж')
+    .replace(/[θð]/g, 'т')
+    .replace(/[ŋ]/g, 'нг')
+    .replace(/[ɹɾ]/g, 'р')
+    .replace(/[ɡ]/g, 'г')
+    .trim();
+  if (!/^(?:russian|русск)/i.test(String(language || '').trim())) return clean;
+  return clean.replace(/\b[A-Za-z][A-Za-z'-]*\b/g, word => word
+    .split('')
+    .map(ch => {
+      if (ch === '-' || ch === "'") return ch;
+      const translated = LATIN_RU[ch.toLowerCase()];
+      return translated && ch === ch.toUpperCase()
+        ? translated.charAt(0).toUpperCase() + translated.slice(1)
+        : translated || ch;
+    })
+    .join(''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 // A voice slot the dispatcher can speak with: an engine plus an optional
 // persona-shaped override carrying the voice (and cloud provider).
 // `personaTts: null` on the hardcoded rungs is load-bearing: a cloud persona

@@ -17,7 +17,7 @@ const { completeProgrammeExchange } =
   await import('../src/broadcast/programme-exchange-policy.js');
 const { linkDeferredBy, pendingTalkYieldsLink } =
   await import('../src/broadcast/track-link-priority.js');
-const { exchangeDeliveryDeadline, PROGRAMME_OUTRO_BUDGET_MS } =
+const { exchangeDeliveryDeadline, PROGRAMME_INTRO_COMPLETE_BUDGET_MS, PROGRAMME_OUTRO_BUDGET_MS } =
   await import('../src/broadcast/exchange-delivery-policy.js');
 
 const host = { id: 'host', name: 'Host', language: 'en', soul: 'Warm host' };
@@ -81,6 +81,15 @@ test('programme outro owns an independent realistic delivery deadline', () => {
     PROGRAMME_OUTRO_BUDGET_MS,
   );
   assert.ok(PROGRAMME_OUTRO_BUDGET_MS > 45_000);
+});
+
+test('programme intro allows a co-hosted remote render and retry', () => {
+  const at = 1_000;
+  assert.equal(
+    exchangeDeliveryDeadline('programme-intro', at).completeByMs - at,
+    PROGRAMME_INTRO_COMPLETE_BUDGET_MS,
+  );
+  assert.ok(PROGRAMME_INTRO_COMPLETE_BUDGET_MS >= 120_000);
 });
 
 test('deferred switch waits for outro then natural final-track end', async () => {

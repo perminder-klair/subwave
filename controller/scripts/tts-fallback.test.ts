@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict';
 import {
-  configuredSlot, fallbackTextFor, orderedFallbacks, personaRescueSlot, sameTtsTarget, type RescueSlot,
+  configuredSlot, fallbackTextFor, orderedFallbacks, personaRescueSlot, piperSafeText, sameTtsTarget, type RescueSlot,
 } from '../src/audio/tts-fallback.js';
 
 const allUsable = () => true;
@@ -46,6 +46,11 @@ assert.equal(
   fallbackTextFor('cloud', 'fish-other', 'The [live] version stays labelled.'),
   'The [live] version stays labelled.',
   'non-S2.1 Fish models do not trigger cue stripping',
+);
+assert.equal(
+  piperSafeText('Первые ноты aɪ и Bluz. [pause]', 'Russian'),
+  'Первые ноты ай и Блуз. [паусе]',
+  'Russian Piper rescue replaces unsupported IPA and Latin phonemes',
 );
 // ---------------------------------------------------------------------------
 // Chain ordering. The chain is a list of SLOTS (engine + optional voice

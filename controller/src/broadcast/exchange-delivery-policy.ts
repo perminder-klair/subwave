@@ -2,7 +2,8 @@
 // spend most of it; queueing a fresh render late is not a recovery.
 
 export const EXCHANGE_COMPLETE_BUDGET_MS = 45_000;
-export const PROGRAMME_INTRO_FIRST_VOICE_BUDGET_MS = 25_000;
+export const PROGRAMME_INTRO_FIRST_VOICE_BUDGET_MS = 60_000;
+export const PROGRAMME_INTRO_COMPLETE_BUDGET_MS = 120_000;
 export const PROGRAMME_OUTRO_BUDGET_MS = 180_000;
 
 export interface ExchangeDeliveryDeadline {
@@ -22,7 +23,9 @@ export function exchangeDeliveryDeadline(
       : EXCHANGE_COMPLETE_BUDGET_MS;
   const completeBudgetMs = kind === 'programme-outro'
     ? PROGRAMME_OUTRO_BUDGET_MS
-    : EXCHANGE_COMPLETE_BUDGET_MS;
+    : kind === 'programme-intro'
+      ? PROGRAMME_INTRO_COMPLETE_BUDGET_MS
+      : EXCHANGE_COMPLETE_BUDGET_MS;
   return {
     triggeredAtMs,
     firstVoiceByMs: triggeredAtMs + firstVoiceBudgetMs,

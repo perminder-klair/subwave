@@ -13,7 +13,7 @@ import * as gemini from './gemini.js';
 import { normalizeForSpeech } from './speech-text.js';
 import { scrubCjkForSpeech } from './spoken-script-policy.js';
 import {
-  configuredSlot, fallbackTextFor, orderedFallbacks, personaRescueSlot, sameTtsTarget,
+  configuredSlot, fallbackTextFor, orderedFallbacks, personaRescueSlot, piperSafeText, sameTtsTarget,
   type RescueSlot, type TtsTarget,
 } from './tts-fallback.js';
 import { localizedPreviewText } from './preview-text.js';
@@ -483,7 +483,10 @@ export async function speak(
     cloudCueFamily,
     alsoSpeaks.length ? scrubCjkForSpeech(speakText, language) : speakText,
   );
-  const primaryText = primaryFellBack ? rescueText : speakText;
+  const primaryTextRaw = primaryFellBack ? rescueText : speakText;
+  const primaryText = primary === 'piper'
+    ? piperSafeText(primaryTextRaw, language)
+    : primaryTextRaw;
   // Persona soul rides to the cloud engine so delivery matches the writing
   // (#579), like `language` does for pronunciation (#558). DJ-voiced kinds only.
   // Cloud and Gemini consume the character; other engines ignore it.
@@ -541,7 +544,10 @@ export async function speak(
         // A rescue voice is voice identity only; keys stay station-wide. It
         // also takes no language mix: rescueText was judged by the primary
         // language alone, so the hint must be the one-language one.
-        const result = await speakWith(fallback, rescueText, { outPath, speedScale: scale, language, soul, voiceStyle }, slot.personaTts);
+        const fallbackInput = fallback === 'piper'
+          ? piperSafeText(rescueText, language)
+          : rescueText;
+        const result = await speakWith(fallback, fallbackInput, { outPath, speedScale: scale, language, soul, voiceStyle }, slot.personaTts);
         if (typeof result === 'string') await finishClip(result, kind);
         recordTts({
           ...callBase, engine: fallback, fellBack: true,

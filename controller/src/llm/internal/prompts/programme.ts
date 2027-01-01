@@ -410,10 +410,10 @@ export async function generateProgrammeExchange({
   const beatTask = isRu
     ? (beat === 'outro'
       ? `Финал программы «${show.name}»: 2–5 коротких живых реплик. Вернитесь к вопросу выпуска естественным выводом; отличайте свою оценку от того, что действительно известно. Не выдумывайте итог, гостей, встречи, цитаты или события.${nextShowName ? ` Коротко назовите следующую программу «${nextShowName}».` : ''} Содержательную часть заканчивает последний спикер; не обещайте дальнейший эфир.`
-      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу и естественно поставьте вопрос выпуска, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Без приветствий по времени суток.`)
+      : `Начало программы «${show.name}»: 2–5 живых реплик. Назовите программу, представьте ведущего и соведущего по именам и естественно поставьте вопрос выпуска, не перечисляя жанры и не обещая конкретные треки, студийные сюжеты или гостей. Без приветствий по времени суток.`)
     : (beat === 'outro'
       ? `The show is wrapping up in the next few minutes: sign the episode off together — quick, natural wrap and thanks between hosts, without repeating opening metaphors.${nextShowName ? ` "${nextShowName}" is up next; the host may give it a quick nod. Music keeps playing after.` : ' The broadcast pauses after this show — simply say goodbye until the next programme, never say music keeps playing or moves to another room or hall.'}`
-      : `This is the TOP of the show: the host welcomes listeners in and sets up what this episode is about; the guest(s) chip in as themselves. Tease what's coming without over-promising.`);
+      : `This is the TOP of the show: name the programme, introduce the host and co-host by name, and set up what this episode is about. The guest(s) chip in as themselves. Tease what's coming without over-promising.`);
 
   const system = exchangeSystem({ host, show, castBlock, beatTask });
 

@@ -27,8 +27,7 @@ import { isRussianPersona } from '../llm/internal/prompts/ru-speech-guard.js';
 import { buildProgrammeFeatureEvidence } from './programme-feature-context.js';
 import { resolveProgrammeFormat } from './programme-format.js';
 import { buildEpisodeBrief, episodeBriefIsCurrent, episodeBriefPrompt, type EpisodeBrief } from './episode-brief.js';
-import { finalizeEpisodeLines, finalizeEpisodeText, stripEpisodeCta } from './episode-cta.js';
-import { isSourceRubric } from '../skills/abstain-policy.js';
+import { episodeCtaCopy, finalizeEpisodeIntroLines, finalizeEpisodeLines, finalizeEpisodeText, stripEpisodeCta } from './episode-cta.js';
 import { completeProgrammeExchange } from './programme-exchange-policy.js';
 
 // How long after the intro aired the generic hourly time-check stays
@@ -409,6 +408,30 @@ function exchangeText(lines: { persona: { id?: string; name?: string }; text: st
     .join('\n');
 }
 
+function preparedProgrammeIntroLines(
+  show: { name: unknown; topic?: unknown },
+  plan: { angle?: unknown } | null,
+  host: Persona,
+  guests: Persona[],
+  episodeSubject: unknown,
+): { persona: Persona; text: string }[] {
+  const copy = episodeCtaCopy(host.language);
+  const subject = stripEpisodeCta(episodeSubject) || stripEpisodeCta(plan?.angle)
+    || stripEpisodeCta(show.topic) || (isRussianPersona(host) ? 'вопрос этого выпуска' : 'the episode question');
+  if (isRussianPersona(host)) {
+    return [
+      { persona: host, text: `Вы слушаете программу «${show.name}». С вами ${host.name}, рядом ${guests.map(g => g.name).join(', ')}.` },
+      { persona: guests[0], text: `Сегодня у нас в центре ${subject}.` },
+      { persona: host, text: copy.text },
+    ];
+  }
+  return [
+    { persona: host, text: `You are listening to "${show.name}". I am ${host.name}, joined by ${guests.map(g => g.name).join(', ')}.` },
+    { persona: guests[0], text: `Today we are exploring ${subject}.` },
+    { persona: host, text: copy.text },
+  ];
+}
+
 async function deliverProgrammeExchange(
   queue: QueueApi,
   lines: { persona: Persona; text: string }[],
@@ -450,33 +473,35 @@ export async function runIntro(
       recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
     };
     if (roster.guests.length && roster.host) {
+      const castNames = [roster.host, ...roster.guests].map(p => p.name);
+      const candidates: { persona: Persona; text: string }[][] = [];
       try {
         const rawLines = await generateProgrammeExchange({ beat: 'intro', host: roster.host, guests: roster.guests, ...common });
-        const castNames = [roster.host, ...roster.guests].map(p => p.name);
-        const lines = withoutStandIns<{ persona: Persona; text: string }>(
-          rawLines?.map((line: any) => ({ ...line, text: stripEpisodeCta(line.text) }))
-            .filter((line: any) => line.text) || [],
-          castNames,
+        const lines = finalizeEpisodeIntroLines(
+          withoutStandIns<{ persona: Persona; text: string }>(
+            rawLines || [],
+            castNames,
+          ),
+          roster.host,
         );
-        // streamLines: the show opens on the host's first line as soon as it is
-        // rendered, the rest of the dialog pipelining behind it — the atomic
-        // render of a five-line exchange put the first word minutes into the
-        // hour (queue.ts deliverExchangeStreaming).
-        const complete = lines && completeProgrammeExchange(lines, roster.host.id);
-        const delivery = complete ? await deliverProgrammeExchange(queue, lines, 'programme-intro', {
+        if (completeProgrammeExchange(lines, roster.host.id)) candidates.push(lines);
+      } catch (err) {
+        queue.log('error', `Programme intro generation failed, using prepared exchange: ${(err as Error).message}`);
+      }
+      candidates.push(preparedProgrammeIntroLines(show, plan, roster.host, roster.guests, opening.subject));
+      for (const lines of candidates) {
+        const delivery = await deliverProgrammeExchange(queue, lines, 'programme-intro', {
           castNames,
           minLines: 3,
           minSpeakers: 2,
           streamLines: true,
           triggeredAtMs,
-        }) : null;
-        if (delivery?.accepted) {
-          return exchangeText(lines, castNames);
-        }
-        if (delivery?.reason === 'deadline') return null;
-      } catch (err) {
-        queue.log('error', `Programme intro exchange failed, falling back solo: ${(err as Error).message}`);
+        });
+        if (delivery?.accepted) return exchangeText(lines, castNames);
+        if (delivery?.reason === 'boundary-taken' || delivery?.reason === 'host-stale') return null;
       }
+      queue.log('error', 'Programme intro exchange could not be delivered; leaving the mandatory beat pending for retry');
+      return null;
     }
     const soloHost = settings.getOnAirRoster(now).host;
     const speechOwner = automaticHostSpeech
@@ -646,16 +671,11 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           detail: run.reason, evidence: run.evidence || 'none',
         });
         if (run.outcome === 'placement_refused') return null;
-        if (isSourceRubric({ kind })) return null;
         // Skill stood down for want of usable data (#1412). The beat is still
-        // mandatory, so fall through to the straight-talk floor.
+        // mandatory, so fall through to the local programme-evidence floor.
         queue.log(
           'scheduler',
-          `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — ${
-            isRussianPersona(speaker) && pinned
-              ? 'remaining silent for a Russian pinned show'
-              : 'airing straight talk instead'
-          }`,
+          `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — airing local programme evidence instead`,
         );
       } catch (err) {
         queue.log(
@@ -670,7 +690,6 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           show, hourIndex: idx, capability: kind, reason: 'model_standdown',
           detail: (err as Error).message, evidence: 'none',
         });
-        if (isSourceRubric({ kind })) return null;
       }
     }
     // A press placed before a queued track that its row refused as the
@@ -683,19 +702,26 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
       });
       return null;
     }
-    // RADIO-40: never fall back to ungrounded solo monologue when a Russian
-    // show's pinned co-hosted skill already ran and stood down/failed.
-    if (isRussianPersona(speaker) && pinned) {
-      return null;
-    }
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(speaker, now)
       : { persona: speaker, hostSpeech: null };
     speaker = speechOwner.persona;
-    const script = stripEpisodeCta(await dj.generateProgrammeFeature({
-      show, topic, plan, episodeBrief, persona: speaker, context: ctx,
-      recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
-    }));
+    let script = '';
+    try {
+      script = stripEpisodeCta(await dj.generateProgrammeFeature({
+        show, topic, plan, episodeBrief, persona: speaker, context: ctx,
+        recap: queue.getDjRecap(), recentOpeners: queue.getRecentOpeners(),
+      }));
+    } catch (err) {
+      queue.log('error', `Programme feature generation failed, using prepared local script: ${(err as Error).message}`);
+    }
+    if (!script) {
+      const current = queue.current?.track;
+      const angle = stripEpisodeCta(plan?.angle);
+      script = isRussianPersona(speaker)
+        ? `Вопрос этой части программы — ${topic}.${angle ? ` Сегодня мы смотрим на него так: ${angle}.` : ''}${current?.title ? ` Только что прозвучал трек «${current.title}»${current.artist ? ` от ${current.artist}` : ''}.` : ''} Нам важно услышать, как это меняет восприятие музыки.`
+        : `This part of the programme turns on ${topic}.${angle ? ` Today's focus is ${angle}.` : ''}${current?.title ? ` We just heard "${current.title}"${current.artist ? ` by ${current.artist}` : ''}.` : ''} The point is to notice how that changes the listening.`;
+    }
     const outcome = await queue.announce(script, 'programme-feature', {
       persona: speaker,
       meta: { personaId: speaker?.id, personaName: speaker?.name },
@@ -726,9 +752,9 @@ export async function outroTick(queue: QueueApi, ctx: SessionContext, now = new 
   if (span.index !== span.total - 1) return;  // not the final hour yet
   if (!autoVoiceAllowed()) return;  // station voice is off (manual /dj/segment still runs the beat)
   if (!djCallsAllowed() || !optionalSegmentsAllowed()) return;
-  session.markProgrammeBeat('outro');
   try {
-    await runOutro(queue, ctx, now, { automaticHostSpeech: true });
+    const script = await runOutro(queue, ctx, now, { automaticHostSpeech: true });
+    if (script !== null && session.getProgramme() === prog) session.markProgrammeBeat('outro');
   } catch (err) {
     queue.log('error', `Programme outro failed: ${(err as Error).message}`);
   }
@@ -789,8 +815,8 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
       rawScript = await dj.generateProgrammeOutro({ persona: speechOwner.persona, ...common });
     } catch (err) {
       rawScript = isRussianPersona(speechOwner.persona)
-        ? 'Спасибо, что были с нами в этом совместном эфире.'
-        : 'Thank you for joining us for this show together.';
+        ? `Спасибо, что были с нами в этом эфире.${nextShowName ? ` Следующая программа — «${nextShowName}»` : ''}`
+        : `Thank you for joining us for this show.${nextShowName ? ` "${nextShowName}" is up next` : ''}`;
       queue.log('error', `Programme outro generation failed — airing host fallback: ${(err as Error).message}`);
     }
     const needsCta = !session.programmeCtaQueued();

@@ -61,3 +61,27 @@ export function finalizeEpisodeLines<T extends EpisodeCtaSpeaker>(
     { persona, text: copy.signOff } as T,
   ];
 }
+
+// Programme intros own a single canonical hall CTA but no sign-off. Stripping
+// an LLM-generated CTA-only final host turn must not invalidate the exchange.
+export function finalizeEpisodeIntroLines<T extends EpisodeCtaSpeaker>(
+  lines: readonly T[],
+  host: { id?: unknown; language?: unknown } | null | undefined,
+): T[] {
+  const clean = lines
+    .map(line => ({ ...line, text: stripEpisodeCta(line.text) }))
+    .filter(line => line.text) as T[];
+  if (!clean.length || !host) return clean;
+  const copy = episodeCtaCopy(host.language);
+  const lastHostIndex = clean.map(line => String((line.persona as { id?: unknown })?.id || ''))
+    .lastIndexOf(String(host.id || ''));
+  if (lastHostIndex === clean.length - 1) {
+    clean[lastHostIndex] = {
+      ...clean[lastHostIndex],
+      text: `${clean[lastHostIndex].text} ${copy.text}`,
+    };
+  } else if (clean.length < 5) {
+    clean.push({ persona: host, text: copy.text } as T);
+  }
+  return clean;
+}
