@@ -189,7 +189,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +
           'anything else. `cueInMs`/`cueOutMs` give the span of the file this play ' +
           'airs (null: the file\'s own start or end), so the listener\'s clock is file ' +
-          'time less `cueInMs`. A track the pass has not read answers `peaks: null` ' +
+          'time less `cueInMs`. A track the pass has not read, or measured as silence ' +
+          'from end to end (`no-curve`), answers `peaks: null` ' +
           'with a `reason` (`not-measured`, `no-curve`, `too-short`): keep your ' +
           'stand-in. 404 only when the track is not in the library. The answer holds ' +
           'for the whole play: it carries an ETag, so fetch it once per track, not on ' +
@@ -1234,7 +1235,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'They come from the whole-file loudness measurement the analyzer ' +
           'stores; nothing is decoded for this call. A track that measurement ' +
           'has not read answers `{ id, peaks: null, reason }` with reason ' +
-          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 400 for a ' +
+          '`not-measured`, `no-curve` (also a track that is silence from end to ' +
+          'end) or `too-short` (under 3 seconds). 400 for a ' +
           'range that is not whole milliseconds, ends before it starts, or ' +
           'starts past the end; 404 for an id the library does not hold.',
         auth: 'admin',
