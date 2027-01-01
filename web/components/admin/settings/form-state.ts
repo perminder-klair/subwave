@@ -74,6 +74,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       opusEnabled: v.stream?.opusEnabled ?? true,
       opusBitrate: String(v.stream?.opusBitrate ?? 96),
       flacEnabled: v.stream?.flacEnabled ?? false,
+      flacTitles: v.stream?.flacTitles ?? true,
       aacEnabled: v.stream?.aacEnabled ?? false,
       aacBitrate: String(v.stream?.aacBitrate ?? 192),
       bitrate: String(v.stream?.bitrate ?? 192),
