@@ -126,6 +126,17 @@ test('why a row has no bars', () => {
   assert.deepEqual(trackPeaks({ ...none, curveJson: JSON.stringify({ whole: series([]) }) }, 200), { peaks: null, reason: 'too-short' });
 });
 
+test('a track that is silence throughout has no bars, not a row of zeros', () => {
+  const src = (lufs: number[]) => ({ curveJson: JSON.stringify({ whole: series(lufs) }), decodedDurationMs: null });
+  assert.deepEqual(trackPeaks(src([-1000, -1000, -700]), 4), { peaks: null, reason: 'no-curve' });
+  assert.ok(trackPeaks(src([-1000, -1000, -690]), 4).peaks, 'one point above the gate is a track');
+  // Silent levels give way to the curve; a silent stretch of a track stays silent.
+  const range = { fromMs: 0, toMs: 100 };
+  const fine = (levels: number[]) => () => Uint8Array.from([1, 25, 80, ...levels]);
+  assert.deepEqual(detailedTrackPeaks(src([-1000, -1000]), 4, range, fine([0, 0, 0, 0])), { peaks: null, reason: 'no-curve' });
+  assert.deepEqual(detailedTrackPeaks(src([-1000, -100]), 4, range, fine([0, 0, 0, 0, 255])).peaks, [0, 0, 0, 0]);
+});
+
 // ---- the route, over the analyzer's own writer -----------------------------
 
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
