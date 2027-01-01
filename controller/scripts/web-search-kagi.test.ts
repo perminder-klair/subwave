@@ -69,6 +69,7 @@ test('parse: recorded response maps search rows into title and content', () => {
   assert.equal(out.results.length, 3);
   assert.equal(out.results[0].title, 'Phoebe Bridgers - Wikipedia');
   assert.equal(out.results[1].title, 'Phoebe Bridgers - Albums, Songs, and News | Pitchfork');
+  assert.equal(out.results[0].url, 'https://en.wikipedia.org/wiki/Phoebe_Bridgers');
   for (const r of out.results) {
     assert.ok(r.title.length > 0);
     assert.ok(r.content.length > 0 && r.content.length <= 300);

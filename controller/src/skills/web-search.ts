@@ -786,7 +786,8 @@ export function parseKagiResponse(data: unknown): SearchResponse {
     const title = text(rec.title);
     const content = text(rec.snippet).slice(0, 300);
     if (!title || !content) continue;
-    results.push({ title, content });
+    const url = typeof rec.url === 'string' ? rec.url.trim() : '';
+    results.push({ title, content, ...(url ? { url } : {}) });
     if (results.length >= 5) break;
   }
 
