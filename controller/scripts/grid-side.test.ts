@@ -2,7 +2,8 @@
 // pure: the tempo only when fitted-grid-policy.ts trusts it, the bar line only
 // when it trusts the bars too, on a bar of at least three beats, with every
 // policy option on (GRID_SIDE_OPTIONS). Anything held comes
-// with no downbeat. An off-beat piece
+// with no downbeat: every bar line, or those of the segments a drop or the
+// kicks were not measured on. An off-beat piece
 // comes with none either, on real fits.
 //
 // Run: `npm test -- grid-side`.
@@ -10,7 +11,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GRID_SIDE_OPTIONS, gridSideOf, offBeatPiece } from '../src/music/grid-side.js';
 import { fittedGridDecision } from '../src/music/fitted-grid-policy.js';
-import type { FittedGrid } from '../src/music/grid-fit.js';
+import { fitWholeTrackGrid, type FittedGrid } from '../src/music/grid-fit.js';
 import { trustedBarLine } from '../src/music/bar-structure.js';
 
 const fit = (over: Partial<FittedGrid> = {}): FittedGrid => ({
@@ -104,6 +105,54 @@ test('the kicks place a held bar line, and move it two beats when they say so', 
   assert.equal(moved.side.segments[0].downbeatMs, 480 + 2 * 500, 'two beats on: every bar line moves');
   const oneBeat = gridSideOf({ ok: true, grid: kicked(hitsOf([1, 1])) }, 120);
   assert.ok(oneBeat.ok && !oneBeat.bars && oneBeat.side.segments[0].downbeatMs === null, 'a one-beat move is never trusted');
+});
+
+// A half-bar track in two parts, split by a break off the beat so the fit cannot
+// join them. In both, the bar really starts on beat 2 of the part, and the
+// model's downbeats put most bars on beat 0, two beats off. The drop is measured
+// on the longer part.
+function twoParts(firstBeats: number, secondBeats: number): FittedGrid {
+  const part = (from: number, n: number) => {
+    const beats = Array.from({ length: n }, (_, i) => from + i * 500);
+    return { beats, downs: Array.from({ length: n / 4 }, (_, j) => beats[j * 4 + (j % 8 < 5 ? 0 : 2)]) };
+  };
+  const a = part(0, firstBeats);
+  const b = part(firstBeats * 500 + 1680, secondBeats);
+  const grid = fitWholeTrackGrid({
+    beatsMs: [...a.beats, ...b.beats], downbeatsMs: [...a.downs, ...b.downs], durationMs: b.beats[secondBeats - 1] + 1000,
+    halfBarDrop: { beatMs: (firstBeats > secondBeats ? a : b).beats[130], jumpDb: 20 },
+  })!;
+  assert.equal(grid.segments.length, 2);
+  return grid;
+}
+
+test('a drop trusts the bar line of the part it was measured on; an outro or intro split off keeps only its beats', () => {
+  for (const [grid, main] of [[twoParts(256, 96), 0], [twoParts(96, 256), 1]] as const) {
+    const s = gridSideOf({ ok: true, grid }, 120);
+    assert.ok(s.ok && s.bars);
+    const other = 1 - main;
+    const { anchorMs } = grid.segments[main];
+    assert.equal(Math.round((s.side.segments[main].downbeatMs! - anchorMs) / 500) % 4, 2, 'the drop placed this one');
+    assert.equal(s.side.segments[other].downbeatMs, null, 'nothing placed this one');
+    assert.deepEqual({ ...s.side.segments[other], downbeatMs: 0 }, { ...grid.segments[other], downbeatMs: 0 }, 'its beats stay');
+    assert.deepEqual(s.line, grid.segments, 'the fitted line keeps both');
+    // So the bar structure is counted on the placed bars alone.
+    assert.deepEqual(trustedBarLine('r', s)!.segments.map((x) => x.downbeatMs != null), [main === 0, main === 1]);
+  }
+});
+
+test('the kicks move the bar line of the part they were measured on alone; downbeats that agree trust both parts', () => {
+  const outro = { anchorMs: 90_000, periodUs: 500_000, beats: 40, downbeatMs: 90_000 };
+  const withOutro = (g: FittedGrid): FittedGrid => ({ ...g, decodedMs: g.decodedMs + 30_000, segments: [...g.segments, outro] });
+  for (const shift of [0, 2]) {
+    const s = gridSideOf({ ok: true, grid: withOutro(kicked(hitsOf([shift, shift]))) }, 120);
+    assert.ok(s.ok && s.bars);
+    assert.deepEqual(s.side.segments.map((x) => x.downbeatMs), [480 + shift * 500, null]);
+    assert.deepEqual(s.line.map((x) => x.downbeatMs), [480 + shift * 500, 90_000 + shift * 500]);
+  }
+  const agreed = gridSideOf({ ok: true, grid: { ...withOutro(kicked(hitsOf([0, 0]))), downbeatAgreement: 0.92 } }, 120);
+  assert.ok(agreed.ok && agreed.bars);
+  assert.deepEqual(agreed.side.segments.map((x) => x.downbeatMs), [480, 90_000]);
 });
 
 // Real fits, [anchorMs, periodUs, beats, downbeatMs] per segment.

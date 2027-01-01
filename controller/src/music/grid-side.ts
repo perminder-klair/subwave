@@ -8,9 +8,12 @@
 //     (`ok: false`);
 //   - a trusted tempo with held bars: the segments come without their
 //     downbeats, so no bar line is matched;
-//   - both trusted: the fitted segments, on a bar of three or more beats, each
-//     bar line moved by the kicks' accepted shift when they placed it
-//     (kickShiftedSegments). A fit that settles on two-beat bars and was not
+//   - both trusted: the fitted segments, on a bar of three or more beats, with
+//     the bar lines the policy trusts (trustedBarSegments). Downbeats that agree
+//     over the track trust every segment's. A drop or the kicks are measured on
+//     the main segment and trust its bar line alone, moved by the kicks'
+//     accepted shift: an intro, or an outro after a break, that the fit split
+//     off keeps its beats and comes without its downbeat. A fit that settles on two-beat bars and was not
 //     folded to 4/4 (grid-fit.ts, THE TWO-BEAT FOLD) would have half its bar
 //     lines mid-bar: its bars are held here.
 // A held part is never guessed back: a wrong bar line is worse than none.
@@ -20,7 +23,7 @@
 // keeps its defaults.
 
 import type { FittedGridResult } from './fitted-grid.js';
-import { fittedGridDecision, kickShiftedSegments, type FittedGridPolicyOptions } from './fitted-grid-policy.js';
+import { fittedGridDecision, kickShiftedSegments, trustedBarSegments, type FittedGridPolicyOptions } from './fitted-grid-policy.js';
 
 // One fitted grid segment (grid-fit.ts FittedGrid): its first beat, its period,
 // its beat count and one downbeat (null: no bar line to read).
@@ -77,7 +80,7 @@ export const GRID_SIDE_OPTIONS: Readonly<Required<FittedGridPolicyOptions>> = Ob
 });
 
 // `side` is what a beat match may read: no downbeat while the bars are held,
-// nor on an off-beat piece.
+// on a segment whose bar line nothing placed, nor on an off-beat piece.
 // `line` is the fitted bar line, held or not: a line that may be half a bar
 // off is still on a beat.
 export type GridSide =
@@ -106,7 +109,7 @@ export function gridSideOf(fit: FittedGridResult | null, headBpm?: number | null
       bpm: g.bpm,
       beatsPerBar: g.beatsPerBar,
       residualMs: g.residualMs,
-      segments: placed.map((s) => (bars && !offBeatPiece(s, main) ? { ...s } : { ...s, downbeatMs: null })),
+      segments: trustedBarSegments(g.segments, { ...d, bars }).map((s, i) => (offBeatPiece(placed[i], main) ? { ...s, downbeatMs: null } : { ...s })),
     },
   };
 }
