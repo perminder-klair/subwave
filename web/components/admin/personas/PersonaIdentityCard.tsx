@@ -12,6 +12,7 @@ import { Label } from '../../ui/label';
 import { TextField, TextareaField } from '@/lib/form-fields';
 import { AiFill } from '../AiFill';
 import { PersonaAvatarPicker } from './PersonaAvatarPicker';
+import { CorrectionLanguageNotice } from './CorrectionLanguageNotice';
 
 interface PersonaIdentityCardProps {
   persona: Persona;
@@ -118,6 +119,14 @@ export function PersonaIdentityCard({
               comes from the voice, so set one that speaks it under Voice: a Piper{' '}
               <code>it_IT-*.onnx</code> in <code>state/voices/</code>, or a cloud voice.
             </Hint>
+            {!isNew && (
+              <CorrectionLanguageNotice
+                control={control}
+                personaId={persona.id}
+                language={persona.language}
+                adminFetch={adminFetch}
+              />
+            )}
           </div>
 
           <div>
