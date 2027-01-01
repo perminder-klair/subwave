@@ -7820,6 +7820,12 @@ class Queue {
     delete item.bedVoiceMs;
     this.clearClipEntry(item);
     delete item.cueOutSec;
+    // A Hot Mix way out was planned into the old successor: sent again with it,
+    // the row would be cut at that plan's point, for a partner no longer behind
+    // it. Its way in stays, since liveMixIn answers only behind the same row.
+    delete item.mixOut;
+    delete item.safeOut;
+    delete item.crossSecBeforeSeam;
     // The pair blend was sized for the old successor; the drain recomputes the
     // ending canvas and the new pair's blend when it sends the row again.
     delete item.track.crossSec;
