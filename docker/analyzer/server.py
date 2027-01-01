@@ -810,6 +810,10 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    # The fitted grid line of a `half_bar_drop` request, and whether it wants the
+    # kicks on it. Passed through as is; the worker validates them.
+    half_bar_drop_line: dict[str, Any] | None = None
+    half_bar_drop_kicks: bool = False
     stem_beats_grid: dict[str, Any] | None = None
     stem_beats_window: dict[str, Any] | None = None
     # Render or audition from already extracted stem windows.
@@ -894,7 +898,10 @@ async def analyze(req: AnalyzeRequest):
             payload["stem_beats_grid"] = req.stem_beats_grid
         if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
             payload["stem_beats_audition"] = req.stem_beats_audition
-        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
+        if facets == ["half_bar_drop"]:
+            payload["half_bar_drop_line"] = req.half_bar_drop_line
+            payload["half_bar_drop_kicks"] = req.half_bar_drop_kicks
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["half_bar_drop"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True

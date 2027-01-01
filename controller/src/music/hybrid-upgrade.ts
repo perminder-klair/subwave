@@ -8,7 +8,7 @@ import { HYBRID_POLICY, noHybridOverrides, type ObservationKey } from './library
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
 import { hybridDisposition } from './hybrid-review-reason.js';
 import { isHeld } from './held-rows.js';
-import { parseSavedGrid } from './whole-beat-grid.js';
+import { parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 
 type Previous = { batch: string; revision: string | null; prior: string | null; state: string };
 type Undo = { key: ObservationKey; previous: Previous; modelSha: string; token: string };
@@ -102,7 +102,7 @@ export function undoHybridIncreases(target: { batch: string } | { id: string }) 
     const { key, previous, modelSha, token } = JSON.parse(row.prior) as Undo;
     if (!key || !previous || !token || key.trackId !== row.id || key.revision !== row.revision ||
         key.policy !== HYBRID_POLICY || modelSha !== row.modelSha || isHeld(row.id)) continue;
-    const grid = parseSavedGrid(row.json, row.blob, row.encoding);
+    const grid = parseStoredWholeBeatGrid(row.json, row.blob, row.encoding);
     if (grid?.status !== 'ready' || grid.modelSha256 !== modelSha ||
         grid.source.sha256 !== key.sourceSha || grid.source.bytes !== row.bytes) continue;
     // Keep the decision for audit and suppress automatic reapplication of

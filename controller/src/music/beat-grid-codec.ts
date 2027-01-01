@@ -36,6 +36,7 @@
 // back: only this version has the command.
 import { isDeepStrictEqual } from 'node:util';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { wholeTrackBeatGridSchema, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 
 export type GridEncoding = 0 | 1 | 2;
 export const CURRENT_GRID_ENCODING = 2 as const;
@@ -138,4 +139,18 @@ export function decodeWholeBeatGrid(gridJson: string | null, blob: Buffer | null
   if (blob && encoding === 2) return unpackV2(blob);
   if (blob && encoding === 1) return JSON.parse(inflateRawSync(blob).toString('utf8'));
   return gridJson ? JSON.parse(gridJson) : null;
+}
+
+// The stored grid through the decoder above, then the schema: what every
+// reader of a stored row gets (whole-beat-grid.ts, fitted-grid.ts). Null for a
+// row holding nothing readable, a corrupt blob or a grid the schema refuses.
+export function parseStoredWholeBeatGrid(gridJson: string | null, blob: Buffer | null, encoding: number | null): WholeTrackBeatGrid | null {
+  try {
+    const raw = decodeWholeBeatGrid(gridJson, blob, encoding);
+    if (raw == null) return null;
+    const parsed = wholeTrackBeatGridSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }

@@ -521,6 +521,32 @@ def test_whole_file_timeout_env_matches_the_worker():
             os.environ[name] = old
 
 
+async def test_half_bar_drop_contract():
+    """The request on a stored grid's line reaches the worker whole: a field the
+    model does not declare is dropped without a word, and the worker then
+    refuses every one of them."""
+    # The stub BaseModel above keeps any field, so the declarations are checked
+    # by name.
+    declared = server.AnalyzeRequest.__annotations__
+    assert {"half_bar_drop_line", "half_bar_drop_kicks"} <= set(declared), declared
+    sent = []
+
+    async def worker_request(payload):
+        sent.append(payload)
+        return {"ok": True, "facets": {}}
+
+    saved_request = server.analyzer_pool.request
+    server.analyzer_pool.request = worker_request
+    url, line = "http://navi/stream", {"anchorS": 0.1, "periodS": 0.5, "lastK": 9}
+    try:
+        await server.analyze(server.AnalyzeRequest(
+            url=url, facets=["half_bar_drop"], whole_beat_grid_opt_in=True, half_bar_drop_line=line, half_bar_drop_kicks=True))
+    finally:
+        server.analyzer_pool.request = saved_request
+    assert sent == [{"id": "1", "url": url, "whole_beat_grid_opt_in": True, "facets": ["half_bar_drop"],
+                     "half_bar_drop_line": line, "half_bar_drop_kicks": True}], sent
+
+
 async def main():
     test_concurrency_env_validation()
     test_whole_file_timeout_env_matches_the_worker()
@@ -536,6 +562,7 @@ async def main():
     await test_path_contract()
     await test_facet_contract()
     await test_pool_size_contract()
+    await test_half_bar_drop_contract()
 
 
 asyncio.run(main())
