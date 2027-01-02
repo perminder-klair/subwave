@@ -130,16 +130,21 @@ export async function selectSeeds(opts: SelectorOpts): Promise<SeedSelection> {
     : new Map<string, string[]>();
   // Round-robin: one id per bucket per round, until the cap or buckets empty.
   const bucketKeys = [...buckets.keys()].sort();
-  let added = true;
+  // Not until a round adds nothing: a whole round can be refused while the next one
+  // has tracks to take, when a layer above took each bucket's first track (one
+  // frequent album is enough in a small library), or --limit or a held-back mark
+  // rules them out.
+  let more = true;
   let round = 0;
-  while (added && chosen.size < stratCap) {
-    added = false;
+  while (more && chosen.size < stratCap) {
+    more = false;
     for (const key of bucketKeys) {
       if (chosen.size >= stratCap) break;
       const ids = buckets.get(key) || [];
       const pick = ids[round];
       if (!pick) continue;
-      if (take('stratified', pick)) added = true;
+      more = true;
+      take('stratified', pick);
     }
     round += 1;
   }

@@ -76,6 +76,16 @@ export async function open(opts: {
   ensureStatsIndexes();
 }
 
+// A second, read-only connection for a worker thread of a process that already
+// has the library open (tag-library/neighbours-worker.ts). It is that thread's own
+// handle, runs no migration and never creates the file.
+export function openReader(): void {
+  if (getDb()) return;
+  const db = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+  sqliteVec.load(db);
+  setHandle({ db });
+}
+
 export function close(): void {
   const db = getDb();
   if (db) {

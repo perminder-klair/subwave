@@ -6,7 +6,7 @@ import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
-import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, wideTrackColumns } from './handle.js';
+import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, statementFor, wideTrackColumns } from './handle.js';
 import {
   FACETS, FACET_VERSIONS, SQL_WHOLE_FILE_LOUDNESS, WHOLE_FILE_LOUDNESS_EXTRAS, clearFacetFailures, clearFacetRows,
   PLACED_TAIL_STAMP, SQL_PLACED_TAIL_STAMP, isPlacedTailStamp, isWholeFileLoudnessVersion, placedTailMovedBy,
@@ -33,10 +33,33 @@ export { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capa
 
 export function getTrack(id: string): TrackRecord | null {
   const d = requireDb();
-  const row = d
-    .prepare(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id = ?`)
+  const row = statementFor(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id = ?`)
     .get(id) as TrackRow | undefined;
   return row ? rowToTrack(row) : null;
+}
+
+// What the tag spread's vote reads of a voter (tag-library/propagate.ts): every
+// track of the library reads ten of these a pass, and a getTrack() for each parses
+// the acoustic *_json columns the vote never looks at.
+export interface VoteFacts {
+  artist: string | null;
+  album: string | null;
+  moods: string[];
+  energy: TrackRecord['energy'];
+  source: string | null;
+}
+
+export function getVoteFacts(id: string): VoteFacts | null {
+  const row = statementFor('SELECT artist, album, moods, energy, source FROM tracks WHERE id = ?')
+    .get(id) as Pick<TrackRow, 'artist' | 'album' | 'moods' | 'energy' | 'source'> | undefined;
+  if (!row) return null;
+  return {
+    artist: row.artist ?? null,
+    album: row.album ?? null,
+    moods: row.moods ? safeParseArray(row.moods) : [],
+    energy: (row.energy ?? null) as TrackRecord['energy'],
+    source: row.source ?? null,
+  };
 }
 
 // A page of tracks by id, in the order asked (IN () answers in storage order).
@@ -202,14 +225,12 @@ export function countTagged(): number {
 }
 
 export function hasTags(id: string): boolean {
-  const row = requireDb()
-    .prepare(`SELECT 1 FROM tracks WHERE id = ? AND ${SQL_HAS_MOODS}`)
-    .get(id);
+  const row = statementFor(`SELECT 1 FROM tracks WHERE id = ? AND ${SQL_HAS_MOODS}`).get(id);
   return !!row;
 }
 
 export function hasVector(id: string): boolean {
-  const row = requireDb().prepare(`SELECT 1 FROM track_vectors WHERE id = ?`).get(id);
+  const row = statementFor(`SELECT 1 FROM track_vectors WHERE id = ?`).get(id);
   return !!row;
 }
 
@@ -221,8 +242,7 @@ interface StoredEra {
 }
 
 function storedEra(id: string): StoredEra | null {
-  return (requireDb()
-    .prepare(`SELECT year, original_year, is_compilation, era_untrusted FROM tracks WHERE id = ?`)
+  return (statementFor(`SELECT year, original_year, is_compilation, era_untrusted FROM tracks WHERE id = ?`)
     .get(id) as StoredEra | undefined) ?? null;
 }
 
@@ -583,10 +603,9 @@ export function upsertTrackMeta(id: string, meta: TrackMeta): boolean {
   const file = cleanFileInfo(meta);
   const walkedSize = file.fileSize;
   const storedSize = walkedSize == null ? null
-    : (requireDb().prepare('SELECT file_size AS s FROM tracks WHERE id = ?').get(id) as { s: number | null } | undefined)?.s ?? null;
+    : (statementFor('SELECT file_size AS s FROM tracks WHERE id = ?').get(id) as { s: number | null } | undefined)?.s ?? null;
   const replaced = fileReplaced(storedSize, walkedSize);
-  requireDb()
-    .prepare(
+  statementFor(
       `
       INSERT INTO tracks (id, title, artist, album, album_id, artist_id, year, original_year, original_year_source, is_compilation, era_untrusted, era_reason, album_kind, album_artist, genres, duration_sec,
                           file_path, file_suffix, file_size, bit_rate, explicit_status, album_artist_id)
@@ -900,8 +919,7 @@ function rekeyForcedFrom(id: string, raw: string, albumKey: string): void {
  *  record, the record has no key (written before #2319), or it cannot be read;
  *  the whole answer is null for an unknown id. */
 export function decisionRecordKeys(id: string): { heldBy: string | null; current: string } | null {
-  const row = requireDb()
-    .prepare(`SELECT era_forced_from AS f, ${ERA_ALBUM_KEY_SQL} AS k FROM tracks WHERE id = ?`)
+  const row = statementFor(`SELECT era_forced_from AS f, ${ERA_ALBUM_KEY_SQL} AS k FROM tracks WHERE id = ?`)
     .get(id) as { f: string | null; k: string } | undefined;
   if (!row) return null;
   return { heldBy: readForcedFrom(row.f)?.albumKey ?? null, current: row.k };
@@ -1138,8 +1156,7 @@ export function markDiscogsDue(ids: readonly string[]): void {
 }
 
 export function upsertTrackTags(id: string, tags: TagWrite): void {
-  requireDb()
-    .prepare(
+  statementFor(
       `UPDATE tracks SET
         moods          = ?,
         energy         = ?,
@@ -1851,16 +1868,17 @@ export function upsertTrackVector(
     vector instanceof Float32Array ? vector.buffer : new Float32Array(vector).buffer,
   );
   // vec0 tables don't support INSERT OR REPLACE; delete + insert is the
-  // documented upsert pattern.
+  // documented upsert pattern. One transaction with the row's stamp, so a run
+  // stopped here never leaves the track without the vector it had.
   const d = requireDb();
-  d.prepare(`DELETE FROM track_vectors WHERE id = ?`).run(id);
-  d.prepare(`INSERT INTO track_vectors (id, embedding) VALUES (?, ?)`).run(id, buf);
-  touchGenreInputs(d);
-  // Embedding is an external await: compare the era this vector was built from
-  // against the row at completion, so a stale writer can't clear the refresh
-  // marker a concurrent metadata/manual edit set.
   d.transaction(() => {
-    d.prepare(
+    statementFor(`DELETE FROM track_vectors WHERE id = ?`).run(id);
+    statementFor(`INSERT INTO track_vectors (id, embedding) VALUES (?, ?)`).run(id, buf);
+    touchGenreInputs(d);
+    // Embedding is an external await: compare the era this vector was built from
+    // against the row at completion, so a stale writer can't clear the refresh
+    // marker a concurrent metadata/manual edit set.
+    statementFor(
       `UPDATE tracks
           SET text_vector_dirty = CASE
             WHEN (CASE

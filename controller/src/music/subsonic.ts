@@ -13,6 +13,7 @@ import { trackEraYear } from './show-filter.js';
 import { albumEraSuspect } from './era-suspect.js';
 import { CUE_EARLY_MAX_SEC, CUE_LATE_MAX_SEC } from './cue-landing.js';
 import { libraryMountProven } from './library-mount.js';
+import { readAhead } from '../util/async-pool.js';
 import { STALE_SOCKET_RETRY_MS } from '../util/fetch-timeout.js';
 import { fileTitle, MAX_REPORTED_TITLE_BYTES, normalizeTitle, titleVerdict } from './tag-title.js';
 import { firstAlbumArtistId } from './artist-credit.js';
@@ -952,72 +953,89 @@ export async function getStructuredLyrics(
 // mirror and pruneMissingTracks() keeps them (scripts/walk-keeps-blocked-rows
 // .test.ts). Loading the blocklist in a walk child would prune every blocked
 // row on the next run.
-export async function* iterateAllSongs({ requireComplete = false, includeBlocked = false } = {}) {
+//
+// `readAhead` is how many albums are asked for at once; songs still come out in
+// album order, and a failed album throws where it stands in that order. Only the
+// walks in a child process raise it (WALK_READ_AHEAD): the coverage count runs in
+// the live controller and has no hurry, so it stays at one.
+export const WALK_READ_AHEAD = 4;
+
+export async function* iterateAllSongs(
+  { requireComplete = false, includeBlocked = false, readAhead: ahead = 1 }:
+  { requireComplete?: boolean; includeBlocked?: boolean; readAhead?: number } = {},
+) {
   let offset = 0;
   const BATCH = 500;
   while (true) {
     const albums = await getAlbumList(offset, BATCH, { requireComplete });
     if (albums.length === 0) break;
-    for (const album of albums) {
-      try {
-        const r = await call('getAlbum', { id: album.id }, RETRY_FAST_TRANSPORT);
-        if (requireComplete && (!r.album || r.album.id !== album.id || !Array.isArray(r.album.song))) {
-          throw new Error('Malformed album response');
-        }
-        const isCompilation = typeof r.album?.isCompilation === 'boolean' ? r.album.isCompilation : null;
-        const ord = r.album?.originalReleaseDate?.year;
-        const originalYear = Number.isFinite(ord) && ord > 0 ? ord : null;
-        const songs = includeBlocked
-          ? (r.album?.song || []).filter((s: any) => !isStationArchive(s))
-          : rejectArchive(r.album?.song || []);
-        const suspicion = albumEraSuspect({
-          isCompilation,
-          albumArtist: r.album?.artist ?? album.artist ?? null,
-          title: r.album?.name ?? album.name ?? null,
-          year: Number.isFinite(r.album?.year) ? r.album.year : null,
-          // Raw strings, one per KEPT song: era-suspect owns the lead-artist
-          // normalisation, and counting the kept set stops a dropped
-          // station-archive entry inflating the album into a false anthology.
-          trackArtists: songs.map((s) => s.artist),
-        });
-        // What decides whether the album is filed under a label (album-kind
-        // labelOwner, applied by the walk with the library's artist index):
-        // one object, shared by every song of the album.
-        const albumOwner = suspicion.suspect
-          ? {
-              albumArtist: r.album?.artist ?? album.artist ?? null,
-              path: songs.find((s) => s.path)?.path ?? null,
-              trackArtists: songs.map((s) => s.artist),
-            }
-          : null;
-        for (const s of songs) {
-          yield {
-            ...s,
-            // A Child's albumId is optional in the spec; the album being
-            // iterated is the authoritative fallback.
-            albumId: s.albumId ?? r.album?.id ?? album.id ?? null,
-            // The album artist the era judgement keyed on, stored per track
-            // so the era review can key overrides without Navidrome.
-            albumArtist: r.album?.artist ?? album.artist ?? null,
-            // Its id, by the rule a prepared artist episode reads (#2333).
-            albumArtistId: firstAlbumArtistId(s, r.album ?? album),
-            albumIsCompilation: isCompilation,
-            albumOriginalYear: originalYear,
-            albumEraUntrusted: suspicion.suspect,
-            albumEraReason: suspicion.reason,
-            albumOwner,
-          };
-        }
-      } catch (err) {
-        console.error(`[subsonic] getAlbum(${album.id}) failed: ${err.message}`);
-        // Counts and discovery may use a best-effort listing. A pruning walk
-        // must abort instead: an omitted album is not evidence of deletion.
-        if (requireComplete) throw new Error(`Incomplete Navidrome walk: album ${album.id} could not be read`, { cause: err });
-      }
+    for await (const songs of readAhead(albums, ahead, (album: any) => walkAlbum(album, { requireComplete, includeBlocked }))) {
+      yield* songs;
     }
     if (albums.length < BATCH) break;
     offset += albums.length;
   }
+}
+
+// One album of the walk: its kept songs, each carrying the album's facts.
+async function walkAlbum(
+  album: any,
+  { requireComplete, includeBlocked }: { requireComplete: boolean; includeBlocked: boolean },
+): Promise<any[]> {
+  try {
+    const r = await call('getAlbum', { id: album.id }, RETRY_FAST_TRANSPORT);
+    if (requireComplete && (!r.album || r.album.id !== album.id || !Array.isArray(r.album.song))) {
+      throw new Error('Malformed album response');
+    }
+    const isCompilation = typeof r.album?.isCompilation === 'boolean' ? r.album.isCompilation : null;
+    const ord = r.album?.originalReleaseDate?.year;
+    const originalYear = Number.isFinite(ord) && ord > 0 ? ord : null;
+    const songs = includeBlocked
+      ? (r.album?.song || []).filter((s: any) => !isStationArchive(s))
+      : rejectArchive(r.album?.song || []);
+    const suspicion = albumEraSuspect({
+      isCompilation,
+      albumArtist: r.album?.artist ?? album.artist ?? null,
+      title: r.album?.name ?? album.name ?? null,
+      year: Number.isFinite(r.album?.year) ? r.album.year : null,
+      // Raw strings, one per KEPT song: era-suspect owns the lead-artist
+      // normalisation, and counting the kept set stops a dropped
+      // station-archive entry inflating the album into a false anthology.
+      trackArtists: songs.map((s) => s.artist),
+    });
+    // What decides whether the album is filed under a label (album-kind
+    // labelOwner, applied by the walk with the library's artist index):
+    // one object, shared by every song of the album.
+    const albumOwner = suspicion.suspect
+      ? {
+          albumArtist: r.album?.artist ?? album.artist ?? null,
+          path: songs.find((s) => s.path)?.path ?? null,
+          trackArtists: songs.map((s) => s.artist),
+        }
+      : null;
+    return songs.map((s: any) => ({
+      ...s,
+      // A Child's albumId is optional in the spec; the album being
+      // iterated is the authoritative fallback.
+      albumId: s.albumId ?? r.album?.id ?? album.id ?? null,
+      // The album artist the era judgement keyed on, stored per track
+      // so the era review can key overrides without Navidrome.
+      albumArtist: r.album?.artist ?? album.artist ?? null,
+      // Its id, by the rule a prepared artist episode reads (#2333).
+      albumArtistId: firstAlbumArtistId(s, r.album ?? album),
+      albumIsCompilation: isCompilation,
+      albumOriginalYear: originalYear,
+      albumEraUntrusted: suspicion.suspect,
+      albumEraReason: suspicion.reason,
+      albumOwner,
+    }));
+  } catch (err) {
+    console.error(`[subsonic] getAlbum(${album.id}) failed: ${err.message}`);
+    // Counts and discovery may use a best-effort listing. A pruning walk
+    // must abort instead: an omitted album is not evidence of deletion.
+    if (requireComplete) throw new Error(`Incomplete Navidrome walk: album ${album.id} could not be read`, { cause: err });
+  }
+  return [];
 }
 
 export async function getPlaylists({ signal }: { signal?: AbortSignal } = {}) {

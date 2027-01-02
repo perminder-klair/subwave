@@ -41,7 +41,6 @@ import * as settings from '../settings.js';
 import * as embeddings from './embeddings.js';
 import { selectSeeds } from './seed-selector.js';
 import { selectEnrichIds } from './enrich-scope.js';
-import { vote, fuseNeighbours } from './tag-propagator.js';
 import { summariseEval, formatEvalSummary } from './propagation-eval.js';
 import { tagModelLabel } from './tag-library/tag-model-label.js';
 import { setRawDebugStderrMirror } from '../llm/log.js';
@@ -61,6 +60,7 @@ import {
   walkNavidrome,
 } from './tag-library/flags.js';
 import { llmTagInBatches, resolveTagConsumers } from './tag-library/tag.js';
+import { revotePropagated, spreadTags, voteForTrack, type SpreadConfig } from './tag-library/propagate.js';
 import { reaskAfterAnalysis, rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
 import { audioEnergyOptions, runAudioEnergyPass } from './propagated-energy.js';
 
@@ -152,53 +152,8 @@ async function main() {
       ? embedCfg.seedCount
       : null;
 
-  // Shared vote plumbing for phase 3, the phase-4 re-propagation rounds and the
-  // post-run self-check: KNN → neighbour-tag lookup → similarity-weighted vote.
-  // Audio-KNN neighbours fuse in at audioFusionWeight first; knnAudioById
-  // returns [] for un-analysed tracks, so fusion degrades to text-only per
-  // track, not per run.
-  //
-  // The three damping weights all exist because a text embedding clusters by
-  // artist/album, so an undamped vote lets one mistagged seed sweep a whole
-  // album or catalogue, and a propagated voter feeding the next round is an
-  // undamped feedback loop.
-  const SAME_ALBUM_WEIGHT = 0.5;
-  const SAME_ARTIST_WEIGHT = 0.6;
-  const PROPAGATED_VOTE_WEIGHT = 0.7;
+  // Audio-KNN neighbours fuse into the spread's vote at this weight; 0 = text only.
   const audioFusionWeight = clamp01(embedCfg.audioFusionWeight ?? 0.5);
-  const voteForTrack = (id: string) => {
-    const target = db.getTrack(id);
-    const textNeighbours = db.knnById(id, knnK);
-    const neighbours =
-      audioFusionWeight > 0
-        ? fuseNeighbours(textNeighbours, db.knnAudioById(id, knnK), audioFusionWeight, knnK)
-        : textNeighbours;
-    return vote(
-      neighbours,
-      (nId) => {
-        const t = db.getTrack(nId);
-        if (!t || t.moods.length === 0) return null;
-        return { moods: t.moods, energy: t.energy };
-      },
-      {
-        moodVoteThreshold,
-        k: knnK,
-        weightOf: (nId) => {
-          const n = db.getTrack(nId);
-          let w = 1;
-          if (target?.artist && n?.artist === target.artist) {
-            w = target?.album && n?.album === target.album
-              ? SAME_ALBUM_WEIGHT
-              : SAME_ARTIST_WEIGHT;
-          }
-          // Multiplied, not min-ed: a same-artist propagated voter is both
-          // relations at once.
-          if (n?.source === 'propagated') w *= PROPAGATED_VOTE_WEIGHT;
-          return w;
-        },
-      },
-    );
-  };
 
   logEvent('info', `Starting up — ${db.allTaggedIds().length.toLocaleString('en-GB')} tracks already tagged`);
   logEvent('info', `Tagging model — ${tagModelLabel()}`);
@@ -242,6 +197,12 @@ async function main() {
   // backup's label (dual-LLM mode, or a failed-over call, #2929), so Re-decide
   // reads it as stale.
   const modelLabel = tagModelLabel();
+
+  // One config for phase 3, the phase-4 rounds, the self-check and the re-vote
+  // after the trailing re-embed (tag-library/propagate.ts).
+  const spread: SpreadConfig = {
+    k: knnK, audioWeight: audioFusionWeight, moodVoteThreshold, confidenceThreshold, promptHash, model: modelLabel,
+  };
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner
   // prints once.
@@ -406,45 +367,24 @@ async function main() {
       return finish(startedAt, llmCalls, llmTagged, byLeg, timings);
     }
 
-    // Phase 3: PROPAGATE, over in-scope tracks that have an embedding. Tracks
-    // without vectors have no neighbours and would just burn phase-4 budget.
-    let propagated = 0;
-    let uncertain: string[] = [];
-    let scanned = 0;
-
-    reportProgress({ phase: 'propagate', label: 'Propagating tags to neighbours', done: 0, total: targetUntagged.length });
-    for (const id of targetUntagged) {
-      scanned += 1;
-      // Synchronous loop; emit sparsely so a 30k-track scan doesn't spam stdout.
-      if (scanned % 500 === 0) {
-        reportProgress({ phase: 'propagate', label: 'Propagating tags to neighbours', done: scanned, total: targetUntagged.length });
-      }
-      if (db.hasTags(id)) continue;        // already seeded
-      if (!db.hasVector(id)) continue;     // no embedding → can't propagate
-      const result = voteForTrack(id);
-      if (
-        result.votingNeighbours >= 1 &&
-        result.confidence >= confidenceThreshold &&
-        result.moods.length > 0
-      ) {
-        db.upsertTrackTags(id, {
-          moods: result.moods,
-          energy: result.energy,
-          source: 'propagated',
-          confidence: result.confidence,
-          promptHash,
-          model: modelLabel,
-        });
-        propagatedThisRun.add(id);
-        propagated += 1;
-      } else if (!noLlm.has(id)) {
-        // An untaggable track may still take its neighbours' vote above, but
-        // asking the LLM again would get the same empty answer.
-        uncertain.push(id);
-      }
-    }
+    // Phase 3: PROPAGATE, over in-scope tracks that have an embedding.
+    const spreadLabel = 'Propagating tags to neighbours';
+    let lastReport = 0;
+    reportProgress({ phase: 'propagate', label: spreadLabel, done: 0, total: targetUntagged.length });
+    const first = await spreadTags(targetUntagged, spread, noLlm, (done, total) => {
+      // Sparse, so a 30k-track scan doesn't spam stdout.
+      if (done - lastReport < 500) return;
+      lastReport = done;
+      // Tracks already tagged or with no vector count as done, as in the line below.
+      reportProgress({
+        phase: 'propagate', label: spreadLabel, done: targetUntagged.length - total + done, total: targetUntagged.length,
+      });
+    });
+    for (const id of first.propagated) propagatedThisRun.add(id);
+    const propagated = first.propagated.length;
+    let uncertain = first.uncertain;
     logEvent('info', `Spread tags to ${propagated.toLocaleString('en-GB')} similar tracks (${uncertain.length} unsure)`);
-    reportProgress({ phase: 'propagate', label: 'Propagating tags to neighbours', done: targetUntagged.length, total: targetUntagged.length });
+    reportProgress({ phase: 'propagate', label: spreadLabel, done: targetUntagged.length, total: targetUntagged.length });
     lap('propagate');
 
     // Phase 4: ACTIVE-LEARN.
@@ -465,34 +405,11 @@ async function main() {
       for (const id of tagged.untaggable) noLlm.add(id);
 
       // Re-propagate over in-scope tracks still untagged after this LLM round.
-      let extra = 0;
-      const stillUncertain: string[] = [];
-      for (const id of targetUntagged) {
-        if (db.hasTags(id)) continue;
-        if (!db.hasVector(id)) continue;
-        const result = voteForTrack(id);
-        if (
-          result.votingNeighbours >= 1 &&
-          result.confidence >= confidenceThreshold &&
-          result.moods.length > 0
-        ) {
-          db.upsertTrackTags(id, {
-            moods: result.moods,
-            energy: result.energy,
-            source: 'propagated',
-            confidence: result.confidence,
-            promptHash,
-            model: modelLabel,
-          });
-          propagatedThisRun.add(id);
-          extra += 1;
-        } else if (!noLlm.has(id)) {
-          stillUncertain.push(id);
-        }
-      }
-      propagated += extra;
+      const again = await spreadTags(targetUntagged, spread, noLlm);
+      for (const id of again.propagated) propagatedThisRun.add(id);
+      const stillUncertain = again.uncertain;
       console.log(
-        `[tag] phase-4 round ${round} re-propagated ${extra}; ${stillUncertain.length} still uncertain`,
+        `[tag] phase-4 round ${round} re-propagated ${again.propagated.length}; ${stillUncertain.length} still uncertain`,
       );
 
       // Converged if no new propagation happened this round.
@@ -521,7 +438,7 @@ async function main() {
         }
         const cases = pool.slice(0, n).map((id) => {
           const t = db.getTrack(id)!;
-          return { actual: { moods: t.moods, energy: t.energy }, result: voteForTrack(id) };
+          return { actual: { moods: t.moods, energy: t.energy }, result: voteForTrack(id, spread) };
         });
         logEvent('info', formatEvalSummary(summariseEval(cases, confidenceThreshold)));
       }
@@ -643,23 +560,12 @@ async function main() {
     const revote = rebuilt.filter(id => propagatedThisRun.has(id) && db.getTrack(id)?.source === 'propagated');
     if (revote.length > 0) {
       try {
-        let changed = 0;
-        for (const id of revote) {
-          const result = voteForTrack(id);
-          if (result.votingNeighbours < 1 || result.confidence < confidenceThreshold || result.moods.length === 0) continue;
-          db.upsertTrackTags(id, {
-            moods: result.moods,
-            energy: result.energy,
-            source: 'propagated',
-            confidence: result.confidence,
-            promptHash,
-            model: modelLabel,
-          });
-          changed += 1;
-        }
+        const changed = (await revotePropagated(revote, spread)).length;
         console.log(`[tag] re-voted ${changed}/${revote.length} propagated tracks over their analysed vectors`);
         // The vote rewrote their energy, so the audio correction runs over it again.
-        if (changed > 0) runAudioEnergyPass();
+        // With the operator's switches, as above: a vote can leave an energy empty
+        // that fillEmpty had filled.
+        if (changed > 0) runAudioEnergyPass(audioEnergyOptions(settings.get()));
       } catch (err: any) {
         logEvent('warning', `Re-voting analysed tracks failed (non-fatal): ${err?.message || err}`);
       }
