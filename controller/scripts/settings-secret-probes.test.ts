@@ -162,6 +162,7 @@ test('a key with a control character is refused before any probe, without echoin
     { key: 'SEARCH_API_KEY', provider: 'firecrawl' },
     { key: 'SEARCH_API_KEY', provider: 'outcrawl' },
     { key: 'SEARCH_API_KEY', provider: 'specstream' },
+    { key: 'SEARCH_API_KEY', provider: 'kagi' },
     { key: 'ELEVENLABS_API_KEY' },
     { key: 'LISTENBRAINZ_USER_TOKEN' },
     { key: 'EMBEDDING_API_KEY' },
@@ -408,6 +409,41 @@ test("SpecStream: another provider's key is refused without a request", async (t
   const r = await testKey({ key: 'SEARCH_API_KEY', value: 'ock_left.over', provider: 'specstream' });
   assert.equal(r.ok, false);
   assert.equal(r.message, 'Not a SpecStream key (they start with ss_)');
+  assert.equal(outbound.length, 0);
+});
+
+test('Kagi: a key is probed with a one-result search; 401 reads as rejected and 429 names credit', async (t) => {
+  const outbound = stubProvider(t, 200, { data: { search: [] } });
+  const r = await testKey({ key: 'SEARCH_API_KEY', value: 'kagi-good', provider: 'kagi' });
+  assert.equal(r.ok, true);
+  assert.equal(r.message, '✓ Kagi key valid');
+  assert.equal(outbound.length, 1);
+  assert.equal(outbound[0].url, 'https://kagi.com/api/v1/search');
+  assert.equal(outbound[0].method, 'POST');
+  assert.equal(outbound[0].headers.get('authorization'), 'Bearer kagi-good');
+  assert.deepEqual(JSON.parse(outbound[0].body), { query: 'test', limit: 1 });
+  t.mock.restoreAll();
+
+  const cases: Array<[number, string]> = [
+    [401, 'Key rejected — check it\'s correct and active'],
+    [403, 'Kagi refused this IP address (403) — check the network the controller runs on'],
+    [429, 'Kagi rate limited or out of API credit (429) — check the account\'s balance'],
+    [500, 'Request failed (500)'],
+  ];
+  for (const [status, message] of cases) {
+    stubProvider(t, status, { error: [{ message: 'no' }] });
+    const res = await testKey({ key: 'SEARCH_API_KEY', value: 'kagi-any', provider: 'kagi' });
+    assert.equal(res.ok, false, `${status}`);
+    assert.equal(res.message, message, `${status}`);
+    t.mock.restoreAll();
+  }
+});
+
+test("Kagi: another provider's key is refused without a request", async (t) => {
+  const outbound = stubProvider(t, 200);
+  const r = await testKey({ key: 'SEARCH_API_KEY', value: 'fc-left-over', provider: 'kagi' });
+  assert.equal(r.ok, false);
+  assert.equal(r.message, 'A Firecrawl key, not a Kagi key');
   assert.equal(outbound.length, 0);
 });
 

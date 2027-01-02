@@ -81,6 +81,13 @@ test('searchKeyFits: each provider takes its own key and refuses the others', ()
     ['specstream', 'tvly-abc', false],
     ['specstream', 'legacy-unprefixed', false],
     ['specstream', 'SS_live_abc', false],
+    // Kagi: no published prefix, so anything but another provider's known prefix.
+    ['kagi', 'kagi-abc', true],
+    ['kagi', 'legacy-unprefixed', true],
+    ['kagi', 'tvly-abc', false],
+    ['kagi', 'fc-abc', false],
+    ['kagi', 'ock_abc.def', false],
+    ['kagi', 'ss_live_abc', false],
     // Tavily: anything but another provider's known prefix.
     ['tavily', 'tvly-abc', true],
     ['tavily', 'legacy-unprefixed', true],
@@ -102,7 +109,7 @@ test('searchKeyFits: each provider takes its own key and refuses the others', ()
     assert.equal(searchKeyFits(provider, key), fits, `${provider} ${key}`);
     assert.equal(searchKeyFits(provider, ` ${key} `), fits, `${provider} ${key}, padded`);
   }
-  for (const provider of ['tavily', 'brave', 'firecrawl', 'keenable', 'outcrawl', 'specstream']) {
+  for (const provider of ['tavily', 'brave', 'firecrawl', 'keenable', 'outcrawl', 'specstream', 'kagi']) {
     assert.equal(searchKeyFits(provider, ''), false, `${provider} empty`);
     assert.equal(searchKeyFits(provider, '   '), false, `${provider} blank`);
   }
@@ -144,12 +151,12 @@ test('withIndefiniteArticle and searchProviderEntry read the catalogue', () => {
 });
 
 test('searchProvidersRefusing lists the keyed providers that would refuse a key', () => {
-  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream', 'kagi']);
+  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'kagi']);
+  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream', 'kagi']);
   assert.deepEqual(searchProvidersRefusing('BSAabc'), ['firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl']);
+  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream', 'kagi']);
+  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'kagi']);
   assert.deepEqual(searchProvidersRefusing(''), []);
   assert.equal(searchKeyRequired('tavily'), true);
   assert.equal(searchKeyRequired('keenable'), false);
@@ -251,9 +258,9 @@ test('searchKeyRefusedBy follows the key on file, saved or env', async (t) => {
   await settings.update({ search: { provider: 'duckduckgo', apiKey: '' } });
   assert.deepEqual(searchKeyRefusedBy(), []);
   process.env.SEARCH_API_KEY = 'fc-env';
-  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream', 'kagi']);
   await settings.update({ search: { apiKey: 'tvly-saved' } });
-  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'kagi']);
 });
 
 test('GET /settings serves keyRefusedBy', async (t) => {
@@ -268,5 +275,5 @@ test('GET /settings serves keyRefusedBy', async (t) => {
   const { server, url } = await listenHttp(app);
   server.unref();
   const body = await (await fetch(`${url}/settings`)).json() as { search: { keyRefusedBy: unknown } };
-  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream', 'kagi']);
 });

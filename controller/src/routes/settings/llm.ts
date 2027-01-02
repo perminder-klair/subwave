@@ -12,7 +12,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway } from '../../schem
 import { applyCustomHeadersPatch } from '../../settings/vocab.js';
 import type { EmbeddingCfg } from '../../llm/provider.js';
 import { listenbrainzApiBase } from '../../broadcast/scrobble.js';
-import { buildOutcrawlRequest, buildSpecStreamRequest, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
+import { buildKagiRequest, buildOutcrawlRequest, buildSpecStreamRequest, isFirecrawlKey, isKeenableKey } from '../../skills/web-search.js';
 import { searchKeyMismatch } from '../../skills/search-key-policy.js';
 import { generateText, createGateway } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -63,7 +63,7 @@ function briefLlmError(err: unknown, target?: { url: string; name: string }): st
 
 // Non-mutating probe of one secret; builds a one-off client and never writes
 // process.env or secrets.env. `hint` disambiguates a key shared by several
-// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl or SpecStream;
+// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl, SpecStream or Kagi;
 // DuckDuckGo, Parallel and SearXNG take none) because the UI tests before
 // saving, so the stored provider can't be trusted mid-edit; it falls back to
 // the saved provider, then Tavily. maxOutputTokens stays at 32: OpenAI's
@@ -259,6 +259,24 @@ async function probeKey(
           return { ok: false, message: `Request failed (${r.status})` };
         }
         return { ok: true, message: '✓ SpecStream key valid' };
+      }
+      if (provider === 'kagi') {
+        // Kagi publishes no key prefix, so only another provider's known prefix
+        // is refused before sending; any other format is probed.
+        const refusal = refused('kagi');
+        if (refusal) return refusal;
+        // A one-result search, the cheapest call that proves the key.
+        const { url, init } = buildKagiRequest({ query: 'test', apiKey: value, limit: 1 });
+        const r = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) {
+          // Kagi's docs map 401 to a bad key, 403 to an IP not authorized and
+          // 429 to a rate limit or an exhausted usage limit (API credit).
+          if (r.status === 401) return { ok: false, message: 'Key rejected — check it\'s correct and active' };
+          if (r.status === 403) return { ok: false, message: 'Kagi refused this IP address (403) — check the network the controller runs on' };
+          if (r.status === 429) return { ok: false, message: 'Kagi rate limited or out of API credit (429) — check the account\'s balance' };
+          return { ok: false, message: `Request failed (${r.status})` };
+        }
+        return { ok: true, message: '✓ Kagi key valid' };
       }
       const refusal = refused('tavily');
       if (refusal) return refusal;

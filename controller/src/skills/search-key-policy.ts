@@ -7,8 +7,8 @@
 // the Settings → Web search warning.
 //
 // Firecrawl, Keenable, Outcrawl and SpecStream publish a prefix and take only a key that carries it:
-// Firecrawl, Outcrawl and SpecStream refuse anything else, Keenable runs keyless instead. Tavily's and
-// Brave's key formats aren't confirmed, so an allowlist could lock out a working
+// Firecrawl, Outcrawl and SpecStream refuse anything else, Keenable runs keyless instead. Tavily's,
+// Brave's and Kagi's key formats aren't confirmed, so an allowlist could lock out a working
 // key. They refuse only a key carrying another provider's known prefix, and any
 // other key still goes through.
 //
