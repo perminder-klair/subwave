@@ -14,7 +14,6 @@ import {
 } from '../alexa/token.js';
 import { alexaPatchSchema } from '../schemas/settings.js';
 import { listenerRequestSchema } from '../schemas/request.js';
-import { alexaIdentityKey } from '../broadcast/request-ledger.js';
 import { type RequestReminder } from '../broadcast/request-ledger.js';
 import {
   audioPlayerMetadata,
@@ -24,11 +23,8 @@ import {
 } from '../alexa/experience.js';
 import {
   alexaIntentGroups,
-  decideAlexaCapability,
   defaultAlexaIntentPolicy,
-  normalizeAlexaIntentPolicy,
   type AlexaCapabilityId,
-  type AlexaIntentPolicy,
 } from '../alexa/intent-policy.js';
 import { type AlexaRequestCandidate } from '../alexa/request-preview.js';
 import {
@@ -61,6 +57,19 @@ import {
   type AlexaTrack,
   type AlexaReminderPending,
 } from '../alexa/runtime.js';
+import {
+  inputLocale,
+  helpResponse,
+  policyDeniedResponse,
+  policyAllows,
+  alexaUserId,
+  alexaPersonId,
+  alexaRequestIdentity,
+  requestSpeech,
+  dynamicSpeech,
+  sessionAttributes,
+  saveSessionAttributes,
+} from '../alexa/handler-kit.js';
 
 const router = express.Router();
 const ALEXA_SKILL_ID_RE = /^amzn1\.ask\.skill\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -281,10 +290,6 @@ function stationName(runtime: AlexaRuntime): string {
   return runtime.getSettings().station.trim() || 'SUB/WAVE';
 }
 
-function inputLocale(input: any): string {
-  return String(input.requestEnvelope?.request?.locale || 'en-IN');
-}
-
 function offlineResponse(input: any) {
   const copy = messages(inputLocale(input));
   return input.responseBuilder
@@ -433,13 +438,6 @@ function playbackEventHandler(runtime: AlexaRuntime) {
   };
 }
 
-function helpResponse(input: any) {
-  return input.responseBuilder
-    .speak(messages(inputLocale(input)).help)
-    .withShouldEndSession(false)
-    .getResponse();
-}
-
 function intentHandler(names: readonly string[], handle: (input: any) => any) {
   return {
     canHandle: (input: any) =>
@@ -447,22 +445,6 @@ function intentHandler(names: readonly string[], handle: (input: any) => any) {
       names.includes(input.requestEnvelope.request.intent?.name),
     handle,
   };
-}
-
-function policyFor(runtime: AlexaRuntime): AlexaIntentPolicy {
-  return normalizeAlexaIntentPolicy(runtime.getSettings().intentPolicy);
-}
-
-function policyDeniedResponse(input: any, runtime: AlexaRuntime, capability: AlexaCapabilityId): any {
-  const intentName = String(input.requestEnvelope?.request?.intent?.name || input.requestEnvelope?.request?.type || 'unknown');
-  const requestType = String(input.requestEnvelope?.request?.type || 'unknown');
-  const locale = inputLocale(input);
-  runtime.logPolicyDenial?.({ capability, intentName, requestType, locale });
-  return requestSpeech(input, messages(locale).intentDisabled);
-}
-
-function policyAllows(input: any, runtime: AlexaRuntime, capability: AlexaCapabilityId): boolean {
-  return decideAlexaCapability(policyFor(runtime), capability).allowed;
 }
 
 function policyIntentHandler(
@@ -490,43 +472,6 @@ function policyRequestHandler(
       return handle(input);
     },
   };
-}
-
-function alexaUserId(input: any): string {
-  return String(
-    input.requestEnvelope?.session?.user?.userId
-      || input.requestEnvelope?.context?.System?.user?.userId
-      || '',
-  ).trim();
-}
-
-function alexaPersonId(input: any): string {
-  return String(
-    input.requestEnvelope?.context?.System?.person?.personId
-      || input.requestEnvelope?.session?.user?.personId
-      || '',
-  ).trim();
-}
-
-// Person IDs are stable for Alexa's person-aware requests. When Alexa does not
-// provide one, keep the existing skill-scoped account fallback: the ledger
-// stores only its salted, non-reversible identity key.
-function alexaRequestIdentity(input: any): string {
-  const personId = alexaPersonId(input);
-  return personId
-    ? alexaIdentityKey(personId, 'person')
-    : alexaIdentityKey(alexaUserId(input) || 'unknown');
-}
-
-function requestSpeech(input: any, text: string) {
-  return input.responseBuilder
-    .speak(text)
-    .withShouldEndSession(true)
-    .getResponse();
-}
-
-function dynamicSpeech(value: string | null | undefined, fallback: string): string {
-  return value ? escapeXmlCharacters(value) : fallback;
 }
 
 type QueueSubmissionWait =
@@ -568,14 +513,6 @@ type ReminderCreationState = {
 
 const reminderCreations = new Map<string, ReminderCreationState>();
 const REMINDER_CONSENT_TTL_MS = 15 * 60 * 1000;
-
-function sessionAttributes(input: any): Record<string, unknown> {
-  return input.attributesManager?.getSessionAttributes?.() || {};
-}
-
-function saveSessionAttributes(input: any, attributes: Record<string, unknown>): void {
-  input.attributesManager?.setSessionAttributes?.(attributes);
-}
 
 function pendingReminder(input: any): AlexaReminderPending | null {
   const value = sessionAttributes(input).alexaReminderPending;
