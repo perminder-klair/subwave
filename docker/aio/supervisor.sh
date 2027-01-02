@@ -1050,7 +1050,9 @@ run_controller() {
 	       ICECAST_STATUS_URL=http://127.0.0.1:7702/status-json.xsl \
 	       ICECAST_ADMIN_URL=http://127.0.0.1:7702/admin/listclients \
 	       MUSIC_ROUTER_URL="${MUSIC_ROUTER_URL:-http://127.0.0.1:4534}"
-	node_modules/.bin/tsx src/server.ts
+	# Node loads tsx's hooks itself, as the controller image does: the tsx
+	# command would stay resident as a second Node only to relay signals.
+	node --import tsx src/server.ts
 }
 
 # Music router (#692) — music sources beyond Navidrome. Idle until Admin → Music source

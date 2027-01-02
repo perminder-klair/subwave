@@ -71,3 +71,22 @@ test("naming the process's own zone, or going back to Auto from it, notifies nob
   setStationTimezone('Europe/London');
   assert.deepEqual(seen, ['Europe/London']);
 });
+
+test('Auto follows a TZ assignment made after it was last read', () => {
+  // time.ts keeps the process zone rather than asking ICU on every read, keyed
+  // on process.env.TZ because assigning it is what makes Node resolve again.
+  const prev = process.env.TZ;
+  try {
+    setStationTimezone('');
+    process.env.TZ = 'UTC';
+    assert.equal(getStationTimezone(), 'UTC');
+    process.env.TZ = 'America/New_York';
+    assert.equal(getStationTimezone(), 'America/New_York');
+    assert.equal(getStationTimezone(), 'America/New_York', 'the kept answer is the same one');
+    process.env.TZ = 'UTC';
+    assert.equal(getStationTimezone(), 'UTC');
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
+  }
+});
