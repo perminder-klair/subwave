@@ -14,7 +14,6 @@ import test from 'node:test';
 
 import {
   trustedProxyState,
-  needsTrustedProxyHint,
 } from '../src/broadcast/trusted-proxies-pure.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,7 +26,6 @@ test('an absent or unparseable marker is UNKNOWN, not a miss', () => {
   for (const junk of [null, undefined, 'nope', 42, [], {}]) {
     const s = trustedProxyState(junk);
     assert.equal(s.known, false, `${JSON.stringify(junk)} should be unknown`);
-    assert.equal(needsTrustedProxyHint(s), false, 'unknown must render nothing');
   }
 });
 
@@ -40,8 +38,6 @@ test('a rendered proxy list is read back whole', () => {
   assert.equal(s.count, 2);
   assert.equal(s.source, 'ICECAST_TRUSTED_PROXY_IPS');
   assert.deepEqual(s.proxies, ['172.20.0.100', '::1']);
-  // Nothing to explain: the table is already showing real client addresses.
-  assert.equal(needsTrustedProxyHint(s), false);
 });
 
 test('a miss is known, counted at zero, and names the source that was tried', () => {
@@ -50,17 +46,15 @@ test('a miss is known, counted at zero, and names the source that was tried', ()
   });
   assert.equal(s.known, true);
   assert.equal(s.source, 'ICECAST_TRUSTED_PROXY_HOSTS');
-  assert.equal(needsTrustedProxyHint(s), true);
 });
 
-test('a dropped entry earns a hint even when something else resolved', () => {
+test('a dropped entry is recorded even when something else resolved', () => {
   // The quiet half of the bug: the operator set the var, one entry took, and
   // the subnet they actually meant was thrown away without them seeing it.
   const s = trustedProxyState({
     count: 1, source: 'ICECAST_TRUSTED_PROXY_IPS',
     proxies: ['172.20.0.100'], dropped: ['10.0.0.0/8'], at: 1,
   });
-  assert.equal(needsTrustedProxyHint(s), true);
   assert.deepEqual(s.dropped, ['10.0.0.0/8']);
 });
 
@@ -227,7 +221,6 @@ for (const s of SUPERVISORS) {
     assert.equal(state.count, 2);
     assert.equal(state.source, 'ICECAST_TRUSTED_PROXY_IPS');
     assert.deepEqual(state.proxies, ['172.20.0.100', '::1']);
-    assert.equal(needsTrustedProxyHint(state), false);
   });
 
   test(`${s.name}: a resolved-nothing source is recorded as a miss, by name`, () => {
@@ -241,7 +234,6 @@ for (const s of SUPERVISORS) {
     assert.equal(state.known, true);
     assert.equal(state.count, 0);
     assert.equal(state.source, 'ICECAST_TRUSTED_PROXY_HOSTS');
-    assert.equal(needsTrustedProxyHint(state), true);
   });
 
   test(`${s.name}: a CIDR is dropped, named and recorded — never interpolated`, () => {
@@ -253,8 +245,6 @@ for (const s of SUPERVISORS) {
     const state = trustedProxyState(r.marker);
     assert.deepEqual(state.dropped, ['10.0.0.0/8']);
     assert.equal(state.count, 1);
-    // Something resolved, but the operator still needs telling.
-    assert.equal(needsTrustedProxyHint(state), true);
   });
 
   test(`${s.name}: a hostile entry cannot break the marker it is recorded in`, () => {

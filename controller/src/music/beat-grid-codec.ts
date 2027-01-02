@@ -38,7 +38,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { wholeTrackBeatGridSchema, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 
-export type GridEncoding = 0 | 1 | 2;
 export const CURRENT_GRID_ENCODING = 2 as const;
 
 type GridLike = { beatsMs: number[]; downbeatsMs: number[] } & Record<string, unknown>;

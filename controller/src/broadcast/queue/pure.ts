@@ -317,9 +317,8 @@ export function bedLinkClockDriftSec(
 //
 // `clockOffered` is the question, and it is not the same as "we computed an
 // air time". `airAt` says the air moment is FORECASTABLE; whether the model
-// was actually handed a clock is a second decision on top of it — the agent
-// path also needs a clock in its context (`airClock`), and either path can be
-// overruled by the station clock switch (broadcast/clock-policy.ts). Stamping
+// was actually handed a clock is a second decision on top of it: either path
+// can be overruled by the station clock switch (broadcast/clock-policy.ts). Stamping
 // on `airAt` alone is how a link written under a flat ban still got dropped for
 // drifting away from a time it was never allowed to say.
 //

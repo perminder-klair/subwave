@@ -28,7 +28,7 @@ import { languageLocale } from '../util/language-locale.js';
 
 const ENGLISH_RE = /^(?:english\b|en(?:$|[-_]))/i;
 // A stored language as written when the matcher cannot place it (lenient load).
-export const CORRECTION_LANGUAGE_MAX = 60;
+const CORRECTION_LANGUAGE_MAX = 60;
 
 /** The base code a line or rule language compares as ('' is English), or null when unknown. */
 export function correctionLanguageOf(language: unknown): string | null {
@@ -140,7 +140,7 @@ export function correctionLanguageChange(
 const displayNames = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
 
 /** "Greek" for 'el': the English name the admin lists a code under, else the code. */
-export function correctionLanguageLabel(code: string): string {
+function correctionLanguageLabel(code: string): string {
   try {
     return displayNames.of(code) || code;
   } catch {

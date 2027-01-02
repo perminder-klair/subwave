@@ -1510,7 +1510,7 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
 
     # Tail tempo + grid (absolute ms) — the truer anchor for bar-aligning the
     # exit than the leading window's tempo (outros drift/ritard). The grid's
-    # source is bar_grid's call, the same one the head window makes.
+    # source is the measure_bar_grid call, the same one the head window makes.
     bpm_t = None
     beats_ms = []
     bars_ms = []

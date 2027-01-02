@@ -189,7 +189,7 @@ export function cueProbeBudgetMs(remaining: number | null, seam: LandingSeam = '
 // ffmpeg decodes in parallel, the outgoing one sequential from its first
 // sample (about 2-3 s on a local file, a download over HTTP). Zero skips the
 // check: the seam aligns on the two grids.
-export const BEAT_PHASE_TIMEOUT_MS = 10_000;
+const BEAT_PHASE_TIMEOUT_MS = 10_000;
 
 export function beatPhaseBudgetMs(remaining: number | null): number {
   return preCommitBudgetMs(remaining, BEAT_PHASE_TIMEOUT_MS);

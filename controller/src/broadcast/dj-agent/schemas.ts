@@ -56,7 +56,7 @@ export const PICK_SCHEMA = z.object({
 // the model into "blend"/"sweep" picks that runTrackEvent silently discarded —
 // the LLM log showed effects that could never air. The enum stays identical
 // (validation must not depend on persona state); only the description flips.
-export const PICK_SCHEMA_NO_FX = PICK_SCHEMA.extend({
+const PICK_SCHEMA_NO_FX = PICK_SCHEMA.extend({
   transition: z.enum(['normal', 'blend', 'sweep', 'washout', 'dissolve', 'chop', 'loop']).nullable().describe('always set to null — transition effects are not available for this persona'),
 });
 

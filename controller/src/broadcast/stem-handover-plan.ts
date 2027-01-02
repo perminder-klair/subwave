@@ -1,5 +1,5 @@
 // What a Stem Blend's handover is chosen from. The renderer is the first to
-// hear the singers (stem_beats_audition.py `_plan_handover`), so the controller
+// hear the singers (stem_beats_audition.py `_handover`), so the controller
 // cannot name the bars: it sends a wider stretch of both recordings and every
 // bar line in them, each with the steady beat it stands on, and the renderer
 // picks where the outgoing song's last line ends and where the incoming singer
