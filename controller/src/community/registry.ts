@@ -49,7 +49,7 @@ export interface CommunitySkill {
   cooldown?: string;
   // A catalog entry may pin itself to a real-world moment, same as a locally
   // authored skill. Kept as raw text: node-cron's range check runs at install
-  // (routes/dj.ts), so a bad expression is refused there with a message rather
+  // (routes/dj/skills.ts), so a bad expression is refused there with a message rather
   // than dropped from the listing.
   cron?: string;
   cronOnly?: boolean;

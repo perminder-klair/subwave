@@ -748,7 +748,7 @@ SKILLS_FIXTURE_SLUG = "verify-dup-skill"
 def skills(page):
     """SkillEditModal (#1358 follow-on): a create whose slug already exists on
     disk is a SERVER-only rule (skillSlugSchema only checks shape) — traced
-    routes/dj.ts's POST /dj/skills: it DOES answer with
+    routes/dj/skills.ts's POST /dj/skills: it DOES answer with
     `fieldErrors: { name: … }` on both the reserved-slug and already-exists
     branches, unlike Task 4's persona-orphan guard, which threw a fieldless
     Error. So this modal is a genuine round trip: client-side validation
@@ -767,7 +767,7 @@ def skills(page):
     # crashed before its own teardown, so this run's collision is guaranteed
     # to be the seed made just below, not a stale leftover. 404 ("no such
     # custom skill") is the expected, normal outcome on a clean stack —
-    # confirmed against routes/dj.ts's DELETE /dj/skills/:slug — so it's
+    # confirmed against routes/dj/skills.ts's DELETE /dj/skills/:slug — so it's
     # named explicitly rather than opening api_write's check up to every
     # status.
     api_write("DELETE", f"/dj/skills/{SKILLS_FIXTURE_SLUG}", ok_statuses=(200, 404))

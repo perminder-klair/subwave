@@ -18,7 +18,7 @@ export const OWNED_FRONTMATTER_KEYS = new Set<string>([
 // Keys a skill may not declare as a knob: everything writeSkillFile owns, plus
 // `toolDescription` (the loader reads it for the agent-facing tool blurb) and
 // `brief` (the admin form always sends one, which the legacy top-level body
-// shape in routes/dj.ts would otherwise capture into a frontmatter line).
+// shape in routes/dj/skills.ts would otherwise capture into a frontmatter line).
 const RESERVED_CONFIG_KEYS = new Set([
   ...OWNED_FRONTMATTER_KEYS, 'toolDescription', 'brief',
 ]);
