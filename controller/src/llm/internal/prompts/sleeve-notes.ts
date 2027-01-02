@@ -6,6 +6,9 @@ import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
+import * as library from '../../../music/library.js';
+import { crowdTagGroups } from '../../../music/crowd-tags-policy.js';
+import { soundWords, trackAcoustics } from '../../../music/sound-line.js';
 
 export const RELEASE_YEAR_MENTION_FREQUENCIES = ['regular', 'occasional', 'rare'] as const;
 export type ReleaseYearMentionFrequency = (typeof RELEASE_YEAR_MENTION_FREQUENCIES)[number];
@@ -114,4 +117,68 @@ export function releaseYearMentionEligible(
     hash = Math.imul(hash, 16777619);
   }
   return (hash >>> 0) % divisor === 0;
+}
+
+// Verified musical facts about the recording itself: library genre tags, the
+// crowd tags (Discogs / Last.fm) and the measured non-mood acoustics
+// (sound-line.ts `soundWords().measured`: tempo band, key mode, instrumental).
+// The link writer used to receive none of this (#2934), so once factual
+// grounding ruled out model memory and the rules ruled out unreceived audio
+// properties, the only safe subjects left were the clock, the day, the show and
+// the release age — every link converged on that filler.
+//
+// Mood and energy labels are deliberately EXCLUDED: the verified-facts writer
+// exists to stop the DJ leaning on mood/energy phrasing (#1633, #2934), and a
+// model handed them treats them as copy. Deterministic library/analysis data
+// only — never the picker's note, candidates or reasoning (#1633). Empty when
+// the library has nothing on the track, so an unknown track builds the same
+// prompt it always did.
+export function musicalFactsFor(track: any): string[] {
+  if (!track) return [];
+  let rec: any = null;
+  try {
+    rec = track?.id ? library.get(track.id) : null;
+  } catch {
+    rec = null;
+  }
+  // Track object values first (queue rows, Subsonic children), then the library
+  // row. A non-empty array on either beats an empty one; scalars take the first
+  // non-null. Vocal evidence keeps [] as a measurement, null as unknown.
+  const read = <T>(field: string, fallback: T): T => {
+    const own = track?.[field];
+    if (own != null && (!Array.isArray(own) || own.length > 0)) return own as T;
+    const stored = rec?.[field];
+    if (stored != null && (!Array.isArray(stored) || stored.length > 0)) return stored as T;
+    return fallback;
+  };
+  const pickList = (field: string): string[] => {
+    const value = read<unknown>(field, []);
+    return Array.isArray(value) ? value.map((v) => text(v, 60)).filter(Boolean) : [];
+  };
+  const facts: string[] = [];
+
+  const genreList = pickList('genres');
+  const scalarGenre = text(read<string | null>('genre', null), 60);
+  if (!genreList.length && scalarGenre) genreList.push(scalarGenre);
+  if (genreList.length) facts.push(`Genre tags: ${[...new Set(genreList)].join(', ')}.`);
+
+  for (const group of crowdTagGroups({ lastfmTags: read('lastfmTags', null), discogsTags: read('discogsTags', null) })) {
+    const tags = group.tags.map((t) => text(t, 60)).filter(Boolean).slice(0, 8);
+    if (tags.length) facts.push(`${group.label} tags: ${tags.join(', ')}.`);
+  }
+
+  const sound = soundWords(trackAcoustics({
+    bpm: read('bpm', null),
+    musicalKey: read('musicalKey', null),
+    // Empty: soundWords() is read for `.measured` alone (the mood labels are
+    // deliberately left out, above), and the field is required by the type.
+    audioMoods: [],
+    vocalRanges: track?.vocalRanges ?? rec?.vocalRanges ?? null,
+    vocalRangesInvalid: track?.vocalRangesInvalid ?? rec?.vocalRangesInvalid,
+    tailVocalRanges: track?.tailVocalRanges ?? rec?.tailVocalRanges ?? null,
+    tailVocalRangesInvalid: track?.tailVocalRangesInvalid ?? rec?.tailVocalRangesInvalid,
+  })).measured;
+  if (sound.length) facts.push(`Measured sound: ${sound.join(', ')}.`);
+
+  return facts;
 }

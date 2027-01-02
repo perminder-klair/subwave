@@ -20,7 +20,7 @@ import { albumIsCompilation } from '../../../music/album-facts.js';
 import { trackFeelSuffix } from './track-feel.js';
 import { announceLine, nextAnnounceForm } from '../../../broadcast/announce-line.js';
 import * as library from '../../../music/library.js';
-import { contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
+import { contextSleeveNotesFor, musicalFactsFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 
@@ -130,6 +130,18 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   sections.push("Sleeve Notes:\n" + (sleeves.length ? sleeves.map((fact) => "- " + fact).join("\n") : "- None selected for this line."));
   if (current?.title || current?.artist) {
     sections.push("Track on air:\n- " + String(current?.title || "Unknown") + " by " + String(current?.artist || "unknown") + ".");
+  }
+  // What the library and the analyzer know about how the recording actually
+  // sounds (#2934). Previously only identity, album, year, day and air time
+  // reached the writer, so the grounded thing to say was always the clock or
+  // the day. Deterministic library/analysis data only — never selection context
+  // or picker reasoning (#1633).
+  if (current) {
+    const musical = musicalFactsFor(current);
+    if (musical.length) {
+      sections.push("Track features (verified library and audio-analysis data):\n"
+        + musical.map((fact) => "- " + fact).join("\n"));
+    }
   }
   if (hasFollowingShow) {
     sections.push("If you mention the approaching change, describe it as the incoming presenter's show — never as your own or \"our\" show. Do not make it a required signpost, state remaining minutes, describe it as a fraction of the show, or repeat it mechanically.");
@@ -423,8 +435,11 @@ export function linkPrompt({
     'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
     'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
     'Never strengthen an approved station-history fact: “First station play” is not a premiere or a world premiere, and an album fact never means the album belongs to the station or presenter.',
+    'When Track features are supplied, treat them as verified facts about the recording’s sound. Build the line on what makes this recording distinctive — its genre and crowd tags, measured sound, and your subjective response to it — expressed in the presenter’s own voice. Do not read the tags out as a list.',
     'Do not describe instrumentation, production, lyrics or other audio properties unless they are explicitly supplied. Subjective reaction is welcome, but do not present it as observation.',
     'Prefer a plain, accurate introduction to invented atmosphere. Do not add weather, season, local scenery, programme progress or station activity unless it appears in Current Context.',
+    'Time of day, the day of the week, release age and programme talk are available subjects, but they are not the default: use one only when it genuinely connects to this recording. A straightforward identification is preferable to generic filler when there is nothing substantive to add.',
+    'Each line should be specific to this recording; do not reach for a generic frame that would fit any track or moment.',
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
     PERSONA_GROUNDING_RULE,
