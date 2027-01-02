@@ -17,7 +17,7 @@ export default function DesktopApp() {
     >
       <section className="bs-section">
         <p className="bs-eyebrow">WHAT YOU NEED</p>
-        <h2>A Mac, or a Linux machine with QEMU.</h2>
+        <h2>A Mac, a Linux desktop or a Windows PC.</h2>
         <ul className="bs-list">
           <li>
             <strong>On a Mac, nothing else.</strong> The app carries its own engine for the
@@ -35,15 +35,15 @@ export default function DesktopApp() {
             app and QEMU together.
           </li>
           <li>
+            <strong>On Windows, WSL 2.</strong> The app keeps a small WSL machine of its own,
+            so there is no Docker Desktop to install. Where Windows has no WSL yet, the first
+            start asks for it: say yes as an administrator, restart, and start again.
+          </li>
+          <li>
             <strong>Your music and a language model.</strong> The app installs the station,
             and the station still needs both.{' '}
             <Link href="/setup/prerequisites" className="bs-link">Prerequisites</Link> lists
             what to have ready.
-          </li>
-          <li>
-            <strong>Not Windows, for this route.</strong> The app plays stations on Windows,
-            but it starts one only on macOS and Linux. On Windows, follow the{' '}
-            <Link href="/setup/windows" className="bs-link">Windows</Link> page.
           </li>
         </ul>
       </section>
@@ -92,7 +92,8 @@ export default function DesktopApp() {
         <div className="bs-callout">
           <div className="bs-eyebrow">HOW WELL TESTED</div>
           <p>
-            This route has been run and checked on macOS. Linux has had less testing. If it
+            This route has been run and checked on macOS. Linux has had less testing, and
+            Windows is the newest. If it
             trips on your machine,{' '}
             <Link href="/setup/quick-start" className="bs-link">Quick Start</Link> reaches the
             same station from a terminal.

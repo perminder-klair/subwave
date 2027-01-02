@@ -84,7 +84,8 @@ export default function DownloadPage({
                   <b>Or start one.</b>
                   <span>
                     The app can install a whole station on this computer, with no Docker. On a
-                    Mac it brings everything it needs; on Linux it also needs QEMU.
+                    Mac it brings everything it needs; on Linux it also needs QEMU, and on
+                    Windows WSL.
                   </span>
                 </li>
               </ol>
