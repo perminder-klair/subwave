@@ -115,6 +115,7 @@ const { createLastfmPacer, _setPacerDefaultsForTests } = await import('../src/mu
 // fake answers at once, so only the test that pins the pace keeps them.
 const FAST_PACER = { minGapMs: 1, failureBackoffMs: 1, rateLimitBackoffMs: 1, maxBackoffMs: 4 };
 _setPacerDefaultsForTests(FAST_PACER);
+const runlog = await import('../src/music/run-log.js');
 const { compileRules, ruleMatches } = await import('../src/music/blocklist-rules.js');
 const { selectTrackTagIds } = await import('../src/music/enrich-scope.js');
 const { phaseEnrich, backfillLastfmTrackTags } = await import('../src/music/tag-library/enrich.js');
@@ -552,22 +553,23 @@ const proRequired: Reply = {
   body: { message: 'Pro Required - The owner of this API key must have an active Pro subscription to call this method', error: 33 },
 };
 
-// The console lines and the panel events a call printed.
+// The console lines a call printed, and the run log's lines with their kind.
 async function captured(run: () => Promise<unknown>) {
   const lines: string[] = [];
+  const events: Array<{ kind: string; text: string }> = [];
   const { log, warn } = console;
   console.log = (...args: unknown[]) => { lines.push(args.join(' ')); };
   console.warn = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  runlog.resetRunLog();
+  runlog.setRunLogSink((kind, text) => { events.push({ kind, text }); });
   try {
     await run();
   } finally {
     console.log = log;
     console.warn = warn;
+    runlog.setRunLogSink(null);
   }
-  const events = lines
-    .filter(l => l.startsWith('[event] '))
-    .map(l => JSON.parse(l.slice('[event] '.length)) as { kind: string; text: string });
-  return { lines: lines.filter(l => !l.startsWith('[event] ') && !l.startsWith('[progress] ')), events };
+  return { lines: lines.filter(l => !l.startsWith('[progress] ')), events };
 }
 
 function seedRefusedLibrary(reply: Reply) {
@@ -589,18 +591,17 @@ test('a key Last.fm refuses stops the track pass at its first request, stamps no
   assert.equal(db.idsNeedingLastfmTrackTags().length, 12, 'nothing is stamped');
   for (let i = 0; i < 12; i++) assert.deepEqual(row(`r${i}`).lastfmTags, ['kept']);
   assert.deepEqual(db.textVectorDirtyIds(), []);
-  const refused = lines.filter(l => l.includes('Last.fm refused the API key'));
-  assert.deepEqual(refused, [
-    '[tag] Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s '
+  const refused = events.filter(e => e.text.includes('Last.fm refused the API key'));
+  assert.deepEqual(refused, [{ kind: 'warning', text:
+    '⚠ Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s '
       + 'account for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or turn Last.fm tags '
       + 'off in Settings → Library tagger and turn on Tags from Discogs there (a free Discogs token, no subscription).',
-  ]);
+  }]);
   assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), [], 'no line per lookup');
-  assert.equal(events.filter(e => e.kind === 'warning' && e.text.startsWith('Last.fm refused the API key')).length, 1);
-  assert.deepEqual(events.filter(e => e.text.startsWith('Last.fm track tags')), [], 'no tally of a pass that never ran');
-  const summary = events.find(e => e.text.startsWith('Metadata fetched'));
-  assert.equal(summary?.kind, 'warning', 'the step ends on a warning');
-  assert.match(summary!.text, /\(Last\.fm tags skipped, /);
+  assert.deepEqual(events.filter(e => e.text.includes('Last.fm track tags:')), [], 'no tally of a pass that never ran');
+  const result = events.at(-1)!;
+  assert.equal(result.kind, 'warning', 'the step ends on a warning');
+  assert.match(result.text, /^⚠ \[1\/1\] .* — Last\.fm tags skipped \(the API key was refused\)/);
 });
 
 test('a key Last.fm refuses stops the artist lookups too, across the whole pool', async () => {
@@ -615,7 +616,7 @@ test('a key Last.fm refuses stops the artist lookups too, across the whole pool'
     assert.equal(row(id).lastfmTrackTagsAt, null);
   }
   assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
-  const refused = events.filter(e => e.text.startsWith('Last.fm refused the API key'));
+  const refused = events.filter(e => e.text.startsWith('⚠ Last.fm refused the API key'));
   assert.equal(refused.length, 1);
   assert.equal(refused[0].kind, 'warning');
   assert.match(refused[0].text, /does not recognise it as a valid API key\. Tags skipped; check the API key in Settings/);
@@ -635,14 +636,14 @@ test('a key refused by an earlier run is not asked again, and the run says so on
   assert.equal(db.idsNeedingLastfmTrackTags().length, 12, 'still owed, so a key that works later backfills them');
   for (let i = 0; i < 12; i++) assert.deepEqual(row(`r${i}`).lastfmTags, ['kept']);
   assert.deepEqual(events.filter(e => e.kind === 'warning'), [], 'no warning for what the last run already said');
-  const said = events.filter(e => e.text.startsWith('Last.fm tags skipped. Last.fm refused this API key earlier'));
+  const said = events.filter(e => e.text.startsWith('    Last.fm tags skipped. Last.fm refused this API key earlier'));
   assert.equal(said.length, 1);
   assert.equal(said[0].kind, 'info');
   assert.match(said[0].text, /until the key is re-entered and saved in Settings → Listeners → Last\.fm, or the controller restarts/);
   assert.match(said[0].text, /turn on Tags from Discogs/);
-  const summary = events.find(e => e.text.startsWith('Metadata fetched'));
-  assert.equal(summary?.kind, 'info');
-  assert.match(summary!.text, /\(Last\.fm tags skipped, /);
+  const result = events.at(-1)!;
+  assert.equal(result.kind, 'success', 'nor does the step end on one');
+  assert.match(result.text, /^✔ .* — Last\.fm tags skipped \(the API key was refused\)/);
   assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
 });
 

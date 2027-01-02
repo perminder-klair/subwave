@@ -10,7 +10,10 @@ import { albumEraKey, applyWalkForcedYear, eraWalkFields, libraryOwnerContext, l
 import { loadSecretsIntoEnv } from '../../setup/secrets.js';
 import { loadNavidromeConfig } from '../../setup/config.js';
 import { reportProgress, reportCatalogueReady } from '../tagger-progress.js';
-import { logEvent } from './log.js';
+import * as runlog from '../run-log.js';
+import * as F from '../run-log-format.js';
+import { musicServerWhere } from '../run-log-where.js';
+import { yearSources } from '../original-year.js';
 import { changedAfterMeasure, decideReplacedClear, replacedAnswerFromArgs, type ReplacedAnswer } from '../replaced-file-policy.js';
 import { backfillOriginalYears, pendingOriginalYearIds } from './enrich.js';
 
@@ -109,16 +112,30 @@ export function walkFileInfo(
   });
 }
 
+// The songs the walk reads, with a failed read said as the music server's: an
+// error thrown by the walk's own writes passes through as it is.
+async function* musicServerSongs(walked: () => number) {
+  try {
+    yield* subsonic.iterateAllSongs({ requireComplete: true });
+  } catch (err: any) {
+    throw new runlog.RunStopped(F.musicServerProblem(musicServerWhere(), walked(), String(err?.message || err)), { cause: err });
+  }
+}
+
 // Walk the whole Navidrome catalogue, upserting each song's metadata and
 // collecting the live id set. Shared by the full tagger run and
 // --reconcile-only. No embeddings and no LLM, but more than metadata: a file
 // replaced at the same path has its analysis cleared and its stems dropped here
 // (replaced-file-policy.ts), unless that is held or the operator accepts it,
 // signal by signal (#2549). `replacedHeld` counts the candidates a hold left
-// waiting, 0 without one.
+// waiting, 0 without one. It opens the run log's walk step and leaves it to the
+// caller to close, once the library is reconciled with what was read.
 export async function walkNavidrome(
   { replacedAnswer = replacedAnswerFromArgs(process.argv) }: { replacedAnswer?: ReplacedAnswer } = {},
 ): Promise<{ walked: number; liveIds: Set<string>; replacedHeld: number }> {
+  const step = runlog.step('walk', F.STEP_TITLE.walk);
+  const known = db.trackCount();
+  step.start({ runsOn: musicServerWhere(), scope: F.walkScope(known) });
   reportProgress({ phase: 'walk', label: 'Scanning the music library', done: 0 });
   let walked = 0;
   const liveIds = new Set<string>();
@@ -142,7 +159,7 @@ export async function walkNavidrome(
   // folders), so a DJ's own compilation is never taken for a label's
   // (album-kind.labelOwner).
   const ownerCtx = rawDb ? libraryOwnerContext(rawDb, { fresh: true }) : undefined;
-  for await (const song of subsonic.iterateAllSongs({ requireComplete: true })) {
+  for await (const song of musicServerSongs(() => walked)) {
     const eraFields = eraWalkFields(song, eraOverrides, ownerCtx);
     const fileInfo = walkFileInfo(song);
     const fileReplaced = db.upsertTrackMeta(song.id, {
@@ -188,11 +205,10 @@ export async function walkNavidrome(
     }
     walked += 1;
     if (walked % 500 === 0) {
-      console.log(`[tag] walked ${walked} tracks`);
+      step.progressCount(walked, 'tracks read', known || null);
       reportProgress({ phase: 'walk', label: 'Scanning the music library', done: walked });
     }
   }
-  logEvent('info', `Scanned ${walked.toLocaleString('en-GB')} tracks`);
   // A repaired file can keep its exact size: Navidrome's own change time
   // catches it (replaced-file-policy.changedAfterMeasure). Navidrome-only and
   // best-effort: null = the size check alone.
@@ -207,17 +223,14 @@ export async function walkNavidrome(
       candidates.set(c.id, null);
     }
   }
-  // One line per walk on the change-time signal, whatever it found.
-  logEvent('info', walked === 0 ? 'Replaced-file check: skipped (empty walk)'
-    : !fileChanges ? 'Replaced-file check: size only (no change times: the server is not Navidrome or did not answer, its API refused or timed out, or the station kept the password back)'
-      : `Replaced-file check: ${fileChanges.changes.length.toLocaleString('en-GB')} change(s) read since `
-        + `${fileChanges.since ?? 'the start'}${fileChanges.complete ? '' : ' (partial: the read stopped before its floor, the mark stays)'}`
-        + (fileChanges.futureDated ? `, ${fileChanges.futureDated} future-dated file(s) skipped (a wrong clock on the files)` : '')
-        + `; ${sizeCandidates} by size, ${candidates.size - sizeCandidates} by change time`);
+  runlog.debug(F.replacedFilesDebug({
+    read: fileChanges?.changes.length ?? 0, since: fileChanges?.since ?? null,
+    bySize: sizeCandidates, byTime: candidates.size - sizeCandidates,
+  }));
   const split = { bySize: sizeCandidates, byChangeTime: candidates.size - sizeCandidates };
   const decision = decideReplacedClear({ ...split, knownTracks: walked, answer: replacedAnswer });
   const held = decision.held;
-  if (decision.held) logEvent('warning', decision.message, { hold: true, replaced: split });
+  if (decision.held) runlog.problem('warning', decision.message, { hold: true, replaced: split });
   // Each candidate follows its own signal's verdict: a walked size is the size
   // signal, null the change time.
   const toClear = new Map<string, number | null>();
@@ -229,23 +242,21 @@ export async function walkNavidrome(
   }
   const replaced = [...toClear.keys()];
   for (const [id, size] of toClear) db.clearTrackAudio(id, size);
+  let stems: F.ReplacedCheck['stems'];
   if (replaced.length > 0) {
-    const stems = await import('../stem-cache.js')
+    stems = await import('../stem-cache.js')
       .then(m => m.forgetStems(replaced))
       .catch((err: unknown) => ({ removed: 0, failed: replaced.length, offline: String((err as Error)?.message ?? err) }));
-    logEvent(
-      'info',
-      `${replaced.length.toLocaleString('en-GB')} file(s) replaced at the same path since they were measured: ` +
-        'their audio analysis is due again' +
-        (stems.removed ? `, ${stems.removed} stem set(s) dropped` : '') +
-        (stems.failed ? `, ${stems.failed} stem dir(s) could not be removed` : '') +
-        (stems.offline ? ` (stem cache offline: ${stems.offline})` : ''),
-    );
   }
   if (toAccept.size > 0) {
     db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
-    logEvent('info', `${toAccept.size.toLocaleString('en-GB')} file(s) accepted as changed: their analysis is kept`);
   }
+  // One line per walk on the check, whatever it found.
+  step.note(F.replacedFilesLine({
+    walkedNothing: walked === 0,
+    changeTimes: fileChanges ? { complete: fileChanges.complete, futureDated: fileChanges.futureDated ?? 0 } : null,
+    cleared: replaced.length, stems, accepted: toAccept.size, held: held ? candidates.size : 0,
+  }));
   // Only once acted on: a walk that dies before here, or a held clear, asks
   // again from the old mark.
   if (fileChanges?.complete && !held) await import('../file-changes.js').then(m => m.saveMark(fileChanges.newest)).catch(() => {});
@@ -255,9 +266,8 @@ export async function walkNavidrome(
       .sort((a, b) => b[1] - a[1])
       .map(([reason, n]) => `${reason} ${n.toLocaleString('en-GB')}`)
       .join(', ');
-    logEvent('info',
-      `${suspect.toLocaleString('en-GB')} tracks on era-suspect albums (${breakdown})` +
-      ' — their release year is treated as the reissue\'s, and they are queued for an original-year lookup');
+    step.note(F.eraSuspectLine(suspect));
+    runlog.debug(`compilations or reissues by reason: ${breakdown}`);
   }
   return { walked, liveIds, replacedHeld: held ? candidates.size : 0 };
 }
@@ -276,8 +286,13 @@ export async function walkNavidrome(
 // MB's 1 req/s.
 export async function reconcileOnly() {
   await db.open({ embeddingDim: embeddings.resolveEmbeddingDim(), adoptStoredDim: true });
-  console.log('[tag] reconcile-only: walking Navidrome to prune orphaned rows');
+  runlog.runLog.plan('Reconcile run', [
+    { id: 'walk', title: F.STEP_TITLE.walk },
+    { id: 'years', title: F.STEP_TITLE.years },
+  ], [musicServerWhere(), yearSources()]);
   const { walked, liveIds, replacedHeld } = await walkNavidrome();
+  const walkStep = runlog.step('walk');
+  const yearStep = runlog.step('years');
   let adopted = 0;
   let pruned = 0;
   let heldMessage = '';
@@ -288,15 +303,20 @@ export async function reconcileOnly() {
     }));
     if (held) {
       heldMessage = held.message;
-      logEvent('warning', held.message, { hold: true });
+      runlog.problem('warning', held.message, { hold: true });
     }
-    console.log(`[tag] reconcile pruned ${pruned} orphaned tracks no longer on the music source`);
+    for (const line of F.walkChangeLines({ adopted, pruned })) walkStep.note(line);
+    walkStep.done(F.walkResult({ walked }));
     reportCatalogueReady(walked);
-    const resolved = await backfillOriginalYears(pendingOriginalYearIds(false), 4);
-    if (resolved) console.log(`[tag] reconcile resolved ${resolved} original years via MusicBrainz`);
+    const yearIds = pendingOriginalYearIds(false);
+    if (yearIds.length === 0) yearStep.skip('no original year is due');
+    else yearStep.start({ runsOn: yearSources(), scope: `${F.count(yearIds.length, 'track')} on compilations or reissues, out of ${F.fmtCount(db.trackCount())} in the library` });
+    yearStep.done(F.yearsResult(await backfillOriginalYears(yearIds, 4, yearStep)));
   } else {
     // A transient empty Navidrome response must never wipe the DB.
-    console.warn('[tag] reconcile: Navidrome returned 0 tracks — skipping prune');
+    runlog.problem('warning', F.EMPTY_WALK);
+    walkStep.done(F.walkResult({ walked }));
+    yearStep.skip('no track was read');
   }
   const parts = [
     adopted > 0 ? `Re-linked ${adopted} track${adopted === 1 ? '' : 's'} after a Navidrome ID migration` : '',
@@ -309,7 +329,8 @@ export async function reconcileOnly() {
     label: parts.length ? parts.join('; ') : 'Library is in sync with Navidrome',
     done: adopted + pruned,
   });
-  console.log(`[tag] reconcile complete (walked ${walked}, adopted ${adopted}, pruned ${pruned})`);
+  runlog.runLog.finish({ headline: walked === 0 ? 'nothing to compare the library with'
+      : parts.length ? parts.join('; ') : 'the library is in sync with the music server', library: '' });
   process.exit(0);
 }
 

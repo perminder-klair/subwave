@@ -105,6 +105,21 @@ test('event echo suppresses the preceding raw line', () => {
   assert.equal(sink.lines[0], '05:27:41  [success] Tagged 3 tracks\n');
 });
 
+test('a run-log line carries its own mark: the file adds no [kind] in front of it', () => {
+  t = 1_000_000;
+  const sink = makeSink();
+  const log = new RunLog({ runId: 'r4b', now, sink });
+  const at = '2026-10-21T05:27:41.000Z';
+  log.event({ kind: 'success', text: '✔ [1/9] Read the music library — 3 tracks read · 1 s', at }, () => false);
+  log.event({ kind: 'info', text: '    Runs on : music server at music.local:4533', at }, () => false);
+  log.event({ kind: 'info', text: 'Audio engine: sidecar', at }, () => false);
+  assert.deepEqual(sink.lines, [
+    '05:27:41  ✔ [1/9] Read the music library — 3 tracks read · 1 s\n',
+    '05:27:41      Runs on : music server at music.local:4533\n',
+    '05:27:41  [info] Audio engine: sidecar\n',
+  ]);
+});
+
 test('non-echo raw is committed before the event', () => {
   t = 1_000_000;
   const log = new RunLog({ runId: 'r5', now });

@@ -265,7 +265,8 @@ const row = (id: string) => db.getTrack(id)!;
 const markOf = (id: string) =>
   (db.requireDb().prepare('SELECT untaggable_key AS k FROM tracks WHERE id = ?').get(id) as { k: string | null }).k;
 const keyNow = (id: string) => untaggableKey(tagInputFor(row(id)), tagPromptStamp(), tagModelLabel());
-const REASK = /^\[tag\] asking the LLM again about (\d+) new tracks it could not tell, now measured$/m;
+// The run-log step that asks again: its header, and the count in its scope.
+const REASK = /^▶ \[7\/8\] Ask the LLM again about the tracks it could not tell, now measured\n.*\n    Scope   : (\d+) new tracks?, with the tempo, key and vocals the analysis found$/m;
 
 test('a new track the model could not tell is asked again once measured, and tagged; the vote after it hears the new tag', async () => {
   const fresh = ['mute-0', 'mute-1'];
@@ -298,17 +299,18 @@ test('a new track the model could not tell is asked again once measured, and tag
   assert.equal(ask![1], '2', out);
   const analysed = out.indexOf('Audio analysed — 3 tracks');
   assert.ok(analysed > 0 && analysed < ask!.index, 'after the analysis');
-  const done = '[tag] Mood tagging after analysis done — 2/2\n';
+  const done = '✔ [7/8] Ask the LLM again about the tracks it could not tell, now measured — 2 tagged, 0 failed · 1 LLM call · ';
   assert.ok(out.includes(done), out);
-  assert.ok(out.indexOf(done) < out.lastIndexOf('[tag] Building similarity vectors'), 'before the re-embed');
-  assert.match(out, /Done in \d+s — 2 tracks tagged \(2 LLM calls\)/, out);
+  assert.ok(out.indexOf(done) < out.indexOf('▶ [8/8] Refresh the similarity vectors'), 'before the re-embed');
+  assert.match(out, /^■ Finished in .+ — 2 tracks tagged by the LLM \(2 LLM calls\)$/m, out);
 
   // The spread tagged prop-0 calm over its first vector; the vote over the
   // vector it keeps sits it by the tracks the second ask just tagged.
   assert.equal(row('prop-0').source, 'propagated');
   assert.deepEqual(row('prop-0').moods, ['energetic'], out);
-  assert.match(out, /^\[tag\] re-voted 1\/1 propagated tracks over their analysed vectors$/m, out);
-  assert.ok(out.indexOf(done) < out.indexOf('[tag] re-voted'), 'asked before the vote');
+  const again = 'Moods from similar tracks worked out again with the measured sound: 1 of 1 track renewed';
+  assert.ok(out.includes(again), out);
+  assert.ok(out.indexOf(done) < out.indexOf(again), 'asked before the vote');
 });
 
 test('a track the analysis added nothing to is not asked again; a still-empty answer is marked and the next run asks nothing', async () => {
@@ -321,9 +323,9 @@ test('a track the analysis added nothing to is not asked again; a still-empty an
   assert.deepEqual(calls[0].map(c => c.id).sort(), ['nosound-0', 'stubborn-0']);
   assert.deepEqual(calls[1], [{ id: 'stubborn-0', sound: true }], 'only the measured one, with its Sound: part');
   assert.equal(REASK.exec(out)?.[1], '1', out);
-  assert.ok(out.includes('[tag] Mood tagging after analysis done — 0/1 (1 still untaggable)\n'), out);
+  assert.match(out, /^✔ \[7\/8\] .* — 0 tagged, 0 failed, 1 the model could not tell · 1 LLM call · /m, out);
   // The first ask's line must not promise what the second ask then breaks.
-  assert.match(out, /not re-asked until the vocabulary, the model, their metadata or their measured sound changes\)/, out);
+  assert.match(out, /not asked again until the vocabulary, the model, their details or their measured sound change$/m, out);
 
   // Both stay untagged, each marked under the question it was last asked.
   for (const id of ['stubborn-0', 'nosound-0']) {
@@ -338,7 +340,7 @@ test('a track the analysis added nothing to is not asked again; a still-empty an
   const next = await tagRun();
   assert.deepEqual(asked(), [], 'no LLM call');
   assert.doesNotMatch(next, REASK, next);
-  assert.doesNotMatch(next, /Mood tagging after analysis/, next);
+  assert.match(next, /^▷ \[7\/8\] .* — skipped: none to ask again$/m, next);
   assert.match(next, /held back from the LLM/);
 });
 

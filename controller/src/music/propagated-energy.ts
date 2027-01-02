@@ -90,8 +90,11 @@ function switchLogParts(stats: Partial<AudioEnergyStats>): string[] {
   return parts;
 }
 
+// `log`: the pass's own line, for the analysis. A tagging run passes none: its
+// step says the result (run-log-format.ts energySummary).
 export function runAudioEnergyPass(
   opts: AudioEnergyOptions = { fillEmpty: false, overruleLlm: false },
+  log: typeof logEvent = logEvent,
 ): AudioEnergyStats {
   const none: Counts = { high: 0, medium: 0, low: 0 };
   const empty = { scope: 0, corrected: 0, agreed: 0, undecided: 0 };
@@ -106,7 +109,7 @@ export function runAudioEnergyPass(
   if (rows.length === 0 && emptyRows.length === 0 && overruleRows.length === 0) {
     if (!anySwitch) return { ...empty, skipped: 'no propagated tracks with audio scores' };
     const idle = switchStats(opts, 0, { ...none }, 0, 0);
-    logEvent('info', `Audio-derived energy: nothing to do — ${['no propagated tracks with audio scores', ...switchLogParts(idle)].join('; ')}`);
+    log('info', `Audio-derived energy: nothing to do — ${['no propagated tracks with audio scores', ...switchLogParts(idle)].join('; ')}`);
     return { ...empty, ...idle, skipped: 'no tracks with audio scores for this pass' };
   }
 
@@ -184,7 +187,7 @@ export function runAudioEnergyPass(
   } else {
     parts.unshift('Audio-derived energy: no propagated tracks with audio scores');
   }
-  logEvent('success', parts.join('; '));
+  log('success', parts.join('; '));
 
   return {
     scope: rows.length,
