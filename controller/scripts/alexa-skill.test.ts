@@ -19,7 +19,8 @@ const {
   decideAlexaCapability,
   normalizeAlexaIntentPolicy,
 } = await import('../src/alexa/intent-policy.js');
-const { createAlexaSkill, router, testAlexaConnection } = await import('../src/routes/alexa.js');
+const { createAlexaSkill, router } = await import('../src/routes/alexa.js');
+const { testAlexaConnection } = await import('../src/alexa/connection-test.js');
 const { configureHttp, httpErrorHandler } = await import('../src/middleware/http.js');
 const { verifiedCandidateMatches } = await import('../src/routes/request.js');
 const settings = await import('../src/settings.js');
