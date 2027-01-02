@@ -19,7 +19,7 @@ import {
   EMBEDDING_PROVIDER_IDS, ORIGINAL_YEAR_RETRY_DAYS_BOUNDS, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
 } from '../../../lib/schemas.generated';
 import { cn } from '../../../lib/cn';
-import { HeaderRowsEditor } from './LlmSection';
+import { HeaderRowsEditor } from './llm-fields';
 import { effectiveCompatMode } from './compat-mode';
 import { scrobbleReadiness } from './ScrobbleSection';
 import { lastfmTagsChoice, lastfmTagsEnabled, lastfmTagsFromChoice, lastfmTrackTagsBlocker } from './lastfm-track-tags';
