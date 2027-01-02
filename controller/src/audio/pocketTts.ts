@@ -14,8 +14,12 @@ import { resolveTtsOutPath } from './tts-out.js';
 import { envInt } from '../util/env.js';
 import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
-// The first call still imports torch and warms the Hugging Face cache.
+// How long a line waits for the worker's boot, which imports torch and warms
+// the Hugging Face cache: a download when the weights are not there yet (an
+// HF_TOKEN set at runtime fetches the gated ones here). It bounds the wait,
+// never the boot (ensureWorker).
 const READY_TIMEOUT_MS = 60_000;
+let readyTimeoutMs = READY_TIMEOUT_MS;
 // ~6x real-time on a modern CPU, so a DJ line finishes well under 10s. The 120s
 // ceiling is the first-call-after-cold-boot, slow-disk budget.
 const REQUEST_TIMEOUT_MS = envInt('POCKET_TTS_REQUEST_TIMEOUT_MS', 120_000);
@@ -27,7 +31,6 @@ type PendingRequest = {
 };
 
 let worker: PocketTtsWorker | null = null;
-let bootingPromise: Promise<PocketTtsWorker> | null = null;
 // Local-spawn cloning capability (gated weights present); null until the worker
 // reports it in its ready message. The sidecar path uses `remoteCloning`. #238.
 let localCloning: boolean | null = null;
@@ -38,7 +41,6 @@ class PocketTtsWorker {
   readyResolve: (() => void) | null = null;
   readyReject: ((err: Error) => void) | null = null;
   readyPromise: Promise<void>;
-  readyTimer: NodeJS.Timeout | null = null;
   requests = new Map<string, PendingRequest>();
   buffer = '';
   fatalError: Error | null = null;
@@ -48,6 +50,8 @@ class PocketTtsWorker {
       this.readyResolve = res;
       this.readyReject = rej;
     });
+    // A boot can fail after every line waiting on it has given up.
+    this.readyPromise.catch(() => {});
   }
 
   start() {
@@ -58,10 +62,6 @@ class PocketTtsWorker {
         POCKET_TTS_VOICE: config.pocketTts.defaultVoice,
       },
     });
-
-    this.readyTimer = setTimeout(() => {
-      this.failReady(new Error('pocket-tts worker ready timeout'));
-    }, READY_TIMEOUT_MS);
 
     // A spawn that never starts emits 'error', not 'exit', and an unhandled
     // 'error' event takes the whole controller down. This engine's interpreter
@@ -111,7 +111,6 @@ class PocketTtsWorker {
           );
         }
       }
-      if (this.readyTimer) clearTimeout(this.readyTimer);
       this.readyResolve?.();
       return;
     }
@@ -128,10 +127,27 @@ class PocketTtsWorker {
     else pending.reject(new Error(msg.error || 'pocket-tts request failed'));
   }
 
+  // SIGTERM the child and drop the handle. Idempotent and safe on an already
+  // exited process; guarded so a race can't throw out of an exit handler.
+  reap() {
+    const p = this.proc;
+    this.proc = null;
+    if (!p || p.exitCode !== null || p.signalCode !== null) return;
+    try {
+      p.kill('SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  }
+
+  // The boot failed for good (a fatal line, an exit, a spawn error). Kill the
+  // child too: rejecting alone leaves it resident with its model loaded, and
+  // the next line's worker would start beside it. The next line spawns afresh.
   failReady(err: Error) {
     if (this.ready) return;
-    if (this.readyTimer) clearTimeout(this.readyTimer);
     this.readyReject?.(err);
+    this.reap();
+    if (worker === this) worker = null;
   }
 
   onExit(code: number | null, signal: NodeJS.Signals | null) {
@@ -158,21 +174,44 @@ class PocketTtsWorker {
   }
 }
 
+// The ready limit bounds how long a line waits for the boot, never the boot
+// itself. A boot can be downloading weights, and huggingface_hub downloads
+// into a temporary file of the process's own, so a child killed part-way
+// starts again from nothing: reaped at the limit, a download slower than it
+// would restart with every line and never finish. So a boot past the limit
+// keeps going and the next line waits on the same child. A boot that fails is
+// reaped in failReady() and the next line spawns afresh. Either way at most
+// one Python child is ever resident.
 async function ensureWorker(): Promise<PocketTtsWorker> {
   if (worker && worker.ready) return worker;
-  if (bootingPromise) return bootingPromise;
-  bootingPromise = (async () => {
-    const w = new PocketTtsWorker();
-    worker = w;
-    w.start();
-    await w.readyPromise;
-    return w;
-  })();
-  try {
-    return await bootingPromise;
-  } finally {
-    bootingPromise = null;
+  if (!worker) {
+    const fresh = new PocketTtsWorker();
+    worker = fresh;
+    try {
+      fresh.start();
+    } catch (err) {
+      fresh.failReady(err as Error);
+      throw err;
+    }
   }
+  const w = worker;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      w.readyPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('pocket-tts worker ready timeout')), readyTimeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return w;
+}
+
+// Tests only: a shorter ready limit, or null for the real one.
+export function _setReadyTimeoutForTests(ms: number | null): void {
+  readyTimeoutMs = ms ?? READY_TIMEOUT_MS;
 }
 
 // Reap the resident worker on shutdown. Only matters on the bare-process path

@@ -15,7 +15,10 @@ import { resolveTtsOutPath } from './tts-out.js';
 import { envInt } from '../util/env.js';
 import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
-const READY_TIMEOUT_MS = 120_000;        // first call may include model + weights load
+// How long a line waits for the worker's boot, which on a first start includes
+// the model download. It bounds the wait, never the boot (ensureWorker).
+const READY_TIMEOUT_MS = 120_000;
+let readyTimeoutMs = READY_TIMEOUT_MS;
 // 350M params: a sentence takes 1-3s on CPU, ~75ms on GPU. The 180s ceiling
 // matches Kokoro's; CHATTERBOX_REQUEST_TIMEOUT_MS overrides it.
 const REQUEST_TIMEOUT_MS = envInt('CHATTERBOX_REQUEST_TIMEOUT_MS', 180_000);
@@ -27,7 +30,6 @@ type PendingRequest = {
 };
 
 let worker: ChatterboxWorker | null = null;
-let bootingPromise: Promise<ChatterboxWorker> | null = null;
 
 class ChatterboxWorker {
   proc: ChildProcessWithoutNullStreams | null = null;
@@ -35,7 +37,6 @@ class ChatterboxWorker {
   readyResolve: (() => void) | null = null;
   readyReject: ((err: Error) => void) | null = null;
   readyPromise: Promise<void>;
-  readyTimer: NodeJS.Timeout | null = null;
   requests = new Map<string, PendingRequest>();
   buffer = '';
   fatalError: Error | null = null;
@@ -45,6 +46,8 @@ class ChatterboxWorker {
       this.readyResolve = res;
       this.readyReject = rej;
     });
+    // A boot can fail after every line waiting on it has given up.
+    this.readyPromise.catch(() => {});
   }
 
   start() {
@@ -56,10 +59,6 @@ class ChatterboxWorker {
         CHATTERBOX_REFERENCE_WAV: config.chatterbox.referenceWav,
       },
     });
-
-    this.readyTimer = setTimeout(() => {
-      this.failReady(new Error('chatterbox worker ready timeout'));
-    }, READY_TIMEOUT_MS);
 
     // A spawn that never starts emits 'error', not 'exit', and an unhandled
     // 'error' event takes the whole controller down. This engine's interpreter
@@ -100,7 +99,6 @@ class ChatterboxWorker {
   handleMessage(msg: any) {
     if (msg.ready) {
       this.ready = true;
-      if (this.readyTimer) clearTimeout(this.readyTimer);
       this.readyResolve?.();
       return;
     }
@@ -117,10 +115,27 @@ class ChatterboxWorker {
     else pending.reject(new Error(msg.error || 'chatterbox request failed'));
   }
 
+  // SIGTERM the child and drop the handle. Idempotent and safe on an already
+  // exited process; guarded so a race can't throw out of an exit handler.
+  reap() {
+    const p = this.proc;
+    this.proc = null;
+    if (!p || p.exitCode !== null || p.signalCode !== null) return;
+    try {
+      p.kill('SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  }
+
+  // The boot failed for good (a fatal line, an exit, a spawn error). Kill the
+  // child too: rejecting alone leaves it resident with its model loaded, and
+  // the next line's worker would start beside it. The next line spawns afresh.
   failReady(err: Error) {
     if (this.ready) return;
-    if (this.readyTimer) clearTimeout(this.readyTimer);
     this.readyReject?.(err);
+    this.reap();
+    if (worker === this) worker = null;
   }
 
   onExit(code: number | null, signal: NodeJS.Signals | null) {
@@ -147,21 +162,44 @@ class ChatterboxWorker {
   }
 }
 
+// The ready limit bounds how long a line waits for the boot, never the boot
+// itself. A first start can be downloading the model (a few GB), and
+// huggingface_hub downloads into a temporary file of the process's own, so a
+// child killed part-way starts again from nothing: reaped at the limit, a
+// download slower than it would restart with every line and never finish. So
+// a boot past the limit keeps going and the next line waits on the same child.
+// A boot that fails is reaped in failReady() and the next line spawns afresh.
+// Either way at most one Python child is ever resident.
 async function ensureWorker(): Promise<ChatterboxWorker> {
   if (worker && worker.ready) return worker;
-  if (bootingPromise) return bootingPromise;
-  bootingPromise = (async () => {
-    const w = new ChatterboxWorker();
-    worker = w;
-    w.start();
-    await w.readyPromise;
-    return w;
-  })();
-  try {
-    return await bootingPromise;
-  } finally {
-    bootingPromise = null;
+  if (!worker) {
+    const fresh = new ChatterboxWorker();
+    worker = fresh;
+    try {
+      fresh.start();
+    } catch (err) {
+      fresh.failReady(err as Error);
+      throw err;
+    }
   }
+  const w = worker;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      w.readyPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('chatterbox worker ready timeout')), readyTimeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return w;
+}
+
+// Tests only: a shorter ready limit, or null for the real one.
+export function _setReadyTimeoutForTests(ms: number | null): void {
+  readyTimeoutMs = ms ?? READY_TIMEOUT_MS;
 }
 
 // Reap the resident worker on shutdown. Only matters on the bare-process path
