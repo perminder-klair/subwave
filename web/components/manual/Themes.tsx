@@ -2,6 +2,7 @@ import Link from 'next/link';
 import ManualPage from './ManualPage';
 import ManualFigure from './ManualFigure';
 import CodeBlock from '@/components/CodeBlock';
+import { WEB_PLAYER_GUIDE_URL, WEB_PLAYER_REPO_URL } from '@/lib/repo';
 
 const EXAMPLE_THEME = `{
   "id": "midnight",
@@ -281,7 +282,7 @@ export default function Themes() {
           Skins reskin the built-in player in place. For a wholly different app,
           with your own framework and your own everything, there&rsquo;s the{' '}
           <a
-            href="https://github.com/getsubwave/web-player"
+            href={WEB_PLAYER_REPO_URL}
             className="bs-link"
             target="_blank"
             rel="noreferrer"
@@ -320,7 +321,7 @@ export default function Themes() {
             or &ldquo;minimal monospace brutalist&rdquo;) and it restyles the
             player while keeping the audio and live data working. Full guide at{' '}
             <a
-              href="https://getsubwave.github.io/web-player/"
+              href={WEB_PLAYER_GUIDE_URL}
               className="bs-link"
               target="_blank"
               rel="noreferrer"
