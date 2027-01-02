@@ -53,6 +53,19 @@ export function isAlexaStreamMountEnabled(
   return running.aacEnabled;
 }
 
+// A mount the saved flags turn on that a hosted station's ceiling switches off.
+// The one case a backup restore lets Alexa fall back to MP3 rather than refuse
+// the backup (settings.ts prepareUpdate, `alexaCeilingFallback`); a mount the
+// flags themselves leave off is not it. Always false self-hosted.
+export function alexaMountCutByCeiling(
+  mount: AlexaStreamMount,
+  stream: StreamSettings | undefined,
+): boolean {
+  if (mount === '/stream.mp3') return false;
+  const saved = mount === '/stream.opus' ? stream?.opusEnabled === true : stream?.aacEnabled === true;
+  return saved && !isAlexaStreamMountEnabled(mount, stream);
+}
+
 export function effectiveAlexaStreamMount(
   value: unknown,
   stream: StreamSettings | undefined,

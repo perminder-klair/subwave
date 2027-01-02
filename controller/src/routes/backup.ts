@@ -249,8 +249,11 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
       }
     }
     const themeIds = await themeIdsAfterImport(themes);
+    // A hosted ceiling may switch off the backup's Alexa mount: that falls back
+    // to MP3 rather than refusing the restore. The dry run and the apply below
+    // pass the same option, so they reach the same answer.
     try {
-      await settings.prepareUpdate(settingsPatch, { themeIds });
+      await settings.prepareUpdate(settingsPatch, { themeIds, alexaCeilingFallback: true });
     } catch (err) {
       return { ok: false, status: 400, error: err instanceof Error ? err.message : String(err) };
     }
@@ -377,8 +380,9 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
     // 2) Settings — via update() so the 'set' apiKey sentinel keeps existing keys
     //    and liquidsoap_*.txt + schedule.json are regenerated.
     if (settingsPatch) {
-      const result = await settings.update(settingsPatch);
+      const result = await settings.update(settingsPatch, { alexaCeilingFallback: true });
       requiresRestart = Boolean(result.requiresRestart);
+      for (const note of result.notes ?? []) skipped.push(`settings.json: ${note}`);
       restored.push('settings.json');
     }
 

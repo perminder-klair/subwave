@@ -8,9 +8,17 @@
 // choosing that mount again is refused. Self-hosted, the answers are the saved
 // flags' own, as before.
 //
+// A backup restore is the one save that lets such a mount fall back: a backup
+// whose Alexa mount its saved flags turn on but the ceiling switches off is
+// restored whole, with Alexa on MP3 and a line in the reply's `skipped` saying
+// so, rather than refused. It is judged against the stream the restore leaves,
+// so a backup with no stream or no alexa block is judged too. A mount the saved
+// flags leave off is refused as before, hosted or not.
+//
 // Run: `npm test -- alexa-hosted-mounts`.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,9 +38,13 @@ const settings = await import('../src/settings.js');
 const { setCache } = await import('../src/settings/store.js');
 const { alexaStreamOptions, effectiveAlexaStreamMount, isAlexaStreamMountEnabled } = await import('../src/alexa/stream.js');
 const { router } = await import('../src/routes/alexa.js');
+const { router: backup } = await import('../src/routes/backup.js');
+const AdmZip = (await import('adm-zip')).default;
+const { BACKUP_FORMAT, BACKUP_VERSION } = await import('../src/backup/zip.js');
 
 const app = express();
 app.use(router);
+app.use(backup);
 const { server, url: base } = await listenHttp(app);
 after(() => server.close());
 
@@ -116,5 +128,107 @@ test('a saved AAC choice the ceiling switched off loads as MP3; an unrelated sav
     // Opus still fits under this ceiling, so it can be chosen.
     await settings.update({ alexa: { streamMount: '/stream.opus' } });
     assert.equal(settings.get().alexa.streamMount, '/stream.opus');
+  });
+});
+
+// Self-hosted, Alexa on AAC, where the mixer runs it: the station a restore lands on.
+async function stationOnAac() {
+  setCache(null);
+  await settings.load();
+  await settings.update({
+    station: 'Before the restore',
+    stream: STREAM,
+    alexa: { enabled: true, skillId: SKILL_ID, streamMount: '/stream.aac' },
+  });
+}
+
+function backupOf(settingsJson: Record<string, unknown>): Uint8Array {
+  const zip = new AdmZip();
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION })));
+  zip.addFile('settings.json', Buffer.from(JSON.stringify(settingsJson)));
+  return new Uint8Array(zip.toBuffer());
+}
+
+async function restore(settingsJson: Record<string, unknown>) {
+  const res = await fetch(`${base}/backup/import`, { method: 'POST', body: backupOf(settingsJson) });
+  return { status: res.status, body: await res.json() as { error?: string; restored?: string[]; skipped?: string[] } };
+}
+
+const savedAlexaMount = () =>
+  JSON.parse(readFileSync(join(process.env.STATE_DIR!, 'settings.json'), 'utf8')).alexa.streamMount;
+const alexaLines = (skipped: string[] = []) => skipped.filter(line => /alexa/i.test(line));
+
+test('a restore whose Alexa mount the ceiling switches off restores everything else, with Alexa on MP3', async () => {
+  await stationOnAac();
+  await withCeiling('96', async () => {
+    const { status, body } = await restore({
+      station: 'From the backup',
+      stream: STREAM,
+      alexa: { enabled: true, skillId: SKILL_ID, streamMount: '/stream.aac' },
+    });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.ok(body.restored?.includes('settings.json'), JSON.stringify(body));
+    const lines = alexaLines(body.skipped);
+    assert.equal(lines.length, 1, JSON.stringify(body.skipped));
+    assert.match(lines[0], /\/stream\.aac.*ceiling.*\/stream\.mp3/);
+    assert.equal(settings.get().station, 'From the backup');
+    assert.equal(settings.get().alexa.enabled, true);
+    assert.equal(settings.get().alexa.streamMount, '/stream.mp3');
+    assert.equal(savedAlexaMount(), '/stream.mp3', 'the real apply saved what the dry run passed');
+    assert.equal(settings.get().stream.aacEnabled, true, 'the saved flags are restored as they were');
+    // Only a restore falls back: picking the mount in the admin is still refused.
+    await assert.rejects(
+      () => settings.update({ alexa: { streamMount: '/stream.aac' } }),
+      /enable the selected Alexa stream mount before using it/,
+    );
+  });
+});
+
+test('a backup with no stream block is judged against the station\'s own stream', async () => {
+  await stationOnAac();
+  await withCeiling('96', async () => {
+    const { status, body } = await restore({ alexa: { enabled: true, skillId: SKILL_ID, streamMount: '/stream.aac' } });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(alexaLines(body.skipped).length, 1, JSON.stringify(body.skipped));
+    assert.equal(settings.get().alexa.streamMount, '/stream.mp3');
+  });
+});
+
+test('a backup with no alexa block judges the station\'s own Alexa mount against the stream it restores', async () => {
+  // The cache still holds AAC, loaded where the mixer ran it.
+  await stationOnAac();
+  await withCeiling('96', async () => {
+    const { status, body } = await restore({ station: 'Stream only', stream: { aacEnabled: true } });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(alexaLines(body.skipped).length, 1, JSON.stringify(body.skipped));
+    assert.equal(settings.get().station, 'Stream only');
+    assert.equal(settings.get().alexa.streamMount, '/stream.mp3');
+  });
+});
+
+test('self-hosted, a backup whose Alexa mount is not enabled is refused as before, and nothing is restored', async () => {
+  await stationOnAac();
+  const { status, body } = await restore({
+    station: 'Refused',
+    stream: { aacEnabled: false },
+    alexa: { enabled: true, skillId: SKILL_ID, streamMount: '/stream.aac' },
+  });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.match(body.error ?? '', /enable the selected Alexa stream mount before using it/);
+  assert.equal(settings.get().station, 'Before the restore');
+  assert.equal(settings.get().alexa.streamMount, '/stream.aac');
+});
+
+test('under a ceiling, a backup whose saved flags leave its Alexa mount off is refused too', async () => {
+  await stationOnAac();
+  await withCeiling('96', async () => {
+    const { status, body } = await restore({
+      station: 'Refused',
+      stream: { aacEnabled: false },
+      alexa: { enabled: true, skillId: SKILL_ID, streamMount: '/stream.aac' },
+    });
+    assert.equal(status, 400, JSON.stringify(body));
+    assert.match(body.error ?? '', /enable the selected Alexa stream mount before using it/);
+    assert.equal(settings.get().station, 'Before the restore');
   });
 });
