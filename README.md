@@ -132,7 +132,7 @@ work from anywhere afterwards.
 
 On a Mac or a Linux desktop, the [desktop app](https://www.getsubwave.com/download) can
 install the same station for you: open "A station of your own" and choose "On this
-computer". A Mac needs nothing else; Linux needs Docker Engine running, and has had less
+computer". A Mac needs nothing else; Linux needs QEMU, not Docker, and has had less
 testing. The app plays stations on Windows but can't install one there. The steps are at
 [getsubwave.com/setup/desktop](https://www.getsubwave.com/setup/desktop).
 

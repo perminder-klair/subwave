@@ -30,9 +30,9 @@ export default function Prerequisites() {
               first step of each platform page.
             </p>
             <p>
-              Installing on a Mac with the{' '}
+              Installing on a Mac or a Linux desktop with the{' '}
               <Link href="/setup/desktop" className="bs-link">desktop app</Link>? Skip this
-              one: the app brings its own engine. On Linux it still needs Docker.
+              one: the app brings its own engine. On Linux it needs QEMU instead.
             </p>
           </li>
           <li>

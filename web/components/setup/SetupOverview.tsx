@@ -92,7 +92,7 @@ export default function SetupOverview() {
               </Link>
             </p>
             <p className="text-muted">
-              A Mac needs nothing else. Linux needs Docker, and has had less testing.
+              A Mac needs nothing else. Linux needs QEMU, and has had less testing.
               On Windows, use the terminal route.{' '}
               <Link href="/setup/desktop" className="bs-link">Step by step →</Link>
             </p>

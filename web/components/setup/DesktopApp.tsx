@@ -17,7 +17,7 @@ export default function DesktopApp() {
     >
       <section className="bs-section">
         <p className="bs-eyebrow">WHAT YOU NEED</p>
-        <h2>A Mac, or a Linux machine with Docker.</h2>
+        <h2>A Mac, or a Linux machine with QEMU.</h2>
         <ul className="bs-list">
           <li>
             <strong>On a Mac, nothing else.</strong> The app carries its own engine for the
@@ -25,9 +25,14 @@ export default function DesktopApp() {
             install or start.
           </li>
           <li>
-            <strong>On Linux, Docker Engine, installed and running.</strong> The{' '}
-            <Link href="/setup/linux" className="bs-link">Linux</Link> page covers installing
-            it.
+            <strong>On Linux, QEMU and KVM.</strong> The app carries the same engine and runs
+            it on QEMU, so there is no Docker to install here either. The{' '}
+            <code className="bs-code-inline">.deb</code> and{' '}
+            <code className="bs-code-inline">.rpm</code> bring QEMU with them; with the AppImage
+            or the tarball, install it from your distribution. KVM needs virtualization turned
+            on in the computer&rsquo;s firmware. On Omarchy,{' '}
+            <Link href="/setup/omarchy" className="bs-link">the bar plugin</Link> installs the
+            app and QEMU together.
           </li>
           <li>
             <strong>Your music and a language model.</strong> The app installs the station,

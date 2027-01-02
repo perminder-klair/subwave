@@ -83,8 +83,8 @@ export default function DownloadPage({
                 <li>
                   <b>Or start one.</b>
                   <span>
-                    The app can install a whole station on this computer. On a Mac it brings
-                    everything it needs; on Linux it uses the computer&rsquo;s Docker.
+                    The app can install a whole station on this computer, with no Docker. On a
+                    Mac it brings everything it needs; on Linux it also needs QEMU.
                   </span>
                 </li>
               </ol>
