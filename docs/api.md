@@ -38,7 +38,9 @@ an admin credential:
   (`id`, `name`, `tagline`, `avatar`). Each show carries `personaId` for its
   host and `guestPersonaIds` for its co-hosts; both are ids you join against
   that index, and both are resolved against the live roster, so a persona
-  deleted after the show was saved simply drops out.
+  deleted after the show was saved simply drops out. `personaId` is `''` for a
+  show that draws its host per episode: say "Host", and take the real cast from
+  `/now-playing`'s `context.activeShow` while it is on air.
 - `GET /personas` — the same persona index on its own, for a "meet the DJs"
   page that doesn't need the week grid.
 - `GET /dj` — who is on air *right now* (a scheduled show can put someone other

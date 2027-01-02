@@ -1,6 +1,5 @@
 'use client';
 
-
 import { useEffect, useState } from 'react';
 import { Controller } from 'react-hook-form';
 import type { z } from 'zod';
@@ -16,8 +15,7 @@ import { useZodForm, applyServerFieldErrors } from '@/lib/form';
 import { TextField } from '@/lib/form-fields';
 import { Card, Btn, Pill, Seg } from '../ui';
 import { ColorChip, SlotMenu } from '../schedule/bits';
-import { programmingGroups, generatedShowColor, GENERATED_SHOW_TEMPLATES } from '../schedule/lib';
-import { showColorAt } from '../schedule/lib';
+import { programmingGroups, generatedShowColor, GENERATED_SHOW_TEMPLATES, showColorAt } from '../schedule/lib';
 // The pin's shape and its minute bounds come from the shared schema, and POST
 // /schedule/override runs the same rule at the route.
 import {

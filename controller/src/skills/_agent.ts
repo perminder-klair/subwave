@@ -789,6 +789,11 @@ export async function agenticTick(ctx) {
         queue.log('scheduler', `[segment] ${exchange.kind} stood down — the next track boundary is already taken`);
         return;
       }
+      // Nor is a tease whose schedule changed while it rendered.
+      if (!delivery.accepted && delivery.reason === 'withdrawn') {
+        queue.log('scheduler', `[segment] ${exchange.kind} stood down — what it was written from changed before air`);
+        return;
+      }
       if (!delivery.accepted) throw new Error(`co-hosted skill "${exchange.kind}" failed to render`);
       lastFired.set(exchange.kind, Date.now());
       segmentState.lastAnySegment = Date.now();
@@ -1060,6 +1065,12 @@ export async function runCapability(
     // fire or a programme beat whose exchange met a clip already waiting there.
     if (!delivery.accepted && delivery.reason === 'boundary-taken') {
       const reason = 'the next track boundary is already taken';
+      queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
+      return { aired: false, queued: false, deferred: false, text: null, reason };
+    }
+    // Nor is a tease whose schedule changed while it rendered.
+    if (!delivery.accepted && delivery.reason === 'withdrawn') {
+      const reason = 'what it was written from changed before air';
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }

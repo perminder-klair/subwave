@@ -255,7 +255,6 @@ import {
   HANDOFF_TO_AIR_MS,
   VOICE_HOLD_MAX_MS,
   airVoice,
-  SpeechPublicationCancelled,
   airVoiceExchange,
   batchExchangeDelivery,
   voiceBusy,
@@ -511,7 +510,7 @@ export interface ExchangeOutcome {
   accepted: boolean;
   /** Why it was not accepted, when the caller acts on the cause: see
    *  Queue.deliverExchange. Absent for a render failure. */
-  reason?: 'boundary-taken';
+  reason?: 'boundary-taken' | 'withdrawn';
 }
 
 /** Why model-written speech was dropped before TTS: 'stand-in' = the line was a
@@ -4395,6 +4394,7 @@ class Queue {
       });
       if (!handoff) {
         if (!micAllows()) return micRefused();
+        this.log('scheduler', `Dropped ${kind} — what it was written from changed before air`);
         cancelNotebookClip(meta);
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
@@ -4405,11 +4405,7 @@ class Queue {
       if (selectedSfx) await this.playSfx(selectedSfx, { underVoice: true });
       return { accepted: true, deferred: false, completed };
     } catch (err) {
-      if (err instanceof SpeechPublicationCancelled) {
-        this.log('scheduler', 'Announcement stood down before publication');
-      } else {
-        this.log('error', `Announce failed: ${(err as Error).message}`);
-      }
+      this.log('error', `Announce failed: ${(err as Error).message}`);
       return { accepted: false, deferred: false, completed: Promise.resolve(false) };
     } finally {
       if (inFlight) this._talkInFlight--;
@@ -4640,7 +4636,7 @@ class Queue {
   async announceExchange(
     lines: { persona: Persona; text: string; meta?: TurnMeta }[],
     kind = 'banter',
-    opts: { castNames?: readonly string[]; hostSpeech?: HostSpeechStamp | null; pauseTalkEligible?: boolean } = {},
+    opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {},
   ): Promise<boolean> {
     return (await this.deliverExchange(lines, kind, opts)).accepted;
   }
@@ -4649,7 +4645,9 @@ class Queue {
   // (skills/_agent.ts). 'boundary-taken' = the exchange lost the boundary it
   // was placed at: the show handoff claimed it, or another segment is already
   // waiting there (holdForNextTrack). That is a stand-down, not a failure to
-  // render, and a caller must not report it as one.
+  // render, and a caller must not report it as one. 'withdrawn' = what it was
+  // written from changed before its first line reached the mixer (the schedule a
+  // Look Ahead tease names, a notebook's airing): a stand-down too.
   //
   // `pauseTalkEligible` is announce()'s opt-in, for the same callers: only the
   // two co-hosted skill call sites pass it (#2435). On a pauseTalk show an
@@ -4659,41 +4657,45 @@ class Queue {
   async deliverExchange(
     lines: { persona: Persona; text: string; meta?: TurnMeta }[],
     kind = 'banter',
-    { castNames = [], hostSpeech = null, pauseTalkEligible = false, about = null }: { castNames?: readonly string[]; hostSpeech?: HostSpeechStamp | null; pauseTalkEligible?: boolean; about?: TrackRef | null } = {},
+    { castNames = [], pauseTalkEligible = false, about = null }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; about?: TrackRef | null } = {},
   ): Promise<ExchangeOutcome> {
+    // Nothing airs, so a notebook run behind these lines gives up its lease.
     const rejectExchange = (): ExchangeOutcome => {
       for (const line of lines) cancelNotebookClip(line.meta);
       return { accepted: false };
     };
-    if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return rejectExchange();
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff has already claimed this boundary`);
       return { ...rejectExchange(), reason: 'boundary-taken' };
     }
     const rendered: { persona: Persona; text: string; wavPath: string; meta?: TurnMeta }[] = [];
+    // The whole cast, not just the line's own speaker: a model that prefixes a
+    // label picks any name on the call sheet, including the one it is replying to.
     const knownNames = [...castNames, ...lines.map(l => l.persona?.name).filter(Boolean) as string[]];
     try {
-      for (const line of lines) {
-        if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return rejectExchange();
-        const text = this.speakable(stripSpeakerLabel(line.text || '', knownNames), kind, { persona: line.persona, cast: lines.map(c => c.persona) });
+      // Each clip owns its speaker's gain, attribution and live-edge marker.
+      // Conversational batching must preserve those before it can air here.
+      for (const l of lines) {
+        const text = this.speakable(stripSpeakerLabel(l.text || '', knownNames), kind, { persona: l.persona, cast: lines.map(c => c.persona) });
         if (!text) continue;
-        const wavPath = await this._speak(text, { kind, persona: line.persona });
-        notebookRendered(line.meta, wavPath, text);
-        rendered.push({ ...line, text, wavPath });
+        const wavPath = await this._speak(text, { kind, persona: l.persona });
+        notebookRendered(l.meta, wavPath, text);
+        rendered.push({ ...l, text, wavPath });
       }
     } catch (err) {
       this.log('error', `Exchange render failed: ${(err as Error).message}`);
       return rejectExchange();
     }
-    if (!rendered.length || (lines.some(line => notebookVoiceId(line.meta)) && rendered.length !== lines.length)
-      || (hostSpeech && !session.isHostSpeechCurrent(hostSpeech))) return rejectExchange();
-
+    if (!rendered.length) return rejectExchange();
+    const hasNotebook = rendered.some(l => notebookVoiceId(l.meta));
+    // A notebook commits turn by turn, so a dropped line breaks the run.
+    if (lines.some(l => notebookVoiceId(l.meta)) && rendered.length !== lines.length) return rejectExchange();
     // Placed before a queued track (placed-line.ts): every line waits there,
     // in order, as one press. A notebook turn commits only as the mixer starts
     // it, which a placed line never reports, so it is never placed.
     const placing = currentPlacement();
     if (placing) {
-      if (rendered.some(line => notebookVoiceId(line.meta))) return rejectExchange();
+      if (hasNotebook) return rejectExchange();
       const placed = await this.placeLines(placing, rendered.map(l => {
         const seg = exchangeSegment(l, kind);
         return {
@@ -4709,7 +4711,7 @@ class Queue {
     // so a notebook exchange never takes the batched silent break.
     const pauseTalk = wantsPauseTalk({
       enabled: settings.resolveActiveShow()?.pauseTalk === true,
-      eligible: pauseTalkEligible && !rendered.some(line => notebookVoiceId(line.meta)),
+      eligible: pauseTalkEligible && !hasNotebook,
       // Laid out as the break's batch airs it (exchangeWindowMs), so the bar is
       // the conversation's length on air, not a lead-in and a tail per line.
       clipMs: exchangeWindowMs(rendered),
@@ -4720,7 +4722,7 @@ class Queue {
       const held = this.holdForNextTrack(
         kind,
         rendered.map(l => ({ text: l.text, wavPath: l.wavPath, persona: l.persona, meta: l.meta ?? {} })),
-        { exchange: true, pauseTalk: true, hostSpeech, about },
+        { exchange: true, pauseTalk: true, about },
       );
       if (!held) return { accepted: false, reason: 'boundary-taken' };
       void this.drainToLiquidsoap();
@@ -4729,67 +4731,103 @@ class Queue {
     // Deferred as one segment, not as N: the exchange keeps its order and its
     // all-or-nothing rendering, and the boundary hears the whole conversation.
     if (placement === 'next-track') {
-      const held = this.holdForNextTrack(kind, rendered.map((line, index) => ({
-        text: line.text,
-        wavPath: line.wavPath,
-        persona: line.persona,
-        meta: line.meta ?? {},
-        settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
-      })), { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null, hostSpeech, about });
+      const held = this.holdForNextTrack(
+        kind,
+        rendered.map((l, index) => ({
+          text: l.text,
+          wavPath: l.wavPath,
+          persona: l.persona,
+          meta: l.meta ?? {},
+          settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
+        })),
+        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null, about },
+      );
       // rendered is non-empty, so a refusal here is the boundary: a clip
       // already waiting, or a committed pause-and-talk break.
       return held ? { accepted: true } : { accepted: false, reason: 'boundary-taken' };
     }
+    // As announce(): a mic that opened meanwhile takes the air. Whatever line
+    // has not reached the mixer by then stays unsaid.
     const operatorAsked = inOperatorPress();
     const micAllows = () => !micYields(operatorAsked);
     const micRefused = (): ExchangeOutcome => {
       this.log('scheduler', `Dropped ${kind} exchange — a DJ's live mic is on air`);
-      return { accepted: false, reason: 'boundary-taken' };
+      return { ...rejectExchange(), reason: 'boundary-taken' };
     };
     if (!micAllows()) return micRefused();
-
-    const segments: SegmentDesc[] = rendered.map((line, index) => ({
-      ...exchangeSegment(line, kind),
-      meta: { ...exchangeSegment(line, kind).meta, ...line.meta },
-      settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
-    }));
-    // An operator's segment or skill rides its first accepted line.
-    segments[0].meta = { ...(segments[0].meta ?? {}), ...claimOperatorPress() };
-    const hasNotebook = rendered.some(line => notebookVoiceId(line.meta));
+    const segs: SegmentDesc[] = rendered.map((l, index) => {
+      const seg = exchangeSegment(l, kind);
+      return {
+        ...seg,
+        meta: { ...seg.meta, ...l.meta },
+        settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
+      };
+    });
+    // An operator's segment or skill rides the exchange's first line.
+    segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
+    // Is what the line was written from still true? Asked at the handoff, as the
+    // mic is: a Look Ahead tease can outlive the schedule it names, and a
+    // notebook turn the airing it belongs to.
+    let withdrawn = false;
+    const stillTrue = (l: { meta?: TurnMeta }) => {
+      if (lookAheadStampsCurrent(l.meta?.lookAheadStamps) && notebookCanPublish(l.meta)) return true;
+      withdrawn = true;
+      return false;
+    };
+    // What the exchange comes to, from the lines the mixer took. One webhook
+    // for the whole exchange, because per-line events would read as five
+    // separate segments to a Discord pipe, and only the lines that went out: a
+    // line the operator cut, or one withdrawn first, was never said. With none
+    // out it is a refusal, so no caller books the segment as aired, unless the
+    // operator stopped it: that exchange had its turn.
+    const settle = (landed: typeof rendered, stopped: boolean): ExchangeOutcome => {
+      if (landed.length < rendered.length) for (const l of rendered) cancelNotebookClip(l.meta);
+      if (landed.length) {
+        webhooks.notify('dj.say', {
+          text: landed.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
+          kind,
+        });
+      }
+      if (landed.length || stopped) return { accepted: true };
+      if (!withdrawn) return { accepted: false };
+      this.log('scheduler', `Dropped ${kind} exchange — what it was written from changed before air`);
+      return { accepted: false, reason: 'withdrawn' };
+    };
+    // Notebook turns always take the per-line delivery: each is committed
+    // before the next one is authorized.
     if (!batchExchangeDelivery() || hasNotebook) {
       const segment = speechSegment(rendered.length);
-      let handedOver = 0;
-      for (const [index, line] of rendered.entries()) {
+      const landed: typeof rendered = [];
+      for (const [index, l] of rendered.entries()) {
         if (segment.stopped) break;
-        if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return rejectExchange();
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
           this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
           return { ...rejectExchange(), reason: 'boundary-taken' };
         }
+        const notebookTurn = notebookVoiceId(l.meta);
         try {
-          const handoff = await this._airVoice(config.liquidsoap.sayFile, line.wavPath, line.text, voiceGainDb(kind, line.persona), {
-            voiceId: notebookVoiceId(line.meta),
-            onQueued: q => this.onQueued(q, segments[index]),
-            beforeWrite: () => micAllows() && lookAheadStampsCurrent(line.meta?.lookAheadStamps) && notebookCanPublish(line.meta),
+          const handoff = await this._airVoice(config.liquidsoap.sayFile, l.wavPath, l.text, voiceGainDb(kind, l.persona), {
+            voiceId: notebookTurn,
+            onQueued: q => this.onQueued(q, segs[index]),
+            beforeWrite: () => micAllows() && stillTrue(l),
             segment,
           });
-          if (!handoff) { if (!micAllows()) return micRefused(); break; }
-          handedOver = index + 1;
-          const spoken = this.onSpoken(handoff, segments[index]);
-          if (notebookVoiceId(line.meta) && !(await spoken)) return rejectExchange();
+          if (!handoff && (segment.stopped || withdrawn)) break;
+          if (!handoff) return micRefused();
+          const spoken = this.onSpoken(handoff, segs[index]);
+          // An unconfirmed turn is not said, and the next one may not follow it.
+          if (notebookTurn && !(await spoken)) break;
+          landed.push(l);
         } catch (err) {
           this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
-          cancelNotebookClip(line.meta);
-          if (notebookVoiceId(line.meta)) return rejectExchange();
+          if (notebookTurn) break;
         }
       }
-      webhooks.notify('dj.say', {
-        text: rendered.slice(0, handedOver).map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
-        kind,
-      });
-      return { accepted: true };
+      return settle(landed, segment.stopped);
     }
-
+    // The handoff can claim the boundary while the exchange is being rendered;
+    // this is the check the per-line loop made before its first handoff. It
+    // runs again inside the batch for the lines that follow.
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
       return { accepted: false, reason: 'boundary-taken' };
@@ -4797,39 +4835,47 @@ class Queue {
     let droppedForHandoff = false;
     let droppedForMic = false;
     const segment = speechSegment(rendered.length);
-    let batchIndex = 0;
     let handoffs: (VoiceHandoff | null)[];
     try {
-      handoffs = await this._airExchange(config.liquidsoap.sayFile, rendered.map((line, index) => ({
-        wavPath: line.wavPath,
-        text: line.text,
-        gainDb: voiceGainDb(kind, line.persona),
-        onQueued: q => this.onQueued(q, segments[index]),
-      })), {
-        segment,
-        beforeWrite: () => {
-          if (!micAllows()) { droppedForMic = true; return false; }
-          const line = rendered[batchIndex++];
-          if (!line || !lookAheadStampsCurrent(line.meta?.lookAheadStamps)
-            || (hostSpeech && !session.isHostSpeechCurrent(hostSpeech))) return false;
-          if (!suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) return true;
-          if (!droppedForHandoff) {
-            droppedForHandoff = true;
-            this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
-          }
-          return false;
+      handoffs = await this._airExchange(
+        config.liquidsoap.sayFile,
+        rendered.map((l, index) => ({
+          wavPath: l.wavPath,
+          text: l.text,
+          gainDb: voiceGainDb(kind, l.persona),
+          onQueued: q => this.onQueued(q, segs[index]),
+        })),
+        {
+          // The handoff can claim the boundary while the exchange is being
+          // written out; the lines that already landed still air and log.
+          beforeWrite: () => {
+            if (!micAllows()) {
+              droppedForMic = true;
+              return false;
+            }
+            // One segment: a line whose facts changed takes the rest with it.
+            if (!rendered.every(stillTrue)) return false;
+            if (!suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) return true;
+            if (!droppedForHandoff) {
+              droppedForHandoff = true;
+              this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
+            }
+            return false;
+          },
+          onWriteError: err => this.log('error', `Exchange line failed to air: ${(err as Error).message}`),
+          segment,
         },
-        onWriteError: err => this.log('error', `Exchange line failed to air: ${(err as Error).message}`),
-      });
+      );
     } catch (err) {
       this.log('error', `Exchange failed to air: ${(err as Error).message}`);
-      return rejectExchange();
+      return { accepted: false };
     }
-    for (const [index, handoff] of handoffs.entries()) if (handoff) this.onSpoken(handoff, segments[index]);
+    for (const [index, handoff] of handoffs.entries()) {
+      if (handoff) this.onSpoken(handoff, segs[index]);
+    }
     if (droppedForMic) return micRefused();
     if (droppedForHandoff) return { accepted: false, reason: 'boundary-taken' };
-    webhooks.notify('dj.say', { text: rendered.map(line => `${line.persona?.name || 'DJ'}: ${line.text}`).join('\n'), kind });
-    return { accepted: true };
+    return settle(rendered.filter((_, i) => handoffs[i]), segment.stopped);
   }
 
   restoreNotebookSpeech(groups: RecoveredNotebookSpeech[]) {
@@ -5355,10 +5401,7 @@ class Queue {
       for (const clip of p.clips) cancelNotebookClip(clip.meta);
       p.onCompleted?.(false); return;
     }
-    const clips = p.clips.filter(c => {
-      const exists=existsSync(c.wavPath);
-      return exists;
-    });
+    const clips = p.clips.filter(c => existsSync(c.wavPath));
     if (!clips.length) {
       if (p.kind === 'handoff') session.markHandoffAired();
       p.onCompleted?.(false);

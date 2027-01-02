@@ -1,5 +1,6 @@
 import { discoveryCoreGenres, discoveryPoolProblem } from './show-discovery-policy.js';
 import { ShowPlanningError, coverageError, coverageUnavailable, libraryFitError, requiredShowArtists, artistCoverageError } from './show-planning-policy.js';
+import { automaticGenerationAllowed, nextGenerationAttemptAt } from './show-generation-policy.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as settings from '../settings.js';
@@ -22,7 +23,7 @@ import {
 } from '../schemas/show-preparation.js';
 import type { Show, ShowGenerationConfig } from '../schemas/show.js';
 import { generateShowPlan, loadDiscoveryGenreCounts, resolveGeneratedShowCast, scheduledShowsForHost, type ExistingScheduledShow, type GeneratedShowCast } from './show-generation.js';
-import { generatedShowAt, restoreGeneratedShows } from './generated-show-registry.js';
+import { generatedShowAt, restoreGeneratedShows, setEpisodeCastDraw } from './generated-show-registry.js';
 
 export interface PreparationSnapshot {
   occurrence: PreparationOccurrence;
@@ -182,6 +183,8 @@ interface PreparationDeps {
   generate?: (snapshot: GeneratedShowSnapshot) => Promise<GeneratedShowPlan>;
   diagnose?: typeof diagnoseShowCandidates;
   discoveryCounts?: () => Promise<Record<string, number>>;
+  /** May an episode be written without an operator asking? Absent = yes. */
+  mayGenerate?: () => boolean;
   now?: () => number;
   changed?: () => void;
 }
@@ -378,6 +381,9 @@ export function createShowPreparation(deps: PreparationDeps) {
       && record.occurrence.endsAt === snapshot.occurrence.endsAt) || now() >= record.occurrence.startsAt)) return record;
     if (!regenerate && record?.kind === 'failed' && record.configuration === snapshot.configuration
       && (record.retryAt == null || record.retryAt > now())) return record;
+    // After the two reads above, so an accepted plan is served whatever the
+    // gates say. A plan an edit has outdated stays in use until they open.
+    if (!regenerate && deps.mayGenerate?.() === false) return record ?? null;
     const attempts = record?.kind === 'failed' && record.configuration === snapshot.configuration
       ? record.attempts + 1
       : 1;
@@ -405,7 +411,7 @@ export function createShowPreparation(deps: PreparationDeps) {
         kind: 'failed', occurrence: snapshot.occurrence, configuration: snapshot.configuration,
         template: snapshot.template, castSeed: snapshot.castSeed, castOrigin: snapshot.castOrigin, hostPersonaId: snapshot.cast.hostPersonaId,
         guestPersonaIds: snapshot.cast.guestPersonaIds, reason, attempts,
-        retryAt: attempts < 2 ? now() + 60_000 : null,
+        retryAt: nextGenerationAttemptAt({ error, attempts, now: now(), startsAt: snapshot.occurrence.startsAt }),
       };
       await saveGenerated(record);
       logEvent('show.generation', { show: snapshot.occurrence.showId, occurrence: snapshot.occurrence.id, template: snapshot.template, reason });
@@ -586,6 +592,13 @@ export function buildGeneratedSnapshot(show: Show | undefined, occurrence: Prepa
     },
   };
 }
+// Never through resolveActiveShow, which is what asks.
+setEpisodeCastDraw((showId, at) => {
+  const show = settings.get().shows?.find((item: Show) => item.id === showId);
+  const occurrence = show?.generation?.mode === 'generated' ? occurrenceFor(new Date(at), showId) : null;
+  return occurrence && resolveGeneratedShowCast({ show, occurrence, personas: settings.get().personas ?? [] });
+});
+
 const changed = new Set<() => void>();
 export const onPreparationChange = (listener: () => void) => { changed.add(listener); };
 
@@ -603,6 +616,7 @@ export const showPreparation = createShowPreparation({
     return resolveGeneratedShowCast({ show, occurrence: current, personas: station.personas ?? [] }) !== null;
   },
   generate: generateShowPlan,
+  mayGenerate: automaticGenerationAllowed,
   execute: async (snap, context) => {
     const cap = loadedCapabilities().find(c => c.skill === snap.skill);
     if (!cap || typeof cap.toolFn !== 'function') throw new Error('The preparation skill has no loaded data tool');

@@ -128,6 +128,9 @@ export function currentShowList(): readonly string[] | undefined {
 // nothing and sends nothing, so a station without lists sees no new traffic.
 // Resolves to whether it wrote.
 export async function applyShowList(list: readonly string[] | null | undefined): Promise<boolean> {
+  // This call's own list, not `showList` read at its turn: a settings save can
+  // leave a write queued ahead of a boundary's, and that one would take the
+  // newer list, so the boundary's found nothing to write and said so.
   const requestedList = normalizeList(list);
   setShowList(list);
   return serialWrite(async () => {

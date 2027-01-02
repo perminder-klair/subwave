@@ -1549,7 +1549,6 @@ async function scheduledBackupTick() {
 // eligibility rules. Both are re-read at FIRE time, not at registration.
 // Rebuilt on every syncSkillCrons() call.
 const skillCronTasks = new Map<string, ScheduledTask>();
-let generatedShowPreparationTask: ScheduledTask | null = null;
 
 // One cron fire at a time once fires are placed between tracks: the skill that
 // owns the boundary and when it claimed it. A cron timer has no row in the slot
@@ -1665,19 +1664,6 @@ export function skillCronEligibility(cap: any, enabled: Record<string, boolean |
   });
 }
 
-function syncGeneratedShowPreparationTask() {
-  generatedShowPreparationTask?.destroy();
-  generatedShowPreparationTask = cron.schedule('0 5 * * *', async () => {
-    try {
-      const count = await prepareUpcomingGeneratedShows();
-      queue.log('scheduler', `[shows] daily preparation checked ${count} upcoming generated occurrence(s)`);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      queue.log('error', `[shows] daily generated-show preparation failed: ${reason}`);
-    }
-  }, { timezone: getStationTimezone(), noOverlap: true });
-}
-
 export function syncSkillCrons() {
   // destroy(), not stop(): node-cron 4 keeps tasks in a process-global registry
   // and stop() only halts firing, leaking one dead task per skill per save.
@@ -1697,10 +1683,10 @@ export function syncSkillCrons() {
       const air = scheduledTalkAir();
       try {
         const gated = skillCronStandDownReason({
-          voiceAllowed: autoVoiceAllowed(),
-          programmeOnAir: programme.onAir(),
-          djCallsAllowed: djCallsAllowed(),
-          optionalSegmentsAllowed: optionalSegmentsAllowed(),
+          voiceAllowed: autoVoiceAllowed(),      // station voice is off — music only
+          programmeOnAir: programme.onAir(),      // a programme episode owns its talk moments
+          djCallsAllowed: djCallsAllowed(),        // nobody listening
+          optionalSegmentsAllowed: optionalSegmentsAllowed(), // over the daily token budget
         });
         if (gated) {
           queue.log('scheduler', `[skills] cron "${cap.kind}" stood down — ${gated}`);
@@ -1876,15 +1862,20 @@ export function startScheduler() {
     await yearJobTick();
   }, { noOverlap: true });
 
+  // Hourly, so the slots entering the 48-hour horizon are picked up, and so is
+  // whatever the last run left: an episode a closed gate held back (the token
+  // cap, an empty room, Manual), or one whose retry has come due. With nothing
+  // to do it makes no model call. Off the hour, where the talk tick is busiest.
+  cron.schedule('20 * * * *', () => prepareUpcomingGeneratedShows().then(() => {}).catch(err =>
+    queue.log('error', `[shows] hourly generated-show preparation failed: ${err.message}`)), { noOverlap: true });
+
   syncSkillCrons();
-  syncGeneratedShowPreparationTask();
   // Each task bakes the zone in at registration, so a live timezone change has
   // to re-register them. Subscribing at the source covers every writer.
   onStationTimezoneChange(() => {
-    queue.log('scheduler', '[scheduler] station timezone changed — re-registering local-time tasks');
+    queue.log('scheduler', '[skills] station timezone changed — re-registering skill crons');
     syncSkillCrons();
-    syncGeneratedShowPreparationTask();
   });
 
-  queue.log('scheduler', `Scheduler started · auto-playlist: ${refreshCron} · cleanup: 2 * * * * · generated shows: 0 5 * * * (${getStationTimezone()}) · skills: ${skillCatalog().map((s: any) => s.name).join(', ')}`);
+  queue.log('scheduler', `Scheduler started · auto-playlist: ${refreshCron} · cleanup: 2 * * * * · generated shows: 20 * * * * · skills: ${skillCatalog().map((s: any) => s.name).join(', ')}`);
 }

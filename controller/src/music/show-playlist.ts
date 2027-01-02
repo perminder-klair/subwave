@@ -123,10 +123,10 @@ export async function resolvePlaylistMemberSets(ids: string[]): Promise<Map<stri
   return out;
 }
 
+// Track ids to suppress before the LLM sees the pool; null when none are excluded.
 // Two sources, one set, so every pick path that already honours an excluded
 // playlist (agent tools, pool picker, coast, journeys, episodes, playlist
 // order) also honours an excluded album KIND (Library → Era, e.g. 'dj-mix').
-// Track ids to suppress before the LLM sees the pool; null when none are excluded.
 export async function resolveExcludedPlaylistIds(show: any, { includeBlocked = true }: { includeBlocked?: boolean } = {}): Promise<Set<string> | null> {
   const ids = Array.isArray(show?.excludedPlaylistIds) ? show.excludedPlaylistIds.filter(Boolean) : [];
   const kinds = Array.isArray(show?.excludedAlbumKinds) ? show.excludedAlbumKinds.filter(Boolean) : [];

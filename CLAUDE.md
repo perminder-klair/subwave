@@ -26,6 +26,7 @@ A new rule goes in the same shape, one line with the reasoning in the doc, in th
 | music sources and plugins | [`docs/internals/music-sources.md`](docs/internals/music-sources.md) |
 | queue, talk scheduling, speech timing, transitions, TTS, personas | [`docs/internals/broadcast.md`](docs/internals/broadcast.md) |
 | show changes and sign-off/greeting handoffs | [`docs/internals/show-boundary-handoffs.md`](docs/internals/show-boundary-handoffs.md) |
+| Sub/Shows: generated episodes, takeover previews, skill notebooks | [`docs/internals/sub-shows.md`](docs/internals/sub-shows.md) |
 | library, tagging, picker, requests, blocklist | [`docs/internals/music.md`](docs/internals/music.md) |
 | zod schemas, the `/settings` patch registry | [`docs/internals/schemas.md`](docs/internals/schemas.md) |
 | analyzer, Icecast rendering, auth gates, privacy, multi-station, state layout | [`docs/internals/infrastructure.md`](docs/internals/infrastructure.md) |

@@ -33,6 +33,7 @@ is added here.
 
 **Settings and defaults**
 
+- Every settings save, which now waits its turn behind the one before it, and becomes readable only once its files are written, where it was readable first. A save whose files cannot be written puts the old ones back and fails, where the new settings stayed live in memory until a restart lost them (`settings.ts` `update()`, `scripts/takeover-generation.test.ts`).
 - **Automatic BPM updates at pick time.** After upgrading, stations with Beat Grids off
   (the default) can have their saved BPMs corrected as tracks are queued or played.
   The controller checks one eligible recording at a time using Full Librosa with

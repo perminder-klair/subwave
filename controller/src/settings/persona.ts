@@ -24,7 +24,7 @@ import { hotMixOf } from '../music/hot-mix-policy.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
-import { generatedShowAt } from '../broadcast/generated-show-registry.js';
+import { generatedShowAt, unplannedCastAt } from '../broadcast/generated-show-registry.js';
 
 // DJ mode makes a persona mix the songs rather than only talk between them:
 // transition effects and stem blends (effectsActive below), short tempo/key
@@ -258,13 +258,15 @@ export function resolvePickShow(date = new Date(), s = get()) {
 // hydrated, filters coerced). Shared by the grid path and the takeover path.
 function resolveShowShape(show, s, date?: Date, occurrence?: { source: 'scheduled' | 'takeover'; startsAt?: number }) {
   const generated = date ? generatedShowAt(show.id, date.getTime(), occurrence?.source, occurrence?.startsAt) : null;
-  const generatedHost = generated ? s.personas?.find(p => p.id === generated.hostPersonaId) : null;
-  const useGeneratedCast = !!generatedHost;
-  const generatedPlan = generated?.kind === 'ready' && useGeneratedCast ? generated.plan : null;
+  const recordedHost = generated ? s.personas?.find(p => p.id === generated.hostPersonaId) : null;
+  const generatedPlan = generated?.kind === 'ready' && recordedHost ? generated.plan : null;
+  const cast = recordedHost ? generated
+    : date && show.generation?.mode === 'generated' ? unplannedCastAt(show.id, date.getTime()) : null;
+  const generatedHost = cast ? s.personas?.find(p => p.id === cast.hostPersonaId) : null;
   const moodNames = new Set((s.moods ?? []).map((m: { name?: unknown }) => m?.name).filter((m: unknown): m is string => typeof m === 'string'));
   const generatedMoods = generatedPlan ? generatedPlan.moods.filter(mood => moodNames.has(mood)) : undefined;
   const persona = generatedHost || s.personas?.find(p => p.id === show.personaId) || null;
-  const guestPersonaIds = useGeneratedCast ? generated!.guestPersonaIds : show.guestPersonaIds;
+  const guestPersonaIds = cast && generatedHost ? cast.guestPersonaIds : show.guestPersonaIds;
   return {
     id: show.id,
     name: generatedPlan?.name ?? show.name,

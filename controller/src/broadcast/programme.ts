@@ -94,7 +94,10 @@ async function previousAngle(showId: string): Promise<string | null> {
   return null;
 }
 
-// Enabled, ready, host-owned capabilities compatible with the guest roster.
+// The capability menu the producer may build features from: enabled, ready,
+// owned by the host persona, and co-hosted skills only when the episode has
+// guests, unless the skill brings its own. A kind the beat cannot run plans an
+// hour that falls to straight talk.
 export function featureKindMenu(
   host: { skills?: string[] } | null | undefined,
   hasCohosts: boolean,
@@ -455,7 +458,8 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
   // offered (featureKindMenu: enabled, ready, host-owned, cohost-eligible), at
   // air time: the plan lives in session.json for the whole episode, so a skill
   // the operator disabled mid-show must not still air at the next feature beat.
-  // Ordinary programmes retain their operator-pinned skill.
+  // The show's own pinned segmentSkill is the operator's choice and is not
+  // second-guessed here.
   if (kind && !pinned) {
     const roster = settings.getOnAirRoster(now);
     const menu = featureKindMenu(roster.host, roster.guests.length > 0, preparationSkillAt(ctx));

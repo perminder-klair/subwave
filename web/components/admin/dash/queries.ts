@@ -66,6 +66,9 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
   const [nowPlaying, state, session] = await Promise.all([
     degradedJson(adminJson<Partial<DashStatus>>(fetcher, '/now-playing', undefined, signal)),
     degradedJson(adminJson<QueueState>(fetcher, '/state', undefined, signal)),
+    // The booth feed with the lines the operator stopped in it. A controller from
+    // before that read answers 404, and its public feed has everything. Read
+    // here, not in a helper: the query audit owns this function's reads.
     degradedJson((async () => {
       try {
         return await adminJson<{ messages?: SessionTurn[] }>(fetcher, '/dj/session', undefined, signal);
@@ -207,7 +210,7 @@ export interface TakeoverShow {
   generation?: Pick<ShowGenerationConfig, 'mode' | 'template'>;
 }
 
-/** GET /schedule: the pin in force, and the week it is pinned over. */
+/** GET /shows/takeover: the pin in force, and the week it is pinned over. */
 export interface TakeoverData {
   shows: TakeoverShow[];
   override: ScheduleOverride | null;

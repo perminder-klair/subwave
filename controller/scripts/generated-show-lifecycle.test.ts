@@ -109,7 +109,8 @@ test('failed generation cooldown and exhausted automatic retries survive restart
   f.at(epoch + 60_000);
   const exhausted = await f.prepare();
   assert.equal(exhausted?.kind === 'failed' && exhausted.attempts, 2);
-  assert.equal(exhausted?.kind === 'failed' && exhausted.retryAt, null);
+  assert.equal(exhausted?.kind === 'failed' && exhausted.retryAt, f.current().occurrence.startsAt,
+    'an outage is asked about again, no later than the airing itself');
   f.restart(); f.at(epoch + 120_000); f.fail(false);
   assert.equal((await f.prepare())?.kind, 'failed');
   assert.equal(f.calls(), 2);

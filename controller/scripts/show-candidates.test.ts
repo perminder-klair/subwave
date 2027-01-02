@@ -47,12 +47,3 @@ test('coverage remains zero even when runtime never-starve can retain an off-fil
   assert.deepEqual(applyStrictLocks(pool, locks, { starve: true }), []);
   assert.deepEqual(applyStrictLocks(pool, locks, { starve: false }), pool);
 });
-
-test('candidate coverage includes audio-derived moods and preserves vocal tri-state', () => {
-  const coverage = showCandidates.candidateCoverage([
-    { id: 'audio-calm', moods: [], audioMoods: ['calm'], energy: null, vocalRanges: null },
-    { id: 'sung', moods: [], audioMoods: [], energy: 'medium', vocalRanges: [{ startMs: 1_000, endMs: 9_000 }] },
-  ]);
-
-  assert.deepEqual(coverage, { mood: true, energy: true, vocal: true });
-});

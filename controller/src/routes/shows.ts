@@ -27,6 +27,7 @@ import { rollSessionNow } from '../broadcast/scheduler.js';
 import { GeneratedShowRegenerationError, prepareUpcomingGeneratedShows, showPreparation } from '../broadcast/show-preparation.js';
 import { activateTakeoverPreview, prepareTakeoverPreview, takeoverPreviewRequestSchema } from '../broadcast/takeover-generation.js';
 import { resolveTakeoverWindowNow } from '../broadcast/takeover-window.js';
+import { announcedCast } from '../util/public-show.js';
 import { diagnoseShowCandidates } from '../music/show-candidates.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { playlistCursors, resolveInOrderNext } from '../music/playlist-order-next.js';
@@ -140,17 +141,27 @@ router.post('/shows/generated/shuffle', requireAdmin, validateBody(occurrenceBod
   } catch (err: any) { res.status(err instanceof GeneratedShowRegenerationError && err.code === 'not-found' ? 404 : 409).json({ error: err.message }); }
 });
 
-// Dashboard programming choices need template identity, not persona prompts.
+// The dashboard's view of the programme: the roster to take over with, and the
+// week the Today and Skyline widgets draw. Shows carry template identity here,
+// and personas only a name, never their prompts.
 router.get('/shows/takeover', requireAdmin, async (_req, res) => {
   try {
     await settings.load();
-    const active = settings.resolveActiveShow();
+    const station = settings.get();
+    // A Sub/Show's title and random host are one airing's. The widgets draw a
+    // show's every slot from this row, so it carries them only for a running
+    // takeover, which is a single airing.
+    const override = settings.getScheduleOverride();
+    const pinned = override ? settings.resolveActiveShow() : null;
     res.json({
-      shows: (settings.get().shows ?? []).map(show => ({
-        id: show.id, name: active && active.id === show.id ? active.name : show.name,
+      shows: (station.shows ?? []).map(show => ({
+        id: show.id, name: pinned && pinned.id === show.id ? pinned.name : show.name,
+        personaId: pinned && pinned.id === show.id ? pinned.persona?.id ?? '' : announcedCast(show).personaId,
         ...(show.generation ? { generation: { mode: show.generation.mode, template: show.generation.template } } : {}),
       })),
-      override: settings.getScheduleOverride(),
+      personas: (station.personas ?? []).map(p => ({ id: p.id, name: p.name })),
+      schedule: station.schedule,
+      override,
     });
   } catch (err: unknown) { res.status(500).json({ error: err instanceof Error ? err.message : String(err) }); }
 });

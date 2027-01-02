@@ -14,26 +14,10 @@ import { judgedOnPlaylist, judgeFilterCoverage, playlistCoverageRows, standDownW
 export type Candidate = { id?: string; title?: string | null; artist?: string | null; album?: string | null; albumId?: string | null; artistId?: string | null; lastfmTags?: string[] | null; year?: number | null; originalYear?: number | null; isCompilation?: boolean | null; yearUntrusted?: boolean | null; genres?: string[] | null; genre?: string | null; moods?: string[] | null; audioMoods?: string[] | null; energy?: string | null; duration?: number | null; durationSec?: number | null; explicitStatus?: string | null } & VocalEvidence;
 type Locks = { genres: string[]; eras: Array<{ fromYear?: number | null; toYear?: number | null }>; moods: string[]; energies: string[]; vocals: VocalMode | null };
 export interface ShowCandidateDiagnostic { strict: boolean; artists: number; library: { indexed: number; matchingFilters: number; afterExclusions: number; effective: number }; playlist: null | { total: number; matchingFilters: number; afterExclusions: number; effective: number }; warnings: string[] }
-export type CandidateCoverage = { mood: boolean; energy: boolean; vocal: boolean };
 
 function hasMusicFilter(show: any): boolean { return !!(show?.genres?.length || show?.moods?.length || show?.energies?.length || show?.vocals || hasEraBound(show?.eras)); }
 function filtered(rows: Candidate[], locks: Locks): Candidate[] { return applyStrictLocks(rows, locks, { starve: true }); }
 function exclude(rows: Candidate[], ids: Set<string> | null): Candidate[] { return ids?.size ? rows.filter(row => row.id && !ids.has(row.id)) : rows; }
-
-// Typed by the four fields it reads, so a row from any source (the journey
-// destination's included) can ask without being a full Candidate.
-export function candidateCoverage<T extends Pick<Candidate, 'moods' | 'audioMoods' | 'energy' | 'vocalRanges'>>(rows: readonly T[]): CandidateCoverage {
-  let mood = false;
-  let energy = false;
-  let vocal = false;
-  for (const row of rows) {
-    mood ||= !!(row.moods?.length || row.audioMoods?.length);
-    energy ||= !!row.energy;
-    vocal ||= row.vocalRanges != null;
-    if (mood && energy && vocal) break;
-  }
-  return { mood, energy, vocal };
-}
 
 // Pure count funnel. It deliberately excludes recency and journey state: those
 // are transient discovery constraints, not properties of a show configuration.
@@ -88,6 +72,8 @@ export async function diagnoseShowCandidates(show: any, opts: { at?: number; sho
     ? { ...rawPlaylistPool, tracks: unblockedPlaylistTracks } : null;
   const playlistTracks = playlistPool?.tracks;
   const onPlaylist = judgedOnPlaylist(show, playlistTracks);
+  // The same decision the pick paths make, so this count is what they play. One
+  // per show: the library and playlist lines are both counted under it.
   const { coverage, enforced } = judgeFilterCoverage(show, onPlaylist ? playlistCoverageRows(playlistTracks, libraryRows) : libraryRows, { genres, eras });
   warnings.push(...standDownWarnings(show, coverage, onPlaylist));
   const locks: Locks = { genres, eras, moods: enforced.moods, energies: enforced.energies, vocals: enforced.vocals || null };
