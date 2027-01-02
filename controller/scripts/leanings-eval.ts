@@ -236,7 +236,7 @@ function frozenTools(candidates: Candidate[]) {
   return { tools, seen };
 }
 
-function messagesFor(scenario: Scenario, reminder: string) {
+function messagesFor(scenario: Pick<Scenario, 'current'>, reminder: string) {
   return [{
     role: 'user' as const,
     content: `Now playing "${scenario.current.title}" by ${scenario.current.artist}. Pick the track to play next. This is an offline evaluation: stay silent, make no listener-facing link, and select only a discovered candidate.${reminder}`,

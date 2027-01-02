@@ -14,6 +14,10 @@ import {
   WEATHER_FRESH, WEATHER_DULL, NEWS_DATA, freshSegmentState,
 } from '../fixtures.js';
 
+// The live runs also collect what the tools reported, to judge and attribute
+// the line afterwards. The bench reads only the model's answer.
+const UNTRACKED = { grounding: undefined, sources: undefined, weather: undefined };
+
 const SFX_NAMES = new Set(SFX_CATALOG.map(s => s.name));
 
 function checkSfx(sfx: any): string[] {
@@ -49,7 +53,7 @@ function directorScenario(name: string, caps: any[]) {
       const { object } = await directorAgent.run({
         messages: [{ role: 'user', content: buildSituation(ctx, {}) }],
         persona: HOST, caps, freq: 'moderate', sfxCatalog: SFX_CATALOG,
-        ctx, segmentState: freshSegmentState(),
+        ctx, segmentState: freshSegmentState(), ...UNTRACKED,
       });
       return { object, offered: caps.map(c => c.kind) };
     },
@@ -103,7 +107,7 @@ export const specs: KindSpec[] = [
           const { object } = await forcedDirectorAgent.run({
             messages: [{ role: 'user', content: buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap) }) }],
             persona: HOST, cap, sfxCatalog: SFX_CATALOG,
-            ctx, segmentState: freshSegmentState(),
+            ctx, segmentState: freshSegmentState(), ...UNTRACKED,
           });
           return object;
         },

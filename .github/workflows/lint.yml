@@ -2,7 +2,8 @@ name: Lint
 
 # Runs ESLint + tsc --noEmit on every PR and on pushes to main/develop.
 # controller/ and web/ expose `npm run lint` (`eslint . && tsc --noEmit`);
-# mcp-subwave/ and router/ expose `npm run lint` (`tsc --noEmit`). This just enforces them.
+# mcp-subwave/, router/ and cli/ expose `npm run lint` (`tsc --noEmit`). This just enforces them.
+# cli/ also runs its tests here: they take seconds and use a fake docker.
 #
 # Packages run in a matrix so one failure doesn't mask another.
 #
@@ -31,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [controller, web, mcp-subwave, router]
+        package: [controller, web, mcp-subwave, router, cli]
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -121,3 +122,7 @@ jobs:
         run: npm run check:publish-matrix
 
       - run: npm run lint
+
+      - name: Run the CLI tests
+        if: matrix.package == 'cli'
+        run: npm test

@@ -30,9 +30,9 @@ cd web && npm install && npm run dev             # web UI on :7700
 Compose files live at the repo root, not under `docker/` — the full set, and what
 each deployment shape is for, is in [`CLAUDE.md`](CLAUDE.md).
 
-These four packages expose `npm run lint`, and CI runs all four on every PR.
-`controller/`, `web/` and `router/` also expose `npm test`; `npm test --
-<substring>` filters to matching paths.
+These five packages expose `npm run lint`, and CI runs all five on every PR.
+`controller/`, `web/`, `router/` and `cli/` also expose `npm test`; in the first
+three, `npm test -- <substring>` filters to matching paths.
 
 - `controller/` — `eslint . && tsc --noEmit`. Tests are `node:test` files under
   `controller/scripts/`, discovered as `*.test.ts`.
@@ -41,8 +41,9 @@ These four packages expose `npm run lint`, and CI runs all four on every PR.
   `*.test.mjs`.
 - `router/` — `tsc --noEmit`. Tests are `router/scripts/*.test.ts`.
 - `mcp-subwave/` — `tsc --noEmit` only. No tests.
+- `cli/` — `tsc --noEmit`. Tests are `cli/scripts/*.test.ts`.
 
-**CI does not run these test suites** (apart from two ffmpeg tests), so run them
+**CI does not run these test suites** (apart from `cli/`'s and two ffmpeg tests), so run them
 yourself before pushing: a green lint says nothing about them. There is no formatter; match the style of the
 surrounding code.
 
