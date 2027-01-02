@@ -107,6 +107,15 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
     fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
 
+# A CUDA build also fails unless the loader makes every library the CUDA
+# provider needs available (#2705). A layer of its own, so an edit to the
+# loader never reinstalls torch.
+COPY docker/analyzer/check_cuda_provider.py controller/scripts/beat_this_grid.py /tmp/cuda-check/
+RUN if [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/python -B /tmp/cuda-check/check_cuda_provider.py; \
+    fi && \
+    rm -rf /tmp/cuda-check
+
 # Checksum-pinned small0 export. Keep this asset and the onnxruntime pins in
 # lockstep with docker/Dockerfile.aio. See tools/beat-this/README.md.
 RUN mkdir -p /opt/analyzer/models && \

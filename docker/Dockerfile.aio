@@ -271,6 +271,15 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
       /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"; \
     fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
+
+# A CUDA build also fails unless the loader makes every library the CUDA
+# provider needs available (#2705). A layer of its own, so an edit to the
+# loader never reinstalls torch.
+COPY docker/analyzer/check_cuda_provider.py controller/scripts/beat_this_grid.py /tmp/cuda-check/
+RUN if [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/python -B /tmp/cuda-check/check_cuda_provider.py; \
+    fi && \
+    rm -rf /tmp/cuda-check
 # ANALYZE_PYTHON flips on the controller's local analyze backend; HF_HOME puts
 # CLAP/Demucs weights under the persisted state dir so they survive recreates.
 # ANALYZE_WORKER defaults to /app/scripts/analyze_worker.py (copied below).
