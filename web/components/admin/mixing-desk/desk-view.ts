@@ -88,7 +88,7 @@ export function plainChangeWords(song: string | null, label: string | null, inSe
   if (!song) return { lead: 'Nothing queued', song: '', detail: 'The fallback playlist follows' };
   const when = inSec == null ? '' : inSec > 0 ? `In about ${span(inSec)}` : 'Any moment now';
   if (!label) return { lead: 'Next:', song, detail: when ? `${when} · the change is not decided yet` : 'The change is not decided yet' };
-  return { lead: `${label === 'Normal' ? 'Crossfade' : label.replace(/^Stem blend$/, 'Stem Blend')} into`, song, detail: when };
+  return { lead: `${label === 'Normal' ? 'Crossfade' : label.replace(/^Stem blend/, 'Stem Blend')} into`, song, detail: when };
 }
 
 export type DeskReadiness = { state: MixingDeskStatus; word: string };

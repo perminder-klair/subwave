@@ -119,6 +119,35 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
 
         {t.stemMixes && <>
           <div className="field">
+            <Label>Blend shapes</Label>
+            <div className="grid gap-2">
+              {([['loopTighten', 'Loop tighten', 'Repeats the outgoing loop bar, then its half and quarter, into the incoming downbeat.'],
+                ['drumBandSplit', 'Drum band split', 'Keeps the outgoing hats while the incoming kick arrives.'],
+                ['filteredExit', 'Filtered exit', 'The outgoing leaves through a high-pass sweep on its last bar.'],
+                ['heldVocal', 'Held vocal', 'The outgoing voice rides over an instrumental incoming intro, keys agreeing.'],
+                ['harmonicSustain', 'Harmonic sustain', 'The outgoing other stem holds while incoming drums and bass take over.']] as const).map(([key, label, hint]) => (
+                <div key={key} className="flex items-start gap-2">
+                  <input
+                    id={`stem-shape-${key}`}
+                    type="checkbox"
+                    className="mt-1"
+                    checked={t.stemBlendShapes[key]}
+                    onChange={e => set({ stemBlendShapes: { ...t.stemBlendShapes, [key]: e.target.checked } })}
+                  />
+                  <label htmlFor={`stem-shape-${key}`} className="grid gap-0.5 text-sm">
+                    <span>{label}</span>
+                    <span className="opacity-70">{hint}</span>
+                  </label>
+                </div>
+              ))}
+            </div>
+            <div className="field-hint">
+              Each shape is off by default, so an upgrade airs the same blends as before. The shape a pair
+              gets is chosen from its measured key distance, singing and incoming vocal runway.
+            </div>
+          </div>
+
+          <div className="field">
             <Label>Pick-time</Label>
             <Seg
               aria-label="Pick-time"

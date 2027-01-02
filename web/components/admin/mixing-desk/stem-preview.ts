@@ -8,8 +8,11 @@ export type StemHandover = {
   beats: number; lineEndsSec: number; voiceInSec: number; arrivesSec: number; outgoingRate: number;
   outgoingFrom: [number, number][]; incomingFrom: [number, number][];
 };
+export type StemBlendShape =
+  | 'drums-late' | 'rhythm-late' | 'vocals-late'
+  | 'loop-tighten' | 'drum-band-split' | 'filtered-exit' | 'held-vocal' | 'harmonic-sustain';
 export type StemTransition = {
-  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number; bassSwapSec?: number; handover?: StemHandover };
+  regular?: { id: string; gainsDb: [number, number]; style: StemBlendShape; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number; bassSwapSec?: number; handover?: StemHandover };
   version?: 1 | 2; transitionId?: string;
   kind: 'stem-blend' | 'stem-beats'; durationSec: number; incomingAtSec: number;
   clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number; outgoingUntilSec: number; outgoingId?: string; incomingId?: string;
@@ -60,6 +63,11 @@ export function stemStyle(transition: StemTransition): string {
     case 'drums-late': return 'Drums late';
     case 'rhythm-late': return 'Rhythm late';
     case 'vocals-late': return 'Vocals late';
+    case 'loop-tighten': return 'Loop tighten';
+    case 'drum-band-split': return 'Drum band split';
+    case 'filtered-exit': return 'Filtered exit';
+    case 'held-vocal': return 'Held vocal';
+    case 'harmonic-sustain': return 'Harmonic sustain';
     default: return 'Stem Blend';
   }
 }
@@ -77,8 +85,9 @@ export function stemStages(transition: StemTransition) {
     if (swap != null) stages.push({at:swap,label:'Singers swap'});
     if (transition.regular.bassSwapSec != null) stages.push({at:transition.regular.bassSwapSec,label:'Bass swaps'});
     if (swap == null || transition.regular.style !== 'vocals-late')
-      stages.push({at:delay*transition.durationSec,label:transition.regular.style === 'vocals-late'
-        ? 'Incoming vocals enter' : transition.regular.style === 'rhythm-late' ? 'Incoming rhythm enters' : 'Incoming drums enter'});
+      stages.push({at:delay*transition.durationSec,label:['vocals-late','held-vocal'].includes(transition.regular.style)
+        ? 'Incoming vocals enter' : transition.regular.style === 'rhythm-late' ? 'Incoming rhythm enters'
+        : transition.regular.style === 'harmonic-sustain' ? 'Incoming rhythm enters' : 'Incoming drums enter'});
   } else if (timing) {
     const sr = timing.sampleRate;
     if (timing.loop) stages.push({at:transition.incomingAtSec + timing.loop.startSample / sr / timing.incomingRate,
@@ -113,8 +122,10 @@ export function stemHandoverMarkers(transition: StemTransition) {
     const swap = transition.regular.vocalSwapSec;
     if (swap != null) markers.push({ at: swap, label: 'Singers swap' });
     if (transition.regular.bassSwapSec != null) markers.push({ at: transition.regular.bassSwapSec, label: 'Bass swaps' });
-    if (swap == null || style !== 'vocals-late') markers.push({ at: transition.durationSec * (style === 'vocals-late' ? .75 : .5),
-      label: style === 'vocals-late' ? 'Vocals enter' : style === 'rhythm-late' ? 'Rhythm enters' : 'Drums enter' });
+    const delay = style === 'vocals-late' || style === 'held-vocal' ? .75
+      : style === 'rhythm-late' || style === 'harmonic-sustain' ? .5 : .5;
+    if (swap == null || style !== 'vocals-late') markers.push({ at: transition.durationSec * delay,
+      label: style === 'vocals-late' || style === 'held-vocal' ? 'Vocals enter' : style === 'rhythm-late' ? 'Rhythm enters' : 'Drums enter' });
   }
   if (transition.vocalSpacing) markers.push(
     { at: transition.vocalSpacing.startSec, label: 'Vocal space begins' },
@@ -165,6 +176,26 @@ function handoverVolumes(handover: StemHandover, stem: StemName, seconds: number
   return { outgoing: Math.cos(clamp((along-.35)/.65)*Math.PI/2), incoming: Math.sin(along*Math.PI/2) };
 }
 
+/** The shape's own envelopes, as shares of the clip: the incoming stem starts
+ *  at `delay`, the outgoing finishes at `outEnd` (the spec's bar positions). */
+function shapeEnvelope(style: StemBlendShape, stem: StemName): { delay: number; outEnd: number } {
+  switch (style) {
+    case 'rhythm-late': return { delay: stem === 'drums' || stem === 'bass' ? .5 : 0, outEnd: 1 };
+    case 'vocals-late': return { delay: stem === 'vocals' ? .75 : 0, outEnd: 1 };
+    case 'held-vocal': return {
+      delay: .75,
+      outEnd: stem === 'vocals' ? .75 : .5,
+    };
+    case 'harmonic-sustain': return {
+      delay: stem === 'drums' || stem === 'bass' ? .25 : stem === 'other' || stem === 'vocals' ? .5 : 0,
+      outEnd: stem === 'other' ? 1 : .5,
+    };
+    case 'drum-band-split': return { delay: stem === 'drums' ? .5 : 0, outEnd: 1 };
+    case 'drums-late': return { delay: stem === 'drums' ? .5 : 0, outEnd: 1 };
+    default: return { delay: 0, outEnd: 1 };
+  }
+}
+
 /** Predict the renderer's stem faders, then apply the saved station gains. */
 export function stemVolumes(transition: StemTransition, stem: StemName, seconds: number) {
   const clamp = (value: number) => Math.max(0,Math.min(1,value));
@@ -177,11 +208,9 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
       const position = clamp(seconds/transition.durationSec);
       const style = transition.regular.style;
       const swap = stem === 'vocals' ? transition.regular.vocalSwapSec : undefined;
-      const delay = style === 'vocals-late' && stem === 'vocals' && swap == null ? .75
-        : (style === 'drums-late' || style === 'rhythm-late') && stem === 'drums' ? .5
-          : style === 'rhythm-late' && stem === 'bass' ? .5 : 0;
+      const { delay, outEnd } = shapeEnvelope(style, stem);
       const edge = Math.min(1,seconds/.01,(transition.durationSec-seconds)/.01);
-      outgoing = Math.cos(position*Math.PI/2)*edge;
+      outgoing = Math.cos(clamp(position / outEnd) * Math.PI / 2) * edge;
       incoming = Math.sin(clamp((position-delay)/(1-delay))*Math.PI/2)*edge;
       // One singer at a time, each at full level, on the renderer's own two fades (stem_beats_audition.py).
       if (swap != null) { outgoing = clamp((swap-seconds)/.3)*edge; incoming = clamp((seconds-swap)/.1)*edge; }

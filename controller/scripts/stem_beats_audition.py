@@ -364,16 +364,223 @@ def _held_level(mix):
     return (10 ** (np.interp(np.arange(frames), at, smooth) / 20)).astype(np.float32)
 
 
-def _render_regular(req):
-    """Use the admitted sample-exact windows and the former Regular Blend mix."""
-    delays = {
-        "drums-late": {"drums": .5},
-        "rhythm-late": {"drums": .5, "bass": .5},
-        "vocals-late": {"vocals": .75},
-    }
-    style = req["regular_style"]
-    if not isinstance(style, str) or style not in delays:
+# --- Regular Stem Blend render spec (#2638) -------------------------------
+# A shape is data: per-stem gain envelopes over the clip's eight bars, plus
+# optional filters, a loop and a vocal hold. `controller/src/schemas/stem-blend-spec.ts`
+# is the definition; the worker validates every field it is handed, so an
+# unknown version or a malformed spec fails the render and the seam falls back
+# to the normal transition rather than guessing.
+
+REGULAR_SPEC_VERSION = 1
+REGULAR_SPEC_BARS = 8
+REGULAR_BASE_STYLES = ("drums-late", "rhythm-late", "vocals-late")
+REGULAR_NEW_SHAPES = ("loop-tighten", "drum-band-split", "filtered-exit", "held-vocal", "harmonic-sustain")
+REGULAR_SHAPES = REGULAR_BASE_STYLES + REGULAR_NEW_SHAPES
+_ENV_CURVES = ("cos", "sin")
+_FILTER_TYPES = ("highpass", "lowpass")
+_LOOP_EDGE_SEC = .005
+
+
+def _regular_envelope_map(delays=None):
+    delays = delays or {}
+    out = {}
+    for name in STEMS:
+        if name in delays:
+            out[name] = {"from": delays[name] * REGULAR_SPEC_BARS, "to": REGULAR_SPEC_BARS, "curve": "sin"}
+        else:
+            out[name] = {"from": 0, "to": REGULAR_SPEC_BARS, "curve": "sin"}
+    return out
+
+
+def _regular_outgoing_map():
+    return {name: {"from": 0, "to": REGULAR_SPEC_BARS, "curve": "cos"} for name in STEMS}
+
+
+# The three original shapes, for an older controller that sends only
+# `regular_style`. Their specs are the same data the controller now sends.
+_DEFAULT_REGULAR_SPECS = {
+    "drums-late": {
+        "version": REGULAR_SPEC_VERSION, "shape": "drums-late", "bars": REGULAR_SPEC_BARS,
+        "outgoing": _regular_outgoing_map(), "incoming": _regular_envelope_map({"drums": .5}),
+    },
+    "rhythm-late": {
+        "version": REGULAR_SPEC_VERSION, "shape": "rhythm-late", "bars": REGULAR_SPEC_BARS,
+        "outgoing": _regular_outgoing_map(), "incoming": _regular_envelope_map({"drums": .5, "bass": .5}),
+    },
+    "vocals-late": {
+        "version": REGULAR_SPEC_VERSION, "shape": "vocals-late", "bars": REGULAR_SPEC_BARS,
+        "outgoing": _regular_outgoing_map(), "incoming": _regular_envelope_map({"vocals": .75}),
+    },
+}
+
+
+def _regular_number(value, low, high):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and np.isfinite(value) and low <= value <= high)
+
+
+def _regular_validate_spec(raw):
+    """Validate a render spec, raising ValueError on anything unknown or
+    malformed. `version` is checked first: a spec from a newer controller is
+    refused, never half-read."""
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid Regular Stem Blend spec")
+    if raw.get("version") != REGULAR_SPEC_VERSION:
+        raise ValueError("Unsupported Regular Stem Blend spec version")
+    shape = raw.get("shape")
+    if not isinstance(shape, str) or shape not in REGULAR_SHAPES:
+        raise ValueError("Unknown Regular Stem Blend shape")
+    if raw.get("bars") != REGULAR_SPEC_BARS:
+        raise ValueError("Invalid Regular Stem Blend spec bars")
+    for side in ("outgoing", "incoming"):
+        envs = raw.get(side)
+        if not isinstance(envs, dict) or set(envs) != set(STEMS):
+            raise ValueError("Invalid Regular Stem Blend spec envelopes")
+        for name in STEMS:
+            env = envs[name]
+            if (not isinstance(env, dict)
+                    or not _regular_number(env.get("from"), 0, REGULAR_SPEC_BARS)
+                    or not _regular_number(env.get("to"), 0, REGULAR_SPEC_BARS)
+                    or not env["to"] > env["from"]
+                    or env.get("curve") not in _ENV_CURVES):
+                raise ValueError("Invalid Regular Stem Blend spec envelope")
+    filters = raw.get("filters")
+    if filters is not None:
+        if not isinstance(filters, list) or len(filters) > 8:
+            raise ValueError("Invalid Regular Stem Blend spec filters")
+        for f in filters:
+            if (not isinstance(f, dict)
+                    or f.get("side") not in ("outgoing", "incoming")
+                    or not isinstance(f.get("stems"), list) or not f["stems"]
+                    or len(f["stems"]) > len(STEMS) or len(set(f["stems"])) != len(f["stems"])
+                    or any(s not in STEMS for s in f["stems"])
+                    or f.get("type") not in _FILTER_TYPES
+                    or not _regular_number(f.get("fromBar"), 0, REGULAR_SPEC_BARS)
+                    or not _regular_number(f.get("toBar"), 0, REGULAR_SPEC_BARS)
+                    or not f["toBar"] > f["fromBar"]
+                    or not _regular_number(f.get("startHz"), 0, 20000) or not f["startHz"] > 0
+                    or not _regular_number(f.get("endHz"), 0, 20000) or not f["endHz"] > 0):
+                raise ValueError("Invalid Regular Stem Blend spec filter")
+    loop = raw.get("loop")
+    if loop is not None:
+        steps = loop.get("steps") if isinstance(loop, dict) else None
+        if (not isinstance(loop, dict) or loop.get("side") != "outgoing"
+                or not isinstance(loop.get("stems"), list) or not loop["stems"]
+                or len(loop["stems"]) > len(STEMS) or len(set(loop["stems"])) != len(loop["stems"])
+                or any(s not in STEMS for s in loop["stems"])
+                or not _regular_number(loop.get("sourceBar"), 0, REGULAR_SPEC_BARS - 1)
+                or not _regular_number(loop.get("fromBar"), 0, REGULAR_SPEC_BARS)
+                or not isinstance(steps, list) or not 1 <= len(steps) <= 8):
+            raise ValueError("Invalid Regular Stem Blend spec loop")
+        lengths = []
+        total = 0
+        for step in steps:
+            if (not isinstance(step, dict) or not _regular_number(step.get("length"), 0, REGULAR_SPEC_BARS)
+                    or not step["length"] > 0 or type(step.get("count")) is not int
+                    or not 1 <= step["count"] <= 16):
+                raise ValueError("Invalid Regular Stem Blend spec loop step")
+            lengths.append(step["length"])
+            total += step["length"] * step["count"]
+        if loop["sourceBar"] + max(lengths) > REGULAR_SPEC_BARS or loop["fromBar"] + total > REGULAR_SPEC_BARS:
+            raise ValueError("Regular Stem Blend spec loop runs outside the clip")
+    hold = raw.get("vocalHold")
+    if hold is not None:
+        if (not isinstance(hold, dict)
+                or not _regular_number(hold.get("fromBar"), 0, REGULAR_SPEC_BARS)
+                or not _regular_number(hold.get("toBar"), 0, REGULAR_SPEC_BARS)
+                or not hold["toBar"] > hold["fromBar"]):
+            raise ValueError("Invalid Regular Stem Blend spec vocal hold")
+    return raw
+
+
+def _regular_spec(req):
+    raw = req.get("regular_spec")
+    style = req.get("regular_style")
+    if raw is None:
+        if isinstance(style, str) and style in _DEFAULT_REGULAR_SPECS:
+            return _DEFAULT_REGULAR_SPECS[style]
         raise ValueError("Unknown Regular Stem Blend style")
+    spec = _regular_validate_spec(raw)
+    if style is not None and style != spec["shape"]:
+        raise ValueError("Regular Stem Blend style disagrees with its spec")
+    return spec
+
+
+def _envelope_gain(env, position, bars):
+    start, end = env["from"] / bars, env["to"] / bars
+    curve = env["curve"]
+    if curve == "cos":
+        if start == 0.0 and end == 1.0:
+            return np.cos(position * (np.pi / 2)).astype(np.float32)
+        ramp = np.clip((position - start) / (end - start), 0.0, 1.0)
+        return np.cos(ramp * (np.pi / 2)).astype(np.float32)
+    ramp = np.clip((position - start) / (end - start), 0.0, 1.0)
+    return np.sin(ramp * (np.pi / 2)).astype(np.float32)
+
+
+def _apply_spec_loop(outgoing, loop, frames, bars):
+    """Replace the named outgoing stems from `fromBar` with slices lifted from
+    `sourceBar`, laid end to end: the loop tighten's last bar, half and quarter."""
+    from_frame = round(loop["fromBar"] / bars * frames)
+    source_frame = round(loop["sourceBar"] / bars * frames)
+    edge = max(1, round(_LOOP_EDGE_SEC * SR))
+    fade = np.linspace(0.0, 1.0, edge, dtype=np.float32)
+    steps = [(max(1, round(step["length"] / bars * frames)), step["count"]) for step in loop["steps"]]
+    used = sum(length * count for length, count in steps)
+    if from_frame + used > frames:
+        raise ValueError("Regular Stem Blend spec loop does not fit the clip")
+    for name in loop["stems"]:
+        source = outgoing[name]
+        pieces = []
+        for length, count in steps:
+            for _ in range(count):
+                piece = source[:, source_frame:source_frame + length].copy()
+                if piece.shape[1] < length:
+                    piece = np.pad(piece, ((0, 0), (0, length - piece.shape[1])))
+                e = min(edge, length // 2)
+                if e:
+                    piece[:, :e] *= fade[:e]
+                    piece[:, -e:] *= fade[:e][::-1]
+                pieces.append(piece)
+        joined = np.concatenate(pieces, axis=1)
+        outgoing[name] = np.concatenate([source[:, :from_frame], joined, source[:, from_frame + used:]], axis=1)[:, :frames]
+
+
+def _apply_spec_filters(parts, filters, frames, bars):
+    """Apply the spec's filters. A fixed frequency (`startHz == endHz`) is one
+    filtfilt pass; a sweep blends between the two filtered copies across the
+    bar span, and holds the end frequency after it."""
+    from scipy.signal import butter, sosfiltfilt
+
+    for filt in filters:
+        start = round(filt["fromBar"] / bars * frames)
+        end = round(filt["toBar"] / bars * frames)
+        for name in filt["stems"]:
+            data = parts[filt["side"]][name]
+            if end <= start:
+                continue
+
+            def filtered(hz):
+                sos = butter(2, hz, btype=filt["type"], fs=SR, output="sos")
+                return sosfiltfilt(sos, data, axis=1).astype(np.float32)
+
+            beginning, ending = filtered(filt["startHz"]), filtered(filt["endHz"])
+            out = data.copy()
+            if filt["startHz"] == filt["endHz"]:
+                out[:, start:] = ending[:, start:]
+            else:
+                w = np.linspace(0.0, 1.0, end - start, dtype=np.float32)
+                out[:, start:end] = beginning[:, start:end] * (1 - w) + ending[:, start:end] * w
+                out[:, end:] = ending[:, end:]
+            parts[filt["side"]][name] = out
+
+
+def _render_regular(req):
+    """Use the admitted sample-exact windows and the Regular Stem Blend shape
+    named by the request's render spec."""
+    spec = _regular_spec(req)
+    shape = spec["shape"]
+    bars = spec["bars"]
     out_spec, in_spec, output = (req.get(key) for key in ("outgoing", "incoming", "output"))
     if not isinstance(out_spec, dict) or not isinstance(in_spec, dict):
         raise ValueError("Missing Regular Stem Blend windows")
@@ -411,7 +618,9 @@ def _render_regular(req):
     incoming = _read(in_spec["directory"], "head", in_wide)
     out_level, in_level = _levels(req)
     no_handover = None  # why this is the plain blend, when one was asked for
-    if stretch and req.get("handover") is not None:
+    if shape not in REGULAR_BASE_STYLES:
+        no_handover = "its shape renders its own envelopes"
+    if stretch and req.get("handover") is not None and shape in REGULAR_BASE_STYLES:
         made = None
         try:
             import stem_handover
@@ -441,16 +650,20 @@ def _render_regular(req):
         outgoing = _tempo_matched(outgoing, stretch, in_frames, req, started, shift)
         frames = in_frames
 
+    if spec.get("loop"):
+        _apply_spec_loop(outgoing, spec["loop"], frames, bars)
+    if spec.get("filters"):
+        incoming = {name: data[:, :frames] for name, data in incoming.items()}
+        _apply_spec_filters({"outgoing": outgoing, "incoming": incoming}, spec["filters"], frames, bars)
+
     position = np.linspace(0.0, 1.0, frames, endpoint=True, dtype=np.float32)
-    out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)
     mix = np.zeros((2, frames), dtype=np.float32)
     placed = {"out": {}, "in": {}}  # mono copies for the verifier, never mixed
     swap = bass_swap = None
     # The bass is judged against the rest of the bed, so it follows it there.
     for name in ("drums", "other", "bass", "vocals") if stretch else ("drums", "bass", "other", "vocals"):
-        ramp_start = delays[style].get(name, 0.0)
-        ramp = np.clip((position - ramp_start) / (1.0 - ramp_start), 0.0, 1.0)
-        in_gain = np.sin(ramp * (np.pi / 2)).astype(np.float32)
+        out_gain = _envelope_gain(spec["outgoing"][name], position, bars)
+        in_gain = _envelope_gain(spec["incoming"][name], position, bars)
         # The same two products, in the same order, as one expression: the
         # sum is bit-identical, the parts are kept for the verifier.
         out_part = (outgoing[name] * out_level) * out_gain
@@ -482,12 +695,12 @@ def _render_regular(req):
         mix += out_part + in_part
         if name in QA_STEMS:
             placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
-    bars, beats_per_bar = _grid(req, in_plan["startSample"])
-    return _finish_regular(req, mix, placed, outgoing, incoming["drums"][:, :frames], in_level, bars, beats_per_bar, started, {
+    bars_grid, beats_per_bar = _grid(req, in_plan["startSample"])
+    return _finish_regular(req, mix, placed, outgoing, incoming["drums"][:, :frames], in_level, bars_grid, beats_per_bar, started, {
         **({"kick_shift_ms": round(shift / SR * 1000, 1)} if shift else {}),
         **({"vocal_swap_sec": round(swap / SR, 2)} if swap is not None else {}),
         **({"bass_swap_sec": round(bass_swap / SR, 2)} if bass_swap is not None else {}),
-        **({"no_handover": no_handover} if no_handover else {})}, held=bool(stretch))
+        **({"no_handover": no_handover} if no_handover else {})}, held=bool(stretch), spec=spec)
 
 
 def _write_parts(output, mix, entry):
@@ -500,7 +713,7 @@ def _write_parts(output, mix, entry):
             sf.write(file, audio.T, SR, subtype="FLOAT", format="WAV")
 
 
-def _finish_regular(req, mix, placed, outgoing, in_drums, in_level, bars, beats_per_bar, started, answer, held=True, entry=None):
+def _finish_regular(req, mix, placed, outgoing, in_drums, in_level, bars, beats_per_bar, started, answer, held=True, entry=None, spec=None):
     """Hold the level, keep the peak, write the clip and measure it. `entry` is
     the frame the incoming song enters at, when that is not the clip's start."""
     output, frames = req["output"], mix.shape[1]
@@ -525,6 +738,8 @@ def _finish_regular(req, mix, placed, outgoing, in_drums, in_level, bars, beats_
         sf.write(file, mix.T, SR, subtype="PCM_16", format="WAV")
     if entry is not None:
         _write_parts(output, mix, entry)
+    hold = (spec or {}).get("vocalHold")
+    vocal_hold_sec = (hold["fromBar"] * frames / (spec["bars"] * SR), hold["toBar"] * frames / (spec["bars"] * SR)) if hold else None
     # The clip verifier, after the write. The window holds no audio outside
     # the clip, so the level step is absent here; the clip's edges are the
     # tracks themselves at full gain.
@@ -538,6 +753,7 @@ def _finish_regular(req, mix, placed, outgoing, in_drums, in_level, bars, beats_
             limit_scale=min(1.0, float(np.min(applied))),
             out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
             blend_start_sec=0.0,
+            vocal_hold_sec=vocal_hold_sec,
         )
     qa = _measure("New Style Stem Blend", qa_inputs, req, started)
     return {"ok": True, "path": output, "clip_sec": frames / SR, **answer,
@@ -727,7 +943,7 @@ def _fit_beats_peak(audio, timing):
 def render(req):
     """Write a bounded WAV audition; callers own and remove its workspace."""
     started = time.monotonic()
-    if "regular_style" in req:
+    if "regular_style" in req or "regular_spec" in req:
         return _render_regular(req)
     timing, out_spec, in_spec = (req.get(key) for key in ("timing", "outgoing", "incoming"))
     output = req.get("output")

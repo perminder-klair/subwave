@@ -277,7 +277,7 @@ test('a Stem Blend waits for a short analyzer job, and gives up where waiting wo
     slot.releaseAnalyzerJob('beat-grid');
   }, 250);
   const clip = await stemBlend.maybeRenderBlend(out, inn, 300, { log });
-  assert.ok(clip);
+  assert.ok(clip, said.join('\n'));
   assert.match(said[0]!, /^Regular Stem Blend: waited 0\.\ds for the analyzer$/);
   assert.equal(slot.anyAnalyzerJobActive(), false);
 

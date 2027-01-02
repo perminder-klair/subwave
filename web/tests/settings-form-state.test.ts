@@ -270,7 +270,7 @@ test('the Stems save and the Broadcast save post disjoint fields, so neither com
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'pairDrain', 'stemMixFirst', 'stemMixes']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'pairDrain', 'stemBlendShapes', 'stemMixFirst', 'stemMixes']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   assert.equal('audio' in danger, false);
@@ -320,7 +320,7 @@ test('stem mixes hydrate off unless saved true, and save from the Stems page alo
   assert.equal(settingsForm({ transitions: { stemMixes: 'yes' as unknown as boolean } }).transitions.stemMixes, false);
   const on = settingsForm({ transitions: { stemMixes: true } });
   assert.equal(on.transitions.stemMixes, true);
-  assert.deepEqual(stemsSavePayload(on).patch.transitions, { stemMixes: true, stemMixFirst: 'blend', pairDrain: true, cacheNewStyleStems: false },
+  assert.deepEqual(stemsSavePayload(on).patch.transitions, { stemMixes: true, stemMixFirst: 'blend', stemBlendShapes: { loopTighten: false, drumBandSplit: false, filteredExit: false, heldVocal: false, harmonicSustain: false }, pairDrain: true, cacheNewStyleStems: false },
     'and none of the switches it replaced');
   assert.equal('stemMixes' in dangerSavePayload(on).patch.transitions, false);
   // Its dirty state and its errors belong to the Stems page.
@@ -330,4 +330,15 @@ test('stem mixes hydrate off unless saved true, and save from the Stems page alo
   const { ownedFieldErrors } = await import('../components/admin/settings/shared');
   const { STEM_FORM_KEYS } = await import('../components/admin/settings/registry');
   assert.deepEqual(ownedFieldErrors({ 'transitions.stemMixes': 'bad' }, STEM_FORM_KEYS).map(([path]) => path), ['transitions.stemMixes']);
+});
+
+test('new Stem Blend shapes hydrate off and save from the Stems page', () => {
+  assert.deepEqual(settingsForm({}).transitions.stemBlendShapes,
+    { loopTighten: false, drumBandSplit: false, filteredExit: false, heldVocal: false, harmonicSustain: false });
+  const form = settingsForm({ transitions: { stemBlendShapes: { heldVocal: true } } });
+  assert.equal(form.transitions.stemBlendShapes.heldVocal, true);
+  form.transitions.stemBlendShapes.loopTighten = true;
+  assert.deepEqual(stemsSavePayload(form).patch.transitions.stemBlendShapes,
+    { loopTighten: true, drumBandSplit: false, filteredExit: false, heldVocal: true, harmonicSustain: false });
+  assert.deepEqual(dirtyPaths(form, settingsForm({}), sectionById('stems')!.formKeys), ['transitions.stemBlendShapes']);
 });

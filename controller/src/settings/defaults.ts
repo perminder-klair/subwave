@@ -811,6 +811,15 @@ export const DEFAULTS = {
     // The admin's note to a station the upgrade moved off Legacy blends, until
     // it is dismissed.
     stemMixesNotice: false,
+    // The new Stem Blend shapes (#2638), each off by default so an upgrade
+    // airs exactly today's blends until an operator turns one on.
+    stemBlendShapes: {
+      loopTighten: false,
+      drumBandSplit: false,
+      filteredExit: false,
+      heldVocal: false,
+      harmonicSustain: false,
+    },
     cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and

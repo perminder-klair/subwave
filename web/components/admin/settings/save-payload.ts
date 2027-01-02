@@ -89,6 +89,7 @@ export function stemsSavePayload(form: FormState) {
     transitions: {
       stemMixes: form.transitions.stemMixes,
       stemMixFirst: form.transitions.stemMixFirst,
+      stemBlendShapes: form.transitions.stemBlendShapes,
       pairDrain: form.transitions.pairDrain,
       cacheNewStyleStems: form.transitions.cacheNewStyleStems,
     },

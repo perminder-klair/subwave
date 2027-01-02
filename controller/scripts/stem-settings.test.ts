@@ -137,3 +137,13 @@ test('Stem Blend goes first until a station saves Stem Beats, and the choice sur
   assert.equal(settings.get().transitions.stemMixFirst, 'beats', 'a save that names another switch leaves it');
   await assert.rejects(settings.update({ transitions: { stemMixFirst: 'drums' } }), /stemMixFirst must be "blend" or "beats"/);
 });
+
+test('each new Stem Blend shape is off by default and its own switch survives a restart', async () => {
+  const defaults = { loopTighten: false, drumBandSplit: false, filteredExit: false, heldVocal: false, harmonicSustain: false };
+  for (const stored of [undefined, { transitions: { stemMixes: true } }, { transitions: { stemBlendShapes: { heldVocal: 'yes' } } }]) {
+    assert.deepEqual((await restart(stored)).transitions.stemBlendShapes, defaults, JSON.stringify(stored));
+  }
+  await settings.update({ transitions: { stemBlendShapes: { heldVocal: true, loopTighten: true } } });
+  assert.deepEqual((await restart()).transitions.stemBlendShapes, { ...defaults, heldVocal: true, loopTighten: true });
+  await assert.rejects(settings.update({ transitions: { stemBlendShapes: { heldVocal: 'on' } } }), /heldVocal must be true or false/);
+});

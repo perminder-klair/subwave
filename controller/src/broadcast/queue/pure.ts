@@ -18,8 +18,20 @@ interface TransitionItem {
   track: Track;
   sent?: boolean;
   stemSeam?: boolean;
-  stemBlend?: { kind?: string } | null;
+  stemBlend?: { kind?: string; regular?: { style?: string } } | null;
 }
+
+// The stem-blend seam labels. The three original shapes keep the one label
+// they have always stored ('Stem blend'); each new shape adds its own, named
+// after the shape (#2638). Labels are stored in plays.transition, so these are
+// append-only and never renamed.
+export const STEM_BLEND_SHAPE_LABELS: Readonly<Record<string, string>> = {
+  'loop-tighten': 'Stem blend · loop tighten',
+  'drum-band-split': 'Stem blend · drum band split',
+  'filtered-exit': 'Stem blend · filtered exit',
+  'held-vocal': 'Stem blend · held vocal',
+  'harmonic-sustain': 'Stem blend · harmonic sustain',
+};
 
 // Human-readable description of the NEXT FINALISED seam the operator will
 // hear. applyMixTransition and the pair/stem stamps run only when `incoming`
@@ -35,7 +47,11 @@ export function nextTransitionLabel(
   incoming: TransitionItem | null | undefined,
 ): string | null {
   if (!incoming || incoming.sent !== true) return null;
-  if (incoming.stemSeam) return outgoing?.stemBlend?.kind === 'stem-beats' ? 'Stem Beats' : 'Stem blend';
+  if (incoming.stemSeam) {
+    if (outgoing?.stemBlend?.kind === 'stem-beats') return 'Stem Beats';
+    const shape = outgoing?.stemBlend?.regular?.style;
+    return (shape && STEM_BLEND_SHAPE_LABELS[shape]) || 'Stem blend';
+  }
   // radio.liq reads liq_show_fade off the OUTGOING track and disarms all six
   // gestures, on both sides of the seam: what airs is the plain crossfade.
   if (outgoing?.track.showFade) return 'Normal';

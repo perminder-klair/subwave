@@ -336,9 +336,18 @@ export interface LoudnessForm {
   source: LoudnessSource;
 }
 
+export interface StemBlendShapeForm {
+  loopTighten: boolean;
+  drumBandSplit: boolean;
+  filteredExit: boolean;
+  heldVocal: boolean;
+  harmonicSustain: boolean;
+}
+
 export interface TransitionsForm {
   stemMixes: boolean;   // the one stem switch (controller settings/stem-mixes.ts)
   stemMixFirst: 'blend' | 'beats';  // which mix a pair that suits both gets
+  stemBlendShapes: StemBlendShapeForm;  // new Stem Blend shapes, each off by default (#2638)
   pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem mix needs it
   cacheNewStyleStems: boolean;
   equalPowerCrossfade: boolean;  // plain crossfade curve: false = linear, true = equal-power (mixer restart)
@@ -501,6 +510,7 @@ export interface SettingsData {
       stemMixes?: boolean;
       stemMixFirst?: 'blend' | 'beats';
       stemMixesNotice?: boolean;
+      stemBlendShapes?: Partial<StemBlendShapeForm>;
       pairDrain?: boolean;
       cacheNewStyleStems?: boolean;
       equalPowerCrossfade?: boolean;
