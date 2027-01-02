@@ -712,7 +712,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'the DJ\'s own picks keep their places: you cannot move an AI pick itself, ' +
           'but operator rows and listener requests move past them freely; switch to ' +
           'Manual to move AI picks too), 400 `out-of-range` (up from the top, down ' +
-          'from the bottom, or an index past the end) and 503 `mixer-busy` (the ' +
+          'from the bottom, or an index past the end), 409 `flow` (a move would split a Flow or move its members), and 503 `mixer-busy` (the ' +
           'mixer was busy just then: try again in a moment).',
         auth: 'admin',
         mutatesAir: true,
@@ -749,7 +749,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '`reason: "already-playing"` (too late: the track left the queue for air) or ' +
           '`reason: "not-queued"` (no upcoming row has that track id). ' +
           'Removing a row the mixer holds takes the rows behind it back and sends ' +
-          'them again, so their crossfades are sized for their new neighbours.',
+          'them again, so their crossfades are sized for their new neighbours. Removing any member cancels the whole queued Flow.',
         auth: 'admin',
         mutatesAir: true,
         pathParams: [{ name: 'trackId', required: true, description: 'The row\'s `subsonic_id` from GET /state', example: 'g7h8i9' }],

@@ -47,6 +47,7 @@ const { router: jinglesRouter } = await import('../src/routes/jingles.js');
 const { router: sfxRouter } = await import('../src/routes/sfx.js');
 const { router: steerRouter } = await import('../src/routes/steer.js');
 const { router: showsRouter } = await import('../src/routes/shows.js');
+const { router: subFlowRouter } = await import('../src/routes/library/sub-flow.js');
 
 await settings.load();
 
@@ -287,7 +288,7 @@ test('every on-air write route carries the reset, and no read does', () => {
       key: `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`,
       resets: l.route.stack.some((s: any) => s.handle === operatorOnAir),
     }));
-  const all = [djOnAirRouter, djQueueRouter, djSkillsRouter, jinglesRouter, sfxRouter, steerRouter, showsRouter].flatMap(routes);
+  const all = [djOnAirRouter, djQueueRouter, djSkillsRouter, jinglesRouter, sfxRouter, steerRouter, showsRouter, subFlowRouter].flatMap(routes);
   const resetting = all.filter((r) => r.resets).map((r) => r.key).sort();
   assert.deepEqual(resetting, [
     'DELETE /dj/drop/:id',
@@ -309,6 +310,7 @@ test('every on-air write route carries the reset, and no read does', () => {
     'POST /dj/skip',
     'POST /dj/speech/stop',
     'POST /jingles/:filename/play',
+    'POST /library/sub-flow/:id/queue',
     'POST /schedule/override',
     'POST /sfx/:name/play',
     'POST /steer',

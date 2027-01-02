@@ -187,7 +187,7 @@ export function MixingDeskWidget() {
     await removeQueuedRow(queryClient, id);
     try {
       await cancelQueueItem.mutateAsync(id);
-      notify.ok(`removed from queue: ${t.title || 'track'}`);
+      notify.ok(t.flow ? `cancelled Flow: ${t.flow.label}` : `removed from queue: ${t.title || 'track'}`);
     } catch (e) {
       // A 409 usually means the row crossed the live boundary. Never restore the
       // old full envelope over a newer poll; ask both owners for truth.

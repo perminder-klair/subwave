@@ -299,7 +299,18 @@ test('radio.liq: every handoff poll is guarded and reads through the one reader'
   for (const file of ['next.txt', 'jingle-now.txt', 'say.txt', 'intro.txt', 'sfx.txt']) {
     assert.ok(liq.includes(`= take_handoff("${file}")`), `${file} is read by take_handoff`);
     assert.match(liq, new RegExp(`thread\\.run\\(every=[\\d.]+, handoff_poll\\("${file.replace('.', '\\.')}", poll_\\w+\\)\\)`));
-    assert.ok(!liq.includes(`file.contents("#{state_dir}/${file}")`), `${file} has no second reader`);
+    // Flow gates inspect next and speech clips without consuming them.
+    // Only take_handoff may remove the file.
+    const directReads = liq.split(`file.contents("#{state_dir}/${file}")`).length - 1;
+    assert.equal(directReads, file === 'jingle-now.txt' ? 0 : 1, `${file} has no unexpected reader`);
+    if (['say.txt', 'intro.txt', 'sfx.txt'].includes(file)) {
+      const take = file === 'say.txt' ? 'say' : file.split('.')[0];
+      assert.ok(liq.includes(`clip_sec = jingle_duration(string.trim(file.contents("#{state_dir}/${file}")))`));
+      assert.ok(liq.includes(`contents = take_${take}()`));
+    }
+    if (file === 'next.txt') {
+      assert.match(liq, /def poll_queue\(\) =[\s\S]*?raw = string\.trim\(file\.contents\("#\{state_dir\}\/next\.txt"\)\)[\s\S]*?if occurrence == "" or \(not bed_on_air\(\) and not pause_talk_on_air\(\)\) then\s+contents = take_next\(\)/);
+    }
   }
   assert.match(liq, /voice_until := max\(voice_until\(\), now \+ min\(dur, VOICE_GATE_MAX_SEC\) \+ 2\.\)/);
 });

@@ -159,6 +159,7 @@ router.get('/dj/placed', requireAdmin, (_req, res) => {
 // bed is already queued is taken back and sent again when its drops no longer
 // fit that bed (queue.refitBedForDrops), which a queue edit's refusals can stop.
 const DROP_REFUSALS = {
+  flow: 'that track is part of a queued Flow, which airs as one sequence with protected joins: place it before the Flow or after it',
   'not-queued': 'that track is no longer queued',
   airing: 'that track has started, so its change has passed',
   'break-armed': 'a pause-and-talk break is armed in the queue behind that track, so its bed cannot be resized',

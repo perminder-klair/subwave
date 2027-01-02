@@ -572,3 +572,60 @@ test('a playlist block: by id, natural or shuffled, capped like the others', () 
   assert.equal(blockLabel({ kind: 'playlist', name: 'Late Night' }), 'Late Night');
   assert.equal(blockLabel({ kind: 'playlist', name: null }), 'Playlist');
 });
+
+// ── Sub/Flow rows ────────────────────────────────────────────────────────────
+// A Flow is one prepared file in the mixer, its members separate rows for the
+// console. A move that would pick up a member, split the Flow, or reorder at or
+// after a Flow already sent is refused (409 `flow`); Clear upcoming takes the
+// whole Flow once and counts its rows; nothing is placed before a member.
+
+const flowOf = (ids: string[], extra: Row = {}) => {
+  const members = ids.map(id => ({ id, title: `Song ${id}`, artist: 'Artist', album: 'Album', duration: 200 }));
+  return ids.map((id, index) => row(id, {
+    flow: { occurrenceId: 'occ-1', definitionId: 'def-1', revision: 1, label: 'Side A', path: join(root, 'no-such-flow', 'audio.wav'), members, index },
+    ...extra,
+  }));
+};
+
+test('a Flow member never moves on its own, and nothing goes between members', async () => {
+  stage([row('A'), ...flowOf(['F', 'G']), row('B')]);
+  const member = await move('q-G', 'next');
+  assert.equal(member.status, 409, JSON.stringify(member.body));
+  assert.equal(member.body.reason, 'flow');
+  const split = await move('q-B', 'up');
+  assert.equal(split.status, 409);
+  assert.equal(split.body.reason, 'flow');
+  assert.equal(order(), 'AFGB', 'a refused move leaves the order as it was');
+});
+
+test('rows move around an unsent Flow, but not past one already sent', async () => {
+  stage([row('A'), ...flowOf(['F', 'G']), row('B')]);
+  const around = await move('q-B', 'next');
+  assert.equal(around.status, 200, JSON.stringify(around.body));
+  assert.equal(order(), 'BAFG');
+
+  stage([...flowOf(['F', 'G'], { sent: true }), row('B')]);
+  const past = await move('q-B', 'next');
+  assert.equal(past.status, 409);
+  assert.equal(past.body.reason, 'flow');
+  assert.equal(order(), 'FGB');
+});
+
+test('Clear upcoming takes a whole Flow once and counts each of its rows', async () => {
+  await mode.setStationMode('manual', { reason: 'operator' });
+  stage([row('A'), ...flowOf(['F', 'G', 'H']), row('B')]);
+  const r = await call('POST', '/dj/queue/clear', { expectRev: rev() });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.removed, 5);
+  assert.deepEqual(r.body.kept, []);
+  assert.equal(order(), '');
+});
+
+test('nothing is placed before a Flow member', async () => {
+  stage([row('A'), ...flowOf(['F', 'G']), row('B')]);
+  assert.equal(queue.placeRefusalFor('q-G'), 'flow');
+  assert.equal(queue.placeRefusalFor('q-B'), null, 'the row after a Flow still takes a drop');
+  const placed = await queue.placeDrop('q-F', { id: 'd1', wavPath: join(root, 'd1.wav'), durationSec: 2 } as any);
+  assert.deepEqual(placed, { ok: false, reason: 'flow' });
+  assert.equal(queue.upcoming.find(i => i.track.id === 'F')?.drops, undefined);
+});

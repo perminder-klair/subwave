@@ -5,6 +5,9 @@ import express from 'express';
 import { requireAdmin } from '../../middleware/auth.js';
 import { recordOperatorPress } from '../../broadcast/operator-lines.js';
 import { operatorOnAir } from '../../middleware/operator-on-air.js';
+import * as subFlows from '../../music/sub-flow.js';
+import { discardFlow } from '../../music/sub-flow-playback.js';
+import { flowPlaybackStatus } from '../../broadcast/liquidsoap-control.js';
 import * as blocklist from '../../music/blocklist.js';
 import { queue } from '../../broadcast/queue.js';
 import * as subsonic from '../../music/subsonic.js';
@@ -49,6 +52,7 @@ interface AdminSong {
 // a token will need the `air` scope (S6).
 
 const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
+  flow: 409,
   'queue-changed': 409,
   'not-queued': 409,
   committed: 409,
@@ -59,6 +63,7 @@ const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
 };
 
 const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
+  flow: 'a Flow moves only as one sequence: its tracks stay together, nothing goes between them, and once it is with the mixer the order around it holds',
   'queue-changed': 'the queue changed before your edit, so nothing moved: this is the order now',
   'not-queued': 'that row is no longer in the queue',
   committed: 'that track has already left the queue for the mixer: nothing can move it or go ahead of it',
@@ -276,6 +281,28 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
     return res.status(400).json({ error: 'id and title are required' });
   }
   try {
+    // A single operator pick of any Flow member queues the complete sequence.
+    const flow = subFlows.list().find(flow => flow.enabled && flow.tracks.some(member => member.id === track.id));
+    if (flow) {
+      let prepared: Awaited<ReturnType<typeof subFlows.preparePlayback>> | null = null;
+      try {
+        if (queue.current?.flow || queue.upcoming.some(item => item.flow)) throw new Error('A Flow is already queued or playing.');
+        await flowPlaybackStatus();
+        prepared = await subFlows.preparePlayback(flow.id, flow.revision);
+        const queueDepth = await queue.queueFlow(prepared);
+        const first = prepared.members[0]!;
+        recordOperatorPress({ action: 'queue', track: { title: first.title, artist: first.artist } });
+        return res.json({
+          ok: true, track: { id: first.id, title: first.title, artist: first.artist },
+          flow: { id: flow.id, name: flow.name, size: prepared.members.length },
+          reason: `“${track.title}” is part of Flow “${flow.name}”; queued all ${prepared.members.length} tracks starting with “${first.title}”.`,
+          queuePosition: queueDepth - prepared.members.length + 1, queueDepth,
+        });
+      } catch (error) {
+        if (prepared) await discardFlow(prepared);
+        return res.status(409).json({ error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     // Explicit operator action — bypass the request/AI dedup guard (#619) so a
     // deliberate manual queue always fires, even for an already-queued track.
     //

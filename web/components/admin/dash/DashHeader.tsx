@@ -55,7 +55,9 @@ export function DashHeader() {
   const openSkip = () => {
     const cur = status?.nowPlaying;
     if (!cur?.title) return;
-    setSkipTarget({ id: cur.subsonic_id || undefined, title: cur.title, artist: cur.artist || undefined, album: cur.album || undefined });
+    const playing = status?.queue?.current;
+    setSkipTarget({ id: cur.subsonic_id || undefined, title: cur.title, artist: cur.artist || undefined, album: cur.album || undefined,
+      flowLabel: cur.subsonic_id && playing?.subsonic_id === cur.subsonic_id ? playing.flow?.label : undefined });
     setSkipChoice('skip');
     setConfirmSkip(true);
   };
@@ -241,14 +243,14 @@ export function DashHeader() {
       <V3AlertDialog
         open={confirmSkip}
         onOpenChange={setConfirmSkip}
-        title="Skip current track"
+        title={skipTarget?.flowLabel ? "Skip current Flow" : "Skip current track"}
         description={skipTarget
-          ? `Skip “${skipTarget.title}”${skipTarget.artist ? ` — ${skipTarget.artist}` : ''} for everyone tuned in, keep it off the air for good, or both.`
+          ? `Skip “${skipTarget.title}”${skipTarget.artist ? ` — ${skipTarget.artist}` : ''} for everyone tuned in, keep it off the air for good, or both.${skipTarget.flowLabel ? ` Skipping ends the whole Flow “${skipTarget.flowLabel}”, including its remaining tracks.` : ''}`
           : ''}
         details={skipTarget && <SkipChoices target={skipTarget} value={skipChoice} onChange={setSkipChoice} />}
         altLabel={skipChoice === 'skip' ? undefined : 'block, let it finish'}
         onAlt={() => { if (skipChoice !== 'skip') void doNeverPlay(skipChoice, false); }}
-        confirmLabel={skipChoice === 'skip' ? 'skip track' : 'block + skip now'}
+        confirmLabel={skipChoice === 'skip' ? skipTarget?.flowLabel ? 'skip Flow' : 'skip track' : 'block + skip now'}
         danger
         onConfirm={() => void (skipChoice === 'skip' ? doSkip() : doNeverPlay(skipChoice, true))}
       />

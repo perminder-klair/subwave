@@ -1,6 +1,7 @@
-import { createSerialFileWriter } from '../util/atomic-file.js';
 import { outputStartedAt, outputTrackStartedAt } from './output-timeline.js';
 import { prepareEpisodeContext } from './show-preparation.js';
+import { FlowAdmissionRefused } from './flow-admission-error.js';
+import { dedicationSpeech } from '../alexa/dedications.js';
 // Queue class and public singleton; helper implementations live in queue/.
 
 import { copyFile, mkdir, readFile, readdir, stat, unlink } from 'node:fs/promises';
@@ -10,9 +11,11 @@ import * as queueEdit from './queue-edit-policy.js';
 import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
 import { basename } from 'node:path';
 import { config, STATE_DIR } from '../config.js';
-import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
+import { createSerialFileWriter, writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
 import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
 import * as subsonic from '../music/subsonic.js';
+import { flowSelectionFits } from '../music/sub-flow-selection.js';
+import { discardFlow, expectFlowPlayback, flowPlaybackUri, sweepFlowAudio, type FlowPlayback } from '../music/sub-flow-playback.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
@@ -614,7 +617,11 @@ const startNowDrops = (i: QueueItem) => !!i.aiPicked && !i.requestedBy && !i.ste
 // What is still ahead once it has: one the mixer has already taken plays out.
 const startNowKeeps = (i: QueueItem) => i.sent || !startNowDrops(i);
 
-// transitions far more often — a working DJ talks across most of them.
+// Detect a queued Sub/Flow handoff from Liquidsoap's serialized queue entry.
+function flowHandoffPresent(occurrence: string) {
+  try { return readFileSync(config.liquidsoap.queueFile, 'utf8').includes(`subwave_flow=${JSON.stringify(occurrence)}`); }
+  catch { return false; }
+}
 
 // The names a pushed intro was written around: its track's credits, the
 // requester it greets, the track it back-announces and whatever its writer was
@@ -960,11 +967,13 @@ class Queue {
   // play but reappear as untracked `auto` plays. Debounced so a burst of
   // mutations writes once.
   private readonly writeQueue = createSerialFileWriter(config.queue.file);
+  private _flowAdmission = false;
 
   persist() {
     if (this._persistTimer) return;
     this._persistTimer = setTimeout(() => {
       this._persistTimer = null;
+
       this.persistNow().catch(err => console.error('[queue] persist failed:', (err as Error).message));
     }, 500);
   }
@@ -985,6 +994,8 @@ class Queue {
       current: this.current,
       history: this.history,
       pendingHandoff: pendingHandoffSnapshot(this._pendingVoice),
+      // Persist the absolute rotate count so controller restarts do not reset the jingle interval.
+      // #1619.
       tracksSinceJingle: this._tracksSinceJingle,
       tracksSinceOverlay: this._tracksSinceOverlay,
       lastRotateJingle: this._lastRotateJingle,
@@ -1035,8 +1046,9 @@ class Queue {
       // resurrecting tracks as permanent "Up next" zombies.
       const cutoff = Date.now() - 2 * 60 * 60 * 1000;
       this.upcoming = (Array.isArray(stored.upcoming) ? stored.upcoming : [])
-        .filter((i: QueueItem) => i?.track?.title && new Date(i.queuedAt || 0).getTime() > cutoff);
+        .filter((i: QueueItem) => i?.track?.title && (i.flow ? existsSync(i.flow.path) : new Date(i.queuedAt || 0).getTime() > cutoff));
       this.current = stored.current || null;
+      expectFlowPlayback(!!this.current?.flow || this.upcoming.some(item => item.flow));
       this.history = Array.isArray(stored.history) ? stored.history : [];
       // Older snapshots named the outgoing cue blendStartSec. It was already
       // the stamped cue, so migrate the name without adding another overlap.
@@ -1099,6 +1111,8 @@ class Queue {
     // or track transition.
     this.armHandoffGenerationFallback();
     this.recoverPauseTalk();
+    void sweepFlowAudio([...this.upcoming, ...(this.current ? [this.current] : [])]
+      .flatMap(item => item.flow ? [item.flow.path] : [])).catch(() => {});
     void this.recoverMicHolds();
     if (existsSync(config.queue.recentPlaysFile)) {
       try {
@@ -1533,6 +1547,117 @@ class Queue {
     return this.upcoming.length;
   }
 
+  async queueFlow(flow: FlowPlayback, options: { automatic?: boolean } & Partial<Pick<QueueItem,
+    'intent' | 'introScript' | 'introLabelChecked' | 'introKind' | 'introPersona' | 'introHostSpeech' | 'linkPrev' | 'linkClockAt' | 'steer' | 'introByOperator'>> & {
+      selectionShowAt?: Date | number | null;
+      listener?: { trackId: string; requestId?: string | null; requestedBy: string; dedication?: QueueItem['dedication'] };
+    } = {}) {
+    if ((flow.protectBeforeSec ?? 5) !== 5 || (flow.protectAfterSec ?? 5) !== 5) {
+      const status = await liquidsoapControl.flowPlaybackStatus();
+      if (status.version < 2) throw new FlowAdmissionRefused('Rebuild the broadcast service to use custom Flow protection times.');
+    }
+    // One prepared occurrence at a time. Members are
+    // committed together, before the sender can see any of them.
+    if (this.current?.flow || this.upcoming.some(item => item.flow)) throw new FlowAdmissionRefused('A Flow is already queued or playing.');
+    if (options.listener && !flow.members.some(track => track.id === options.listener!.trackId)) throw new FlowAdmissionRefused('Requested track is not in the Flow.');
+    if (flow.members.some(track => blocklist.hitOf(track))) throw new FlowAdmissionRefused('A Flow track is now blocked.');
+    const queued = this.queuedIds();
+    if (flow.members.some(track => queued.has(track.id) || this.current?.track.id === track.id)) throw new FlowAdmissionRefused('A Flow track is already queued or playing.');
+    const at = options.selectionShowAt instanceof Date ? options.selectionShowAt.getTime() : options.selectionShowAt;
+    const show = settings.resolveActiveShow(new Date(Math.max(Date.now(), at ?? 0)));
+    if (options.automatic) {
+      const rejection = this.automaticFlowRejection(flow, show, this.flowQueueStartMs());
+      if (rejection) throw new Error(rejection);
+    }
+    const items: QueueItem[] = flow.members.map((track, index) => ({
+      track: { ...track, crossSec: index < flow.members.length - 1 ? 0 : undefined },
+      ...(index === 0 ? {
+        intent: options.intent,
+        // A protected join cannot carry speech. When the requested member is
+        // later, introduce it before the Flow with wording that allows the
+        // preceding members to play first.
+        introScript: options.introScript && options.listener && options.listener.trackId !== track.id
+          ? (() => {
+            const requested = flow.members.find(member => member.id === options.listener!.trackId)!;
+            const index = flow.members.findIndex(member => member.id === requested.id);
+            const dedication = options.listener?.dedication;
+            return [
+              dedication ? dedicationSpeech(dedication.target, dedication.locale) : '',
+              `“${requested.title}”${requested.artist ? ` by ${requested.artist}` : ''} is track ${index + 1} in this Flow, after “${flow.members[0]!.title}”.`,
+            ].filter(Boolean).join(' ');
+          })() : options.introScript,
+        introKind: options.introKind,
+        introLabelChecked: options.introLabelChecked, introPersona: options.introPersona,
+        introHostSpeech: options.introHostSpeech,
+        linkPrev: options.linkPrev,
+        linkClockAt: options.linkClockAt == null ? null : new Date(options.linkClockAt).getTime(),
+        introSessionKey: options.introScript ? session.getSession()?.key ?? null : null,
+        introByOperator: options.introByOperator && options.introScript ? true : undefined,
+      } : {}),
+      ...(options.listener?.trackId === track.id ? {
+        requestId: options.listener.requestId, requestedBy: options.listener.requestedBy, dedication: options.listener.dedication,
+      } : { requestedBy: options.listener || options.automatic ? null : 'studio' }),
+      operator: !options.automatic && !options.listener,
+      aiPicked: !!options.automatic, showKey: showKeyAt(at ?? Date.now()),
+      steer: options.steer ?? undefined,
+      selectionShowAt: at ?? null,
+      queuedAt: new Date().toISOString(), sent: false,
+      flow: { ...flow, index },
+      ...(options.listener ? { listenerFlow: true } : {}),
+    }));
+    this._flowAdmission = true;
+    expectFlowPlayback(true);
+    this.upcoming.push(...items);
+    try { await this.persistNow(); }
+    catch (error) { this.upcoming = this.upcoming.filter(item => !items.includes(item)); expectFlowPlayback(false); throw error; }
+    finally { this._flowAdmission = false; }
+    this.log('queued', `Sub/Flow “${flow.label}” — ${items.length} tracks, protected joins`);
+    void this.drainToLiquidsoap();
+    return this.upcoming.length;
+  }
+
+  attachListenerFlow(trackId: string, request: Pick<QueueItem, 'requestId' | 'requestedBy' | 'dedication'>): number | null {
+    if (settings.get().picker.flowListenerRequests !== 'flow' || !request.requestId || !request.requestedBy) return null;
+    const item = this.upcoming.find(row => row.track.id === trackId);
+    if (!item?.flow || !item.aiPicked || item.operator || item.requestedBy || item.requestId) return null;
+    if (blocklist.hitOf(item.track) || heldBackFromShow(item.track, settings.resolveActiveShow())) return null;
+    const members = this.upcoming.filter(row => row.flow?.occurrenceId === item.flow!.occurrenceId);
+    const current = this.current?.flow?.occurrenceId === item.flow.occurrenceId ? this.current : null;
+    if (current && (!current.aiPicked || current.requestedBy || current.requestId
+      || !current.flow || current.flow.index >= item.flow.index)) return null;
+    if ((!current && members.length !== item.flow.members.length)
+      || members.some(row => (!current && (row.sent || row.flow?.deliveryStartedAt))
+        || row.requestId || row.requestedBy || row.operator || blocklist.hitOf(row.track)
+        || heldBackFromShow(row.track, settings.resolveActiveShow()))) return null;
+    item.listenerAttachment = { requestId: item.requestId, requestedBy: item.requestedBy, dedication: item.dedication };
+    item.requestId = request.requestId;
+    item.requestedBy = request.requestedBy;
+    item.dedication = request.dedication;
+    this.persist();
+    return this.upcoming.indexOf(item) + 1;
+  }
+
+  flowQueueStartMs(): number | null {
+    let seconds = this.current ? this.remainingSecOnAir() : 0;
+    if (seconds == null) return null;
+    for (const item of this.upcoming) {
+      const duration = Number(item.track.duration);
+      if (!(duration > 0)) return null;
+      seconds += duration + (item.bedDelaySec ?? 0) + (item.pauseDelaySec ?? 0);
+    }
+    return Date.now() + seconds * 1000;
+  }
+
+  automaticFlowRejection(flow: FlowPlayback, show: ReturnType<typeof settings.resolveActiveShow>, startMs: number | null): string | null {
+    if (flow.members.some(track => heldBackFromShow(track, show))) return 'A Flow member is tagged explicit for this clean show.';
+    const allow = show?.flowAllowAboveMax ?? settings.get().picker.flowAllowAboveMax;
+    const max = settings.effectiveMaxTrackSec(show);
+    if (!allow && max && flow.members.some(track => track.duration > max)) return 'A Flow member exceeds the maximum track length.';
+    if (startMs == null && settings.effectiveFadeAtShowEnd(show)) return 'The Flow start time is unknown at a firm show boundary.';
+    if (startMs != null && !flowSelectionFits(flow.members.reduce((sum, track) => sum + track.duration, 0), startMs)) return 'The complete Flow does not fit before the show boundary.';
+    return null;
+  }
+
   // A request the MIXER will silently eat (#1594). Log only — nothing is
   // declined and nothing is dropped.
   //
@@ -1595,7 +1720,20 @@ class Queue {
   // interrupt), and the currently playing track is likewise left alone.
   // Returns how many dropped.
   purgeBlocked(): number {
-    const keep = this.upcoming.filter(i => i.sent || !blocklist.isBlocked(i.track));
+    const blockedFlows = new Map<string, FlowPlayback>();
+    for (const item of this.upcoming) {
+      if (item.flow && blocklist.isBlocked(item.track)) {
+        const members = this.upcoming.filter(candidate => candidate.flow?.occurrenceId === item.flow!.occurrenceId);
+        // A durable delivery intent may already belong to the mixer. The
+        // sender/reconciler decides its fate before its audio can be removed.
+        if (!members.some(member => member.sent || member.flow?.deliveryStartedAt)) {
+          blockedFlows.set(item.flow.occurrenceId, item.flow);
+        }
+      }
+    }
+    const keep = this.upcoming.filter(i => i.flow
+      ? !blockedFlows.has(i.flow.occurrenceId)
+      : i.sent || !blocklist.isBlocked(i.track));
     const dropped = this.upcoming.length - keep.length;
     if (dropped > 0) {
       const before = this.upcoming;
@@ -1603,6 +1741,11 @@ class Queue {
       this.settleRemovedDrops(before, 'blocked');
       this.log('blocked', `purged ${dropped} upcoming track${dropped === 1 ? '' : 's'} now blocked by the never-play blocklist`);
       this.persist();
+      if (blockedFlows.size) {
+        void this.persistNow().then(() => Promise.all([...blockedFlows.values()].map(flow => discardFlow(flow))))
+          .catch(error => this.log('error', `Could not release blocked Flow audio: ${String(error)}`));
+        expectFlowPlayback(!!this.current?.flow || this.upcoming.some(item => item.flow));
+      }
     }
     return dropped;
   }
@@ -3079,7 +3222,7 @@ class Queue {
   }
 
   aboveAutomaticCeiling(item: QueueItem, preparing = false): boolean {
-    return this.droppableAutomatic(item, preparing)
+    return !item.flow && this.droppableAutomatic(item, preparing)
       && aboveKnownTrackCeiling(item.track, this.selectionMaxSecFor(item));
   }
 
@@ -3352,6 +3495,7 @@ class Queue {
   }
 
   async drainToLiquidsoap(force = false) {
+    if (this._flowAdmission) return;
     this.invalidateObsoleteHostSpeech();
     if (this.senderBusy) {
       // A forced drain (the clip-as-track recovery) must not vanish into a
@@ -3367,6 +3511,10 @@ class Queue {
       this.noteNewStyleStandDown();
       await this.recoverSplitPublications();
       while (true) {
+        // Do not overwrite the Flow handoff with its successor while the mixer
+        // waits for existing speech to finish and starts the first member.
+        const pendingFlow = this.upcoming.find(candidate => candidate.flow && candidate.sent);
+        if (pendingFlow?.flow && this.current?.flow?.occurrenceId !== pendingFlow.flow.occurrenceId) break;
         // A successor also contributes audio to a rendered seam. Validate the
         // entire unsent queue, not only its head, before preparing linked work.
         for (const queued of [...this.upcoming]) await this.dropAboveCeiling(queued);
@@ -3376,6 +3524,69 @@ class Queue {
         if (await this.dropAboveCeiling(item)) continue;
 
         const idx = this.upcoming.indexOf(item);
+        if (item.flow) {
+          try {
+            // Publish near the entry boundary, so waiting speech is not held for
+            // minutes while unrelated queued music plays ahead of the Flow.
+            if (idx !== 0) break;
+            const mixer = await liquidsoapControl.flowPlaybackStatus().catch(() => null);
+            if (!mixer) break;
+            if (mixer.pending === item.flow.occurrenceId || mixer.playing === item.flow.occurrenceId
+                || (item.flow.deliveryStartedAt && flowHandoffPresent(item.flow.occurrenceId))) {
+              this.upcoming.filter(member => member.flow?.occurrenceId === item.flow!.occurrenceId)
+                .forEach(member => { member.sent = true; member.flow!.handedAt = Date.now(); });
+              await this.persistNow();
+              continue;
+            }
+            if (item.flow.deliveryStartedAt) {
+              // Delivery intent was durable before the handoff. If both mixer
+              // and controller restarted, absence is ambiguous: never replay.
+              const lost = item.flow;
+              this.upcoming = this.upcoming.filter(member => member.flow?.occurrenceId !== lost.occurrenceId);
+              expectFlowPlayback(!!this.current?.flow);
+              await this.persistNow();
+              await discardFlow(lost);
+              this.log('error', `Sub/Flow “${lost.label}” delivery could not be confirmed; cancelled without replaying it.`);
+              continue;
+            }
+            const remaining = this.remainingUntilItemAirs(item);
+            if (!force && remaining != null && remaining > Number(settings.get().crossfadeDuration || 10) + 10) break;
+            const members = this.upcoming.filter(candidate => candidate.flow?.occurrenceId === item.flow!.occurrenceId);
+            const show = settings.resolveActiveShow(new Date(Date.now() + (remaining ?? 0) * 1000));
+            const rejected = item.aiPicked ? this.automaticFlowRejection(item.flow, show, remaining == null ? null : Date.now() + (remaining + this.ownHiddenDelaySec(item)) * 1000) : null;
+            if (rejected) this.log('picker', `Flow “${item.flow.label}” refused at delivery: ${rejected}`);
+            if (rejected || members.length !== item.flow.members.length || item.flow.index !== 0 || !existsSync(item.flow.path)
+                || members.some(member => blocklist.hitOf(member.track))) {
+              this.upcoming = this.upcoming.filter(candidate => !members.includes(candidate));
+              this.log('error', `Sub/Flow “${item.flow.label}” could not be delivered intact; cancelled the whole occurrence.`);
+              expectFlowPlayback(!!this.current?.flow);
+              await discardFlow(item.flow);
+              this.persist();
+              continue;
+            }
+            const uri = flowPlaybackUri(item.flow, Number(settings.get().crossfadeDuration) || 0);
+            members.forEach(member => { member.flow!.deliveryStartedAt = Date.now(); });
+            await this.persistNow();
+            const written = await writeHandoff(config.liquidsoap.queueFile, uri, {
+              maxWaitMs: 5000, beforeWrite: () => members.every(member => this.upcoming.includes(member) && !blocklist.hitOf(member.track))
+                && (!item.aiPicked || !this.automaticFlowRejection(item.flow!,
+                  settings.resolveActiveShow(new Date(Date.now() + (this.remainingUntilItemAirs(item) ?? 0) * 1000)),
+                  this.remainingUntilItemAirs(item) == null ? null : Date.now() + (this.remainingUntilItemAirs(item)! + this.ownHiddenDelaySec(item)) * 1000)),
+            });
+            if (!written) {
+              members.forEach(member => { delete member.flow!.deliveryStartedAt; });
+              this.purgeBlocked();
+              await this.persistNow();
+              break;
+            }
+            members.forEach(member => { member.sent = true; member.flow!.handedAt = Date.now(); });
+            await this.persistNow();
+            continue;
+          } catch (error) {
+            this.log('error', `Sub/Flow delivery failed: ${error instanceof Error ? error.message : String(error)}`);
+            break;
+          }
+        }
         const hasSuccessor = idx >= 0 && idx + 1 < this.upcoming.length;
         // The clock that governs THIS item's drain is the end of the track it
         // will FOLLOW — the on-air track extended past any sent-but-unaired
@@ -3513,7 +3724,7 @@ class Queue {
         let pairTiming: ReturnType<typeof this.applyPairStamps>;
         if (action === 'send-pair') {
           successor = this.upcoming[this.upcoming.indexOf(item) + 1] ?? null;
-          if (successor) {
+          if (successor && !successor.flow) {
             pairTiming = this.applyPairStamps(item, successor);
             // DJ Hot Mix: only for a successor picked for a Hot Mix show, or
             // to clear a plan a re-pair left behind; every other seam skips
@@ -3868,7 +4079,7 @@ class Queue {
           // blend, and the exit runs on the stamp the annotation writes (the
           // station crossfade when the track carries none, as for a track
           // with no BPM analysis). The grid needs neither.
-          const pairedSuccessor = successor && successor === this.upcoming[this.upcoming.indexOf(item) + 1]
+          const pairedSuccessor = successor && !successor.flow && successor === this.upcoming[this.upcoming.indexOf(item) + 1]
             ? successor : null;
           const stationCrossSec = settings.get()?.crossfadeDuration ?? null;
           const gridVerdict = gridSeamDecision({
@@ -4019,20 +4230,22 @@ class Queue {
   // waits, the track on air ends at the deadline (`_skipBy`), so a drain busy
   // rendering the mix AFTER the next track gives that up and sends it.
   async commitBeforeSkip(): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
-    if (skipPrepAction(this.upcoming.length) === 'skip-now') {
+    const playingFlow = this.current?.flow?.occurrenceId;
+    const successor = () => this.upcoming.find(item => !playingFlow || item.flow?.occurrenceId !== playingFlow);
+    if (skipPrepAction(successor() ? 1 : 0) === 'skip-now') {
       return { pending: false, committed: false, waitedMs: 0 };
     }
     const deadline = Date.now() + SKIP_COMMIT_WAIT_MS;
     this._skipBy = deadline;
     try {
-      return await this.commitNextBy(deadline);
+      return await this.commitNextBy(deadline, successor);
     } finally {
       // Two presses can overlap: only the newest clears its own mark.
       if (this._skipBy === deadline) this._skipBy = null;
     }
   }
 
-  private async commitNextBy(deadline: number): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
+  private async commitNextBy(deadline: number, successor: () => QueueItem | undefined): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
     const t0 = Date.now();
     if (this.upcoming[0]?.stemSeam) {
       const outcome = await this.withSenderLock(async () => {
@@ -4046,7 +4259,7 @@ class Queue {
     void this.drainToLiquidsoap(true);
     let headSentAt: number | null = null;
     while (true) {
-      const head = this.upcoming[0];
+      const head = successor();
       if (!head) {
         // Everything aired or was cancelled while waiting — nothing left to
         // protect, the skip falls through honestly.
@@ -4385,9 +4598,9 @@ class Queue {
       // unmeasured one trims 0, so it airs at the level it was imported at.
       const handoff = await this._airVoice(targetFile, wavPath, safeText, clip ? 0 : voiceGainDb(kind, persona), {
         onQueued: q => this.onQueued(q, seg),
-        beforeWrite: micAllows,
+        beforeWrite: () => (!hostSpeech || session.isHostSpeechCurrent(hostSpeech)) && micAllows(),
       });
-      if (!handoff) return micRefused();
+      if (!handoff) return micAllows() ? { accepted: false, deferred: false, completed: Promise.resolve(false) } : micRefused();
       // Bookkeeping runs when the words reach the stream, not at handoff
       // (#1382). A mixer that writes no marker resolves immediately with a null
       // stamp, which is the old timing byte for byte.
@@ -5572,13 +5785,13 @@ class Queue {
       };
       const handoff = await this._airVoice(targetFile, item.introWav, item.introScript || '', voiceGainDb(kind, item.introPersona || undefined), {
         onQueued: q => this.onQueued(q, seg),
-        beforeWrite: micAllows,
+        beforeWrite: () => (!item.flow || (this.current?.flow?.occurrenceId === item.flow.occurrenceId && this.current?.flow?.index === 0)) && micAllows(),
       });
       if (!handoff) return micTook();
       // Not deferred: introAired is already set and the queue state has to reach
       // disk whether or not the words are audible yet.
       this.persist();
-      this.onSpoken(handoff, seg);
+      if (handoff) this.onSpoken(handoff, seg);
     } catch (err) {
       this.log('error', `Air intro failed: ${(err as Error).message}`);
     }
@@ -5958,7 +6171,7 @@ class Queue {
   /** Why nothing can be placed before the row `qid` now, or null when it can.
    *  A read ahead of the work, so a route refuses before a model or a voice
    *  runs; placeVoice asks again under the lock. */
-  placeRefusalFor(qid: string): 'not-queued' | 'airing' | null {
+  placeRefusalFor(qid: string): 'not-queued' | 'airing' | 'flow' | null {
     return placementRefusal(this.upcoming.find(i => this.qidOf(i) === qid));
   }
 
@@ -6602,6 +6815,15 @@ class Queue {
       this.log('playing', `${np.title} — ${np.artist}`, { source: 'auto' });
     }
 
+    const outgoingFlow = this.history[0]?.flow;
+    if (outgoingFlow && outgoingFlow.occurrenceId !== this.current?.flow?.occurrenceId) {
+      const interrupted = this.upcoming.some(item => item.flow?.occurrenceId === outgoingFlow.occurrenceId);
+      this.upcoming = this.upcoming.filter(item => item.flow?.occurrenceId !== outgoingFlow.occurrenceId);
+      if (interrupted) this.log('scheduler', `Sub/Flow “${outgoingFlow.label}” was interrupted; cancelled its remaining members.`);
+      setTimeout(() => { void discardFlow(outgoingFlow).catch(() => {}); }, 30_000).unref();
+    }
+    expectFlowPlayback(!!this.current?.flow || this.upcoming.some(item => item.flow));
+
     // The outgoing show's confirmed final track hands the mixer's rotate the
     // incoming show's jingle list now, before the seam that ends it (#2367).
     // Ahead of the handoff runner, which first awaits the track's intro.
@@ -6910,6 +7132,7 @@ class Queue {
   // show, requests exempt), so the pick look-ahead and the drain agree on how
   // long the anchor plays. Null when its length is unknown.
   heldPlayableSec(item: QueueItem): number | null {
+    if (item.flow) return Number(item.track.duration) || null;
     const trim = silenceTrim.resolveSilenceTrim(item.track);
     return heldAnchorPlayableSec({
       durationSec: knownDurationSec(item.track),
@@ -7295,7 +7518,9 @@ class Queue {
   // next poll (up to 1s after writeHandoff). An empty dj_queue is handled
   // separately — see the consecutive-empty-reads guard below.
   async reconcileWithDjQueue() {
-    const sentItems = this.upcoming.filter(i => i.sent);
+    // All companion rows are represented by one mixer request. Never treat
+    // their absence from dj_queue as independent failed handoffs.
+    const sentItems = this.upcoming.filter(i => i.sent && !i.flow);
     if (sentItems.length === 0) {
       this._emptyDjQueueStreak = 0;
       return;
@@ -7319,7 +7544,7 @@ class Queue {
         if (this._emptyDjQueueStreak >= EMPTY_DJ_QUEUE_CLEAR_THRESHOLD) {
           const cleared = sentItems.length;
           const before = this.upcoming;
-          this.upcoming = this.upcoming.filter(i => !i.sent);
+          this.upcoming = this.upcoming.filter(i => !i.sent || i.flow);
           this.settleRemovedDrops(before, 'mixer-lost');
           this._emptyDjQueueStreak = 0;
           this.log('scheduler',
@@ -7343,6 +7568,7 @@ class Queue {
       const beforeCount = this.upcoming.length;
       const beforeRows = this.upcoming;
       this.upcoming = this.upcoming.filter(item => {
+        if (item.flow) return true;
         if (!item.sent) return true;
         if (!item.confirmedInLiquidsoap) return true;  // grace period — keep
         const id = item.track?.id;
@@ -7362,6 +7588,29 @@ class Queue {
     }
   }
 
+  _flowReconciling = false;
+  async reconcileFlowPlayback() {
+    if (this._flowReconciling) return;
+    const item = this.upcoming.find(candidate => candidate.flow && candidate.sent)
+      ?? (this.current?.flow ? this.current : null);
+    const flow = item?.flow;
+    if (!flow || !flow.handedAt || Date.now() - flow.handedAt < 8000) return;
+    this._flowReconciling = true;
+    try {
+      const status = await liquidsoapControl.flowPlaybackStatus();
+      if (status.pending === flow.occurrenceId || status.playing === flow.occurrenceId || flowHandoffPresent(flow.occurrenceId)) return;
+      // A mixer restart or failed prepared request never replays completed
+      // members. Cancel its remainder and let the ordinary fallback cover it.
+      this.upcoming = this.upcoming.filter(candidate => candidate.flow?.occurrenceId !== flow.occurrenceId);
+      if (this.current?.flow?.occurrenceId === flow.occurrenceId) delete this.current.flow;
+      expectFlowPlayback(false);
+      await this.persistNow();
+      await discardFlow(flow);
+      this.log('error', `Sub/Flow “${flow.label}” is no longer in the mixer; cancelled without replaying its members.`);
+    } catch { /* An unavailable status is not evidence that playback stopped. */ }
+    finally { this._flowReconciling = false; }
+  }
+
   // Remove a not-yet-aired track from the upcoming queue (operator cancel).
   // Sent items live inside Liquidsoap's dj_queue, so those are pulled back
   // out over telnet first; the Node-side entry is only spliced once
@@ -7374,6 +7623,16 @@ class Queue {
     return this.removeUpcomingItem(item);
   }
 
+  // An attached request retains the automatic occurrence's original ownership
+  // when detached. Protect it while its requested member is still pending.
+  private listenerOwnsFlow(item: QueueItem | null): boolean {
+    if (!item?.flow) return false;
+    if (item.listenerFlow) return true;
+    const occurrence = item.flow.occurrenceId;
+    return [this.current, ...this.upcoming].some(row => row?.flow?.occurrenceId === occurrence
+      && !row.operator && !!row.requestedBy);
+  }
+
   // What is on air, and the picks chosen for another show than `onAirShow`,
   // minus requests. Taken the moment the programme resumes, so that what the
   // new show picks afterwards is never mistaken for the earlier show's. A pick
@@ -7381,7 +7640,7 @@ class Queue {
   // across the boundary, or one queued while the programme was paused.
   snapshotProgramme(onAirShow: string): { current: QueueItem | null; upcoming: QueueItem[] } {
     const isEarlierShow = (item: QueueItem | null) => {
-      if (!item || item.requestedBy) return false;
+      if (!item || item.requestedBy || this.listenerOwnsFlow(item)) return false;
       const key = programmeShowKey(item);
       return key !== null && key !== onAirShow;
     };
@@ -7407,6 +7666,7 @@ class Queue {
     let kept = 0;
     for (const item of stale.upcoming) {
       if (!this.upcoming.includes(item)) continue;   // aired or cancelled meanwhile
+      if (this.listenerOwnsFlow(item)) continue; // a listener may have claimed it since the snapshot
       const removed = await this.removeUpcomingItem(item, 'show changed while paused').catch(() => ({ ok: false }));
       if (removed.ok) dropped += 1;
       else kept += 1;
@@ -7417,7 +7677,7 @@ class Queue {
     // back airs next anyway, so cutting the track short would only bring that
     // one forward.
     const leftover = (item: QueueItem | null) =>
-      !!item && !item.requestedBy && (item === stale.current || stale.upcoming.includes(item));
+      !!item && !item.requestedBy && !this.listenerOwnsFlow(item) && (item === stale.current || stale.upcoming.includes(item));
     let skipped = false;
     if (skip && leftover(this.current) && kept === 0) {
       try {
@@ -7446,6 +7706,15 @@ class Queue {
       if (this.current?.requestId === requestId) return { ok: false, reason: 'already-playing' };
       return { ok: false, reason: 'not-queued' };
     }
+    if (item.listenerAttachment) {
+      const original = item.listenerAttachment;
+      item.requestId = original.requestId;
+      item.requestedBy = original.requestedBy;
+      item.dedication = original.dedication;
+      delete item.listenerAttachment;
+      this.persist();
+      return { ok: true };
+    }
     return this.removeUpcomingItem(item, 'listener request cancellation');
   }
 
@@ -7472,6 +7741,25 @@ class Queue {
   // will not give back stops it there and keeps its stamps, logged.
   async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropCause = 'operator', lockHeld = false }: { dropCause?: DropRemovalCause; lockHeld?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
     if (!this.upcoming.includes(item)) return { ok: false, reason: 'not-queued' };
+    if (item.flow) {
+      if (this.senderBusy && !lockHeld) {
+        const result = await this.withSenderLock(() => this.removeUpcomingItem(item, reason, { dropCause, lockHeld: true }));
+        return result === 'mixer-busy' ? { ok: false, reason: 'already-playing' } : result;
+      }
+      const flow = item.flow;
+      if (this.current?.flow?.occurrenceId === flow.occurrenceId) return { ok: false, reason: 'already-playing' };
+      if (item.sent || flow.deliveryStartedAt) {
+        const waiting = await liquidsoapControl.sendCommand(`subflow.cancel ${flow.occurrenceId}`, 3000, { requireComplete: true }).catch(() => '');
+        if (waiting.trim() !== 'OK') return { ok: false, reason: 'already-playing' };
+      }
+      this.upcoming = this.upcoming.filter(candidate => candidate.flow?.occurrenceId !== flow.occurrenceId);
+      expectFlowPlayback(!!this.current?.flow);
+      await this.persistNow();
+      await discardFlow(flow);
+      this.log('scheduler', `${reason} cancelled Sub/Flow “${flow.label}” as a whole`);
+      void this.drainToLiquidsoap();
+      return { ok: true };
+    }
     const trackId = item.track?.id || '';
     await this.discardUnpublishedBlend(item);
     const wasSent = item.sent === true;
@@ -7586,7 +7874,7 @@ class Queue {
   async dropQueuedPicks(reason = 'operator'): Promise<{ dropped: number; kept: number; pickInFlight: boolean }> {
     let dropped = 0;
     let kept = 0;
-    for (const item of this.upcoming.filter(startNowDrops)) {
+    for (const item of this.upcoming.filter(item => startNowDrops(item) && !this.listenerOwnsFlow(item))) {
       const result = await this.removeUpcomingItem(item, reason);
       if (result.ok) dropped++;
       else kept++;
@@ -7604,7 +7892,7 @@ class Queue {
   // what "start now" is about to drop, else the track on air. A pick the mixer
   // has already taken cannot be dropped and plays first.
   tailTrack(startNow: boolean) {
-    const kept = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const kept = startNow ? this.upcoming.filter(item => startNowKeeps(item) || this.listenerOwnsFlow(item)) : this.upcoming;
     return kept.at(-1)?.track ?? this.current?.track ?? null;
   }
 
@@ -7615,7 +7903,7 @@ class Queue {
   // on air or queued, and never below 0 (a track already inside the on-air
   // one's exit overlap would start as soon as it reached the mixer).
   secondsUntilQueuedTail(startNow: boolean): number | null {
-    const items = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const items = startNow ? this.upcoming.filter(item => startNowKeeps(item) || this.listenerOwnsFlow(item)) : this.upcoming;
     const start = this.current
       ? { endSec: this.remainingSecOnAir(), prev: this.current }
       : { endSec: 0, prev: null, idle: true };
@@ -7633,6 +7921,7 @@ class Queue {
   async removeOrphanSteerQueued(activeKey: string | null): Promise<number> {
     let removed = 0;
     for (const item of this.upcoming.filter(i => i.steer && i.steer !== STEER_ONCE_KEY && i.steer !== activeKey)) {
+      if (this.listenerOwnsFlow(item)) continue;
       if ((await this.removeUpcomingItem(item, 'steer ended —')).ok) removed++;
     }
     return removed;
@@ -7644,6 +7933,7 @@ class Queue {
     let removed = 0;
     let kept = 0;
     for (const item of this.steerQueued(key)) {
+      if (this.listenerOwnsFlow(item)) { kept++; continue; }
       const result = await this.removeUpcomingItem(item, 'steer ended —');
       if (result.ok) removed++;
       else kept++;
@@ -7888,6 +8178,9 @@ class Queue {
       const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
       if (!plan.ok) return plan;
       if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
+      const flowRefusal = queueEdit.flowMoveRefusal(
+        this.upcoming.map(i => ({ qid: this.qidOf(i), flowId: i.flow?.occurrenceId ?? null, sent: i.sent })), qid, plan.order);
+      if (flowRefusal) return { ok: false as const, reason: flowRefusal };
       const fromIdx = order.indexOf(qid);
       const applied = await this.applyOrder(plan.order);
       if (!applied.ok) return applied;
@@ -7961,10 +8254,13 @@ class Queue {
           kept.push({ qid, reason: 'break-armed' });
           continue;
         }
+        // A Flow's members leave together with the first one asked.
+        if (!this.upcoming.includes(item)) continue;
         // Asked before and after the handoff wait, as in removeUpcomingChecked.
         const wasHead = this.isMixerHead(item);
+        const countBefore = this.upcoming.length;
         const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropCause: 'clear', lockHeld: true });
-        if (result.ok) removed++;
+        if (result.ok) removed += Math.max(1, countBefore - this.upcoming.length);
         else {
           const head = wasHead || this.isMixerHead(item);
           kept.push({ qid, reason: result.reason === 'already-playing' && head ? 'committed' : 'mixer-refused' });
@@ -8840,6 +9136,8 @@ class Queue {
     const tick = async () => {
       this._nowPlaying = await this.readNowPlayingFromDisk();
       this._nowPlayingFresh = true;
+      this.watcherStep('track start', () => this.onTrackStarted(this._nowPlaying));
+      void this.reconcileFlowPlayback();
       const marker = this._nowPlaying;
       if (typeof marker?.filename === 'string' && typeof marker.outputStartedAt === 'number') {
         const blend = [this.current?.stemBlend, this.history[0]?.stemBlend].find(candidate =>
@@ -8852,7 +9150,6 @@ class Queue {
           this.persist();
         }
       }
-      this.watcherStep('track start', () => this.onTrackStarted(this._nowPlaying));
       this.watcherStep('jingle seam', () => this.recheckJingleSeam());
       // Beds ride the same tick rather than a poller of their own — a bed's
       // start is a track-boundary event like any other, and the 1.5s cadence is
@@ -8909,6 +9206,7 @@ class Queue {
       // its own index/size rather than being counted here, so a block half
       // played still reads "9 of 11" instead of shrinking with the queue.
       block: i.block || undefined,
+      flow: i.flow ? { id: i.flow.occurrenceId, label: i.flow.label, index: i.flow.index, size: i.flow.members.length, durations: i.flow.members.map(member => member.duration) } : undefined,
       // The track arrives via a pre-rendered stem blend rather than a plain
       // crossfade (#1257 — the admin queue badges the seam type). Stamped at
       // pair drain, cleared if the clip is pulled with a cancel, so it's

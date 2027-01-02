@@ -1,6 +1,9 @@
 // Run pick and request agents over the session. Disabled or failed agents fall back to the
 // stateless picker and link generator; both paths update the session.
 
+import * as subFlows from '../music/sub-flow.js';
+import { enqueueListenerTrack } from './listener-flow.js';
+import { selectionFlows } from '../music/sub-flow-selection.js';
 import { z } from 'zod';
 import * as settings from '../settings.js';
 import { episodeUnderSteer, withSteer } from '../music/steer.js';
@@ -504,6 +507,13 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // to the discovery tools without being unpacked on the way (see PickerRunArgs
   // in dj-agent/agents.ts for why that matters).
   const scope = pickerScope({
+    automaticFlows: true,
+    flowUnavailable: !!queue.current?.flow || !!queue.upcoming?.some(item => item.flow),
+    flowStartMs: showAt?.getTime() ?? Date.now(),
+    flowMaxTrackSec: settings.effectiveMaxTrackSec(activeShow),
+    flowAvoidArtistRoots: episodeSource ? new Set() : queue.neighbourArtistRoots(settings.get().llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW),
+    flowRecentAlbums: queue.recentAlbumKeys(settings.get().picker.albumHours),
+    flowAllowAboveMax: activeShow?.flowAllowAboveMax ?? settings.get().picker.flowAllowAboveMax,
     sonicSimilarity: await subsonic.supportsSonicSimilarity(),
     episodeSource,
     recentIds,
@@ -1212,6 +1222,15 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     }
   }
 
+  // Resolve again after corrective guards; no old member-specific link/effect survives.
+  if (song.subFlow || subFlows.list().some(flow => flow.enabled && flow.tracks.some(track => track.id === song.id))) {
+    const { scope: freshScope } = await livePickerScope(queue, { showAt, context: ctx });
+    const resolved = selectionFlows([song], freshScope)[0];
+    if (!resolved) return false;
+    song = resolved;
+    object.transition = 'normal';
+  }
+
   // The Shortlist model's note must never describe an earlier choice after a
   // corrective artist/album repick. Replace an unsafe note at the final-track
   // boundary, before either Booth/session text or queue metadata can see it.
@@ -1483,7 +1502,7 @@ async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: 
   // A sonic journey (Phase 2) additionally anchors the audio-KNN source to the
   // run's current waypoint vector, drifting the pool toward the destination.
   ctx = await prepareEpisodeContext(ctx);
-  const result = await picker.pickViaPool(queue, ctx, rankTarget, audioWaypoint, opts);
+  const result = await picker.pickViaPool(queue, { ...ctx, flowStartMs: showAt?.getTime() ?? Date.now() }, rankTarget, audioWaypoint, opts);
   if (!result) {
     queue.log('picker', 'pool produced no pick');
     return 'empty';
@@ -1501,6 +1520,12 @@ async function enqueueSelected(
   result: { song: any; reason?: string | null; source?: string | null; transition?: string | null },
   { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null },
 ): Promise<'queued' | 'collision'> {
+  if (result.song.subFlow || subFlows.list().some(flow => flow.enabled && flow.tracks.some(track => track.id === result.song.id))) {
+    const { scope } = await livePickerScope(queue, { showAt, context: ctx });
+    const resolved = selectionFlows([result.song], scope)[0];
+    if (!resolved) return 'collision';
+    result = { ...result, song: resolved, transition: resolved.subFlow ? 'normal' : result.transition };
+  }
   // Build the between-track link BEFORE enqueueing so it can ride on the queued
   // item and air when the pick starts. It back-announces the captured
   // `pickAnchor` and leads into the pick — that track is the selection's
@@ -1931,6 +1956,7 @@ export function requestMatchingEnabled(): boolean {
 interface RequestAgentInput {
   requester: string;
   text: string;
+  requestId?: string;
   alexa?: {
     requestId: string;
     dedication?: RequestDedication | null;
@@ -2034,7 +2060,7 @@ async function exactRequestSpeechWithinDeadline(args: Omit<Parameters<typeof exa
   })).catch(() => null);
 }
 
-async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
+async function runRequestViaAgent(queue: any, { requester, text, requestId, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
   return withTrace({ kind: 'request', requester }, async () => {
     const throwIfAborted = () => {
       if (!signal?.aborted) return;
@@ -2477,7 +2503,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       ? `Coming up for you, ${requester}.`
       : 'Coming up for you.');
     if (screened.guard) queue.log('request-guard', `agent ack echoed request text — replaced`);
-    const ack = screened.ack;
+    let ack = screened.ack;
     // Several guards can fire on one request (the model echoed in the ack AND
     // in the intro, after misnaming the track) — join rather than let one
     // verdict hide another.
@@ -2489,20 +2515,9 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     let introDropped = false;
     // Queue.push inserts synchronously. Check the live receipt after every
     // awaited lookup, re-pick and intro rewrite, immediately before insertion.
-    if (alexa?.isCancelled()) return null;
-    if (alexa && await alexa.waitForCancellation?.()) return null;
-    // The wait itself yields to CancelRequestIntent. Recheck immediately after
-    // it and keep this check adjacent to push: queue.push inserts synchronously,
-    // so no cancellation can interleave between this decision and insertion.
-    if (alexa?.isCancelled()) return null;
-    // A passed deadline has already told the listener it timed out, so queue
-    // nothing. Like the cancellation check, it stays adjacent to push: once
-    // push() has taken the track, the deadline never removes it.
-    throwIfAborted();
-    onQueueCommit?.();
-    const pos = await queue.push({
+    const pos = await enqueueListenerTrack(queue, {
       track: trackFields(song),
-      ...(alexa && { requestId: alexa.requestId, dedication }),
+      requestId: alexa?.requestId ?? requestId, dedication,
       requestedBy: requester,
       intent: 'listener request',
       introScript: queuedIntro || null,
@@ -2513,7 +2528,15 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       linkPrev: introAhead.linkPrev,
       linkSeen: introAhead.linkSeen,
       onIntroDropped: () => { introDropped = true; },
+      onListenerFlow: (flowAck: string) => { ack = flowAck; },
+    }, async () => {
+      if (alexa?.isCancelled() || (alexa && await alexa.waitForCancellation?.())) return false;
+      if (alexa?.isCancelled()) return false;
+      throwIfAborted();
+      onQueueCommit?.();
+      return true;
     });
+    if (pos == null) return null;
     // Never-play blocklist refused the pick — throw so the route's stateless
     // fallback cascade runs; its own resolution is blocklist-filtered, so the
     // listener gets the standard not-found decline rather than a silent drop.

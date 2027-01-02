@@ -8,6 +8,7 @@ import type { HostSpeechStamp } from '../session.js';
 import type { RegularStemPlayback } from '../stem-blend.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
+import type { FlowPlayback } from '../../music/sub-flow-playback.js';
 import type { StemBeatsPlayback } from '../stem-beats.js';
 import type { StemBeatsPreview, StemPreparationTiming } from '../../music/stem-beats-extraction.js';
 import type { ClipQa, MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
@@ -118,6 +119,12 @@ export interface LinkRow {
 export interface QueueItem {
   track: Track;
   requestId?: string | null;
+  // A listener can claim an unsent automatic Flow member without changing
+  // ownership of the occurrence. Cancellation restores these original fields.
+  listenerAttachment?: { requestId?: string | null; requestedBy?: string | null; dedication?: QueueItem['dedication'] };
+  // All members of a Flow created for a listener belong to that request.
+  // Only the requested member carries requestedBy and consumes a request slot.
+  listenerFlow?: boolean;
   // The row's own id (S2 queue editing): what an edit addresses, since a track
   // id is not unique in the queue (a block may carry one track twice), and what
   // the queue revision hashes (queue-edit-policy.ts). Stamped by push();
@@ -169,6 +176,7 @@ export interface QueueItem {
   // `index`/`size` are stamped from the PLAN, so they describe the block as it
   // was queued and do not shrink as it plays out ("3 of 11" stays "3 of 11").
   block?: { id: string; label: string; index: number; size: number };
+  flow?: FlowPlayback & { index: number; deliveryStartedAt?: number; handedAt?: number };
   // One of a steer's opening tracks, keyed by that steer's start. PRIVATE:
   // identity for clearing them with the steer, never projected (snapshot()'s
   // field list does not name it), so to a listener it is an ordinary pick.

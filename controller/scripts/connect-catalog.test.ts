@@ -96,8 +96,8 @@ test('the queue-edit entries document their ids and refusals', () => {
   };
   const remove = find('DELETE', '/dj/queue/:trackId');
   assert.deepEqual(remove.queryParams?.map(p => p.name), ['qid', 'expectRev']);
-  // The checked remove never moves a row, so it cannot answer ai-pick or out-of-range.
-  const removeReasons = ['already-playing', ...QUEUE_EDIT_REFUSALS.filter(r => r !== 'ai-pick' && r !== 'out-of-range')];
+  // Removal cancels a whole Flow, so it cannot answer flow, ai-pick or out-of-range.
+  const removeReasons = ['already-playing', ...QUEUE_EDIT_REFUSALS.filter(r => r !== 'ai-pick' && r !== 'out-of-range' && r !== 'flow')];
   for (const reason of removeReasons) {
     assert.ok(remove.description.includes(reason), `DELETE names ${reason}`);
   }
