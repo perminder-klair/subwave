@@ -480,6 +480,37 @@ function normArtist(s: string): string {
     .trim();
 }
 
+// The fold for a name normArtist empties: one written wholly in another script
+// ("坂本龍一", "Кино", "ਦਿਲਜੀਤ ਦੋਸਾਂਝ"). It keeps the letters, marks and numbers
+// of every script. Only the diacritics of U+0300–036F come off, as above (Greek
+// accents, Cyrillic breves). The vowel signs of Gurmukhi, Devanagari and Thai,
+// the nukta, and the voiced mark NFD splits off Japanese kana are marks in
+// their own scripts' blocks, and dropping them would make ਦਿਲਜੀਤ and ਦਲਜੀਤ, or
+// ゆず and ゆす, one name. NFC puts kana and Hangul back together after the
+// strip, so a per-word search sends each word as the library writes it.
+//
+// resolveArtist keeps normArtist for any name it folds to something, so a name
+// that resolved before resolves the same way, searches included. A name mixing
+// Latin with another script ("BTS (방탄소년단)") is still matched on its Latin
+// part, as it always was.
+function normArtistAnyScript(s: string): string {
+  return String(s || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N} ]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// A name with no letter or number in any script ("!!!"): the name itself, case
+// and spacing aside. Both folds above empty it, and an empty fold equals every
+// other empty fold, so such a name is matched only by this, on the exact
+// search, and never fuzzily.
+function literalArtistName(s: string): string {
+  return String(s || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
 // Levenshtein, two-row. Inputs are short artist names.
 function editDistance(a: string, b: string): number {
   const m = a.length, n = b.length;
@@ -517,18 +548,28 @@ const ARTIST_MATCH_THRESHOLD = 0.82;
 const RESOLVE_ARTIST_MAX_TOKEN_SEARCHES = 6;
 
 export async function resolveArtist(name, { artistCount = 10, signal }: { artistCount?: number; signal?: AbortSignal } = {}) {
-  const query = normArtist(name);
-  if (!query) return null;
+  // Both sides of every comparison below go through the same fold.
+  const fold = normArtist(name) ? normArtist : normArtistAnyScript;
+  const query = fold(name);
+  if (!query) {
+    const literal = literalArtistName(name);
+    if (!literal) return null;
+    const exact = await searchArtists(name, { artistCount, signal });
+    return exact.find((a) => literalArtistName(a.name) === literal) ?? null;
+  }
 
   // 1. Exact index search.
   const exact = await searchArtists(name, { artistCount, signal });
-  const direct = exact.find((a: any) => normArtist(a.name) === query);
+  const direct = exact.find((a: any) => fold(a.name) === query);
   if (direct) return direct;
 
   // 2. Relax — search per token ("Kahlon" finds "Sikander Kahlon"), unioned
   //    with the exact hits. Distinct tokens only, capped, and stopped as soon as
-  //    the caller's deadline has passed.
-  const tokens = query.split(' ').filter(t => t.length >= 2);
+  //    the caller's deadline has passed. A token is at least two characters,
+  //    counted as characters rather than UTF-16 units, so an ideograph outside
+  //    the BMP is one. A lone ideograph or kana is left to the exact search, as
+  //    a lone Latin letter always was.
+  const tokens = query.split(' ').filter(t => [...t].length >= 2);
   const candidates = new Map<string, any>();
   for (const a of exact) candidates.set(a.id, a);
   for (const token of [...new Set(tokens)].slice(0, RESOLVE_ARTIST_MAX_TOKEN_SEARCHES)) {
@@ -548,7 +589,7 @@ export async function resolveArtist(name, { artistCount = 10, signal }: { artist
   let best: any = null;
   let bestScore = 0;
   for (const a of candidates.values()) {
-    const cand = normArtist(a.name);
+    const cand = fold(a.name);
     if (requireShared && !cand.split(' ').some(t => queryTokens.has(t))) continue;
     const score = similarity(query, cand);
     if (score > bestScore) { bestScore = score; best = a; }
