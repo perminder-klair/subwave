@@ -1453,37 +1453,6 @@ html.lite .sw-ripple-circle {
     }
 }
 
-/* TUNE IN action button. */
-.bs-tune {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    background: var(--ink);
-    color: var(--bg);
-    padding: 14px 22px;
-    font-size: 12px;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    font-weight: 700;
-    border: 1px solid var(--ink);
-    cursor: pointer;
-    transition:
-        transform 80ms cubic-bezier(0.2, 0.7, 0.2, 1),
-        background 120ms cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.bs-tune:hover {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--bg);
-}
-.bs-tune:active {
-    transform: translateY(1px);
-}
-.bs-tune[data-tuned="true"] {
-    background: var(--bg);
-    color: var(--ink);
-}
-
 /* Ghost link — used for "Open full player", footer links. */
 .bs-link {
     color: var(--ink);
@@ -1550,11 +1519,6 @@ html.lite .sw-ripple-circle {
 }
 .bs-section p.muted {
     color: var(--muted);
-}
-
-/* --tight compresses a quiet section. */
-.bs-section--tight {
-    padding: clamp(28px, 4vw, 48px) 0;
 }
 
 /* MEET THE VOICES — spinning vinyl glyph and persona card grid. */
@@ -4168,9 +4132,6 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     color: var(--accent);
     margin-right: 4px;
 }
-.bs-stat-sep {
-    opacity: 0.5;
-}
 
 /* Call to action on the 404 and error pages. */
 .bs-station-cta {
@@ -5016,15 +4977,6 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 /* Sections part on the header's ink rule, not a hairline. */
 .bs-paper .bs-section {
     border-top: 2px solid var(--ink);
-}
-/* Buttons: the landing page's flat ink block. */
-.bs-paper .bs-tune {
-    min-height: 52px;
-    padding: 0 24px;
-    font-size: 16px;
-    font-weight: 800;
-    letter-spacing: 0;
-    text-transform: none;
 }
 /* The closing strip on the 404 and error pages. */
 .bs-paper .bs-station-cta {

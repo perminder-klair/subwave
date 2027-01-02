@@ -20,7 +20,7 @@ import { useSignal, type Signal } from '@/hooks/useSignal';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useClockZone } from '@/hooks/useClockZone';
 import { displayTimezone } from '@/lib/clockZone';
-import { FeedContext, useOptionalPlayerFeed, type PlayerFeed } from './feedContext';
+import { FeedContext, type PlayerFeed } from './feedContext';
 import { useStationClient, type LikeResult, type LikeStatus } from '@/lib/stationClient';
 import { listenerRequestSchema } from '@/lib/schemas.generated';
 import type { RequestResult } from '@/lib/types';
@@ -79,8 +79,6 @@ function useRequired<T>(ctx: React.Context<T | null>, name: string): T {
 export function usePlayerFeed(): PlayerFeed {
   return useRequired(FeedContext, 'usePlayerFeed');
 }
-
-export { useOptionalPlayerFeed };
 
 export function usePlayerAudio(): PlayerAudio {
   return useRequired(AudioContext, 'usePlayerAudio');
