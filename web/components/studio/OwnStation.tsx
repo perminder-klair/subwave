@@ -21,7 +21,7 @@ const WAYS = [
       'Tunes in when setup is done.',
     ],
     after:
-      'Afterwards the same sheet starts it, stops it, updates it and puts it on a public address. On a Mac the app brings everything it needs. On Linux it uses the computer’s Docker.',
+      'Afterwards the same sheet starts it, stops it, updates it and puts it on a public address. On a Mac the app brings everything it needs. On Linux it also needs QEMU, and on Windows WSL.',
   },
   {
     id: 'hosted',

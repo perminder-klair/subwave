@@ -5,7 +5,7 @@
 // are NEVER faked — kind modules import the live builders from src/.
 
 import { z } from 'zod';
-import { tool } from 'ai';
+import { tool, type ModelMessage } from 'ai';
 
 // --- Synthetic library (same 20 songs as picker-test.mjs) ------------------
 
@@ -183,7 +183,7 @@ export function pickMessagesLong() {
   ];
 }
 
-export function requestMessages(requestText: string, requester = 'bench') {
+export function requestMessages(requestText: string, requester = 'bench'): ModelMessage[] {
   return [
     { role: 'user', content: '▶ "Hanju" by Amrinder Gill' },
     { role: 'assistant', content: 'Easing through the afternoon with Amrinder Gill.' },

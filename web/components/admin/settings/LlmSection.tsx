@@ -6,7 +6,6 @@ import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { notify, errorMessage } from '../../../lib/notify';
 import { adminResponse } from '../../../lib/admin-query';
-import { fieldAria } from '../../../lib/form';
 import { useModelDiscovery } from '@/hooks/useModelDiscovery';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { Input } from '../../ui/input';
@@ -16,305 +15,30 @@ import {
 } from '../../ui/select';
 import { Card, Btn, Pill, Seg } from '../ui';
 import { ProviderPicker } from '../llm/ProviderPicker';
-import { ModelCombobox } from '../llm/ModelCombobox';
 import { LLM_ENV_VARS, groupProviders, llmProviderLabel } from '../llm/providerMeta';
 import { Advanced } from './section-chrome';
 import { ContextSizing } from './ContextSizing';
-import { CallModelsTable } from './CallModelsTable';
 import { callModelsForSave } from './call-models';
 import { DjBrainFields, brainVoiceKeyOnFile, savedBrainState } from './DjBrainFields';
 import {
   DJ_BRAIN_BASE_URL, DJ_BRAIN_CHAT_MODEL, brainVoiceWirable, djBrainSettingsPatch,
   isBrainRoute, isBrainVoice, isDjBrainUrl, sameBaseUrl, type DjBrainCheckResult,
 } from '../../../lib/djBrain';
-import { COMPAT_MODE_OPTIONS, compatDetectedNote, effectiveCompatMode, type CompatMode } from './compat-mode';
+import { effectiveCompatMode } from './compat-mode';
 import { pinnedFieldNames, type SwapEmbeddingPreview } from './llm-swap-copy';
+import { bodyParamsPayload } from './llmBodyParams';
+import { hostedReasoningHint } from './reasoningEffort';
 import {
-  LLM_BODY_PARAM_PRESETS, LLM_BODY_PARAMS_MAX, bodyParamProblem, bodyParamsPayload, fillBodyParamsPreset,
-  type LlmBodyParamRow, type LlmLegId,
-} from './llmBodyParams';
-import {
-  REASONING_EFFORT_OPTIONS, hostedReasoningHint, reasoningEffortHiddenHint, reasoningEffortHint,
-  reasoningEffortShown, setReasoningEffort, type ReasoningEffort, type ReasoningLegView,
-} from './reasoningEffort';
-import {
-  SectionHeader, SaveBar, KeyStatus, KeyTestResult, KEY_HINTS, NowBanner,
+  SectionHeader, SaveBar, NowBanner,
   headerMap,
   type SectionProps, type LlmHeaderRow, type FormState,
 } from './shared';
-import {
-  LLM_HEADER_NAME_RE,
-  LLM_HEADER_VALUE_RE,
-  LLM_HEADER_VALUE_MAX,
-  LLM_HEADERS_MAX,
-  type GeminiSafety,
-} from '@/lib/schemas.generated';
+import { saveSecret, testSecret, type KeyTestReply } from './secrets';
+import { GeminiSafetyEditor, ReasoningEffortField } from './llm-fields';
+import { INLINE_KEY_PROVIDERS, LOCCA_DEFAULT_BASE_URL, LlmLegFields } from './LlmLegFields';
 
 // Provider descriptors, the cloud-key env-var map and the badge logic live in
 // ./llm/providerMeta — don't redefine them here.
-
-// Bearer typed inline (into settings.llm.keys per provider, not secrets.env), URL
-// in providerBaseUrls. locca's URL may be blank: the controller falls back to
-// DEFAULT_LOCCA_BASE_URL (registry.ts), mirrored here so Test connection works
-// without an explicit override.
-const INLINE_KEY_PROVIDERS = ['openai-compatible', 'locca'];
-const LOCCA_DEFAULT_BASE_URL = 'http://host.docker.internal:8080/v1';
-
-const GEMINI_SAFETY_LABELS: { id: keyof GeminiSafety; label: string }[] = [
-  { id: 'harassment', label: 'Harassment' },
-  { id: 'hateSpeech', label: 'Hate speech' },
-  { id: 'sexuallyExplicit', label: 'Sexually explicit' },
-  { id: 'dangerousContent', label: 'Dangerous content' },
-];
-
-function GeminiSafetyEditor({ value, onChange, idPrefix }: {
-  value: GeminiSafety;
-  onChange: (category: keyof GeminiSafety, checked: boolean) => void;
-  idPrefix: string;
-}) {
-  const aria = fieldAria(idPrefix, undefined, { hasDescription: true });
-  return (
-    <div className="field">
-      <div {...aria.labelledByProps} className="text-[13px] font-bold">Block categories</div>
-      <div role="group" {...aria.groupProps} className="mt-2 flex flex-col gap-2">
-        {GEMINI_SAFETY_LABELS.map(({ id, label }) => (
-          <label key={id} className="flex cursor-pointer items-center gap-2 text-[13px] leading-[1.5] text-ink">
-            <input
-              type="checkbox"
-              checked={value[id]}
-              onChange={e => onChange(id, e.target.checked)}
-              className="accent-[var(--accent)]"
-            />
-            <span>{label}</span>
-          </label>
-        ))}
-      </div>
-      <div {...aria.descriptionProps} className="field-hint mt-2">
-        Checked categories block content with a medium or high probability of harm. Primary and
-        fallback are set separately, and apply only when that model uses Google.
-      </div>
-    </div>
-  );
-}
-
-// Custom request headers for an openai-compatible gateway (#1618). A row list
-// rather than a map: the operator types a name one character at a time, and a
-// map keyed by that name loses the row on every blank or duplicate key.
-//
-// Values already on file arrive redacted as the literal 'set' (getRedacted),
-// and posting that back keeps the stored value — so an untouched row shows as
-// "on file" and is left alone rather than being re-typed to survive a save.
-export function HeaderRowsEditor({
-  rows, onChange, disabled, idPrefix,
-}: {
-  rows: LlmHeaderRow[];
-  onChange: (next: LlmHeaderRow[]) => void;
-  disabled?: boolean;
-  idPrefix: string;
-}) {
-  const setRow = (i: number, patch: Partial<LlmHeaderRow>) =>
-    onChange(rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
-
-  const problem = (r: LlmHeaderRow): string => {
-    const name = (r.name || '').trim();
-    const value = (r.value || '').trim();
-    if (!name && !value) return '';
-    if (!name) return 'Name a header';
-    if (!LLM_HEADER_NAME_RE.test(name)) return 'Letters, digits and - . _ only, up to 64 chars';
-    if (value === 'set') return ''; // the redaction sentinel — the real value is on file
-    if (value.length > LLM_HEADER_VALUE_MAX) return `Value must be ${LLM_HEADER_VALUE_MAX} chars or fewer`;
-    if (value && !LLM_HEADER_VALUE_RE.test(value)) return 'Value must be printable ASCII on a single line';
-    return '';
-  };
-
-  return (
-    <div className="flex flex-col gap-2">
-      {rows.map((r, i) => {
-        const err = problem(r);
-        return (
-          <div key={`${idPrefix}-${i}`} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-              <Input
-                value={r.name}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setRow(i, { name: e.target.value })}
-                placeholder="x-my-gateway-session"
-                disabled={disabled}
-                aria-label="Header name"
-                className="max-w-[220px]"
-              />
-              <Input
-                value={r.value}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setRow(i, { value: e.target.value })}
-                placeholder={r.value === 'set' ? '•••••• (on file)' : 'value'}
-                disabled={disabled}
-                aria-label="Header value"
-                className="max-w-[260px]"
-              />
-              <Btn onClick={() => onChange(rows.filter((_, n) => n !== i))} disabled={disabled}>
-                Remove
-              </Btn>
-            </div>
-            {err && <div className="text-xs text-vermilion">{err}</div>}
-          </div>
-        );
-      })}
-      <div>
-        <Btn
-          onClick={() => onChange([...rows, { name: '', value: '' }])}
-          disabled={disabled || rows.length >= LLM_HEADERS_MAX}
-        >
-          Add header
-        </Btn>
-      </div>
-    </div>
-  );
-}
-
-// One `{ key, value }` row list of request-body fields (#2296). Values that
-// parse as JSON (false, 128, {"a":1}, null) are sent as JSON, anything else
-// as a string. Problems are what the save would refuse, from the mirrored rule.
-function BodyParamRowsEditor({ rows, onChange, idPrefix, keyPlaceholder, valuePlaceholder, addLabel }: {
-  rows: LlmBodyParamRow[];
-  onChange: (next: LlmBodyParamRow[]) => void;
-  idPrefix: string;
-  keyPlaceholder: string;
-  valuePlaceholder: string;
-  addLabel: string;
-}) {
-  const setRow = (i: number, patch: Partial<LlmBodyParamRow>) =>
-    onChange(rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
-  return (
-    <div className="flex flex-col gap-2">
-      {rows.map((r, i) => {
-        const err = bodyParamProblem(r, rows);
-        return (
-          <div key={`${idPrefix}-${i}`} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-              <Input
-                value={r.key}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setRow(i, { key: e.target.value })}
-                placeholder={keyPlaceholder}
-                aria-label="Field name"
-                className="max-w-[220px]"
-              />
-              <Input
-                value={r.value}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setRow(i, { value: e.target.value })}
-                placeholder={valuePlaceholder}
-                aria-label="Field value"
-                className="max-w-[260px]"
-              />
-              <Btn onClick={() => onChange(rows.filter((_, n) => n !== i))}>Remove</Btn>
-            </div>
-            {err && <div className="text-xs text-vermilion">{err}</div>}
-          </div>
-        );
-      })}
-      <div>
-        <Btn onClick={() => onChange([...rows, { key: '', value: '' }])} disabled={rows.length >= LLM_BODY_PARAMS_MAX}>
-          {addLabel}
-        </Btn>
-      </div>
-    </div>
-  );
-}
-
-// Both request-body lists for one leg, shown for the openai-compatible
-// transport (openai-compatible, local or hosted, and locca) only.
-// The Default / Low / Medium / High control under a leg's Reasoning switch
-// (#2296). Shown only while reasoning is On, and only where the leg can
-// express a level (reasoningEffort.ts); elsewhere a hint points at Request
-// parameters when the leg has them.
-function ReasoningEffortField({ leg, view, on, value, setForm }: {
-  leg: LlmLegId;
-  view: ReasoningLegView;
-  on: boolean;
-  value: ReasoningEffort;
-  setForm: SectionProps['setForm'];
-}) {
-  if (!on) return null;
-  if (!reasoningEffortShown(view)) {
-    const hint = reasoningEffortHiddenHint(view);
-    return hint ? <div className="field-hint mt-2 max-w-[480px]">{hint}</div> : null;
-  }
-  return (
-    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
-      <div>
-        <div className="text-[13px] font-bold">{leg === 'primary' ? 'Reasoning level' : 'Backup reasoning level'}</div>
-        <div className="field-hint mt-1 max-w-[440px]">{reasoningEffortHint(view)}</div>
-      </div>
-      <Seg
-        accent
-        value={value}
-        options={REASONING_EFFORT_OPTIONS.map(o => ({ id: o.id, label: o.label }))}
-        onChange={v => setForm(setReasoningEffort(leg, v as ReasoningEffort))}
-      />
-    </div>
-  );
-}
-
-function BodyParamsFields({ leg, bodyParams, toolCallBodyParams, setForm }: {
-  leg: LlmLegId;
-  bodyParams: LlmBodyParamRow[];
-  toolCallBodyParams: LlmBodyParamRow[];
-  setForm: SectionProps['setForm'];
-}) {
-  const setList = (list: 'bodyParams' | 'toolCallBodyParams', rows: LlmBodyParamRow[]) =>
-    setForm(f => (leg === 'primary'
-      ? { ...f, llm: { ...f.llm, [list]: rows } }
-      : { ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, [list]: rows } } }));
-  return (
-    <>
-      <div className="field">
-        <Label>Request parameters</Label>
-        <BodyParamRowsEditor
-          idPrefix={`llm-${leg}-body-param`}
-          rows={bodyParams}
-          onChange={rows => setList('bodyParams', rows)}
-          keyPlaceholder="enable_thinking"
-          valuePlaceholder="false"
-          addLabel="Add parameter"
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {LLM_BODY_PARAM_PRESETS.map(p => (
-            <Btn key={p.id} onClick={() => setForm(fillBodyParamsPreset(leg, p.id))}>
-              Fill for {p.label}
-            </Btn>
-          ))}
-        </div>
-        <div className="field-hint">
-          Extra fields for the body of every request to this server. SUB/WAVE&apos;s reasoning switch
-          does nothing on a hosted connection, so <strong>thinking settings go here</strong> (for a
-          Qwen3 on Hetzner or vLLM, <code>enable_thinking</code> = <code>false</code>; Fill adds that
-          row). Values like <code>false</code>, <code>128</code> or{' '}
-          <code>{'{"enable_thinking":false}'}</code> are sent as JSON. A field never replaces one
-          SUB/WAVE sets, and <code>model</code>, <code>messages</code>, <code>tools</code>,{' '}
-          <code>tool_choice</code> and <code>max_tokens</code> are refused. A server may accept a
-          budget field and ignore it, so check{' '}
-          <code>usage.completion_tokens_details.reasoning_tokens</code> in the debug log.
-        </div>
-      </div>
-      <div className="field">
-        <Label>Structured &amp; tool-call overrides</Label>
-        <BodyParamRowsEditor
-          idPrefix={`llm-${leg}-tool-call-param`}
-          rows={toolCallBodyParams}
-          onChange={rows => setList('toolCallBodyParams', rows)}
-          keyPlaceholder="thinking_budget"
-          valuePlaceholder="null"
-          addLabel="Add override"
-        />
-        <div className="field-hint">
-          Laid over the request parameters on picks, structured answers and every call that forces
-          a tool. <strong>Put the off-switch for thinking here</strong>: a model that thinks on these
-          calls truncates or is refused, and two short calls fail outright. <code>null</code> removes
-          a field from these calls. DashScope&apos;s Qwen also rejects a forced tool choice while
-          thinking; if picks error, set Tool choice to Auto.
-        </div>
-      </div>
-    </>
-  );
-}
 
 interface LlmSectionProps extends SectionProps {
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -359,9 +83,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
   const [resetCompatKey, setResetCompatKey] = useState(false);
   const [primaryKeyInput, setPrimaryKeyInput] = useState('');
   const [fallbackKeyInput, setFallbackKeyInput] = useState('');
-  const [primaryKeyTest, setPrimaryKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [primaryKeyTest, setPrimaryKeyTest] = useState<KeyTestReply | null>(null);
   const [primaryKeyTesting, setPrimaryKeyTesting] = useState(false);
-  const [fallbackKeyTest, setFallbackKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [fallbackKeyTest, setFallbackKeyTest] = useState<KeyTestReply | null>(null);
   const [fallbackKeyTesting, setFallbackKeyTesting] = useState(false);
 
   useEffect(() => { setPrimaryKeyInput(''); }, [form.llm.provider]);
@@ -371,8 +95,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
 
   const [compatKeyInput, setCompatKeyInput] = useState('');
   const [compatFallbackKeyInput, setCompatFallbackKeyInput] = useState('');
-  const [compatKeyTest, setCompatKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
-  const [compatFallbackKeyTest, setCompatFallbackKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [compatKeyTest, setCompatKeyTest] = useState<KeyTestReply | null>(null);
+  const [compatFallbackKeyTest, setCompatFallbackKeyTest] = useState<KeyTestReply | null>(null);
   const [compatKeyTesting, setCompatKeyTesting] = useState(false);
   const [compatFallbackKeyTesting, setCompatFallbackKeyTesting] = useState(false);
   useEffect(() => { setCompatKeyInput(''); setCompatKeyTest(null); }, [form.llm.provider]);
@@ -545,64 +269,23 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
     adminFetch,
   });
 
-  const saveKey = async (envVar: string, value: string): Promise<boolean> => {
-    if (!value.trim()) return true;
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [envVar]: value.trim() }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({})) as { error?: string };
-        notify.err(j.error || `Key save failed (${r.status})`);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      notify.err(errorMessage(e));
-      return false;
-    }
-  };
-
-  const testKey = async (
+  const testKey = (
     envVar: string,
     value: string,
     setTesting: (v: boolean) => void,
-    setResult: (r: { ok: boolean; message: string; latencyMs: number } | null) => void,
+    setResult: (r: KeyTestReply | null) => void,
     clearInput?: () => void,
-  ) => {
-    const hasTyped = !!value.trim();
-    if (!hasTyped && !data.env?.[envVar]) return;
-    setTesting(true);
-    setResult(null);
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: envVar, value: value.trim() }),
-      });
-      const j = await r.json() as { ok: boolean; message: string; latencyMs: number };
-      setResult(j);
-      if (j.ok && hasTyped) {
-        const saved = await saveKey(envVar, value);
-        if (saved) { notify.ok('Key verified and saved'); clearInput?.(); refresh(); }
-      } else if (j.ok) {
-        notify.ok('Key verified (on file)');
-      }
-    } catch (e) {
-      setResult({ ok: false, message: errorMessage(e), latencyMs: 0 });
-    } finally {
-      setTesting(false);
-    }
-  };
+  ) => testSecret(adminFetch, {
+    envVar, value, onFile: !!data.env?.[envVar], setTesting, setResult,
+    onSaved: () => { clearInput?.(); refresh(); },
+  });
 
   const testCompatKey = async (
     apiKey: string,
     baseUrl: string,
     model: string,
     setTesting: (v: boolean) => void,
-    setResult: (r: { ok: boolean; message: string; latencyMs: number } | null) => void,
+    setResult: (r: KeyTestReply | null) => void,
     // The leg's custom headers as currently edited. A gateway that routes on a
     // header rejects a probe without it, so a test that omitted them would fail
     // against exactly the server being configured (#1618). Unsaved rows are
@@ -629,7 +312,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           provider,
         }),
       });
-      const j = await r.json() as { ok: boolean; message: string; latencyMs: number };
+      const j = await r.json() as KeyTestReply;
       setResult(j);
     } catch (e) {
       setResult({ ok: false, message: errorMessage(e), latencyMs: 0 });
@@ -722,12 +405,12 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
     // Save API keys if typed — these go to secrets.env, not settings.json
     const primaryKeyVar = LLM_ENV_VARS[activeProvider];
     if (primaryKeyVar && primaryKeyInput.trim()) {
-      const ok = await saveKey(primaryKeyVar, primaryKeyInput);
+      const ok = await saveSecret(adminFetch, primaryKeyVar, primaryKeyInput);
       if (ok) { notify.ok('API key saved'); setPrimaryKeyInput(''); refresh(); }
     }
     const fallbackKeyVar = LLM_ENV_VARS[activeFallbackProvider];
     if (fallbackKeyVar && fallbackKeyInput.trim()) {
-      const ok = await saveKey(fallbackKeyVar, fallbackKeyInput);
+      const ok = await saveSecret(adminFetch, fallbackKeyVar, fallbackKeyInput);
       if (ok) { notify.ok('API key saved'); setFallbackKeyInput(''); refresh(); }
     }
     if (INLINE_KEY_PROVIDERS.includes(activeProvider) && compatKeyInput.trim()) {
@@ -820,56 +503,33 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
             </div>
           </div>
 
-          {form.llm.provider === 'ollama' && (
-            <div className="field">
-              <Label>Ollama server URL</Label>
-              <Input
-                value={form.llm.ollamaUrl}
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setForm(f => ({ ...f, llm: { ...f.llm, ollamaUrl: e.target.value } }))
-                }
-                placeholder="http://localhost:11434"
-                className="max-w-[360px]"
-              />
-              <div className="field-hint">
-                Where the Ollama server runs. Leave blank for the default
-                (<code>http://localhost:11434</code>).
-              </div>
-            </div>
-          )}
-
-          {form.llm.provider === 'ollama' && (
-            <div className="field">
-              <Label>Context window (num_ctx)</Label>
-              <Input
-                type="number"
-                min={0}
-                step={1024}
-                value={form.llm.numCtx}
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setForm(f => ({ ...f, llm: { ...f.llm, numCtx: Number(e.target.value) } }))
-                }
-                placeholder="16384"
-                className="max-w-[200px]"
-              />
-              <div className="field-hint">
-                Context tokens for <strong>local</strong> Ollama models. Ollama&apos;s default of 4096
-                truncates the DJ agent&apos;s prompt, and the pick fails (&ldquo;agent did not call the done
-                tool&rdquo;). 16384 suits a 7&ndash;9B model on a 12GB GPU; raise it for reasoning models,
-                lower it on tight VRAM. 0 uses Ollama&apos;s default. Ignored for cloud models
-                (<code>:cloud</code> or <code>-cloud</code>) and ollama.com.
-              </div>
-              <ContextSizing
-                adminFetch={adminFetch}
-                numCtx={form.llm.numCtx}
-                onUse={tokens => setForm(f => ({ ...f, llm: { ...f.llm, numCtx: tokens } }))}
-              />
-            </div>
-          )}
-
-          {form.llm.provider === 'openai-compatible' && (
-            <div className="field">
-              <Label>Server base URL</Label>
+          <LlmLegFields
+            leg="primary"
+            form={form}
+            setForm={setForm}
+            data={data}
+            testBaseUrl={primaryTestBaseUrl}
+            discovery={primaryDiscovery}
+            discoveryEnabled={primaryDiscoveryEnabled}
+            savedProvider={savedLlm.provider}
+            apiKey={{
+              input: primaryKeyInput, setInput: setPrimaryKeyInput, test: primaryKeyTest, testing: primaryKeyTesting,
+              onTest: keyVar => testKey(keyVar, primaryKeyInput, setPrimaryKeyTesting, setPrimaryKeyTest, () => setPrimaryKeyInput('')),
+            }}
+            bearer={{
+              input: compatKeyInput, setInput: setCompatKeyInput, test: compatKeyTest, testing: compatKeyTesting,
+              onTest: () =>
+                testCompatKey(
+                  compatKeyInput || '',
+                  primaryTestBaseUrl,
+                  form.llm.model,
+                  setCompatKeyTesting,
+                  setCompatKeyTest,
+                  form.llm.headers,
+                  form.llm.provider,
+                ),
+            }}
+            urlPresets={
               <div className="flex flex-wrap gap-2">
                 <Btn onClick={() => { setCompatKeyInput(''); setResetCompatKey(true); setForm(f => ({ ...f, llm: { ...f.llm, compatibleMode: 'hosted', headers: [], providerBaseUrls: { ...f.llm.providerBaseUrls, 'openai-compatible': 'https://api.atlascloud.ai/v1' } } })); }}>
                   Use Atlas Cloud
@@ -881,290 +541,15 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   Use Mistral
                 </Btn>
               </div>
-              <Input
-                value={form.llm.providerBaseUrls['openai-compatible'] ?? ''}
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setForm(f => ({ ...f, llm: { ...f.llm, providerBaseUrls: { ...f.llm.providerBaseUrls, 'openai-compatible': e.target.value } } }))
-                }
-                placeholder="http://192.168.1.101:8080/v1"
-                className="max-w-[360px]"
+            }
+            contextSizing={
+              <ContextSizing
+                adminFetch={adminFetch}
+                numCtx={form.llm.numCtx}
+                onUse={tokens => setForm(f => ({ ...f, llm: { ...f.llm, numCtx: tokens } }))}
               />
-              <div className="field-hint">
-                Include the <code>/v1</code> suffix. For Azure, enter
-                <code> https://YOUR-RESOURCE.openai.azure.com/openai/v1</code>,
-                then add an <code>api-key</code> custom header below and enter the
-                deployment name as the model. The Atlas preset fills its URL;
-                enter your key in the Bearer token field. The Mistral preset
-                fills <code>https://api.mistral.ai/v1</code>; enter your Mistral
-                API key in the Bearer token field. The URL must be
-                reachable from the controller container. A preset clears the
-                previous custom headers and saved compatible-provider Bearer
-                token on Save; primary and backup share that token.
-              </div>
-            </div>
-          )}
-
-          {form.llm.provider === 'openai-compatible' && (
-            <div className="field">
-              <Label>API behavior</Label>
-              <Seg value={form.llm.compatibleMode}
-                options={COMPAT_MODE_OPTIONS}
-                onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, compatibleMode: v as CompatMode } }))} />
-              <div className="field-hint">
-                Auto-detect asks the server what it is: llama.cpp, LM Studio, vLLM or Ollama run as local;
-                a cloud model or public API runs as hosted; anything unclear stays local. Hosted uses native
-                structured output and leaves sampling and reasoning to the service.
-                {compatDetectedNote(form.llm.compatibleMode, data.llm?.compatDetection?.primary)}
-              </div>
-            </div>
-          )}
-
-          {form.llm.provider === 'locca' && (
-            <div className="field">
-              <Label>locca server base URL</Label>
-              <Input
-                value={form.llm.providerBaseUrls['locca'] ?? ''}
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setForm(f => ({ ...f, llm: { ...f.llm, providerBaseUrls: { ...f.llm.providerBaseUrls, locca: e.target.value } } }))
-                }
-                placeholder="http://host.docker.internal:8080/v1"
-                className="max-w-[360px]"
-              />
-              <div className="field-hint">
-                Leave blank to use the locca server on the host
-                (<code>http://host.docker.internal:8080/v1</code>). Override only
-                for a non-default port or a remote host. Bring a model up with{' '}
-                <code>locca serve &lt;model&gt; --yes</code>; the model id below is
-                what locca reports at <code>/v1/models</code>.{' '}
-                <a
-                  href="https://github.com/perminder-klair/locca"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-bold text-vermilion underline decoration-[1.5px] underline-offset-2"
-                >
-                  locca on GitHub ↗
-                </a>
-              </div>
-            </div>
-          )}
-
-          {INLINE_KEY_PROVIDERS.includes(form.llm.provider) && (
-            <>
-              <div className="field">
-                <Label>Bearer token</Label>
-                <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-                  <Input
-                    type="password"
-                    autoComplete="off"
-                    value={compatKeyInput}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setCompatKeyInput(e.target.value)}
-                    placeholder={(data.values?.llm as { keys?: Record<string, unknown> })?.keys?.[form.llm.provider] === 'set' ? '•••••• (on file)' : 'Bearer token (optional)'}
-                    className="max-w-[360px]"
-                  />
-                  <Btn
-                    onClick={() =>
-                      testCompatKey(
-                        compatKeyInput || '',
-                        primaryTestBaseUrl,
-                        form.llm.model,
-                        setCompatKeyTesting,
-                        setCompatKeyTest,
-                        form.llm.headers,
-                        form.llm.provider,
-                      )
-                    }
-                    disabled={compatKeyTesting || !primaryTestBaseUrl.trim()}
-                  >
-                    {compatKeyTesting ? 'Testing…' : 'Test connection'}
-                  </Btn>
-                </div>
-                <div className="field-hint">
-                  Only if the server requires bearer authentication (llama.cpp <code>--api-key</code>).
-                  Saved to <code>settings.json</code>.
-                </div>
-              </div>
-              {compatKeyTest && <KeyTestResult result={compatKeyTest} />}
-            </>
-          )}
-
-          {INLINE_KEY_PROVIDERS.includes(form.llm.provider) && (
-            <div className="field">
-              <Label>Custom request headers</Label>
-              <HeaderRowsEditor
-                idPrefix="llm-primary-header"
-                rows={form.llm.headers}
-                onChange={rows => setForm(f => ({ ...f, llm: { ...f.llm, headers: rows } }))}
-              />
-              <div className="field-hint">
-                Sent on every request, on top of the bearer token. Only for gateways that route on their
-                own header: OpenCode Zen Go needs <code>x-opencode-session</code>, any stable opaque value.
-                Values are hidden once saved; a row showing <code>•••••• (on file)</code> keeps its value
-                unless you retype it, and clearing or removing a row drops the header.
-              </div>
-            </div>
-          )}
-
-          {INLINE_KEY_PROVIDERS.includes(form.llm.provider) && (
-            <BodyParamsFields
-              leg="primary"
-              bodyParams={form.llm.bodyParams}
-              toolCallBodyParams={form.llm.toolCallBodyParams}
-              setForm={setForm}
-            />
-          )}
-
-          {(form.llm.provider === 'locca' || (form.llm.provider === 'openai-compatible' && effectiveCompatMode(form.llm.compatibleMode, data.llm?.compatDetection?.primary) === 'local')) && (
-            <div className="field">
-              <Label>Repetition penalty (repeat_penalty)</Label>
-              <Input
-                type="number"
-                min={1}
-                max={2}
-                step={0.05}
-                value={form.llm.repeatPenalty}
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setForm(f => ({ ...f, llm: { ...f.llm, repeatPenalty: Number(e.target.value) } }))
-                }
-                placeholder="1.15"
-                className="max-w-[200px]"
-              />
-              <div className="field-hint">
-                Repetition penalty for the local server (llama.cpp, vLLM, LM Studio). llama.cpp&apos;s
-                default of <code>1.0</code> is off, which lets the picker loop on a token block and never
-                finish. <strong>1.15</strong> is a sound floor; go toward 1.25 if a model still loops.{' '}
-                <code>1.0</code> disables it, for a vLLM server that rejects <code>repeat_penalty</code>
-                (it calls it <code>repetition_penalty</code>).
-              </div>
-            </div>
-          )}
-
-          {LLM_ENV_VARS[form.llm.provider] && (() => {
-            const keyVar = LLM_ENV_VARS[form.llm.provider]!;
-            return (
-              <>
-                <div className="field">
-                  <Label>{llmProviderLabel(form.llm.provider)} API key</Label>
-                  <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={primaryKeyInput}
-                      placeholder={data.env?.[keyVar] ? '•••••• (on file)' : (KEY_HINTS[keyVar] ?? '')}
-                      onChange={(e: ChangeEvent<HTMLInputElement>) => setPrimaryKeyInput(e.target.value)}
-                      className="max-w-[360px]"
-                    />
-                    <Btn
-                      onClick={() => testKey(keyVar, primaryKeyInput, setPrimaryKeyTesting, setPrimaryKeyTest, () => setPrimaryKeyInput(''))}
-                      disabled={primaryKeyTesting || (!primaryKeyInput.trim() && !data.env?.[keyVar])}
-                    >
-                      {primaryKeyTesting ? 'Testing…' : 'Test key'}
-                    </Btn>
-                  </div>
-                  <div className="field-hint">
-                    Stored in <code>state/secrets.env</code>, takes effect immediately. Leave blank to keep the existing key.
-                  </div>
-                  {keyVar === 'OPENAI_API_KEY' && (
-                    <div className="field-hint">
-                      This key is shared across LLM and Cloud TTS.
-                    </div>
-                  )}
-                </div>
-                {primaryKeyTest && <KeyTestResult result={primaryKeyTest} />}
-              </>
-            );
-          })()}
-
-          <div className="field">
-            <Label>Model</Label>
-            <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-              {primaryDiscovery.models.length > 0 ? (
-                <ModelCombobox
-                  allowCustom
-                  models={primaryDiscovery.models}
-                  value={form.llm.model}
-                  onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, model: v } }))}
-                  placeholder="Select a model"
-                />
-              ) : (
-                <Input
-                  value={form.llm.model}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                    setForm(f => ({ ...f, llm: { ...f.llm, model: e.target.value } }))
-                  }
-                  disabled={!primaryDiscoveryEnabled && form.llm.provider !== 'ollama'}
-                  placeholder={
-                    !primaryDiscoveryEnabled
-                      ? (form.llm.provider === 'openai-compatible' ? 'Set a base URL first' : 'Set an API key above to discover and select a model')
-                      : form.llm.provider === 'ollama'
-                        ? 'nemotron-3-super:cloud'
-                        : form.llm.provider === 'deepseek'
-                          ? 'deepseek-v4-flash'
-                          : form.llm.provider === 'openai-compatible' || form.llm.provider === 'locca'
-                            ? 'Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf'
-                            : 'model id'
-                  }
-                  className="max-w-[360px]"
-                />
-              )}
-              {primaryDiscovery.loading
-                ? <span className="animate-pulse text-[11px] whitespace-nowrap text-muted">discovering…</span>
-                : primaryDiscoveryEnabled && (
-                  <Btn onClick={primaryDiscovery.refresh} title="Refresh model list">↻</Btn>
-                )
-              }
-            </div>
-            <div className="field-hint">
-              {primaryDiscovery.models.length > 0
-                ? `${primaryDiscovery.models.length} model${primaryDiscovery.models.length !== 1 ? 's' : ''} discovered. Pick one or enter a model ID.`
-                : !primaryDiscoveryEnabled
-                  ? (form.llm.provider === 'openai-compatible'
-                      ? 'Set a base URL above to discover available models.'
-                      : 'Set an API key above to discover and select a model.')
-                  : primaryDiscovery.error
-                    ? `Discovery failed: ${primaryDiscovery.error}. Type a model ID manually.`
-                    : primaryDiscovery.loading
-                      ? 'Discovering models…'
-                      : 'No models discovered. Type a model ID manually.'}
-            </div>
-            <CallModelsTable
-              leg="main"
-              legModel={form.llm.model}
-              models={primaryDiscovery.models}
-              value={form.llm.callModels}
-              onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, callModels } }))}
-              on={form.llm.callRouting}
-              onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, callRouting } }))}
-              provider={form.llm.provider}
-              savedProvider={savedLlm.provider}
-            />
-          </div>
-
-          {primaryKeyVar && (
-            <KeyStatus envVar={primaryKeyVar} present={!!data.env?.[primaryKeyVar]} />
-          )}
-
-          {form.llm.provider === 'openai-compatible' && (
-            <div className="field">
-              <Label>Forced tool calls</Label>
-              <Seg
-                accent
-                value={form.llm.toolChoice === 'auto' ? 'auto' : 'required'}
-                options={[
-                  { id: 'required', label: 'Required' },
-                  { id: 'auto', label: 'Auto' },
-                ]}
-                onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, toolChoice: v } }))}
-              />
-              <div className="field-hint">
-                How the picker forces a structured pick. <code>Required</code> (default) sends{' '}
-                <code>tool_choice:&quot;required&quot;</code>, the reliable path for local models. Use{' '}
-                <code>Auto</code> only if your server <strong>crashes</strong> on a tool call, as some newer
-                vLLM images do (Intel/XPU builds). On <code>Auto</code> a capable model still calls the tool,
-                and a miss falls back to the stateless picker. Claude Sonnet 5.5, Opus 5.5 and Fable 5 refuse
-                forced tool calls, so they always run on <code>Auto</code>.
-              </div>
-            </div>
-          )}
+            }
+          />
           </>)}
         </div>
       </Card>
@@ -1245,324 +630,55 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 </div>
               </div>
 
-              {form.llm.fallback.provider === 'ollama' && (
-                <div className="field">
-                  <Label>Backup Ollama server URL</Label>
-                  <Input
-                    value={form.llm.fallback.ollamaUrl}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, ollamaUrl: e.target.value } } }))
-                    }
-                    placeholder="http://localhost:11434"
-                    className="max-w-[360px]"
-                  />
-                  <div className="field-hint">
-                    Where the backup Ollama server runs. Leave blank for the
-                    default (<code>http://localhost:11434</code>).
-                  </div>
-                </div>
-              )}
-
-              {form.llm.fallback.provider === 'ollama' && (
-                <div className="field">
-                  <Label>Backup context window (num_ctx)</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    step={1024}
-                    value={form.llm.fallback.numCtx}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, numCtx: Number(e.target.value) } } }))
-                    }
-                    placeholder="16384"
-                    className="max-w-[200px]"
-                  />
-                  <div className="field-hint">
-                    Tokens of context for a <strong>local</strong> backup Ollama
-                    model. Set 0 for Ollama&apos;s default. Ignored for cloud
-                    models (<code>:cloud</code> or <code>-cloud</code>) and for
-                    ollama.com.
-                  </div>
-                </div>
-              )}
-
-              {form.llm.fallback.provider === 'openai-compatible' && (
-                <div className="field">
-                  <Label>Backup server base URL</Label>
-                  <Input
-                    value={form.llm.fallback.providerBaseUrls['openai-compatible'] ?? ''}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, providerBaseUrls: { ...f.llm.fallback.providerBaseUrls, 'openai-compatible': e.target.value } } } }))
-                    }
-                    placeholder="http://192.168.1.101:8080/v1"
-                    className="max-w-[360px]"
-                  />
-                  <div className="field-hint">
-                    OpenAI-compatible server URL including the <code>/v1</code>
-                    suffix, required for this provider.
-                  </div>
-                </div>
-              )}
-
-              {form.llm.fallback.provider === 'openai-compatible' && (
-                <div className="field">
-                  <Label>Backup API behavior</Label>
-                  <Seg value={form.llm.fallback.compatibleMode}
-                    options={COMPAT_MODE_OPTIONS}
-                    onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, compatibleMode: v as CompatMode } } }))} />
-                  <div className="field-hint">
-                    {compatDetectedNote(form.llm.fallback.compatibleMode, data.llm?.compatDetection?.fallback)}
-                  </div>
-                </div>
-              )}
-
-              {form.llm.fallback.provider === 'locca' && (
-                <div className="field">
-                  <Label>Backup locca server base URL</Label>
-                  <Input
-                    value={form.llm.fallback.providerBaseUrls['locca'] ?? ''}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, providerBaseUrls: { ...f.llm.fallback.providerBaseUrls, locca: e.target.value } } } }))
-                    }
-                    placeholder="http://host.docker.internal:8080/v1"
-                    className="max-w-[360px]"
-                  />
-                  <div className="field-hint">
-                    Leave blank to use the locca server on the host
-                    (<code>http://host.docker.internal:8080/v1</code>). Override only
-                    for a non-default port or a remote host.
-                  </div>
-                </div>
-              )}
-
-              {INLINE_KEY_PROVIDERS.includes(form.llm.fallback.provider) && (
-                <>
+              <LlmLegFields
+                leg="fallback"
+                form={form}
+                setForm={setForm}
+                data={data}
+                testBaseUrl={fallbackTestBaseUrl}
+                discovery={fallbackDiscovery}
+                discoveryEnabled={fallbackDiscoveryEnabled}
+                savedProvider={savedLlm.fallback?.provider}
+                apiKey={{
+                  input: fallbackKeyInput, setInput: setFallbackKeyInput, test: fallbackKeyTest, testing: fallbackKeyTesting,
+                  onTest: keyVar => testKey(keyVar, fallbackKeyInput, setFallbackKeyTesting, setFallbackKeyTest, () => setFallbackKeyInput('')),
+                }}
+                bearer={{
+                  input: compatFallbackKeyInput, setInput: setCompatFallbackKeyInput, test: compatFallbackKeyTest, testing: compatFallbackKeyTesting,
+                  onTest: () =>
+                    testCompatKey(
+                      compatFallbackKeyInput || '',
+                      fallbackTestBaseUrl,
+                      form.llm.fallback.model,
+                      setCompatFallbackKeyTesting,
+                      setCompatFallbackKeyTest,
+                      form.llm.fallback.headers,
+                      form.llm.fallback.provider,
+                    ),
+                }}
+                discoveryRounds={form.llm.trackSelection === 'agentic' && (
                   <div className="field">
-                    <Label>Bearer token</Label>
-                    <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-                      <Input
-                        type="password"
-                        autoComplete="off"
-                        value={compatFallbackKeyInput}
-                        onChange={(e: ChangeEvent<HTMLInputElement>) => setCompatFallbackKeyInput(e.target.value)}
-                        placeholder={(data.values?.llm as { keys?: Record<string, unknown> })?.keys?.[form.llm.fallback.provider] === 'set' ? '•••••• (on file)' : 'Bearer token (optional)'}
-                        className="max-w-[360px]"
-                      />
-                      <Btn
-                        onClick={() =>
-                          testCompatKey(
-                            compatFallbackKeyInput || '',
-                            fallbackTestBaseUrl,
-                            form.llm.fallback.model,
-                            setCompatFallbackKeyTesting,
-                            setCompatFallbackKeyTest,
-                            form.llm.fallback.headers,
-                            form.llm.fallback.provider,
-                          )
-                        }
-                        disabled={compatFallbackKeyTesting || !fallbackTestBaseUrl.trim()}
-                      >
-                        {compatFallbackKeyTesting ? 'Testing…' : 'Test connection'}
-                      </Btn>
-                    </div>
-                    <div className="field-hint">
-                      Optional: only needed when the backup server requires bearer
-                      authentication. Saved to <code>settings.json</code>, takes effect on
-                      next save.
-                    </div>
-                  </div>
-                  {compatFallbackKeyTest && <KeyTestResult result={compatFallbackKeyTest} />}
-                  <div className="field">
-                    <Label>Custom request headers</Label>
-                    <HeaderRowsEditor
-                      idPrefix="llm-fallback-header"
-                      rows={form.llm.fallback.headers}
-                      onChange={rows => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, headers: rows } } }))}
-                    />
-                    <div className="field-hint">
-                      Per-leg, like the base URL: the backup may be a different
-                      gateway with its own routing header. Same rules as the
-                      primary leg above.
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {INLINE_KEY_PROVIDERS.includes(form.llm.fallback.provider) && (
-                <BodyParamsFields
-                  leg="fallback"
-                  bodyParams={form.llm.fallback.bodyParams}
-                  toolCallBodyParams={form.llm.fallback.toolCallBodyParams}
-                  setForm={setForm}
-                />
-              )}
-
-              {(form.llm.fallback.provider === 'locca' || (form.llm.fallback.provider === 'openai-compatible' && effectiveCompatMode(form.llm.fallback.compatibleMode, data.llm?.compatDetection?.fallback) === 'local')) && (
-                <div className="field">
-                  <Label>Repetition penalty (repeat_penalty)</Label>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={2}
-                    step={0.05}
-                    value={form.llm.fallback.repeatPenalty}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, repeatPenalty: Number(e.target.value) } } }))
-                    }
-                    placeholder="1.15"
-                    className="max-w-[200px]"
-                  />
-                  <div className="field-hint">
-                    Repetition penalty for the backup local server. <strong>1.15</strong>{' '}
-                    is a sound floor; <code>1.0</code> disables it.
-                  </div>
-                </div>
-              )}
-
-              {form.llm.trackSelection === 'agentic' && (
-                <div className="field">
-                  <Label>Discovery rounds per pick</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={5}
-                    step={1}
-                    value={form.llm.fallback.discoverySteps}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, discoverySteps: Number(e.target.value) } } }))
-                    }
-                    placeholder="0"
-                    className="max-w-[200px]"
-                  />
-                  <div className="field-hint">
-                    The backup has its own budget. <strong>0 = auto</strong>. The DJ is told its rounds before
-                    a pick starts, so with the backup enabled the station uses the <em>lower</em> of the two.
-                    0&ndash;5.
-                  </div>
-                </div>
-              )}
-
-              {LLM_ENV_VARS[form.llm.fallback.provider] && (() => {
-                const keyVar = LLM_ENV_VARS[form.llm.fallback.provider]!;
-                return (
-                  <>
-                    <div className="field">
-                      <Label>{llmProviderLabel(form.llm.fallback.provider)} API key</Label>
-                      <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-                        <Input
-                          type="password"
-                          autoComplete="off"
-                          value={fallbackKeyInput}
-                          placeholder={data.env?.[keyVar] ? '•••••• (on file)' : (KEY_HINTS[keyVar] ?? '')}
-                          onChange={(e: ChangeEvent<HTMLInputElement>) => setFallbackKeyInput(e.target.value)}
-                          className="max-w-[360px]"
-                        />
-                        <Btn
-                          onClick={() => testKey(keyVar, fallbackKeyInput, setFallbackKeyTesting, setFallbackKeyTest, () => setFallbackKeyInput(''))}
-                          disabled={fallbackKeyTesting || (!fallbackKeyInput.trim() && !data.env?.[keyVar])}
-                        >
-                          {fallbackKeyTesting ? 'Testing…' : 'Test key'}
-                        </Btn>
-                      </div>
-                      <div className="field-hint">
-                        Stored in <code>state/secrets.env</code>, takes effect immediately. Leave blank to keep the existing key.
-                      </div>
-                    </div>
-                    {fallbackKeyTest && <KeyTestResult result={fallbackKeyTest} />}
-                  </>
-                );
-              })()}
-
-              <div className="field">
-                <Label>Backup model</Label>
-                <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
-                  {fallbackDiscovery.models.length > 0 ? (
-                    <ModelCombobox
-                      allowCustom
-                      models={fallbackDiscovery.models}
-                      value={form.llm.fallback.model}
-                      onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, model: v } } }))}
-                      placeholder="Select a model"
-                    />
-                  ) : (
+                    <Label>Discovery rounds per pick</Label>
                     <Input
-                      value={form.llm.fallback.model}
+                      type="number"
+                      min={0}
+                      max={5}
+                      step={1}
+                      value={form.llm.fallback.discoverySteps}
                       onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                        setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, model: e.target.value } } }))
+                        setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, discoverySteps: Number(e.target.value) } } }))
                       }
-                      disabled={!fallbackDiscoveryEnabled && form.llm.fallback.provider !== 'ollama'}
-                      placeholder={
-                        !fallbackDiscoveryEnabled
-                          ? (form.llm.fallback.provider === 'openai-compatible' ? 'Set a base URL first' : 'Set an API key above to discover and select a model')
-                          : form.llm.fallback.provider === 'ollama'
-                            ? 'llama3.2:3b'
-                            : form.llm.fallback.provider === 'deepseek'
-                              ? 'deepseek-chat'
-                              : form.llm.fallback.provider === 'openai-compatible' || form.llm.fallback.provider === 'locca'
-                                ? 'Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf'
-                                : 'model id'
-                      }
-                      className="max-w-[360px]"
+                      placeholder="0"
+                      className="max-w-[200px]"
                     />
-                  )}
-                  {fallbackDiscovery.loading
-                    ? <span className="animate-pulse text-[11px] whitespace-nowrap text-muted">discovering…</span>
-                    : fallbackDiscoveryEnabled && (
-                      <Btn onClick={fallbackDiscovery.refresh} title="Refresh model list">↻</Btn>
-                    )
-                  }
-                </div>
-                <div className="field-hint">
-                  {fallbackDiscovery.models.length > 0
-                    ? `${fallbackDiscovery.models.length} model${fallbackDiscovery.models.length !== 1 ? 's' : ''} discovered. Pick one or enter a model ID.`
-                    : !fallbackDiscoveryEnabled
-                      ? (form.llm.fallback.provider === 'openai-compatible'
-                          ? 'Set a base URL above to discover available models.'
-                          : 'Set an API key above to discover and select a model.')
-                      : fallbackDiscovery.error
-                        ? `Discovery failed: ${fallbackDiscovery.error}. Type a model ID manually.`
-                        : fallbackDiscovery.loading
-                          ? 'Discovering models…'
-                          : 'No models discovered. Type a model ID manually.'}
-                </div>
-                <CallModelsTable
-                  leg="backup"
-                  legModel={form.llm.fallback.model}
-                  models={fallbackDiscovery.models}
-                  value={form.llm.fallback.callModels}
-                  onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callModels } } }))}
-                  on={form.llm.fallback.callRouting}
-                  onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callRouting } } }))}
-                  provider={form.llm.fallback.provider}
-                  savedProvider={savedLlm.fallback?.provider}
-                />
-              </div>
-
-              {fallbackKeyVar && (
-                <KeyStatus envVar={fallbackKeyVar} present={!!data.env?.[fallbackKeyVar]} />
-              )}
-
-              {form.llm.fallback.provider === 'openai-compatible' && (
-                <div className="field">
-                  <Label>Backup forced tool calls</Label>
-                  <Seg
-                    accent
-                    value={form.llm.fallback.toolChoice === 'auto' ? 'auto' : 'required'}
-                    options={[
-                      { id: 'required', label: 'Required' },
-                      { id: 'auto', label: 'Auto' },
-                    ]}
-                    onChange={v =>
-                      setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, toolChoice: v } } }))
-                    }
-                  />
-                  <div className="field-hint">
-                    As for the primary: <code>Required</code>{' '}
-                    (default) is the reliable path for local models; use <code>Auto</code> only if this
-                    backup&rsquo;s server crashes on a tool call. It moves with the leg when you swap.
+                    <div className="field-hint">
+                      The backup has its own budget. <strong>0 = auto</strong>. The DJ is told its rounds before
+                      a pick starts, so with the backup enabled the station uses the <em>lower</em> of the two.
+                      0&ndash;5.
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              />
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
                 <div>

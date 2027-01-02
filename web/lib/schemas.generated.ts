@@ -192,6 +192,54 @@ export function parseBeatGridProvenance(value: unknown): BeatGridProvenance | nu
   return result.success ? result.data : null;
 }
 
+// The half-bar drop a whole-track grid may carry: where the track's biggest
+// low-end change lands (ms, null when none was found) and its jump in dB,
+// measured by the analyzer on the grid line music/grid-fit.ts fitted
+// (halfBarDropLine), only for a grid in the half-bar case. Absent: none
+// measured (outside the case, or not yet), and the bars stay held.
+export const halfBarDropSchema = z.object({
+  beatMs: z.number().int().nonnegative().nullable(),
+  jumpDb: z.number().finite().nullable(),
+});
+
+// The kicks a whole-track grid may carry, measured by the analyzer on the
+// grid line music/grid-fit.ts fitted (the main segment: its anchor in ms and
+// period in µs, rounded as the fitted grid rounds them), one "1" (a kick) or
+// "0" per beat of that line, for a grid whose bars are held only for their
+// downbeat phase (music/fitted-grid-policy.ts, the kick case). Absent: none
+// measured.
+export const kickBeatsSchema = z.object({
+  anchorMs: z.number().int(),
+  periodUs: z.number().int().positive(),
+  hits: z.string().regex(/^[01]+$/).max(100_000),
+});
+
+// The per-bar structure of a track (analyze_worker.py measure_structure):
+// one value per bar, the levels in dB against the track's own loud bars, and
+// `runs` ([startMs, barUs, count]: `count` equal bars from startMs) mapping the
+// bars to seconds. The version is part of the stamp a stored one is read by
+// (music/bar-structure.ts), so a new one makes every stored row due again.
+export const BAR_STRUCTURE_VERSION = 1;
+const barLevelsSchema = z.array(z.number().min(-200).max(200));
+export const barStructureSchema = z.object({
+  structure_version: z.literal(BAR_STRUCTURE_VERSION),
+  runs: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive(), z.number().int().positive()])).min(1),
+  kick: barLevelsSchema,
+  kicks: z.array(z.number().int().min(0).max(4)),
+  // Which beats have the hit, as bits. No rule reads it, so bars without it are
+  // as good as any.
+  beatKicks: z.array(z.number().int().min(0).max(15)).optional(),
+  bass: barLevelsSchema,
+  mid: barLevelsSchema,
+  high: barLevelsSchema,
+  level: barLevelsSchema,
+  melody: barLevelsSchema,
+}).refine(({ structure_version: _, runs, ...arrays }) => {
+  const bars = runs.reduce((n, [, , count]) => n + count, 0);
+  return Object.values(arrays).every(a => a === undefined || a.length === bars);
+});
+export type BarStructure = z.infer<typeof barStructureSchema>;
+
 export const beatGridSourceSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   bytes: z.number().int().positive(),
@@ -227,6 +275,8 @@ export function wholeTrackBeatGridSchemaFor(
     beatsMs: z.array(z.number().int().nonnegative()),
     downbeatsMs: z.array(z.number().int().nonnegative()),
     source: beatGridSourceSchema,
+    halfBarDrop: halfBarDropSchema.optional(),
+    kickBeats: kickBeatsSchema.optional(),
   }).refine(grid => {
     const beats = new Set(grid.beatsMs);
     const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
@@ -276,6 +326,9 @@ export const beatGridBackfillBodySchema = z.preprocess(
     refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    // Only the half-bar drop of grids already stored (whole-beat-grid.ts
+    // prepareHalfBarDrop): no grid is measured again. Takes `limit` or `trackIds`.
+    halfBarDropsOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
@@ -616,7 +669,6 @@ export const dbMaintenanceBtreeSchema = z.object({
   fillPct: z.number().min(0).max(100).nullable(),
   overflowPages: z.number().int().min(0),
 });
-export type DbMaintenanceBtree = z.infer<typeof dbMaintenanceBtreeSchema>;
 
 export const dbMaintenanceFlaggedSchema = z.object({
   table: z.string(),
@@ -712,19 +764,6 @@ export const dbMaintenanceVacuumBodySchema = z.object({
 }).strict();
 export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySchema>;
 
-// POST /library/db-maintenance/vacuum-on-restart: 202 when restarting.
-export const dbMaintenanceVacuumResponseSchema = z.object({
-  pending: dbMaintenancePendingSchema,
-  restarting: z.boolean(),
-});
-
-// POST /library/db-maintenance/report: 202, the refresh runs in the background.
-export const dbMaintenanceRefreshResponseSchema = z.object({
-  refreshing: z.literal(true),
-  // false when a refresh was already running (one at a time).
-  started: z.boolean(),
-});
-
 // ─── from controller/src/schemas/dj.ts ───────────────────────────────────
 
 // Shared shapes for the studio's own queue actions (#1622 FR 4) — the block
@@ -735,7 +774,7 @@ export const dbMaintenanceRefreshResponseSchema = z.object({
 // builtin here breaks the mirror. Everything impure — resolving an album id
 // from a track, reading the blocklist, ordering the songs, reading what is on
 // air — lives in broadcast/block-queue.ts, broadcast/skip-policy.ts and
-// routes/dj.ts.
+// routes/dj/.
 
 /** What a block is a block OF. `playlist` (S2) is a Navidrome playlist by
  *  id, queued in its own order or shuffled, up to the same cap. */
@@ -862,7 +901,7 @@ export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
  * The scripted segments `POST /dj/segment` fires on demand, defined once.
- * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * Each one needs a runner (routes/dj/on-air.ts `SEGMENTS`), a public booth label
  * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
  * enum, and all three are typed from this list, so a type added here without
  * one of them does not compile (#2485).
@@ -1625,7 +1664,6 @@ export const publicLyricsPayloadSchema = z.object({
   pending: z.boolean().optional(),
 });
 
-export type PublicLyricLine = z.infer<typeof publicLyricLineSchema>;
 export type PublicLyricsPayload = z.infer<typeof publicLyricsPayloadSchema>;
 
 // ─── from controller/src/schemas/music-source.ts ─────────────────────────
@@ -1723,7 +1761,6 @@ export const musicSelectionPatchSchema = z
     }
   });
 
-export type MusicSelectionPatch = z.infer<typeof musicSelectionPatchSchema>;
 
 /** POST /settings/music-source/test — one draft source. */
 export const musicSourceTestSchema = musicSourceEntrySchema;
@@ -1911,7 +1948,6 @@ export const routerActivityCallSchema = z.object({
   state: z.enum(['pending', 'ok', 'error', 'unsupported']).catch('error'),
 });
 
-export type RouterActivityCall = z.infer<typeof routerActivityCallSchema>;
 
 export const routerActivityRequestSchema = z.object({
   id: z.string(),
@@ -3263,7 +3299,6 @@ export const playlistCursorStoreSchema = z.object({
 });
 
 export type PlaylistCursor = z.output<typeof playlistCursorSchema>;
-export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 
 // ─── from controller/src/schemas/playlist.ts ─────────────────────────────
 
@@ -4121,8 +4156,6 @@ export const listenerDedicationSchema = z.object({
     .max(DEDICATION_TARGET_MAX, `Keep the dedication under ${DEDICATION_TARGET_MAX} characters.`),
   locale: z.enum(['en-US', 'en-IN', 'hi-IN']).default('en-IN'),
 });
-
-export type ListenerDedication = z.infer<typeof listenerDedicationSchema>;
 
 // ─── from controller/src/schemas/schedule.ts ─────────────────────────────
 
@@ -5534,6 +5567,7 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
+  flacTitles: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(
@@ -6782,6 +6816,45 @@ export const SHOW_MIN_TRACK_LENGTH_MAX = 3600;
 export const SHOW_ENERGY = ['low', 'medium', 'high'] as const;
 export const SHOW_VOCALS = ['instrumental', 'vocal'] as const;
 
+// DJ Hot Mix (music/hot-mix-policy.ts owns what the switch does): the show's
+// seams are beat-matched by the controller's planner (music/hot-mix-seam.ts)
+// on a mixer that built its tempo stretch, and the safe transition airs where
+// they cannot be. The step is the widest tempo gap, in %, the planner syncs
+// by moving the incoming track alone; up to twice it the gap is split between
+// the two tracks, past that the seam takes the safe transition. The default
+// is the gap a DJ closes by syncing the incoming track alone. The same step
+// bounds the picks: each track the DJ picks for the show sits at most this far
+// (octave-safe) from its anchor, the curve's tempo where it airs, or the track
+// before it when the show has no curve.
+export const HOT_MIX_STEP_PCT_DEFAULT = 3;
+export const HOT_MIX_STEP_PCT_MIN = 1;
+export const HOT_MIX_STEP_PCT_MAX = 20;
+// The curve: a few (position % of the show's running time, BPM) points.
+export const HOT_MIX_CURVE_POINTS_MAX = 8;
+export const HOT_MIX_BPM_MIN = 40;
+export const HOT_MIX_BPM_MAX = 220;
+export type HotMixCurvePoint = { at: number; bpm: number };
+// `closeRequests` is the block's own toggle, on by default: a listener's ask is
+// a tempo jump or an unmixable pair by nature, so a mixed show starts closed
+// and the operator may open it (util/requests-open.ts).
+// `phraseBars` is how many bars two tracks overlap at a beat mix. `phraseMix`
+// places that overlap on the tracks' measured hard kicks instead of searching
+// for a window (music/phrase-mix-policy.ts), and `preferPhraseReady`
+// (meaningful only with it) offers the DJ the tracks it can place first
+// (music/phrase-ready-policy.ts). A show that turns Hot Mix on gets the whole
+// feature: both are on, and an absent key reads as on. A transition whose
+// tracks have no usable structure is searched for instead.
+// `stemMixes` lets a stem mix join a pair the show can't beat-match, instead of
+// its safe transition (broadcast/regular-stem-mode.ts stemMixesAllowedIn). Off
+// by default and stored only when on, so an earlier block keeps its bytes.
+export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
+export const HOT_MIX_PHRASE_BARS_DEFAULT = 16;
+export type HotMixConfig = {
+  enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
+  phraseBars: number; phraseMix: boolean; preferPhraseReady: boolean;
+  stemMixes?: true;
+};
+
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
 // Era and pre-filled from the title (music/album-kind.ts). Declared here, not
 // there, because a show can leave out whole kinds (`excludedAlbumKinds`) and
@@ -7443,6 +7516,49 @@ function repairShowGeneration(raw: unknown, hasPreparationSkill: boolean): Recor
   };
 }
 
+// A number field the editor may send as a numeric string (<input type=number>).
+const numberLike = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
+
+function orderCurve(points: HotMixCurvePoint[]): HotMixCurvePoint[] {
+  const byAt = new Map<number, number>();
+  for (const p of points) byAt.set(p.at, p.bpm);
+  return [...byAt.entries()].sort((a, b) => a[0] - b[0]).map(([at, bpm]) => ({ at, bpm }));
+}
+
+const isPhraseBars = (v: number): boolean => (HOT_MIX_PHRASE_BARS as readonly number[]).includes(v);
+
+/** The Hot Mix block, repaired: anything malformed reads as off and an
+ *  out-of-bounds or unreadable step or phrase length as the default. Also how the planner
+ *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
+ *  disagree about what a saved show means. */
+export function repairHotMix(raw: unknown): HotMixConfig {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof HotMixConfig]?: unknown };
+  const step = Number(numberLike(rec.maxStepPct));
+  const phraseBars = Number(numberLike(rec.phraseBars));
+  // A curve point out of bounds is dropped, never fatal.
+  const points: HotMixCurvePoint[] = [];
+  if (Array.isArray(rec.curve)) {
+    for (const p of rec.curve) {
+      const at = Number(numberLike((p as { at?: unknown })?.at));
+      const bpm = Number(numberLike((p as { bpm?: unknown })?.bpm));
+      if (!Number.isFinite(at) || at < 0 || at > 100) continue;
+      if (!Number.isFinite(bpm) || bpm < HOT_MIX_BPM_MIN || bpm > HOT_MIX_BPM_MAX) continue;
+      points.push({ at, bpm });
+    }
+  }
+  return {
+    enabled: rec.enabled === true,
+    maxStepPct: rec.maxStepPct != null && Number.isFinite(step) && step >= HOT_MIX_STEP_PCT_MIN && step <= HOT_MIX_STEP_PCT_MAX
+      ? step : HOT_MIX_STEP_PCT_DEFAULT,
+    curve: orderCurve(points).slice(0, HOT_MIX_CURVE_POINTS_MAX),
+    closeRequests: rec.closeRequests !== false,
+    phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
+    phraseMix: rec.phraseMix !== false,
+    preferPhraseReady: rec.preferPhraseReady !== false,
+    ...(rec.stemMixes === true ? { stemMixes: true as const } : {}),
+  };
+}
+
 /**
  * Every per-field repair the load path applies before parsing. `undefined` lets
  * the schema's own default apply; each repair lands on a value the strict path
@@ -7531,7 +7647,7 @@ export function repairShowForLoad(
 
 // Shared skill schema — the operator-editable half of a skill (its SKILL.md
 // frontmatter + brief), executed on BOTH sides. The controller runs it in
-// routes/dj.ts for create, custom-edit, built-in-edit and community-install;
+// routes/dj/skills.ts for create, custom-edit, built-in-edit and community-install;
 // the browser runs the mirrored copy (web/lib/schemas.generated.ts) in the
 // skill editor.
 //
@@ -7579,7 +7695,7 @@ export const SKILL_ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
 // SHAPE ONLY — 5 fields, or 6 with node-cron's optional leading SECONDS field.
 // This file may import only zod, so the per-field range check (`59 * * * *` is
 // shape-valid and `99 * * * *` is not) belongs to node-cron's own validate(),
-// which routes/dj.ts runs at save time and scheduler.ts runs again at
+// which routes/dj/skills.ts runs at save time and scheduler.ts runs again at
 // registration. Both halves are needed and neither is redundant: the route
 // catches what an operator types, the scheduler catches what a hand-edited
 // SKILL.md carries.
@@ -8289,6 +8405,7 @@ export const MIX_DROP_REASONS = [
   'bed',             // an instrumental bed replaced the seam it was chosen for
   'pause-talk',      // a pause-and-talk break replaced the seam it was chosen for
   'jingle-seam',     // a jingle aired between the two tracks; the mixer stood down
+  'hot-mix',         // a DJ Hot Mix seam (beat-matched or safe) owns the seam
 ] as const;
 
 export type MixDropReason = (typeof MIX_DROP_REASONS)[number];
@@ -8307,6 +8424,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'bed': 'Bed took the seam',
   'pause-talk': 'Pause-and-talk break',
   'jingle-seam': 'Jingle in between',
+  'hot-mix': 'Hot Mix seam',
 };
 
 // ---------------------------------------------------------------------------
@@ -8339,8 +8457,6 @@ export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as cons
 export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
 export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
 export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
-export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
-export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
 
 /** The operator's ask on one track, one per side (POST /dj/seam/ask).
  *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
@@ -8362,7 +8478,6 @@ export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
  *  another than the one the entry ask was pressed behind (a move, a remove or
  *  a Play next put it there). */
 export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
-export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
 
 /** An operator ask that lapsed (#2518): which side, what was asked, and why.
  *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
@@ -8381,7 +8496,6 @@ export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
 
 /** Who decides one side of a track's seams: the AI DJ or an operator. */
 export const SEAM_ASKERS = ['dj', 'operator'] as const;
-export type SeamAsker = (typeof SEAM_ASKERS)[number];
 export const seamAskedBySchema = z.object({
   entry: z.enum(SEAM_ASKERS).optional(),
   exit: z.enum(SEAM_ASKERS).optional(),
@@ -8749,7 +8863,6 @@ export const seamReadSchema = z.object({
   fade: fadeStateSchema.optional(),
 });
 
-export type SeamDrop = z.infer<typeof seamDropSchema>;
 export type SeamItem = z.infer<typeof seamItemSchema>;
 export type SeamMarkers = z.infer<typeof seamMarkersSchema>;
 export type SeamRead = z.infer<typeof seamReadSchema>;

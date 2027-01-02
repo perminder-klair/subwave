@@ -23,7 +23,7 @@ export const TEMPO_MATCH_MAX_SHARE = 0.06;
 // rest is 15-20 ms, where two kicks start to be heard as two (#2636). A window
 // that strays further is not one steady tempo (a live drummer, a tempo change,
 // a misread beat), and one stretch cannot lock it.
-export const BEAT_LINE_MAX_OFF_MS = 30;
+const BEAT_LINE_MAX_OFF_MS = 30;
 
 // The clip opens over the outgoing track's own last 0.3 s (stem-seam.ts), so
 // it plays that audio untouched, then a short splice into the stretched stems.

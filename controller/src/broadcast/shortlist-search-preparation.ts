@@ -128,7 +128,7 @@ export function createShortlistSearchPreparation({ file, generate, verify, now =
   return { ensure };
 }
 
-export const shortlistSearchPreparation = createShortlistSearchPreparation({
+const shortlistSearchPreparation = createShortlistSearchPreparation({
   file: `${config.stateDir}/shortlist-search-preparations.json`,
   generate: (prompt, signal) => djObject({
     system: instruction('picker', 'shortlist-search-preparation'), prompt,

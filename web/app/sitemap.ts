@@ -44,6 +44,7 @@ const ROUTES = [
   '/setup/macos',
   '/setup/windows',
   '/setup/linux',
+  '/setup/omarchy',
   '/setup/manual',
   '/setup/development',
   '/setup/unraid',

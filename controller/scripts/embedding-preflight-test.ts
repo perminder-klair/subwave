@@ -141,7 +141,7 @@ console.log('\n[3b] openrouter builds an embedding model (offline, #522)');
 console.log('\n[4] library-db honours the stored dim');
 // Seed a 768-d DB the way the tagger would.
 await db.open({ embeddingDim: 768, reseed: false });
-db.setEmbeddingMeta('ollama:nomic-embed-text', 768);
+db.setEmbeddingMeta('ollama:nomic-embed-text', 768, null, 1);
 db.upsertTrackMeta('t1', { title: 'x', artist: 'y' });
 db.upsertTrackVector('t1', new Array(768).fill(0.01), db.resolvedEraYearForTrack('t1'));
 ok('seed: 768-d vector accepted', true);
@@ -181,7 +181,7 @@ if (db.isOpen()) db.close();
 
 // 3c. Tagger opens with a changed dim WITH --reseed → rebuild at the new dim.
 await db.open({ embeddingDim: 1536, reseed: true });
-db.setEmbeddingMeta('other:model-1536', 1536);
+db.setEmbeddingMeta('other:model-1536', 1536, null, 1);
 let accepted1536 = false;
 try {
   db.upsertTrackVector('t1', new Array(1536).fill(0.03), db.resolvedEraYearForTrack('t1'));

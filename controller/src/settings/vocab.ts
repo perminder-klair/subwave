@@ -24,7 +24,6 @@ import {
   DJ_PROMPT_NAME_MAX as DJ_PROMPT_NAME_MAX_VALUE,
   DJ_PROMPT_TEXT_MAX as DJ_PROMPT_TEXT_MAX_VALUE,
   DJ_PROMPT_TEXT_MIN as DJ_PROMPT_TEXT_MIN_VALUE,
-  PERSONA_AVATAR_FILENAME_RE,
   PERSONA_DIAL_NEUTRAL,
   PERSONA_FREQUENCIES,
   PERSONA_LIMIT as PERSONA_LIMIT_VALUE,
@@ -41,7 +40,6 @@ import {
   GEMINI_TTS_MODELS as GEMINI_TTS_MODEL_VALUES,
   GEMINI_TTS_VOICES as GEMINI_TTS_VOICE_VALUES,
   TTS_SPEED_DEFAULT as TTS_SPEED_DEFAULT_VALUE,
-  clampPersonaDial,
   clampEffectiveTtsSpeed as clampEffectiveTtsSpeedFn,
   clampTtsGain as clampTtsGainFn,
   clampTtsSpeed as clampTtsSpeedFn,
@@ -64,6 +62,7 @@ import { EMBEDDING_PROVIDER_IDS, LLM_PROVIDER_IDS } from '../schemas/providers.j
 import { REASONING_EFFORTS, isReasoningEffort } from '../schemas/reasoning.js';
 import { MODEL_ID_MAX, validateCallModels } from '../schemas/llm-call-models.js';
 import { validateLlmBodyParams } from './compat-params.js';
+import { normalizeCorrectionLanguage, validateCorrectionLanguageStrict } from '../audio/correction-language.js';
 
 export { normalizeGeminiSafety } from '../schemas/settings.js';
 
@@ -124,10 +123,6 @@ const TONE_DIAL_PHRASES: Record<string, { low: string; high: string }> = {
     high: 'Be warm and earnest; speak to the listener like a friend.',
   },
 };
-
-// Integer 0-10, neutral when unparseable. One chokepoint for normalizePersona,
-// the seed roster and the admin form.
-export const normalizeDial = clampPersonaDial;
 
 // Returns '' when every dial sits in the neutral band, so renderDjPrompt
 // appends nothing. Pinned in controller/scripts/llm-pure.test.ts.
@@ -195,10 +190,16 @@ export const TTS_CORRECTIONS_LIMIT = 500;
 const TTS_CORRECTION_FROM_MAX = 80;
 const TTS_CORRECTION_TO_MAX = 160;
 
-// Lenient: never throws, drops malformed entries.
-export function normalizeTtsCorrections(raw: any): Array<{ from: string; to: string }> {
+// A rule's optional `language` (audio/correction-language.ts): absent applies
+// to every line, so a list saved before the field loads and saves unchanged.
+export type TtsCorrection = { from: string; to: string; language?: string };
+
+// Lenient: never throws, drops malformed entries. A language the matcher cannot
+// place is kept as written (it matches no line), never dropped: dropping it
+// would widen the rule to every language.
+export function normalizeTtsCorrections(raw: any): TtsCorrection[] {
   if (!Array.isArray(raw)) return [];
-  const out: Array<{ from: string; to: string }> = [];
+  const out: TtsCorrection[] = [];
   for (const item of raw) {
     if (out.length >= TTS_CORRECTIONS_LIMIT) break;
     if (!item || typeof item !== 'object') continue;
@@ -209,13 +210,16 @@ export function normalizeTtsCorrections(raw: any): Array<{ from: string; to: str
     const to = typeof item.to === 'string'
       ? item.to.trim().slice(0, TTS_CORRECTION_TO_MAX)
       : '';
-    out.push({ from, to });
+    const language = normalizeCorrectionLanguage(item.language);
+    out.push(language ? { from, to, language } : { from, to });
   }
   return out;
 }
 
-// Strict: whole-array replace, indexed throws, unknown keys stripped.
-export function validateTtsCorrectionsStrict(raw: any): Array<{ from: string; to: string }> {
+// Strict: whole-array replace, indexed throws, unknown keys stripped. A
+// language is stored as its code ("Greek" → "el"); one the station cannot
+// recognise is refused.
+export function validateTtsCorrectionsStrict(raw: any): TtsCorrection[] {
   if (!Array.isArray(raw)) throw new Error('tts.corrections must be an array');
   if (raw.length > TTS_CORRECTIONS_LIMIT) {
     throw new Error(`tts.corrections must be at most ${TTS_CORRECTIONS_LIMIT} entries`);
@@ -232,7 +236,8 @@ export function validateTtsCorrectionsStrict(raw: any): Array<{ from: string; to
     if (to.length > TTS_CORRECTION_TO_MAX) {
       throw new Error(`tts.corrections[${i}].to must be at most ${TTS_CORRECTION_TO_MAX} chars`);
     }
-    return { from, to };
+    const language = validateCorrectionLanguageStrict(item.language, `tts.corrections[${i}]`);
+    return language ? { from, to, language } : { from, to };
   });
 }
 
@@ -856,9 +861,6 @@ export const CHATTERBOX_VOICE_RE = TTS_CHATTERBOX_VOICE_RE;
 // rest of the controller imports, mirroring TTS_CLOUD_PROVIDERS above.
 export const GEMINI_TTS_MODELS: readonly string[] = GEMINI_TTS_MODEL_VALUES;
 export const GEMINI_TTS_VOICES: readonly string[] = GEMINI_TTS_VOICE_VALUES;
-// `<personaId>.(png|jpg|jpeg|webp)`. The id segment reuses SHOW_ID_RE so an avatar
-// field can never name a basename outside persona-avatars. Empty = no avatar.
-export const AVATAR_FILENAME_RE = PERSONA_AVATAR_FILENAME_RE;
 // Skill slugs. The skills registry owns which slugs exist; settings only checks
 // the shape, aliasing the shared skill schema's pattern (skills/loader.ts's
 // SLUG_RE is the third name for it) so the three cannot disagree.

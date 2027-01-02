@@ -1,7 +1,4 @@
 import type { AlexaLocale } from './experience.js';
-import { cleanDedicationTarget as cleanTarget } from '../util/request-guard.js';
-
-export const cleanDedicationTarget = cleanTarget;
 
 function normalizeSongPhrase(value: string): string {
   return value.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

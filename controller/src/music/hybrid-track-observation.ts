@@ -39,7 +39,10 @@ export function observeHybridTrack(input: TrackObservation) {
   if (sections.length < 2 || 3 * sections.filter(([b, g]) => g > b).length < 2 * sections.length) {
     return keep('insufficient-support')
   }
-  const token = createHash('sha256').update(JSON.stringify(input)).digest('hex')
+  // The drop and the kicks (whole-beat-grid.ts, THE HALF-BAR DROP) are added to a
+  // stored grid without touching a beat, so they never make a suggestion stale.
+  const timing = { ...(input.grid as object), halfBarDrop: undefined, kickBeats: undefined }
+  const token = createHash('sha256').update(JSON.stringify({ ...input, grid: timing })).digest('hex')
   return { bpm: fit.bpm, reason: 'observed', revision: input.revision, token: token as string | null }
 }
 

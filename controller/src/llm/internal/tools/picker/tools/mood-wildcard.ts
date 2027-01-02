@@ -20,7 +20,7 @@ export default definePickerTool({
           .filter(([mood, count]) => Number(count) > 0 && !excluded.has(mood.toLowerCase())).map(([mood]) => mood));
         if (!choices.length) return emptyResult(0, 'no other covered moods — choose another discovery source');
         const rows = library.songsByMood(choices[0]);
-        const out = collect(rows, 3);
+        const out = await collect(rows, 3);
         return out.length ? out : emptyResult(rows.length, 'the alternative mood has no fresh eligible tracks — choose another discovery source');
       } catch (err) { return { error: (err as Error).message }; }
     },

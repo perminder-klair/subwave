@@ -633,23 +633,6 @@ function requestCandidateArtistSimilarity(want: unknown, song: RequestSong): num
     credits.reduce((inner, credit) => Math.max(inner, actNameSimilarity(value, credit)), 0)), 0);
 }
 
-export function requestArtistSimilarity(want: unknown, song: RequestSong): number {
-  const wanted = String(want ?? '');
-  if (!requestName(wanted)) return 1;
-  const credits = [song.artist, ...(Array.isArray(song.artists) ? song.artists.map(a => (a as { name?: string })?.name) : [])]
-    .filter(Boolean) as string[];
-  return credits.reduce((best, credit) => {
-    const requested = artistIdentityVariants(wanted, credit);
-    const variants = artistIdentityVariants(credit, wanted);
-    const score = requested.reduce((inner, value) => {
-      const valueScore = variants.reduce((variantBest, candidate) =>
-        Math.max(variantBest, requestTextSimilarity(value, candidate)), 0);
-      return Math.max(inner, valueScore);
-    }, 0);
-    return Math.max(best, score);
-  }, 0);
-}
-
 export function requestedTitle(match: RequestMatch, text?: string): string | null {
   if (match.title?.trim()) return match.title.trim();
   if (match.album) return null;

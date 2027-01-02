@@ -106,6 +106,9 @@ export const DEFAULTS = {
     opusEnabled: false,
     opusBitrate: 96,
     flacEnabled: false,
+    // Song titles inside the FLAC stream. Each one starts a new Ogg section, and
+    // a player that can't follow one stops or reconnects there (VLC 3).
+    flacTitles: true,
     aacEnabled: false,
     aacBitrate: 192,
     bitrate: 192,

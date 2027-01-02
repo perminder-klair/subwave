@@ -40,6 +40,9 @@ const { publicQueueState } = await import('../src/util/public-feed.js');
 const { stationModeViewSchema, stationModePublicSchema } = await import('../src/schemas/station-mode.js');
 const { operatorOnAir } = await import('../src/middleware/operator-on-air.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
+const { router: djOnAirRouter } = await import('../src/routes/dj/on-air.js');
+const { router: djQueueRouter } = await import('../src/routes/dj/queue.js');
+const { router: djSkillsRouter } = await import('../src/routes/dj/skills.js');
 const { router: jinglesRouter } = await import('../src/routes/jingles.js');
 const { router: sfxRouter } = await import('../src/routes/sfx.js');
 const { router: steerRouter } = await import('../src/routes/steer.js');
@@ -284,7 +287,7 @@ test('every on-air write route carries the reset, and no read does', () => {
       key: `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`,
       resets: l.route.stack.some((s: any) => s.handle === operatorOnAir),
     }));
-  const all = [djRouter, jinglesRouter, sfxRouter, steerRouter, showsRouter].flatMap(routes);
+  const all = [djOnAirRouter, djQueueRouter, djSkillsRouter, jinglesRouter, sfxRouter, steerRouter, showsRouter].flatMap(routes);
   const resetting = all.filter((r) => r.resets).map((r) => r.key).sort();
   assert.deepEqual(resetting, [
     'DELETE /dj/drop/:id',

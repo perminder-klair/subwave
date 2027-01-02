@@ -9,6 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
     "test": "tsx --test scripts/*.test.ts",
     "embed-assets": "tsx scripts/embed-assets.ts",
     "patch-clack": "node scripts/patch-clack.mjs",

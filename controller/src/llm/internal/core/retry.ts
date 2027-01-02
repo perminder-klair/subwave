@@ -7,10 +7,6 @@ import { throwIfCancelled } from './generation.js';
 import { shouldFailoverRefusal } from './retry-policy.js';
 import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS, markFirstAnswerCut } from './pure.js';
 
-// retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
-// needs them too); re-exported here for existing callers.
-export { retryAfterMs } from './pure.js';
-
 // Retry transient upstream failures (gateway timeouts, dropped sockets). Local
 // Ollama — and anything proxying it — produces occasional 502/503/504 and TCP
 // resets, especially on slow models with fat prompts. Without retry, one blip

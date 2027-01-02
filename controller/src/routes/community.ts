@@ -1,6 +1,6 @@
 // Admin-gated health/control surface for the live community catalog fetched
 // from the `community` repo (see community/registry.ts). Browse + install live
-// with their domains (routes/dj.ts, personas.ts, shows.ts).
+// with their domains (routes/dj/skills.ts, personas.ts, shows.ts).
 
 import express from 'express';
 import { requireAdmin } from '../middleware/auth.js';

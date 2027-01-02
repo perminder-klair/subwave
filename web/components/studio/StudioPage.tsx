@@ -295,7 +295,7 @@ export default function StudioPage() {
                 <p className={d.small}>
                   For macOS, Windows and Linux, checked most on macOS. Pairing, the station mode, the
                   live mic and the public address need station 1.36 or newer. Starting a station on
-                  this computer works on macOS, and on Linux with Docker.
+                  this computer works on macOS, on Linux with QEMU and on Windows with WSL.
                 </p>
               </div>
               <img

@@ -20,7 +20,7 @@ await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/now-playing`;
 const auth = { Authorization: 'Basic ' + Buffer.from('desk-test:desk-test-password').toString('base64') };
 const routes = ['waveform-peaks?id=a', 'visual-events?id=a', 'stem-mix-peaks?clip=x',
-  ...['stem-beats-preview', 'stem-beats-preview-peaks', 'stem-blend-preview', 'stem-blend-preview-peaks']
+  ...['stem-beats-preview-peaks', 'stem-blend-preview-peaks']
     .map(r => r + '?outgoingId=a&incomingId=b&role=outgoing&stem=drums')];
 const get = (route: string, authorized = true) => fetch(base + '/' + route, { headers: authorized ? auth : {} });
 after(async () => {

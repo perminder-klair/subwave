@@ -8,7 +8,6 @@ at `eb79ea7` (2026-12-16), MIT (`LICENSE`). Only the files SUB/WAVE uses are her
 | --- | --- |
 | `glass-layer.tsx`, used directly | Glass skin lens and dock, the admin rail's tuning-dial loupe (`components/admin/StationSwitcher.tsx`), the grip on the Mixing Desk's playhead (`mixing-desk/PlayheadGrip.tsx`), the top bar's on-air bead (`AdminShell.tsx`) |
 | `glass-button.tsx` | Glass skin request |
-| `glass-button-group.tsx` (+ `glass-popup.tsx`) | nothing now: the Glass skin's dock is its own host, since the group takes no `backdrop` |
 | `controls/RangeSlider.tsx` (+ `controls/**`, `glass-counter.tsx`) | Glass skin volume |
 | `glass-badge.tsx` | Glass skin on-air badge |
 | `glass-slide-to-confirm.tsx` | `V3AlertDialog`'s `slideToConfirm` (on-air confirms) |

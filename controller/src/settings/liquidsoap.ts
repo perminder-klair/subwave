@@ -27,6 +27,7 @@ export const LIQ_ARCHIVE_BITRATE_PATH = `${STATE_DIR}/liquidsoap_archive_bitrate
 export const LIQ_OPUS_ENABLED_PATH = `${STATE_DIR}/liquidsoap_opus_enabled.txt`;
 const LIQ_OPUS_BITRATE_PATH = `${STATE_DIR}/liquidsoap_opus_bitrate.txt`;
 const LIQ_FLAC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_flac_enabled.txt`;
+const LIQ_FLAC_TITLES_PATH = `${STATE_DIR}/liquidsoap_flac_titles.txt`;
 const LIQ_AAC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_aac_enabled.txt`;
 const LIQ_AAC_BITRATE_PATH = `${STATE_DIR}/liquidsoap_aac_bitrate.txt`;
 export const LIQ_STREAM_BITRATE_PATH = `${STATE_DIR}/liquidsoap_stream_bitrate.txt`;
@@ -70,7 +71,7 @@ export async function micPassword(): Promise<string> {
 // the per-mount <authentication type="url"> blocks into icecast.xml.
 export const ICECAST_LISTENER_AUTH_PATH = `${STATE_DIR}/icecast_listener_auth.txt`;
 
-// The six listener-mount files, as the encoders must get them: the saved
+// The seven listener-mount files, as the encoders must get them: the saved
 // stream settings through a hosted station's bitrate ceiling. The archive is a
 // local recording, not served to listeners, so it isn't capped. One list for
 // the save below and the boot reconcile after it, so the two can't disagree.
@@ -80,6 +81,7 @@ function streamMountFiles(saved): [path: string, contents: string][] {
     [LIQ_OPUS_ENABLED_PATH, stream.opusEnabled ? 'true' : 'false'],
     [LIQ_OPUS_BITRATE_PATH, String(stream.opusBitrate)],
     [LIQ_FLAC_ENABLED_PATH, stream.flacEnabled ? 'true' : 'false'],
+    [LIQ_FLAC_TITLES_PATH, stream.flacTitles ? 'true' : 'false'],
     [LIQ_AAC_ENABLED_PATH, stream.aacEnabled ? 'true' : 'false'],
     [LIQ_AAC_BITRATE_PATH, String(stream.aacBitrate)],
     [LIQ_STREAM_BITRATE_PATH, String(stream.bitrate)],
@@ -91,7 +93,7 @@ function streamMountFiles(saved): [path: string, contents: string][] {
 // env, so it changes with no save to write it: a lowered ceiling must not leave
 // 320 kbps and FLAC on disk, nor a raised one the old cap. Self-hosted, the
 // files only disagree after a hand edit of settings.json, which this now
-// carries through as a save would. These six only: the jingle ratio keeps its
+// carries through as a save would. These seven only: the jingle ratio keeps its
 // only-if-missing rule (broadcast/jingle-rotate.ts says why). The mixer reads
 // them at its next start. Returns the basenames it rewrote.
 export async function reconcileStreamMountFiles(s): Promise<string[]> {
@@ -104,6 +106,8 @@ export async function reconcileStreamMountFiles(s): Promise<string[]> {
       onDisk = null;
     }
     if (onDisk === contents) continue;
+    // A station from before the setting: no file already means titles on.
+    if (path === LIQ_FLAC_TITLES_PATH && onDisk === null && contents === 'true') continue;
     await writeFile(path, contents);
     rewrote.push(basename(path));
   }

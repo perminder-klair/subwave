@@ -29,6 +29,7 @@ import { albumKeyFor } from '../music/album-facts.js';
 import { unairedFlag } from '../music/airing.js';
 import { mixScorer, whyOf, type Fit, type MixScore } from '../music/mix-fit.js';
 import { seamKeys } from '../music/mix.js';
+import { hotMixOf, hotMixRankTarget } from '../music/hot-mix-policy.js';
 import { nextTrackReasons, whyLine, type NextTrackReason } from '../music/next-track-reasons.js';
 import { RecordingSet } from '../music/recording-dedupe.js';
 import { artistRootKey, type CandidateLike } from '../music/recency.js';
@@ -42,7 +43,7 @@ import { showPreparation } from './show-preparation.js';
 import type { SessionContext } from './session.js';
 
 export const NEXT_TRACKS_DEFAULT_LIMIT = 3;
-export const NEXT_TRACKS_MAX_LIMIT = 12;
+const NEXT_TRACKS_MAX_LIMIT = 12;
 
 const KEEP_MS = 10 * 60_000;
 // A short list is as likely a music server that didn't answer as a small
@@ -114,12 +115,13 @@ async function scopeAfter(queue: any, tail: any, showAt: Date | null) {
   return { context, scope, activeShow };
 }
 
-/** Scores a track as the one after `tail`, with the tempo and keys it was judged on. */
-function mixAfter(tail: any) {
-  const cur = library.bpmKeyFor(tail, 'tail');
+/** Scores a track as the one after `tail`, with the tempo and keys it was judged
+ *  on. `hotMix`: the show has DJ Hot Mix, whose picks go by the measured grids. */
+function mixAfter(tail: any, hotMix: boolean) {
+  const cur = library.pickAnalysis(tail, library.bpmKeyFor(tail, 'tail'), hotMix);
   const score = mixScorer(cur);
   return (track: any): { bpm: number | null; mix: MixScore | null } => {
-    const next = library.bpmKeyFor(track, 'head');
+    const next = library.pickAnalysis(track, library.bpmKeyFor(track, 'head'), hotMix);
     return { bpm: next.bpm, mix: score?.(next.bpm, seamKeys(cur, next).to) ?? null };
   };
 }
@@ -143,12 +145,14 @@ async function shortlistAfter(queue: any, tail: any, showAt: Date | null, timeou
     dominantMood: context.dominantMood,
     recentArtistRoots: queue.neighbourArtistRoots(llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW),
     rotationSeed: Math.floor(Math.random() * 0x100000000),
-    transitionTarget: library.bpmKeyFor(tail, 'tail'),
+    // In a DJ Hot Mix show, the tempo a pick aims at there: the curve's, else the
+    // tail's measured grid. Any other show, the tail's own analysis.
+    transitionTarget: hotMixRankTarget(scope.tempoWindow, library.pickAnalysis(tail, library.bpmKeyFor(tail, 'tail'), !!scope.tempoWindow)),
   }, new CandidateOffers(), { sourceTimeoutMs: SOURCE_TIMEOUT_MS, signal });
 
   // A track with a key and no tempo still scores on its key in the shortlist's
   // order, but shows no fit, so it goes below every row that shows one.
-  const after = mixAfter(tail);
+  const after = mixAfter(tail, !!scope.tempoWindow);
   const cooled = offRecentAlbums(candidates, queue).map(track => ({ track, fits: after(track).mix !== null }));
   const ranked = [...cooled.filter(c => c.fits), ...cooled.filter(c => !c.fits)].map(c => c.track);
   // An episode or a strict playlist may be one artist by design.
@@ -193,12 +197,12 @@ function foundFor(key: string, work: () => Promise<Built['found']>): Promise<Bui
   return mine.work;
 }
 
-function rowsFrom(built: Built, tail: any, queue: any, limit: number): NextTrackRow[] {
+function rowsFrom(built: Built, tail: any, queue: any, limit: number, hotMix: boolean): NextTrackRow[] {
   const now = Date.now();
   const inQueue: Set<string> = queue.queuedIds();
   const playedSince: Set<string> = queue.recentlyPlayed((now - built.at) / 3_600_000).ids;
   const sourceOf = new Map(built.found.map(f => [f.id, f.source]));
-  const after = mixAfter(tail);
+  const after = mixAfter(tail, hotMix);
   const aired = library.lastAiredInfo();
 
   const list = new RecordingSet<NextTrackRow>();
@@ -241,7 +245,7 @@ export async function nextTracks(
   const key = JSON.stringify([tail.id, show, episode]);
   const built = await foundFor(key, () => shortlistAfter(queue, tail, showAt, timeoutMs));
 
-  const rows = rowsFrom(built, tail, queue, Math.min(Math.max(limit, 1), NEXT_TRACKS_MAX_LIMIT));
+  const rows = rowsFrom(built, tail, queue, Math.min(Math.max(limit, 1), NEXT_TRACKS_MAX_LIMIT), hotMixOf(show) !== null);
   return {
     status: rows.length ? 'ready' : 'nothing',
     after: {

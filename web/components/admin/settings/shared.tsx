@@ -316,6 +316,7 @@ export interface StreamForm {
   opusEnabled: boolean;
   opusBitrate: string;
   flacEnabled: boolean;
+  flacTitles: boolean;
   aacEnabled: boolean;
   aacBitrate: string;
   bitrate: string;
@@ -520,6 +521,7 @@ export interface SettingsData {
       opusEnabled?: boolean;
       opusBitrate?: number;
       flacEnabled?: boolean;
+      flacTitles?: boolean;
       aacEnabled?: boolean;
       aacBitrate?: number;
       bitrate?: number;
@@ -840,12 +842,11 @@ interface SectionHeaderProps {
   metrics?: MetricSpec[];
   manualHref?: string;
   manualLabel?: ReactNode;
-  actions?: ReactNode;
 }
 
-export function SectionHeader({ eyebrow, title, sub, metrics, manualHref, manualLabel, actions }: SectionHeaderProps) {
+export function SectionHeader({ eyebrow, title, sub, metrics, manualHref, manualLabel }: SectionHeaderProps) {
   const hasMetrics = !!(metrics && metrics.length > 0);
-  const hasBar = hasMetrics || !!manualHref || !!actions;
+  const hasBar = hasMetrics || !!manualHref;
   return (
     <section className="card">
       <div className={cn('p-4', hasBar && 'border-b border-ink')}>
@@ -856,21 +857,11 @@ export function SectionHeader({ eyebrow, title, sub, metrics, manualHref, manual
         <div className="mt-1.5 max-w-[600px] text-[14px] leading-[1.55] text-muted">
           {sub}
         </div>
-        {manualHref && !hasBar && (
-          <a
-            href={manualHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-2 inline-block text-[12px] font-bold text-vermilion underline decoration-[1.5px] underline-offset-2"
-          >
-            {manualLabel || 'Read this in the manual'} ↗
-          </a>
-        )}
       </div>
       {hasBar && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 bg-bar p-3.5">
           {metrics?.map((met, i) => <Metric key={i} n={met.n} l={met.l} accent={met.accent} />)}
-          {(manualHref || actions) && (
+          {manualHref && (
             <div className="ml-auto flex items-center gap-3">
               {manualHref && (
                 <a
@@ -882,7 +873,6 @@ export function SectionHeader({ eyebrow, title, sub, metrics, manualHref, manual
                   {manualLabel || 'Read this in the manual'} ↗
                 </a>
               )}
-              {actions}
             </div>
           )}
         </div>

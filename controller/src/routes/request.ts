@@ -198,23 +198,6 @@ export interface ListenerRequestStatus {
   reminder?: RequestReminder | null;
 }
 
-export type PublicListenerRequestStatus = Omit<ListenerRequestStatus, 'reminder'> & {
-  reminder?: Omit<RequestReminder, 'alertToken'> | null;
-};
-
-export function publicListenerRequestStatus(status: ListenerRequestStatus): PublicListenerRequestStatus {
-  const { reminder, ...withoutReminder } = status;
-  return {
-    ...withoutReminder,
-    reminder: reminder ? {
-      createdAt: reminder.createdAt,
-      triggerAt: reminder.triggerAt,
-      forecastSeconds: reminder.forecastSeconds,
-      leadSeconds: reminder.leadSeconds,
-    } : reminder,
-  };
-}
-
 // settings.requests.onePendingPerIp: an IP's previous request must resolve AND
 // leave the upcoming queue before the next is accepted. A request currently on
 // air has already left the waiting line and does not block the next request.

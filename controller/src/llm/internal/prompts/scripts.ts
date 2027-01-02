@@ -374,7 +374,7 @@ export async function generateAdLib({ instruction, context = null, recap = null,
     kind: 'generateAdLib',
     speaker: settings.getEffectivePersona(),
     // A presenter the operator's own instruction names is the operator's
-    // choice (routes/dj.ts hands the gate the same instruction).
+    // choice (routes/dj/on-air.ts hands the gate the same instruction).
     suppliedNames: clipped ? [clipped] : [],
   });
 }

@@ -794,3 +794,13 @@ test('one automatic increase can be undone without the rest of its scan', async 
   assert.equal(review.undoBpmScan(job.batch), 1);
   assert.deepEqual(readTrack('other-of'), basicReading);
 });
+
+test('a drop and kicks added to the stored grid leave a preview current', async () => {
+  addBasic('dropped', 105);
+  addGrid('dropped');
+  await run('preview', ['dropped']);
+  sql.exec(`UPDATE whole_track_beat_grids SET grid_json=json_set(grid_json,
+    '$.halfBarDrop', json('{"beatMs":64000,"jumpDb":20}'),
+    '$.kickBeats', json('{"anchorMs":0,"periodUs":500000,"hits":"1111"}')) WHERE track_id='dropped'`);
+  assert.equal((await guarded(['dropped'])).applied, 1);
+});

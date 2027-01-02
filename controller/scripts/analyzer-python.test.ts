@@ -29,6 +29,8 @@ const SUITES = [
   'idle_release_test.py', // idle model release + heavy clock (#1099/#1204)
   'vocal_gate_test.py', // vocal-stem gate thresholds (#1125) + DEMUCS_OVERLAP + DEMUCS_MODEL; case 7 needs torch, skips here
   'test_chatterbox_chunk.py', // chatterbox chunk_text (#1130)
+  'test_voice_level.py', // the on-air leveller both heavy-engine workers use
+  'pocket_tts_runtime_test.py', // PocketTTS language-model cache (#2667)
   'tts_heavy_idle_test.py', // tts-heavy idle unload + cold-engine health (#1579)
   'analyzer_noise_test.py', // decode-noise filter + capability loss (#1300)
   'analyzer_silence_test.py', // edge dead-air measurement (silence trim)
@@ -47,6 +49,9 @@ const SUITES = [
   'analyzer_device_test.py', // cuda self-test + cpu fallback (#2280)
   'pick_window_cache_test.py', // retained window identity and pick-time CPU selection
   'stem_beats_cues_test.py', // Stem Beats cue fitting, window extraction and renders; skips without librosa/soundfile
+  'analyzer_half_bar_drop_test.py', // the half-bar drop on a whole-track grid's line, no inference; skips without scipy/ffmpeg
+  'analyzer_kick_beats_test.py', // the kicks on a whole-track grid's line, asked with the drop; skips without scipy/ffmpeg
+  'analyzer_bar_structure_test.py', // kick, bass, mids and level per bar on a trusted bar line, no inference; skips without scipy/ffmpeg
 ];
 
 const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });

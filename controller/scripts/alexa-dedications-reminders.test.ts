@@ -8,8 +8,7 @@ import type { RequestEnvelope } from 'ask-sdk-model';
 process.env.STATE_DIR = mkdtempSync(join(tmpdir(), 'subwave-alexa-dedications-'));
 process.env.SITE_URL = 'https://radio.example';
 
-const { createAlexaSkill } = await import('../src/routes/alexa.js');
-const { publicListenerRequestStatus } = await import('../src/routes/request.js');
+const { createAlexaSkill } = await import('../src/alexa/skill.js');
 
 const skillId = 'amzn1.ask.skill.11111111-1111-4111-8111-111111111111';
 
@@ -570,27 +569,4 @@ test('RequestReminderIntent refuses unknown or out-of-window estimates', async (
     }),
   }).invoke(intent('RequestReminderIntent', {}, {}, 'hi-IN'));
   assert.match((response.response as any).outputSpeech.ssml, /भरोसेमंद अनुमान/);
-});
-
-test('public request status omits the external Alexa reminder token', () => {
-  const status = publicListenerRequestStatus({
-    status: 'resolved',
-    success: true,
-    requestId: 'request-public',
-    phase: 'queued',
-    reminder: {
-      alertToken: 'secret-alert-token',
-      createdAt: 1,
-      triggerAt: 2,
-      forecastSeconds: 180,
-      leadSeconds: 60,
-    },
-  });
-  assert.deepEqual(status.reminder, {
-    createdAt: 1,
-    triggerAt: 2,
-    forecastSeconds: 180,
-    leadSeconds: 60,
-  });
-  assert.equal('alertToken' in (status.reminder || {}), false);
 });

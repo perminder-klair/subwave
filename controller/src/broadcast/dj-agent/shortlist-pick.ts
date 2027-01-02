@@ -153,7 +153,7 @@ export function shortlistReasonForLeanings(
   return usableSelectionReason('', song, language);
 }
 
-export function shortlistPickSchema(ids: string[]) {
+export function shortlistPickSchema(ids: string[], show?: unknown) {
   if (!ids.length) throw new Error('cannot select from an empty Track Shortlist');
   // A plain string, NOT z.enum(ids), for the pool picker's reason (#939): the
   // forced-tool object strategy (ollama, openai-compatible, locca) does not
@@ -163,7 +163,7 @@ export function shortlistPickSchema(ids: string[]) {
   // failure on the breaker every route shares. Membership is checked at the
   // call site: exact match, then nearestId, then a corrective re-pick.
   const id = z.string().describe('the exact id of one track in the supplied Track Shortlist');
-  return modelTolerant(pickSchemaBase().omit({ reason: true, usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
+  return modelTolerant(pickSchemaBase(show).omit({ reason: true, usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
     id,
     musicalReason: z.string().trim().min(16).max(180).describe('one natural, specific musical clause about the selected track, beginning with "its" or "it". Do not name the artist, title, DJ, shortlist, candidates, queue, metadata or Musical Leanings; the controller adds verified identity.'),
   }), { objectFallbacks: { musicalReason: MUSICAL_REASON_UNAVAILABLE } });
@@ -177,8 +177,8 @@ export function shortlistCandidateForPick(candidate: PickerCandidate): Record<st
   const {
     id, title, artist, album, year, genre, moods, energy, instrumental,
     bpm, key, pace, sections, similarity, unaired, duration_sec, intro_ms, play_count, last_played_days_ago,
-    artist_play_count, artist_last_played_days_ago,
-  } = candidate;
+    artist_play_count, artist_last_played_days_ago, phrase_ready,
+  } = candidate as PickerCandidate & { phrase_ready?: unknown };
   // Zero is a measured immediate start; absent/invalid measurements are unknown.
   const introMs = typeof intro_ms === 'number' && Number.isFinite(intro_ms) && intro_ms >= 0 ? intro_ms : undefined;
   return Object.fromEntries(Object.entries({
@@ -187,6 +187,9 @@ export function shortlistCandidateForPick(candidate: PickerCandidate): Record<st
     intro_ms: introMs,
     artist_play_count, artist_last_played_days_ago,
     source: candidate.shortlistSources?.[0],
+    // A Hot Mix show's phrase-ready flag (music/phrase-ready-policy.ts): only
+    // ever true, absent everywhere else.
+    phrase_ready: phrase_ready === true ? true : undefined,
   }).filter(([, value]) => value !== undefined && value !== null));
 }
 
@@ -299,7 +302,7 @@ export async function djPick({
     // The operator's steer, judged at the pick's look-ahead instant like the
     // show it follows, and kept out of the system prompt like the agent does.
     prompt: shortlistPickPrompt(candidates, context, { showOnAir: !!settings.resolveActiveShow(showAt ?? undefined) }) + steerClause(settings.activeSteer((showAt ?? new Date()).getTime())?.prompt),
-    schema: shortlistPickSchema(ids),
+    schema: shortlistPickSchema(ids, settings.resolvePickShow(showAt ?? new Date())),
     temperature: 0.5,
     kind: 'djShortlistPick',
     telemetry: { toolCalls, steps: toolCalls.length + 1, shortlistResolution },

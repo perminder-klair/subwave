@@ -18,7 +18,7 @@ let breakerOpenUntil = 0;
 let requestBreakerFails = 0;
 let requestBreakerOpenUntil = 0;
 
-// How long a rolled-but-unaired mic-pass stays worth airing. Mirrors queue.ts's
+// How long a rolled-but-unaired mic-pass stays worth airing. Mirrors queue/kinds.ts's
 // PENDING_VOICE_MAX_AGE_MS: the script bakes in a moment, so a late one misreads.
 export const HANDOFF_MAX_AGE_MS = 20 * 60_000;
 

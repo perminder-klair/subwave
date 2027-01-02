@@ -1,6 +1,8 @@
 # CLAUDE.md — `controller/`
 
-Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/server.ts` is the thin entry and everything else is grouped by domain under `src/`. Each module's header comment holds its reasoning, and the test that pins it usually restates it, so read both before changing a module. The domain reasoning is in `docs/internals/`; the cross-cutting invariants are in the root `CLAUDE.md`.
+Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/server.ts` is the thin entry and everything else is grouped by domain under `src/`. Each module's header comment holds its reasoning, and the test that pins it usually restates it, so read both before changing a module. The domain reasoning is in `docs/internals/`, where a bare document name below (`infrastructure.md`) is a file.
+
+Two domains keep their invariants in their own folder: [`src/broadcast/CLAUDE.md`](src/broadcast/CLAUDE.md) and [`src/music/CLAUDE.md`](src/music/CLAUDE.md). `routes/`, `skills/`, `llm/`, `settings/` and `scripts/` reach into both, so read the one your change touches even when you edit no file there.
 
 ## Settings
 
@@ -19,6 +21,7 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 
 - Read env through `util/env.ts` (`envInt`, `envFloat`, `envUrl`, `envEnum`, `envStr`, `envBool`), never `parseInt(process.env.X || …)`, whose NaN travels. A malformed value warns and falls back, never throws, and the warnings reach the booth log. A few legacy `parseInt` reads remain; don't add more.
 - `state/secrets.env` has one parse (`setup/secrets.ts` `readSecretsFile`), shared by boot and `saveSecrets`' read-then-rewrite merge, and `envEscape` is its designed writer. A second parse that misreads a value destroys that secret on the next save.
+- A DJ template without `{location}` withholds the place from every model: prompts and skill tools see the live context only through `settings.spokenContext()` (`buildContextLines`, `segment-tools.ts`); display and operator surfaces keep it (#2099).
 
 ## LLM layer (`llm/`)
 
@@ -31,6 +34,9 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - AI SDK tool definitions carry no `outputSchema`: ai@7 neither sends nor validates it. `mcp/tools.ts` keeps its output schemas because there they are the published contract.
 - Pick ids are `z.string()`, never `z.enum(ids)` (#939): an enum turns a two-character slip into a Zod reject before `nearestId` can repair it.
 - `llm/instructions/*.md` are source, not operator config. They ship in the image and are never read from `state/`, because the picker prompt is coupled to the harness (`finding-candidates` must agree with `discoverySteps`) and a broken one breaks the core loop. The operator's prompt surfaces stay separate: persona souls, `djHouseRules`, SKILL.md briefs.
+- LLM calls go through the `llm/sdk` primitives, and provider quirks live only in `llm/internal/provider/capabilities.ts`. The default provider is a slow homelab Ollama, so add no aggressive retry.
+- A per-call model (`schemas/llm-call-models.ts`) swaps only the model, on the stored leg before its compatible mode is resolved. An LLM failure is held where it belongs: an unreachable host or a refusal of the key itself (`isKeyRefusal`) on the host and key, every other held failure on that model, and a request timeout is not held at all (`core/hold.ts` `failureScope`; Per-call models).
+- **A call that times out is sent at most twice: primary, then backup, never back** (`llm/internal/core/failover.ts`, Timeouts). Both the provider request timeout and the agent deadline fail over. Only a primary silent for its whole budget is marked down (`hung`), never one cut at its first-answer share (`isFirstAnswerCut`) or one that answered. The resend bar, the first-answer cut and `timeLeftMs` apply only to a two-leg call, and each leg's tools write caller-owned state through their own journaled view (`legToolState`) (#2621).
 
 ## Picking and requests
 
@@ -52,8 +58,11 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - `audio/tts.ts` dispatches every voice, and callers use `tts.speak(text, {kind})`. A persona slot may name `inherit` (`PERSONA_TTS_INHERIT`, deliberately not in `TTS_ENGINES`): resolve it once where the slot is read (`resolvePersonaVoiceSlot`). The lenient load path repairs a bad engine to `piper`, never to `inherit`. The per-engine voice rules live once, in `schemas/persona.ts`.
 - The rescue chain after a failed render is: the persona's own `fallbackVoice` (#2029) → `settings.tts.fallback` → `defaultEngine` → piper → kokoro (`audio/tts-fallback.ts`). The persona rescue is gated on `GLOBAL_VOICE_KINDS` and passed to every `resolveEngine()` caller. It carries voice identity only: never forward the persona's own `tts` to a rescue (#1793); credentials stay station-wide.
 - Chatterbox and PocketTTS run in the `tts-heavy` sidecar (`--profile tts-heavy`) when `TTS_HEAVY_URL` is set, else as local Python workers; both paths must keep working.
+- A local Chatterbox or PocketTTS worker is reaped when its boot fails, never at its ready limit, which bounds only a line's wait: a first boot can be downloading the model, and a child killed part-way starts that download again (`docs/internals/broadcast.md`). Kokoro's limit fails its boot. The three local workers are one class, `audio/json-lines-worker.ts`, and that rule is its `readyLimit`.
 - A child the controller writes to listens for `error` on its stdin as well as on the child, or an EPIPE crashes the controller: Piper ignores it (`close` says why), and a resident worker, the analyzer's included, goes through `util/worker-stdin.ts`, which kills only that worker (`docs/internals/broadcast.md`, #2711).
 - The clone-reference folder (`audio/voice-library.ts`) has no JSON sidecar on purpose: operators drop files into it by hand, and a sidecar would hold no entry for those. Bracket cues (`[laugh]`) are offered to the model only for an engine that renders them, judged on the resolved slot.
+- TTS goes through `tts.speak(text, {kind})`. The rescue chain is a list of voice slots, and a rescue target is engine + provider.
+- PocketTTS's language model follows the station override, then the speaking persona's language, then English, never the voice (`audio/pocket-tts-language.ts`).
 
 ## Skills (`skills/`)
 
@@ -70,6 +79,14 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 
 - `backup/zip.ts` is the one archive assembly. Retention may only name the anchored `subwave-auto-backup-…` grammar (`backup/pure.ts`), because `GET /backup/restorable` lists every `*.zip` in the state dir. Restore routes sidecars through their owners (`jingles.restoreMeta`, `sfx.restoreMeta`, `blocklist.restore`, `skills/install.ts`).
 - `personas/install.ts` is the one path for a community install and a bundle import (the admin roster still adds through `settings.update()`). A bundle import reserves its filenames and dry-runs validation before writing a byte. A clashing audio filename is suffixed and the persona re-pointed at it, never overwritten.
+- A multi-station switch is a pointer write + mixer restart + controller `process.exit`; never hot-swap state paths in-process.
+- A scheduled job deletes only files it wrote itself, matched on an anchored name (`backup/pure.ts`).
+
+## State files and databases
+
+- **A debounced state save is flushed at exit, and an unreadable store is set aside, never written over** (`state-flush.ts`, `util/set-aside.ts`, `infrastructure.md`). A new debounced store adds itself to `flushPendingState()`, which writes only what is pending.
+- **Only the controller creates `library.db` and `playlists.db`** (`music/library-create-policy.ts`, one claim for both): every other process (the tagger, Analyse, the year and map children, CLIs, workers) opens the library that is there or refuses with `LibraryMissingError`, and opens `playlists.db` read-only, reading a missing or unreadable one as no station playlists, never created, set aside or written. A test process or bench claims only its own scratch library (`library-db/creator.ts`; `infrastructure.md`, The library file; #2794).
+- **The controller reports, never repairs, a `library.db` or `playlists.db` that is no longer the file it has open** (`music/library-file-watch.ts`, one watch per file): checked hourly, said once in the booth log and the doctor with backup-before-restart advice worded for that file, said when it clears, and again only if it recurs. The backup holds both from their open handles even with no file at the path (`backup/zip.ts`). A reset, a restore, a store not yet opened and a station conversion never trip it, and absent or drifting inode numbers judge nothing. A playlist write refused because its file moved says so (`movedFileWriteMessage`).
 
 ## HTTP
 
@@ -77,3 +94,7 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - With `NODE_ENV=production` the admin gate is mandatory: the controller exits on boot without `ADMIN_USER`/`ADMIN_PASS`.
 - `GET /debug` is polled every 2 s and carries whole LLM prompts, so a caller names what it holds (`?have=`) and gets only the sections whose digest moved (`routes/debug-delta.ts`); without `have` it is the whole snapshot. Put nothing that ticks inside a large section, and read a log by its tail (`util/file-tail.ts`), never whole.
 - Keep the station archive (`state/archive`) out of the Navidrome library. `subsonic.isStationArchive` is only the second guard.
+- **A `fetchWithTimeout` whose body is read passes `bodyDeadline: true`** (`util/fetch-timeout.ts`): without it the timer stops at the headers (`infrastructure.md`).
+- **An operator token is checked by one scope rule, closed by default** (`access/scope-policy.ts`): an unknown route needs `admin`, only the password makes or revokes tokens, a wrong token strikes its own counter, and its name rides `meta.by`, never a public read (`infrastructure.md`).
+- **The admin lockout counts distinct guesses, never requests**, and `ADMIN_LOCKOUT=off` (env only) is the operator's final say. Only routes behind `requireAdminUi` (`GET /admin-auth`, `GET /geocode`) say how many guesses are left, and only at three or fewer. The web console sends `X-Subwave-Console` so it is never answered with a Basic challenge (`infrastructure.md`).
+- **A plugin fetched from the admin page runs only after the operator confirms the digest they were shown** (`setup/plugin-install.ts`): fetched only from the GitHub hosts the module names, never a URL the request supplies, re-digested from disk at install, and rolled back if the router refuses it. The routes take the admin password, never a token, and are off on a hosted station and under `MUSIC_PLUGIN_INSTALL=off` (`music-sources.md`).

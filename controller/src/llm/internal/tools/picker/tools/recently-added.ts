@@ -17,7 +17,7 @@ export default definePickerTool({
         const rows = await cachedPickerSource(`recent-albums:${tracksPerAlbum}`, async () =>
           albumSourcePool(await subsonic.getRecentlyAddedAlbums({ size: 12, signal: abortSignal }), abortSignal, tracksPerAlbum), 'recent-albums', abortSignal);
         if (abortSignal?.aborted) return toolDeadlineResult('recentlyAdded');
-        const out = collect(rows);
+        const out = await collect(rows);
         return out.length ? out : emptyResult(rows.length, 'no fresh recently-added tracks — choose another discovery source');
       } catch (err) { return { error: (err as Error).message }; }
     },
