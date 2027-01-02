@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from 'usehooks-ts';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { notify, errorMessage } from '../../lib/notify';
-import { Card, Btn, Pill } from './ui';
+import { Card, Btn, Pill, Seg } from './ui';
 import { ErrorState } from '@/components/ui/error-state';
 import { ChevronDownIcon, Copy, RefreshCw, Send } from 'lucide-react';
 import { Task, TaskContent, TaskItem, TaskTrigger } from '../ai-elements/task';
@@ -14,6 +15,9 @@ import { Shimmer } from '../ai-elements/shimmer';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '../ai-elements/reasoning';
 import { MessageResponse } from '../ai-elements/message';
 import { adminResponse } from '../../lib/admin-query';
+import Notebook from './doc-chat/Notebook';
+import { ChatMenu } from './doc-chat/ChatMenu';
+import { useDocChatState } from './doc-chat/DocChatProvider';
 import DoctorRig from './DoctorRig';
 import DoctorStage from './DoctorStage';
 import { EXPECTED_SECTIONS, fixFirstPart, rigStates, sectionAnchor, type RigPartId } from './doctor-rig';
@@ -85,7 +89,48 @@ function parseSseFrame(frame: string): { event: string | null; data: unknown } {
   return { event, data };
 }
 
+const DocChat = dynamic(() => import('./doc-chat/DocChat'), { ssr: false });
+
+const VIEWS = [{ id: 'health', label: 'Health' }, { id: 'chat', label: 'Talk to DJ Doc' }, { id: 'notebook', label: 'Notebook' }];
+
+/** DJ Doc's page: the health check, or the conversation the side panel holds. */
 export default function DoctorPanel() {
+  const router = useRouter();
+  const tab = useSearchParams().get('tab');
+  const view = VIEWS.some((v) => v.id === tab) ? tab as string : 'health';
+  return (
+    <>
+      <div className="mx-auto flex max-w-[1100px] sm:px-7">
+        <Seg
+          value={view}
+          options={VIEWS}
+          aria-label="DJ Doc"
+          onChange={(id) => router.replace(id === 'health' ? '/admin/doctor' : `/admin/doctor?tab=${id}`, { scroll: false })}
+        />
+      </div>
+      {view === 'health' && <HealthView />}
+      {view === 'chat' && <ChatView />}
+      {view === 'notebook' && <div className="mx-auto max-w-[1100px] pt-6 sm:px-7"><Notebook /></div>}
+    </>
+  );
+}
+
+function ChatView() {
+  const { title } = useDocChatState();
+  return (
+    <div className="mx-auto max-w-[1100px] pt-6 sm:px-7">
+      <section className="flex h-[calc(100dvh_-_19rem)] min-h-[26rem] flex-col border border-ink bg-[var(--bg)]">
+        <header className="flex items-center gap-0.5 border-b border-ink bg-[var(--card-bg)] pr-1.5 pl-4">
+          <h2 className="min-w-0 flex-1 truncate text-[13px] font-bold">{title ?? 'New conversation'}</h2>
+          <ChatMenu />
+        </header>
+        <DocChat page="/admin/doctor" large autoFocus />
+      </section>
+    </div>
+  );
+}
+
+function HealthView() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
   const queryClient = useQueryClient();
   const [, copyToClipboard] = useCopyToClipboard();

@@ -18,6 +18,9 @@ export interface Leg {
   // while the picker runs no-think — no operator knowledge required.
   noThinkModel: any;
   label: string;  // `provider:modelId` for /debug records
+  // The server this leg's calls go to, set by withFailover on the leg it hands
+  // an attempt: what core/on-air-priority.ts tells two calls apart by.
+  targetId?: string;
 }
 
 // The `provider:modelId` label a leg's telemetry rows carry (`model` on every

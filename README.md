@@ -89,7 +89,7 @@ self-host: paste one key in the setup wizard or Settings → DJ Brain, from $6/m
 - **Multi-station profiles.** Keep several stations in one install — each with its own library pool, DJ roster, schedule, and settings — and switch which one is live from the admin.
 - **Hourly archives (opt-in).** Save every hour as MP3 for later replay.
 - **Scrobbling.** Every spin can report to Last.fm and ListenBrainz, including self-hosted ListenBrainz instances.
-- **DJ Doc.** A built-in station check-up: runs diagnostics across the stack, then has your configured LLM review the findings.
+- **DJ Doc.** A built-in station check-up: runs diagnostics across the stack, then has your configured LLM review the findings. Talk to him from any admin page: he looks things up on your station, explains them, queues tracks, and puts up fixes and setting changes for you to press.
 - **Admin console.** Live status, queue, booth log, personas, shows, skills, playlists, moods, imaging, stations, stats, and a debug view of recent LLM calls.
 - **Library Observatory.** A full-screen, data-art map of every tagged track at `/observatory` — placed by genre, lit by energy, with a full dossier per track (BPM, key, mood, embedding fingerprints, and nearest-in-vector-space neighbours). Scales from a few hundred to tens of thousands of tracks.
 - **MCP server.** External agents (Claude Desktop, Cursor, etc.) can request songs and drive the DJ.

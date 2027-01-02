@@ -14,6 +14,14 @@ const validImperativeFixtures = {
   // admin-query-imperative: first-run-redirect
   return fetch('/api/onboarding/status');
 }\n`,
+  'doc-chat/DocChatProvider.tsx': `export async function run(adminFetch, id, signal) {
+    // admin-query-imperative: doc-chat-send
+    await adminResponse(adminFetch, '/doctor/chats', { method: 'POST', signal });
+    // admin-query-imperative: doc-chat-attach
+    await adminResponse(adminFetch, \`/doctor/chats/\${encodeURIComponent(id)}/stream\`, { signal });
+    // admin-query-imperative: doc-chat-stop
+    await adminResponse(adminFetch, \`/doctor/chats/\${encodeURIComponent(id)}/stop\`, { method: 'POST' });
+  }`,
   'ArchivesPanel.tsx': `export async function run(adminFetch) {
   // admin-query-imperative: archive-download
   return adminResponse(adminFetch, \`/archives/file/\${'x'}\`);
