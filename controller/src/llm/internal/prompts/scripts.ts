@@ -564,7 +564,7 @@ export async function generateLink(args: any) {
     topP: 0.92,
     repeatPenalty: 1.2,
     seed: randomSeed(),
-    kind: args.flow ? 'generateFlowLink' : 'generateLink',
+    kind: 'generateLink',
     speaker,
     // The nod this prompt offered (followingShow reads the same field).
     handover: promptHandover(args.context),

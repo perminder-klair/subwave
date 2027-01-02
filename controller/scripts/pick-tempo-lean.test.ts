@@ -140,7 +140,9 @@ test('the measured beat grid outranks the library’s tempo, for the anchor and 
 });
 
 test('a live pick carries the tempo only while stem mixes can run', async () => {
-  const queue = { history: [], log: () => {}, queuedIds: () => new Set(), recentlyPlayed: () => ({ ids: new Set(), keys: new Set() }),
+  const queue = { history: [], log: () => {}, queuedIds: () => new Set(),
+    neighbourArtistRoots: () => new Set(), recentAlbumKeys: () => new Set(),
+    recentlyPlayed: () => ({ ids: new Set(), keys: new Set() }),
     recentlyPlayedByCount: () => ({ ids: new Set(), keys: new Set() }) };
   const anchorFor = async (pickAnchor: any) =>
     (await livePickerScope(queue, { pickAnchor })).scope.tempoAnchorBpm;
