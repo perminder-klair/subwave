@@ -4,8 +4,7 @@ import type { ChangeEvent, ReactNode } from 'react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { notify, errorMessage } from '../../../lib/notify';
-import { adminResponse } from '../../../lib/admin-query';
+import { notify } from '../../../lib/notify';
 import { useModelDiscovery } from '@/hooks/useModelDiscovery';
 import { useVoiceDiscovery } from '@/hooks/useVoiceDiscovery';
 import { CLOUD_VOICES, CLOUD_MODELS, ELEVENLABS_PRESET_NOTE } from '../../../lib/cloudVoices';
@@ -50,6 +49,7 @@ import {
   type SectionProps, type FormState, type FormUpdater, type CloudTtsCfg,
   type TtsFallbackForm, type TtsForm,
 } from './shared';
+import { saveSecret, testSecret, type KeyTestReply } from './secrets';
 
 // Kokoro phonemizer language labels, keyed by the controller's lang codes —
 // keep in sync with KOKORO_LANGS in settings.ts.
@@ -513,7 +513,7 @@ interface TtsSectionProps extends SectionProps {
 export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch, refresh, hosted = false }: TtsSectionProps) {
   const levellingAria = fieldAria('tts-voice-levelling', undefined, { hasDescription: true });
   const [cloudKeyInput, setCloudKeyInput] = useState('');
-  const [cloudKeyTest, setCloudKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [cloudKeyTest, setCloudKeyTest] = useState<KeyTestReply | null>(null);
   const [cloudKeyTesting, setCloudKeyTesting] = useState(false);
   // Compat servers don't use the OPENAI/ELEVENLABS env keys — their optional bearer
   // is settings.tts.cloud.compatApiKey, so it rides the settings payload.
@@ -564,50 +564,13 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   });
   const discoveredVoices = voiceDiscovery.voices;
 
-  const saveKey = async (envVar: string, value: string): Promise<boolean> => {
-    if (!value.trim()) return true;
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [envVar]: value.trim() }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({})) as { error?: string };
-        notify.err(j.error || `Key save failed (${r.status})`);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      notify.err(errorMessage(e));
-      return false;
-    }
-  };
-  const testCloudKey = async () => {
+  const testCloudKey = () => {
     const cloudKeyVar = envKeyForCloudProvider(form.tts.cloud.provider);
-    const hasTyped = !!cloudKeyInput.trim();
-    if (!hasTyped && !data.env?.[cloudKeyVar]) return;
-    setCloudKeyTesting(true);
-    setCloudKeyTest(null);
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: cloudKeyVar, value: cloudKeyInput.trim() }),
-      });
-      const j = await r.json() as { ok: boolean; message: string; latencyMs: number };
-      setCloudKeyTest(j);
-      if (j.ok && hasTyped) {
-        const saved = await saveKey(cloudKeyVar, cloudKeyInput);
-        if (saved) { notify.ok('Key verified and saved'); setCloudKeyInput(''); refresh(); }
-      } else if (j.ok) {
-        notify.ok('Key verified (on file)');
-      }
-    } catch (e) {
-      setCloudKeyTest({ ok: false, message: errorMessage(e), latencyMs: 0 });
-    } finally {
-      setCloudKeyTesting(false);
-    }
+    return testSecret(adminFetch, {
+      envVar: cloudKeyVar, value: cloudKeyInput, onFile: !!data.env?.[cloudKeyVar],
+      setTesting: setCloudKeyTesting, setResult: setCloudKeyTest,
+      onSaved: () => { setCloudKeyInput(''); refresh(); },
+    });
   };
   // The engine grid is fed by the CONTROLLER's tts.engines, which is ENGINES and
   // therefore includes gemini. Gemini is a PROVIDER card here, so it is filtered
@@ -639,7 +602,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     let managedKeySaved = false;
     if (!isCompat && cloudKeyInput.trim()) {
       const cloudKeyVar = envKeyForCloudProvider(form.tts.cloud.provider);
-      managedKeySaved = await saveKey(cloudKeyVar, cloudKeyInput);
+      managedKeySaved = await saveSecret(adminFetch, cloudKeyVar, cloudKeyInput);
       if (!managedKeySaved) return;
       setCloudKeyInput('');
       if (isFish && !form.tts.cloud.voice.trim()) {
