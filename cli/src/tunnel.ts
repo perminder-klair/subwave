@@ -3,9 +3,10 @@
 // it needs no compose overlay and `docker compose down` never removes it.
 // Only the `prod` shape can be tunnelled: `prod-byo` and `dev` have no edge.
 //
-// The container joins docker-compose.yml's tunnel network (TUNNEL_NETWORK),
-// which holds only it and Caddy, and dials Caddy's tunnel listener by name
-// (docker/Caddyfile :8080, http://caddy:8080). The listener trusts only that
+// The container joins docker-compose.yml's tunnel network (TUNNEL_NETWORK,
+// prefixed by SUBWAVE_NAME_PREFIX), which holds only it and Caddy, and dials
+// Caddy's tunnel listener by name (docker/Caddyfile :8080, http://caddy:8080).
+// The listener trusts only that
 // network's container range, so it can believe the CF-Connecting-IP cloudflared
 // hands it, and each public listener keeps their own address for every per-IP
 // limit (#2462). The tunnel depends on no other container (#2513): docker
@@ -34,21 +35,52 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { configPath } from './config.ts';
+import { resolveSubwaveHome } from './home.ts';
 import { getRootEnv, readEnvValue, removeEnvKeys, writeEnvFile } from './util.ts';
 
-export const TUNNEL_CONTAINER = 'sub-wave-tunnel';
+// Default names, before SUBWAVE_NAME_PREFIX is applied. The compose files use
+// the same prefix on every container and on the tunnel network, so a second
+// install on one Docker host gets its own names without an override file.
+export const DEFAULT_NAME_PREFIX = 'sub-wave';
+export const TUNNEL_CONTAINER = `${DEFAULT_NAME_PREFIX}-tunnel`;
 const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
 // The bundled edge (docker-compose.yml `container_name`), the network the
 // tunnel shares with it (docker-compose.yml `networks.tunnel.name`), the name
 // it answers to there (its compose service), and its tunnel listener
-// (docker/Caddyfile).
-export const CADDY_CONTAINER = 'sub-wave-caddy';
-export const TUNNEL_NETWORK = 'sub-wave-tunnel-net';
+// (docker/Caddyfile). These default constants are for a default-prefix install;
+// the docker calls use tunnelNames(), which reads SUBWAVE_NAME_PREFIX.
+export const CADDY_CONTAINER = `${DEFAULT_NAME_PREFIX}-caddy`;
+export const TUNNEL_NETWORK = `${DEFAULT_NAME_PREFIX}-tunnel-net`;
 export const TUNNEL_EDGE_HOST = 'caddy';
 export const TUNNEL_EDGE_PORT = 8080;
 const TUNNEL_METRICS = '127.0.0.1:20241';
 export const ENV_TUNNEL_TOKEN = 'SUBWAVE_TUNNEL_TOKEN';
 const ENV_TUNNEL_URL = 'SUBWAVE_TUNNEL_URL';
+export const ENV_NAME_PREFIX = 'SUBWAVE_NAME_PREFIX';
+
+export interface TunnelNames {
+  container: string;
+  caddy: string;
+  network: string;
+}
+
+// The prefix from the shell or the install's .env, as compose reads it.
+export function namePrefix(): string {
+  const fromShell = process.env[ENV_NAME_PREFIX]?.trim();
+  if (fromShell) return fromShell;
+  const resolved = resolveSubwaveHome();
+  const fromEnv = resolved ? readEnvValue(resolve(resolved.home, '.env'), ENV_NAME_PREFIX)?.trim() : undefined;
+  return fromEnv || DEFAULT_NAME_PREFIX;
+}
+
+export function tunnelNames(prefix: string = namePrefix()): TunnelNames {
+  const base = prefix || DEFAULT_NAME_PREFIX;
+  return {
+    container: `${base}-tunnel`,
+    caddy: `${base}-caddy`,
+    network: `${base}-tunnel-net`,
+  };
+}
 
 const LABEL_MODE = 'com.getsubwave.tunnel.mode';
 const LABEL_URL = 'com.getsubwave.tunnel.url';
@@ -151,8 +183,9 @@ export function tunnelLink(
   networkMode: string,
   tunnel: Pick<ContainerFacts, 'running' | 'startedAt'>,
   caddy: ContainerFacts | null,
+  network: string = TUNNEL_NETWORK,
 ): TunnelLink {
-  if (networkMode === TUNNEL_NETWORK) return 'attached';
+  if (networkMode === network) return 'attached';
   if (!networkMode.startsWith('container:')) return 'legacy';
   if (!caddy || !caddy.running) return 'detached';
   if (networkMode !== `container:${caddy.id}`) return 'detached';
@@ -183,11 +216,11 @@ export function tunnelIngressServices(logs: string): string[] | null {
 // tunnel network: Caddy by its service name or its container name, on the
 // listener's port. 127.0.0.1:8080, the #2462 shape's address, is cloudflared's
 // own loopback there.
-export function reachesTunnelEdge(service: string): boolean {
+export function reachesTunnelEdge(service: string, caddyContainer: string = CADDY_CONTAINER): boolean {
   let u: URL;
   try { u = new URL(service); } catch { return false; }
   return u.protocol === 'http:'
-    && (u.hostname === TUNNEL_EDGE_HOST || u.hostname === CADDY_CONTAINER)
+    && (u.hostname === TUNNEL_EDGE_HOST || u.hostname === caddyContainer)
     && u.port === String(TUNNEL_EDGE_PORT);
 }
 
@@ -257,10 +290,11 @@ export function tunnelRunArgs(
   upstream: string,
   publicUrl: string | null,
   network: string = TUNNEL_NETWORK,
+  container: string = TUNNEL_CONTAINER,
 ): string[] {
   const base = [
     'run', '-d',
-    '--name', TUNNEL_CONTAINER,
+    '--name', container,
     '--network', network,
     '--label', `${LABEL_MODE}=${mode}`,
   ];
@@ -291,9 +325,9 @@ export function tunnelUpstream(): string {
 // Caddy's address on the tunnel network, from `docker inspect`'s
 // NetworkSettings.Networks, or null when it is not on it (a compose file from
 // before #2513).
-export function tunnelNetworkAddress(networks: unknown): string | null {
+export function tunnelNetworkAddress(networks: unknown, network: string = TUNNEL_NETWORK): string | null {
   if (!networks || typeof networks !== 'object') return null;
-  const ip = (networks as Record<string, { IPAddress?: unknown } | undefined>)[TUNNEL_NETWORK]?.IPAddress;
+  const ip = (networks as Record<string, { IPAddress?: unknown } | undefined>)[network]?.IPAddress;
   return typeof ip === 'string' && ip ? ip : null;
 }
 
@@ -360,8 +394,8 @@ interface Inspected {
   startFailed: boolean;
 }
 
-function inspectCaddy(): ContainerFacts | null {
-  const r = spawnSync('docker', ['inspect', '--format', '{{json .}}', CADDY_CONTAINER], {
+function inspectCaddy(names: TunnelNames): ContainerFacts | null {
+  const r = spawnSync('docker', ['inspect', '--format', '{{json .}}', names.caddy], {
     encoding: 'utf8',
     timeout: 5000,
   });
@@ -374,8 +408,13 @@ function inspectCaddy(): ContainerFacts | null {
   }
 }
 
-function linkOf(c: Inspected): TunnelLink {
-  return tunnelLink(c.networkMode, c, c.networkMode.startsWith('container:') ? inspectCaddy() : null);
+function linkOf(c: Inspected, names: TunnelNames): TunnelLink {
+  return tunnelLink(
+    c.networkMode,
+    c,
+    c.networkMode.startsWith('container:') ? inspectCaddy(names) : null,
+    names.network,
+  );
 }
 
 // Whether Caddy serves the tunnel listener where the tunnel dials it: on the
@@ -383,25 +422,25 @@ function linkOf(c: Inspected): TunnelLink {
 // leaves Caddy off that network; a caddy image from before it binds the
 // listener to loopback; a Caddyfile mounted over the bundled one may have none.
 // Any of those and a tunnel would answer nothing.
-export function caddyServesTunnelEdge(): boolean {
-  const r = spawnSync('docker', ['inspect', '--format', '{{json .NetworkSettings.Networks}}', CADDY_CONTAINER], {
+export function caddyServesTunnelEdge(names: TunnelNames = tunnelNames()): boolean {
+  const r = spawnSync('docker', ['inspect', '--format', '{{json .NetworkSettings.Networks}}', names.caddy], {
     encoding: 'utf8',
     timeout: 5000,
   });
   if (r.status !== 0) return false;
   let ip: string | null;
-  try { ip = tunnelNetworkAddress(JSON.parse(r.stdout)); } catch { return false; }
+  try { ip = tunnelNetworkAddress(JSON.parse(r.stdout), names.network); } catch { return false; }
   if (!ip) return false;
   const probe = spawnSync(
     'docker',
-    ['exec', CADDY_CONTAINER, 'nc', '-z', ip, String(TUNNEL_EDGE_PORT)],
+    ['exec', names.caddy, 'nc', '-z', ip, String(TUNNEL_EDGE_PORT)],
     { stdio: 'ignore', timeout: 5000 },
   );
   return probe.status === 0;
 }
 
-function inspectTunnel(): Inspected | null {
-  const r = spawnSync('docker', ['inspect', '--format', '{{json .}}', TUNNEL_CONTAINER], {
+function inspectTunnel(names: TunnelNames = tunnelNames()): Inspected | null {
+  const r = spawnSync('docker', ['inspect', '--format', '{{json .}}', names.container], {
     encoding: 'utf8',
     timeout: 5000,
   });
@@ -431,23 +470,24 @@ function inspectTunnel(): Inspected | null {
   }
 }
 
-function tunnelLogs(): string {
-  const r = spawnSync('docker', ['logs', TUNNEL_CONTAINER], { encoding: 'utf8', timeout: 5000 });
+function tunnelLogs(names: TunnelNames = tunnelNames()): string {
+  const r = spawnSync('docker', ['logs', names.container], { encoding: 'utf8', timeout: 5000 });
   return `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
 }
 
 export function readTunnelStatus(): TunnelStatus {
+  const names = tunnelNames();
   const saved = readSavedTunnel();
   const base = { saved: saved !== null, savedUrl: saved?.url ?? null };
-  const c = inspectTunnel();
+  const c = inspectTunnel(names);
   if (!c || !c.mode) return { mode: null, running: false, url: null, link: null, startFailed: false, ...base };
-  const link = linkOf(c);
+  const link = linkOf(c, names);
   const startFailed = c.startFailed;
   if (c.mode === 'named') return { mode: 'named', running: c.running, url: c.labelUrl, link, startFailed, ...base };
 
   let url = readCachedUrl(c.id);
   if (!url && c.running) {
-    url = findQuickTunnelUrl(tunnelLogs());
+    url = findQuickTunnelUrl(tunnelLogs(names));
     if (url) writeCachedUrl(c.id, url);
   }
   // A stopped quick tunnel's address is gone for good.
@@ -455,8 +495,9 @@ export function readTunnelStatus(): TunnelStatus {
 }
 
 export function removeTunnelContainer(): boolean {
-  if (!inspectTunnel()) return false;
-  spawnSync('docker', ['rm', '-f', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+  const names = tunnelNames();
+  if (!inspectTunnel(names)) return false;
+  spawnSync('docker', ['rm', '-f', names.container], { stdio: 'ignore', timeout: 30000 });
   return true;
 }
 
@@ -464,14 +505,15 @@ export function removeTunnelContainer(): boolean {
 // serves 502s. A quick tunnel's address dies with it, so it is removed; a named
 // one is stopped and comes back with the stack. Returns what happened.
 export function pauseTunnel(): 'removed' | 'stopped' | null {
-  const c = inspectTunnel();
+  const names = tunnelNames();
+  const c = inspectTunnel(names);
   if (!c) return null;
   if (c.mode !== 'named') {
     removeTunnelContainer();
     return 'removed';
   }
   if (!c.running) return null;
-  spawnSync('docker', ['stop', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+  spawnSync('docker', ['stop', names.container], { stdio: 'ignore', timeout: 30000 });
   return 'stopped';
 }
 
@@ -519,6 +561,7 @@ export function repairPlan(
   opts: { resume?: boolean } = {},
   ingress: string[] | null = null,
   edgeServes = false,
+  caddyContainer: string = CADDY_CONTAINER,
 ): RepairPlan | null {
   if (!t.mode) return null;
   // A stopped tunnel was stopped by someone, and stays so, unless this is
@@ -528,13 +571,13 @@ export function repairPlan(
   if (t.link === 'attached' || t.link === 'legacy') return t.running ? null : 'start';
   if (t.link === 'joined' && t.running) return null;
   if (t.mode === 'quick') return 'close';
-  return dashboardNamesTunnelEdge(ingress) && edgeServes ? 'move' : 'rejoin';
+  return dashboardNamesTunnelEdge(ingress, caddyContainer) && edgeServes ? 'move' : 'rejoin';
 }
 
 // Whether every public hostname a named tunnel last logged dials the tunnel
 // listener on the tunnel network. None logged is no.
-function dashboardNamesTunnelEdge(ingress: string[] | null): boolean {
-  return Boolean(ingress && ingress.length > 0 && ingress.every(reachesTunnelEdge));
+function dashboardNamesTunnelEdge(ingress: string[] | null, caddyContainer = CADDY_CONTAINER): boolean {
+  return Boolean(ingress && ingress.length > 0 && ingress.every((s) => reachesTunnelEdge(s, caddyContainer)));
 }
 
 // When `docker start` refused a stopped tunnel repairPlan() said to start:
@@ -550,13 +593,15 @@ export function remakeAfterFailedStart(link: TunnelLink, edgeServes: boolean): b
 // tunnel `subwave stop` paused (or one docker failed to start); the #2462
 // shape still needs re-attaching whenever Caddy was recreated or restarted.
 export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | null {
-  const c = inspectTunnel();
+  const names = tunnelNames();
+  const c = inspectTunnel(names);
   if (!c || !c.mode) return null;
-  const link = linkOf(c);
+  const link = linkOf(c, names);
   const cutOff = link === 'joined' || link === 'detached';
-  const ingress = cutOff && c.mode === 'named' ? tunnelIngressServices(tunnelLogs()) : null;
+  const ingress = cutOff && c.mode === 'named' ? tunnelIngressServices(tunnelLogs(names)) : null;
+  const edgeServes = dashboardNamesTunnelEdge(ingress, names.caddy) && caddyServesTunnelEdge(names);
   // Asked only when a move hangs on it: it costs two docker calls.
-  const plan = repairPlan({ ...c, link }, opts, ingress, dashboardNamesTunnelEdge(ingress) && caddyServesTunnelEdge());
+  const plan = repairPlan({ ...c, link }, opts, ingress, edgeServes, names.caddy);
   if (!plan) return null;
 
   if (plan === 'close') {
@@ -564,12 +609,12 @@ export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | nu
     return { kind: 'closed' };
   }
   if (plan === 'start') {
-    const r = spawnSync('docker', ['start', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+    const r = spawnSync('docker', ['start', names.container], { stdio: 'ignore', timeout: 30000 });
     if (r.status === 0) return { kind: 'resumed', url: c.labelUrl };
     // A tunnel on the network can't start once the network it was attached to
     // was removed and made again (by id): it is made again on the new one,
     // when Caddy is on it to answer.
-    if (!remakeAfterFailedStart(link, link === 'attached' && caddyServesTunnelEdge())) {
+    if (!remakeAfterFailedStart(link, link === 'attached' && caddyServesTunnelEdge(names))) {
       return { kind: 'failed', error: 'docker start failed' };
     }
   }
@@ -582,8 +627,8 @@ export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | nu
   const url = c.labelUrl ?? saved.url;
   // Recreated, not restarted: a restart keeps a joined container's join to
   // Caddy by id, and a recreated Caddy has a new one.
-  const network = plan === 'rejoin' ? `container:${CADDY_CONTAINER}` : TUNNEL_NETWORK;
-  const started = startTunnelContainer('named', { token: saved.token, publicUrl: url, network });
+  const network = plan === 'rejoin' ? `container:${names.caddy}` : names.network;
+  const started = startTunnelContainer('named', { token: saved.token, publicUrl: url, network, names });
   if (!started.ok) return { kind: 'failed', error: started.error ?? 'docker run failed' };
   return { kind: plan === 'rejoin' ? 'reattached' : plan === 'move' ? 'moved' : 'resumed', url };
 }
@@ -592,13 +637,18 @@ export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | nu
 // docker's own message when it refused.
 export function startTunnelContainer(
   mode: TunnelMode,
-  opts: { token?: string; publicUrl?: string | null; network?: string } = {},
+  opts: { token?: string; publicUrl?: string | null; network?: string; names?: TunnelNames } = {},
 ): { ok: boolean; error?: string } {
+  const names = opts.names ?? tunnelNames();
   removeTunnelContainer();
-  const r = spawnSync('docker', tunnelRunArgs(mode, tunnelUpstream(), opts.publicUrl ?? null, opts.network), {
-    encoding: 'utf8',
-    env: mode === 'named' ? { ...process.env, TUNNEL_TOKEN: opts.token ?? '' } : process.env,
-  });
+  const r = spawnSync(
+    'docker',
+    tunnelRunArgs(mode, tunnelUpstream(), opts.publicUrl ?? null, opts.network ?? names.network, names.container),
+    {
+      encoding: 'utf8',
+      env: mode === 'named' ? { ...process.env, TUNNEL_TOKEN: opts.token ?? '' } : process.env,
+    },
+  );
   if (r.status === 0) return { ok: true };
   return { ok: false, error: (r.stderr || r.stdout || 'docker run failed').trim() };
 }
@@ -610,11 +660,12 @@ export async function waitForTunnel<T>(
   done: (logs: string) => T | null,
   timeoutMs: number,
 ): Promise<{ value: T | null; died: boolean }> {
+  const names = tunnelNames();
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const c = inspectTunnel();
+    const c = inspectTunnel(names);
     if (!c || !c.running || c.crashing) return { value: null, died: true };
-    const value = done(tunnelLogs());
+    const value = done(tunnelLogs(names));
     if (value !== null) return { value, died: false };
     await new Promise((res) => setTimeout(res, 1000));
   }

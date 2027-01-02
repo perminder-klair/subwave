@@ -523,7 +523,7 @@ address. If its default addresses (`10.217.250.0/29`) clash with a network of
 yours, set `SUBWAVE_TUNNEL_SUBNET`, `SUBWAVE_TUNNEL_GATEWAY` and
 `SUBWAVE_TUNNEL_PEERS` together in `.env` (`.env.example` explains them), then
 with the stack down and the tunnel stopped run `docker network rm
-sub-wave-tunnel-net`.
+sub-wave-tunnel-net` (with `SUBWAVE_NAME_PREFIX`, `<prefix>-tunnel-net`).
 
 A tunnel started by an older CLI keeps working as it is, and `subwave status`
 points out how to move it:

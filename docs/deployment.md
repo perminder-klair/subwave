@@ -590,7 +590,7 @@ from `127.0.0.1` lands there, not on the tunnel listener).
 address, the network's addresses and moving a tunnel from an older CLI.
 
 **Running `cloudflared` yourself**, you can do the same: run it with
-`--network sub-wave-tunnel-net` and point it at `http://caddy:8080`.
+`--network sub-wave-tunnel-net` (or `<prefix>-tunnel-net` with `SUBWAVE_NAME_PREFIX`) and point it at `http://caddy:8080`.
 Otherwise a tunnel needs one extra step, because there are two hops to fix
 rather than one. `cloudflared` runs as its own container, so the peer reaching
 Caddy is a private
