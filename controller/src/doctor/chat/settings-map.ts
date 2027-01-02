@@ -26,6 +26,7 @@ const LLM = 'Settings → LLM provider';
 const TTS = 'Settings → TTS voice';
 const STATION = 'Settings → Station';
 const MIXER = 'Settings → Broadcast & mixer';
+const STEMS = 'Settings → Stems';
 
 export const SETTING_ROWS: readonly SettingRow[] = [
   row('llm.trackSelection', `${SELECTION} → Track selection`, 'Track selection', 'agentic = Agentic Tools, shortlist = Track Shortlist'),
@@ -76,6 +77,10 @@ export const SETTING_ROWS: readonly SettingRow[] = [
   row('silenceTrim.enabled', `${MIXER} → Dead-air trim`, 'Trim silent edges'),
   row('transitions.fadeAudibleEnd', MIXER, 'Cut fade endings at their audible end'),
   row('transitions.equalPowerCrossfade', MIXER, 'Equal-power crossfade curve', undefined, true),
+  row('transitions.stemMixes', STEMS, 'Stem mixes', 'needs the heavy analyzer and a presenter in DJ mode'),
+  row('transitions.stemMixFirst', STEMS, 'Try first', 'blend = Stem Blend, beats = Stem Beats'),
+  row('transitions.pairDrain', STEMS, 'Pair-aware transitions', 'off also stops stem mixes'),
+  row('audio.wholeTrackBeatGrids', STEMS, 'Whole-track beat grids', 'stem mixes need them'),
   row('stream.opusEnabled', MIXER, 'Opus stream', undefined, true),
   row('stream.aacEnabled', MIXER, 'AAC stream', undefined, true),
   row('stream.flacEnabled', MIXER, 'FLAC stream', undefined, true),

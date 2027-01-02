@@ -13,6 +13,7 @@ const { CHAT_ACTIONS, chatAction } = await import('../src/doctor/chat/actions.js
 const { StationRefused } = await import('../src/doctor/chat/station.js');
 const { asTypeOf } = await import('../src/doctor/chat/settings-action.js');
 const { SETTING_ROWS, readSetting } = await import('../src/doctor/chat/settings-map.js');
+const { presenterRows } = await import('../src/doctor/chat/presenter-action.js');
 
 function station(gets: Record<string, unknown> = {}, onSend?: (path: string, body: any) => unknown) {
   const sent: Array<[string, any]> = [];
@@ -105,6 +106,66 @@ test('a setting off the list, a refused value and a save the station drops are a
   await assert.rejects(change.propose({ key: 'tts.enabled', value: 7 }, station()), /on or off/);
   const p = await change.propose({ key: 'tts.enabled', value: 'off' }, station());
   await assert.rejects(change.run(p.params, station({}, () => ({ saved: settings.get() }))), /kept DJ speech as it was/);
+});
+
+const STEMS = (blocked: string[]) => ({
+  '/stems/status': { presenter: 'Ada', checks: ['stems-on', 'pair-aware', 'beat-grids', 'quiet-only', 'separator', 'dj-mode'].map((id) => ({ id, state: blocked.includes(id) ? 'blocked' : 'ok' })) },
+});
+
+test('the stem mixes card lists what comes with the switch, and what is still missing', async () => {
+  await settings.update({ transitions: { stemMixes: false, pairDrain: false }, audio: { wholeTrackBeatGrids: false } });
+  const live = station(STEMS(['stems-on', 'pair-aware', 'beat-grids', 'separator', 'dj-mode']), async (_p, body) => settings.update(body));
+  const change = act('change_setting');
+  const ask = { key: 'transitions.stemMixes', value: 'on' };
+  const p = await change.propose(ask, live);
+  assert.deepEqual(p.changes!.map((c) => [c.label, c.before, c.after]), [
+    ['Stem mixes', 'off', 'on'], ['Pair-aware transitions', 'off', 'on'], ['Whole-track beat grids', 'off', 'on'],
+  ]);
+  assert.match(p.detail, /Nobody will hear one yet: the heavy analyzer is not running, and Ada is not in DJ mode\./);
+  // The grids were turned on by hand since: the card no longer says what a press does.
+  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  await assert.rejects(change.run(p.params, live), /goes with Stem mixes has changed since/);
+  assert.equal(settings.get().transitions.stemMixes, false);
+  const silent = STEMS([]);
+  silent['/stems/status'].checks.find((c) => c.id === 'separator')!.state = 'unknown';
+  assert.match((await change.propose(ask, station(silent))).detail, /The analyzer is not answering/);
+  const again = await change.propose(ask, station(STEMS(['stems-on', 'pair-aware'])));
+  assert.doesNotMatch(again.detail, /yet/);
+  await change.run(JSON.parse(JSON.stringify(again.params)), live);
+  assert.equal(settings.get().transitions.stemMixes, true);
+  const off = await change.propose({ key: 'transitions.stemMixes', value: false }, station(STEMS(['separator'])));
+  assert.deepEqual(off.changes!.map((c) => c.label), ['Stem mixes'], 'turning them off leaves the rest alone');
+  assert.doesNotMatch(off.detail, /yet/);
+});
+
+test('a presenter is changed by name, and nothing else on the roster moves', async () => {
+  const live = station({}, async (_p, body) => settings.update(body));
+  const change = act('change_presenter');
+  const [first] = settings.get().personas;
+  await settings.update({ personas: settings.get().personas.map((x: any) => (x.id === first.id ? { ...x, frequency: 'quiet', djMode: false } : x)) });
+  const before = JSON.parse(JSON.stringify(settings.get().personas));
+  const p = await change.propose({ presenter: ` ${first.name.toUpperCase()} `, djMode: true }, live);
+  assert.deepEqual(p.changes, [{ label: 'DJ mode', before: 'off', after: 'on' }]);
+  assert.match(p.detail, /talks one step more: moderate/);
+  assert.doesNotMatch(JSON.stringify(p), /soul/, 'a soul never reaches a card');
+  assert.deepEqual(settings.get().personas, before, 'a proposal saves nothing');
+  await change.run(p.params, live);
+  assert.deepEqual(settings.get().personas, before.map((x: any) => (x.id === first.id ? { ...x, djMode: true } : x)));
+  await assert.rejects(change.run(p.params, live), /has changed since/);
+});
+
+test('a presenter he can’t change is said, and a dropped save is not called done', async () => {
+  const change = act('change_presenter');
+  const { name, id } = settings.get().personas[0];
+  await assert.rejects(change.propose({ presenter: 'Nobody', djMode: true }, station()), new RegExp(`Name one of these presenters: .*${name}`));
+  await assert.rejects(change.propose({ presenter: name }, station()), /already has talk frequency/);
+  const p = await change.propose({ presenter: name, talkFrequency: 'silent' }, station());
+  await assert.rejects(change.run(p.params, station({}, () => ({ saved: settings.get() }))), /kept .* as they were/);
+  await assert.rejects(change.run({ ...p.params, id: `${id}x` }, station()), /is gone/);
+});
+
+test('he sees a presenter’s two dials and nothing else of theirs', () => {
+  for (const r of presenterRows()) assert.deepEqual(Object.keys(r).filter((k) => k !== 'talksOnAirAs'), ['name', 'talkFrequency', 'djMode']);
 });
 
 test('values take the type the setting has', () => {

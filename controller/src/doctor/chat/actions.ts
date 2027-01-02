@@ -14,6 +14,7 @@ import type { DoctorChatAct, DoctorChatChange, DoctorChatRisk } from '../../sche
 import type { FixId } from '../types.js';
 import { DESK_ACTIONS } from './desk-actions.js';
 import { takeNote } from './note-action.js';
+import { changePresenter } from './presenter-action.js';
 import { changeSetting } from './settings-action.js';
 import type { PressAfter } from './press-policy.js';
 import type { StationApi } from './station.js';
@@ -98,7 +99,7 @@ const fix = action({
   },
 });
 
-export const CHAT_ACTIONS: readonly ChatAction[] = [fix, ...DESK_ACTIONS, changeSetting, takeNote];
+export const CHAT_ACTIONS: readonly ChatAction[] = [fix, ...DESK_ACTIONS, changeSetting, changePresenter, takeNote];
 
 /** By the name stored on a card. */
 export const chatAction = (name: string): ChatAction | undefined => CHAT_ACTIONS.find((a) => a.hint.name === name);

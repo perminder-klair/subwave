@@ -14,6 +14,7 @@ import { budgetStatus } from '../../broadcast/dj-budget.js';
 import { holdsSnapshot, recentCalls } from '../../llm/log.js';
 import type { DoctorChatAct, DoctorChatCard, DoctorChatTrack } from '../../schemas/doctor-chat.js';
 import type { DoctorReport } from '../types.js';
+import { presenterRows } from './presenter-action.js';
 import { readSettings } from './settings-map.js';
 import type { StationApi } from './station.js';
 import type { ToolHint } from './tool-choice-policy.js';
@@ -294,7 +295,7 @@ const showSchedule = look({
   hint: { name: 'shows', words: ['show', 'schedule', 'host', 'persona', 'dj', 'tonight', 'today', 'tomorrow', 'week'], pages: ['shows', 'personas'] },
   label: 'Checking the running order',
   act: 'extras',
-  description: 'The shows with their brief, moods and host, the weekly schedule in station time, any takeover, and the personas.',
+  description: 'The shows with their brief, moods and host, the weekly schedule in station time, any takeover, and the personas with how much each talks and whether DJ mode is on.',
   input: z.object({}),
   async run(_args, station) {
     const s = await station.get('/schedule');
@@ -307,7 +308,7 @@ const showSchedule = look({
         week: Object.fromEntries(DAYS.map((d, i) => [d, scheduleRuns(s.schedule?.[i], show)])),
         emptyHours: 'the default host runs the station with no show',
         takeover: s.override ? { show: show(s.override.showId) ?? 'default programming', until: stationClock(s.override.expiresAt, s.timezone) } : null,
-        personas: (s.personas ?? []).map((p: any) => p.name),
+        personas: presenterRows(),
       },
     };
   },

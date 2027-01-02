@@ -90,6 +90,15 @@ test('a fix waits for a press, runs once, and is remembered', async (t) => {
   assert.equal((await store.listChats(null))[0].title, 'The stream sounds stuck');
 });
 
+test('he is told everything a press would change, not only what he asked for', async (t) => {
+  await configure();
+  const bodies = mockModel(t, (_l, body) => (askedTools(body) ? { text: 'One press does both.' } : { call: ['change_setting', { key: 'transitions.stemMixes', value: true }] }));
+  const chat = await store.createChat('Turn on stem mixes');
+  startTurn({ chat, text: 'Turn on stem mixes', page: '/admin/settings', station: fakeStation() });
+  await turnFinished();
+  assert.match(JSON.stringify(bodies[1].messages), /pressingItChanges.*Stem mixes.*Whole-track beat grids/);
+});
+
 test('a failover starts the answer again without a second card', async (t) => {
   await configure(true);
   const down = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });

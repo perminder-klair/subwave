@@ -276,7 +276,7 @@ function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: 
           const card = await ready;
           return forModel(card.risk === 'now'
             ? { state: card.state, title: card.title, result: card.result }
-            : { state: 'waiting for the operator to press the card', title: card.title, detail: card.detail });
+            : { state: 'waiting for the operator to press the card', title: card.title, detail: card.detail, ...(card.changes ? { pressingItChanges: card.changes } : {}) });
         } catch (err) {
           made.delete(key);
           return failed(err);
