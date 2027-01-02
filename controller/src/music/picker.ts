@@ -767,6 +767,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
       flowAvoidArtistRoots: new Set([...recentArtistRoots, ...blockedArtists]),
       flowRecentAlbums: recentAlbums,
       flowAllowAboveMax: activeShow?.flowAllowAboveMax ?? settings.get().picker.flowAllowAboveMax,
+      excludeExplicit: activeShow?.excludeExplicit === true,
       recentIds, recentKeys, hardRecentIds, hardRecentKeys, excludedIds, episodeSource,
       minTrackSec, maxTrackSec,
       playlistLock: playlistStrict && playlistPool ? new Set(playlistPool.tracks.map(track => track.id)) : null,

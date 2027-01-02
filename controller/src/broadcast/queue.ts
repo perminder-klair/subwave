@@ -1555,6 +1555,7 @@ class Queue {
   }
 
   automaticFlowRejection(flow: FlowPlayback, show: ReturnType<typeof settings.resolveActiveShow>, startMs: number | null): string | null {
+    if (flow.members.some(track => heldBackFromShow(track, show))) return 'A Flow member is tagged explicit for this clean show.';
     const allow = show?.flowAllowAboveMax ?? settings.get().picker.flowAllowAboveMax;
     const max = settings.effectiveMaxTrackSec(show);
     if (!allow && max && flow.members.some(track => track.duration > max)) return 'A Flow member exceeds the maximum track length.';
@@ -1625,7 +1626,20 @@ class Queue {
   // interrupt), and the currently playing track is likewise left alone.
   // Returns how many dropped.
   purgeBlocked(): number {
-    const keep = this.upcoming.filter(i => i.sent || !blocklist.isBlocked(i.track));
+    const blockedFlows = new Map<string, FlowPlayback>();
+    for (const item of this.upcoming) {
+      if (item.flow && blocklist.isBlocked(item.track)) {
+        const members = this.upcoming.filter(candidate => candidate.flow?.occurrenceId === item.flow!.occurrenceId);
+        // A durable delivery intent may already belong to the mixer. The
+        // sender/reconciler decides its fate before its audio can be removed.
+        if (!members.some(member => member.sent || member.flow?.deliveryStartedAt)) {
+          blockedFlows.set(item.flow.occurrenceId, item.flow);
+        }
+      }
+    }
+    const keep = this.upcoming.filter(i => i.flow
+      ? !blockedFlows.has(i.flow.occurrenceId)
+      : i.sent || !blocklist.isBlocked(i.track));
     const dropped = this.upcoming.length - keep.length;
     if (dropped > 0) {
       const before = this.upcoming;
@@ -1633,6 +1647,11 @@ class Queue {
       this.settleRemovedDrops(before, 'blocked');
       this.log('blocked', `purged ${dropped} upcoming track${dropped === 1 ? '' : 's'} now blocked by the never-play blocklist`);
       this.persist();
+      if (blockedFlows.size) {
+        void this.persistNow().then(() => Promise.all([...blockedFlows.values()].map(flow => discardFlow(flow))))
+          .catch(error => this.log('error', `Could not release blocked Flow audio: ${String(error)}`));
+        expectFlowPlayback(!!this.current?.flow || this.upcoming.some(item => item.flow));
+      }
     }
     return dropped;
   }
@@ -3080,9 +3099,17 @@ class Queue {
             members.forEach(member => { member.flow!.deliveryStartedAt = Date.now(); });
             await this.persistNow();
             const written = await writeHandoff(config.liquidsoap.queueFile, uri, {
-              maxWaitMs: 5000, beforeWrite: () => members.every(member => this.upcoming.includes(member)),
+              maxWaitMs: 5000, beforeWrite: () => members.every(member => this.upcoming.includes(member) && !blocklist.hitOf(member.track))
+                && (!item.aiPicked || !this.automaticFlowRejection(item.flow!,
+                  settings.resolveActiveShow(new Date(Date.now() + (this.remainingUntilItemAirs(item) ?? 0) * 1000)),
+                  this.remainingUntilItemAirs(item) == null ? null : Date.now() + (this.remainingUntilItemAirs(item)! + this.ownHiddenDelaySec(item)) * 1000)),
             });
-            if (!written) continue;
+            if (!written) {
+              members.forEach(member => { delete member.flow!.deliveryStartedAt; });
+              this.purgeBlocked();
+              await this.persistNow();
+              break;
+            }
             members.forEach(member => { member.sent = true; member.flow!.handedAt = Date.now(); });
             await this.persistNow();
             continue;
@@ -7134,14 +7161,15 @@ class Queue {
   async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropCause = 'operator', lockHeld = false }: { dropCause?: DropRemovalCause; lockHeld?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
     if (!this.upcoming.includes(item)) return { ok: false, reason: 'not-queued' };
     if (item.flow) {
+      if (this.senderBusy && !lockHeld) {
+        const result = await this.withSenderLock(() => this.removeUpcomingItem(item, reason, { dropCause, lockHeld: true }));
+        return result === 'mixer-busy' ? { ok: false, reason: 'already-playing' } : result;
+      }
       const flow = item.flow;
       if (this.current?.flow?.occurrenceId === flow.occurrenceId) return { ok: false, reason: 'already-playing' };
-      if (item.sent) {
-        const waiting = await liquidsoapControl.sendCommand(`subflow.cancel ${flow.occurrenceId}`).catch(() => '');
-        if (waiting.trim() !== 'OK') {
-        const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(flow.members[0]!.id);
-        if (!rid || !await liquidsoapControl.removeFromDjQueue(rid)) return { ok: false, reason: 'already-playing' };
-        }
+      if (item.sent || flow.deliveryStartedAt) {
+        const waiting = await liquidsoapControl.sendCommand(`subflow.cancel ${flow.occurrenceId}`, 3000, { requireComplete: true }).catch(() => '');
+        if (waiting.trim() !== 'OK') return { ok: false, reason: 'already-playing' };
       }
       this.upcoming = this.upcoming.filter(candidate => candidate.flow?.occurrenceId !== flow.occurrenceId);
       expectFlowPlayback(!!this.current?.flow);
@@ -8516,9 +8544,8 @@ class Queue {
     const tick = async () => {
       this._nowPlaying = await this.readNowPlayingFromDisk();
       this._nowPlayingFresh = true;
-      this.onTrackStarted(this._nowPlaying);
+      this.watcherStep('track start', () => this.onTrackStarted(this._nowPlaying));
       void this.reconcileFlowPlayback();
-      this.recheckJingleSeam();
       const marker = this._nowPlaying;
       if (typeof marker?.filename === 'string' && typeof marker.outputStartedAt === 'number') {
         const blend = [this.current?.stemBlend, this.history[0]?.stemBlend].find(candidate =>
@@ -8531,7 +8558,6 @@ class Queue {
           this.persist();
         }
       }
-      this.watcherStep('track start', () => this.onTrackStarted(this._nowPlaying));
       this.watcherStep('jingle seam', () => this.recheckJingleSeam());
       // Beds ride the same tick rather than a poller of their own — a bed's
       // start is a track-boundary event like any other, and the 1.5s cadence is

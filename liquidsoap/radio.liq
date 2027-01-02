@@ -544,6 +544,7 @@ jingle_now_queue = request.queue(id="jingle_now_queue")
 # All timing below uses the output audio clock, which freezes during idle.
 flow_pending_id = ref("")
 flow_waiting_uri = ref("")
+flow_pending_rid = ref(-1)
 flow_pending_at = ref(0.)
 flow_entry_clear = ref(true)
 flow_last_busy = ref(-10.)
@@ -575,26 +576,47 @@ server.register("subflow.status", fun(_) -> json.stringify(compact=true, {
 }))
 server.register("subflow.can_air", fun(arg) -> string(flow_fits(float_of_string(default=0., arg))))
 server.register("subflow.cancel", fun(occurrence) -> begin
-  if occurrence != "" and occurrence == flow_pending_id() and flow_waiting_uri() != "" then
+  if occurrence == "" or occurrence != flow_pending_id() then "NOT WAITING"
+  elsif flow_waiting_uri() != "" then
     flow_waiting_uri := ""
     flow_pending_id := ""
     "OK"
-  else "NOT WAITING" end
+  else
+    rid = flow_pending_rid()
+    matches = list.filter(fun(r) -> request.id(r) == rid, dj_queue.queue())
+    if rid < 0 or list.length(matches) == 0 then "NOT WAITING"
+    else
+      list.iter(fun(r) -> dj_queue.remove(r), matches)
+      list.iter(fun(r) -> request.destroy(r), matches)
+      flow_pending_rid := -1
+      flow_pending_id := ""
+      "OK"
+    end
+  end
 end)
 
 take_next = take_handoff("next.txt")
 def poll_queue() =
   if flow_waiting_uri() != "" then
     if flow_entry_clear() and time() > flow_pending_at() + 0.5 then
+      occurrence = flow_pending_id()
       prepared = request.create(flow_waiting_uri())
-      if request.resolve(timeout=5., content_type=blank(), prepared) then
-        ignore(dj_queue.push(prepared))
+      resolved = request.resolve(timeout=5., content_type=blank(), prepared)
+      # Close the waiting-URI cancellation window before publishing the RID.
+      # A cancel during resolve clears the id, so the result is destroyed below.
+      if occurrence == flow_pending_id() then flow_waiting_uri := "" end
+      if resolved then
+        if occurrence != "" and occurrence == flow_pending_id() then
+          flow_pending_rid := request.id(prepared)
+          ignore(dj_queue.push(prepared))
+        else
+          request.destroy(prepared)
+        end
       else
         request.destroy(prepared)
         log(level=2, "Prepared Flow could not resolve")
-        flow_pending_id := ""
+        if occurrence == flow_pending_id() then flow_pending_id := "" end
       end
-      flow_waiting_uri := ""
     end
   elsif not file.exists("#{state_dir}/next.txt") then
     ()
@@ -618,6 +640,7 @@ def poll_queue() =
         else
           log("Queueing: #{redact_subhttp_uri(contents)}")
           if occurrence != "" then
+            flow_pending_rid := -1
             flow_pending_id := occurrence
             flow_pending_at := time()
             flow_waiting_uri := contents
@@ -2805,7 +2828,10 @@ flow_output.on_metadata(synchronous=true, fun(m) -> begin
     flow_after := float_of_string(default=legacy_buffer, m["subwave_flow_after"])
     count = int_of_string(default=2, m["subwave_flow_count"])
     flow_offsets := list.map(fun(i) -> float_of_string(default=1e12, m["subwave_flow_#{i}_offset"]), list.init(count - 1, fun(i) -> i + 1))
-    flow_pending_id := ""
+    if flow_pending_id() == occurrence then
+      flow_pending_id := ""
+      flow_pending_rid := -1
+    end
     flow_output_id := occurrence
   elsif occurrence == "" then
     flow_output_id := ""

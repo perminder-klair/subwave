@@ -12,11 +12,17 @@ process.env.NAVIDROME_USER = 'dj';
 process.env.NAVIDROME_PASS = 'test';
 let mixer = { version: 1, pending: '', playing: '' };
 let canAir = false;
+let cancelReply = 'NOT WAITING';
+const cancellations: string[] = [];
 let gateSeen = () => {};
 const mixerServer = createServer(socket => {
   socket.on('data', chunk => {
     if (chunk.toString().includes('subflow.status')) socket.write(`${JSON.stringify(mixer)}\nEND\n`);
     if (chunk.toString().includes('subflow.can_air')) { gateSeen(); socket.write(`${canAir}\nEND\n`); }
+    if (chunk.toString().startsWith('subflow.cancel ')) {
+      cancellations.push(chunk.toString().trim());
+      socket.write(`${cancelReply}\nEND\n`);
+    }
   });
 });
 await new Promise<void>(resolve => mixerServer.listen(0, '127.0.0.1', resolve));
@@ -236,4 +242,75 @@ test('tag-only changes preserve a PCM baseline while changed samples are refused
     }) as typeof fetch;
     await assert.rejects(() => prepareFlow(tagged), /changed/);
   } finally { globalThis.fetch = fetchBefore; }
+});
+
+test('sent cancellation uses the occurrence only and leaves audio intact when already prefetched', async () => {
+  const flow = await prepareFlow(definition);
+  queue.current = null;
+  queue.upcoming = flow.members.map((track, index) => ({ track, sent: true, flow: { ...flow, index } }));
+  try {
+    cancelReply = 'NOT WAITING';
+    assert.deepEqual(await queue.removeUpcoming('two'), { ok: false, reason: 'already-playing' });
+    assert.equal(queue.upcoming.length, 2);
+    assert.ok(await stat(flow.path));
+    cancelReply = 'OK';
+    assert.deepEqual(await queue.removeUpcoming('two'), { ok: true });
+    assert.deepEqual(cancellations.slice(-2), Array(2).fill(`subflow.cancel ${flow.occurrenceId}`));
+    await assert.rejects(() => stat(flow.path));
+  } finally { queue.upcoming = []; cancelReply = 'NOT WAITING'; await discardFlow(flow); }
+});
+
+test('blocking one unsent member removes the whole occurrence and preserves in-flight audio', async () => {
+  const blocklist = await import('../src/music/blocklist.js');
+  const flow = await prepareFlow(definition);
+  queue.current = null;
+  queue.upcoming = flow.members.map((track, index) => ({ track, sent: false, flow: { ...flow, index } }));
+  try {
+    await blocklist.add({ type: 'track', id: 'two' });
+    queue.upcoming[0]!.flow!.deliveryStartedAt = Date.now();
+    assert.equal(queue.purgeBlocked(), 0);
+    assert.ok(await stat(flow.path));
+    delete queue.upcoming[0]!.flow!.deliveryStartedAt;
+    assert.equal(queue.purgeBlocked(), 2);
+    assert.equal(queue.upcoming.length, 0);
+    await queue.persistNow();
+    for (let i = 0; i < 50; i++) {
+      if (!await stat(flow.path).catch(() => null)) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await assert.rejects(() => stat(flow.path));
+  } finally { await blocklist.remove('track', 'two'); queue.upcoming = []; await discardFlow(flow); }
+});
+
+test('watcher isolates track-start failure and checks the jingle seam once per poll', async () => {
+  const q = Object.create(queue);
+  const calls: string[] = [];
+  q._watcherWarnings = new Map();
+  q.readNowPlayingFromDisk = async () => null;
+  q.onTrackStarted = () => { calls.push('start'); throw new Error('test start failure'); };
+  q.reconcileFlowPlayback = async () => { calls.push('reconcile'); };
+  q.recheckJingleSeam = () => { calls.push('seam'); };
+  for (const name of ['onBedStarted', 'onPauseTalkStarted', 'maybeDeadlinePick', 'maybeAutoReturn', 'log']) q[name] = () => {};
+  for (const name of ['maybeAirJingleOverlay', 'maybePrepareQueuedBeatGrid', 'drainToLiquidsoap']) q[name] = async () => {};
+  const originalInterval = globalThis.setInterval;
+  let tick: (() => Promise<void>) | undefined;
+  try {
+    globalThis.setInterval = ((fn: () => Promise<void>) => { tick = fn; return 0; }) as unknown as typeof setInterval;
+    q.startWatcher();
+  } finally { globalThis.setInterval = originalInterval; }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['start', 'reconcile', 'seam']);
+  await tick!();
+  assert.deepEqual(calls, ['start', 'reconcile', 'seam', 'start', 'reconcile', 'seam']);
+});
+
+test('automatic Flow admission checks every member against clean-show tags', async () => {
+  const flow = await prepareFlow(definition);
+  const tagged = { ...flow, members: flow.members.map((member, index) => ({ ...member, explicitStatus: index ? 'explicit' : null })) };
+  try {
+    assert.match(queue.automaticFlowRejection(tagged, { excludeExplicit: true } as any, Date.now())!, /explicit/);
+    assert.equal(queue.automaticFlowRejection(tagged, { excludeExplicit: false } as any, Date.now()), null);
+    assert.equal(await queue.queueFlow(tagged), 2, 'operator admission is exempt');
+    await queue.removeUpcoming('one');
+  } finally { queue.upcoming = []; await discardFlow(flow); }
 });

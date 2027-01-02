@@ -176,3 +176,14 @@ test('an in-order automatic pick of a saved Flow member queues the full Flow', a
     expectFlowPlayback(false);
   }
 });
+
+test('clean shows reject a Flow when any member is explicitly tagged and allow unknown tags', async () => {
+  const { selectionFlows } = await import('../src/music/sub-flow-selection.js');
+  const { pickerScope } = await import('../src/llm/tools.js');
+  const scope = pickerScope({ automaticFlows: true, excludeExplicit: true });
+  const lookup = (id: string) => ({ ...songs.find(song => song.id === id), explicitStatus: id === 'flow-2' ? 'explicit' : null });
+  assert.deepEqual(selectionFlows([songs[0]!], scope, [definition], lookup), []);
+  const unknown = (id: string) => ({ ...songs.find(song => song.id === id), explicitStatus: null });
+  assert.equal(selectionFlows([songs[1]!], scope, [definition], unknown)[0]?.subFlow?.id, definition.id);
+  assert.equal(selectionFlows([songs[0]!], pickerScope({ ...scope, excludeExplicit: false }), [definition], lookup)[0]?.subFlow?.id, definition.id);
+});

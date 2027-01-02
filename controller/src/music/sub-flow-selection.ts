@@ -9,6 +9,7 @@ import type { PickerScope } from '../llm/tools.js';
 import { albumKeyFor } from './album-facts.js';
 import type { Flow } from './sub-flow.js';
 import { fadeAtShowEndActive, nextShowBoundaryMs } from '../broadcast/show-boundary.js';
+import { heldBackFromShow } from './explicit-policy.js';
 
 export interface FlowSelection {
   id: string;
@@ -45,7 +46,7 @@ export function selectionFlows<T extends { id?: string | null; subFlow?: FlowSel
     // Never cut a protected member, even under the station's legacy cut mode.
     if (!scope.flowAllowAboveMax && scope.flowMaxTrackSec
       && members.some(track => track.duration > scope.flowMaxTrackSec!)) return [];
-    if (members.some(track => blocklist.hitOf(track)
+    if (members.some(track => heldBackFromShow(track, scope) || blocklist.hitOf(track)
       || creditInRoots(track, scope.flowAvoidArtistRoots) || scope.flowRecentAlbums.has(albumKeyFor(track))
       || scope.recentIds.has(track.id) || scope.recentKeys.has(trackKey(track))
       || scope.hardRecentIds.has(track.id) || scope.hardRecentKeys.has(trackKey(track))
