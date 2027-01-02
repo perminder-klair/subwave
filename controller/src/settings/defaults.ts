@@ -718,6 +718,10 @@ export const DEFAULTS = {
       overruleLlm: false,
     },
     batchSize: 25,
+    // LLM tag batches in flight at once, per LLM (1-8, music/tag-library/tag.ts).
+    // 1 is the one-at-a-time run. Opt-in: the DJ's own calls share the key's rate
+    // limit, and a local Ollama leg stays at 1 whatever this says.
+    llmConcurrency: 1,
     enrichment: {
       // Last.fm crowd tags. Tri-state: true = always fetch, false = never, null =
       // auto (only when a Last.fm api_key is configured).

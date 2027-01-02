@@ -11,4 +11,4 @@ export { withDeadline } from './internal/core/retry.js';
 // (core/hold.ts): its error, and the scope an operator press runs in to go
 // through it anyway.
 export { isHoldError, withHoldBypass } from './internal/core/hold.js';
-export { isUnreachable, isQuotaOrAuthError, errReason, nearestId, stripThinking, modelTolerant } from './internal/core/pure.js';
+export { isUnreachable, isQuotaOrAuthError, isLegBusy, errReason, nearestId, stripThinking, modelTolerant } from './internal/core/pure.js';

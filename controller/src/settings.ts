@@ -1298,6 +1298,10 @@ export async function load() {
         Number.isFinite(stored.embedding?.batchSize) && stored.embedding.batchSize >= 1
           ? Math.max(1, Math.min(50, Math.floor(stored.embedding.batchSize)))
           : DEFAULTS.embedding.batchSize,
+      llmConcurrency:
+        Number.isFinite(stored.embedding?.llmConcurrency) && stored.embedding.llmConcurrency >= 1
+          ? Math.min(8, Math.floor(stored.embedding.llmConcurrency))
+          : DEFAULTS.embedding.llmConcurrency,
       enrichment: {
         lastfmTags:
           typeof stored.embedding?.enrichment?.lastfmTags === 'boolean'
@@ -2610,6 +2614,13 @@ export async function prepareUpdate(
         throw new Error('embedding.batchSize must be an integer 1-50');
       }
       next.embedding.batchSize = v;
+    }
+    if (e.llmConcurrency !== undefined) {
+      const v = Number(e.llmConcurrency);
+      if (!Number.isInteger(v) || v < 1 || v > 8) {
+        throw new Error('embedding.llmConcurrency must be an integer 1-8');
+      }
+      next.embedding.llmConcurrency = v;
     }
     if (e.enrichment !== undefined) {
       const en = e.enrichment || {};

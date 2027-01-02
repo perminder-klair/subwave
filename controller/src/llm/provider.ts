@@ -38,4 +38,4 @@ export {
 } from './internal/provider/embedding.js';
 export type { EmbeddingCfg, EmbeddingTextPrefixes } from './internal/provider/embedding.js';
 
-export { sentAwayFromVendor } from './internal/provider/capabilities.js';
+export { oneCallAtATime, sentAwayFromVendor } from './internal/provider/capabilities.js';

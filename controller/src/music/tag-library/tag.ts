@@ -1,9 +1,19 @@
 // The LLM tagging worker pool, reused by phases 2 and 4 of tag-library.
+//
+// Each LLM may have several batches in flight (settings.embedding.llmConcurrency,
+// 1 by default), one per lane. A batch's prompt names no other track's tags, so
+// the order the answers land in changes nothing. More lanes meet more rate limits,
+// and one at a time those end the run: two failed calls in a row pause the leg
+// (llm/internal/core/hold.ts), and a paused leg drops. So while a leg has more
+// than one lane, a call it could not keep up with closes that lane and puts its
+// batch back, and the last lane waits out one short pause, then carries on alone,
+// with the one-at-a-time rules below. A closed lane stays closed for the run.
 
 import * as db from '../library-db.js';
-import { primaryLeg, fallbackLeg, probeLegReachable } from '../../llm/provider.js';
+import * as settings from '../../settings.js';
+import { primaryLeg, fallbackLeg, probeLegReachable, oneCallAtATime, type Leg } from '../../llm/provider.js';
 import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
-import { isUnreachable, isQuotaOrAuthError, isHoldError, errReason } from '../../llm/sdk.js';
+import { isUnreachable, isQuotaOrAuthError, isHoldError, isLegBusy, errReason } from '../../llm/sdk.js';
 import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
 import { logEvent } from './log.js';
@@ -16,7 +26,26 @@ import { tagInputFor, recordTagAnswer, answeredLabel, sharedTagLeg } from './tag
 interface TagConsumer {
   pin?: 'primary' | 'fallback';
   label: string;
+  // Batches this leg may still have in flight; absent = 1.
+  lanes?: number;
 }
+
+// One leg's lanes for one llmTagInBatches call.
+interface LegRun {
+  consumer: TagConsumer;
+  open: number;
+  // Dropped for the rest of the call: its other lanes take no new batch.
+  dropped: boolean;
+  // The last lane may wait out one pause: it was these lanes that caused it.
+  mayWait: boolean;
+}
+
+// The longest pause the last lane waits out. A first `failing` hold is about 30 s;
+// a longer one is the provider saying come back later, which the next run does.
+const MAX_PAUSE_WAIT_MS = 90_000;
+
+// The leg could not keep up and has other lanes to do this batch: close this one.
+class LaneBusyError extends Error {}
 
 interface TagState {
   tagged: number;
@@ -59,11 +88,18 @@ function refusedLeg(err: any): boolean {
 
 async function processBatch(
   batch: string[],
-  consumer: TagConsumer,
+  leg: LegRun,
   promptHash: string,
   source: db.TagSource,
   state: TagState,
 ): Promise<number> {
+  const { consumer } = leg;
+  // Before legUnusable: a pinned leg's timeout reads as unreachable there.
+  const rethrowIfUnfit = (err: any) => {
+    const busy = isHoldError(err) ? err.kind === 'failing' : isLegBusy(err);
+    if (busy && leg.open > 1) throw new LaneBusyError(errReason(err));
+    if (legUnusable(consumer, err)) throw err;
+  };
   const songs = batch.map(id => db.getTrack(id)).filter((t): t is db.TrackRecord => !!t);
   if (songs.length === 0) return 0;
   const input = songs.map(tagInputFor);
@@ -77,7 +113,7 @@ async function processBatch(
     // Host down, a quota/auth rejection (#438) or a paused leg: rethrow BEFORE
     // the per-track salvage, or this grinds 25 serial failures against a leg
     // that won't answer.
-    if (legUnusable(consumer, err)) throw err;
+    rethrowIfUnfit(err);
     // A "batch length mismatch" is an expected degrade, not a failure: some
     // models don't return one entry per input track, so tag individually and log
     // at warning. Genuine batch errors keep the error line.
@@ -101,7 +137,7 @@ async function processBatch(
         state.callCount += 1;
       } catch (oneErr: any) {
         // Leg unusable mid-salvage: bail the batch, nothing is upserted yet.
-        if (legUnusable(consumer, oneErr)) throw oneErr;
+        rethrowIfUnfit(oneErr);
         console.error(`[tag] per-track tag failed on ${consumer.label}: ${oneErr.message}`);
         results.push(null);
       }
@@ -142,12 +178,49 @@ async function processBatch(
   return tagged;
 }
 
-// Drain the shared `batches` queue with one consumer. `shift()` between awaits
-// is atomic, so two consumers never pull the same batch. A pinned consumer whose
-// leg dies requeues its batch and returns; `onDrop` reports the legs left.
+// Wait out the pause that closed this leg's other lanes, unless another leg
+// empties the queue first. False = too long a pause, or a second one.
+async function waitOutPause(leg: LegRun, err: unknown, batches: string[][]): Promise<boolean> {
+  if (!leg.mayWait || !isHoldError(err) || err.kind !== 'failing') return false;
+  if (err.retryAt - Date.now() > MAX_PAUSE_WAIT_MS) return false;
+  leg.mayWait = false;
+  logEvent(
+    'info',
+    `LLM ${leg.consumer.label} paused — going on one batch at a time in ` +
+      `${Math.max(1, Math.ceil((err.retryAt - Date.now()) / 1000))}s`,
+  );
+  while (batches.length > 0 && Date.now() <= err.retryAt) {
+    await new Promise(r => setTimeout(r, Math.min(500, err.retryAt - Date.now() + 1)));
+  }
+  return true;
+}
+
+// Every lane of one leg, side by side. The lanes never outnumber the batches.
 async function runConsumer(
   batches: string[][],
   consumer: TagConsumer,
+  ...rest: LaneArgs
+): Promise<void> {
+  const open = Math.max(1, Math.min(consumer.lanes ?? 1, batches.length));
+  const leg: LegRun = { consumer, open, dropped: false, mayWait: open > 1 };
+  await Promise.all(Array.from({ length: open }, () => runLane(batches, leg, ...rest)));
+}
+
+type LaneArgs = [
+  promptHash: string,
+  source: db.TagSource,
+  total: number,
+  state: TagState,
+  phaseInfo: TagPhaseInfo,
+  onDrop: ((err: any) => number) | null,
+];
+
+// Drain the shared `batches` queue with one lane of a leg. `shift()` between
+// awaits is atomic, so two lanes never pull the same batch. A pinned leg that
+// dies requeues its batch and returns; `onDrop` reports the legs left.
+async function runLane(
+  batches: string[][],
+  leg: LegRun,
   promptHash: string,
   source: db.TagSource,
   total: number,
@@ -155,17 +228,35 @@ async function runConsumer(
   phaseInfo: TagPhaseInfo,
   onDrop: ((err: any) => number) | null,
 ): Promise<void> {
+  const { consumer } = leg;
   for (;;) {
-    const batch = batches.shift();
-    if (!batch) return;
+    const batch = leg.dropped ? undefined : batches.shift();
+    if (!batch) {
+      leg.open -= 1;
+      return;
+    }
     try {
-      const n = await processBatch(batch, consumer, promptHash, source, state);
+      const n = await processBatch(batch, leg, promptHash, source, state);
       state.tagged += n;
     } catch (err: any) {
+      if (err instanceof LaneBusyError) {
+        batches.unshift(batch);
+        leg.open -= 1;
+        consumer.lanes = Math.max(1, (consumer.lanes ?? 1) - 1);
+        logEvent('warning', `LLM ${consumer.label} could not keep up (${err.message}) — ${leg.open} at once from here`);
+        return;
+      }
       // processBatch rethrows only for an unusable leg (legUnusable). Name
       // why: logging every drop as "unreachable" misdirects an operator whose
       // provider credits ran out.
       batches.unshift(batch);
+      leg.open -= 1;
+      if (leg.dropped) return;
+      if (leg.open === 0 && await waitOutPause(leg, err, batches)) {
+        leg.open = 1;
+        continue;
+      }
+      leg.dropped = true;
       const remaining = onDrop ? onDrop(err) : 0;
       const reason = isHoldError(err)
         ? `paused after ${err.kind === 'refused' ? 'a refusal' : 'repeated failures'}`
@@ -272,17 +363,34 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
   }
 }
 
+// The batches a leg may have in flight: the operator's setting, except a leg that
+// takes one call at a time whatever they set.
+function lanesFor(leg: Leg): number {
+  if (oneCallAtATime(leg.cfg)) return 1;
+  const n = Number(settings.get()?.embedding?.llmConcurrency);
+  return Number.isInteger(n) ? Math.max(1, Math.min(8, n)) : 1;
+}
+
 // Dual-LLM mode activates when a fallback is configured, shares tagging, is
 // distinct from the primary, and answers a cheap probe; otherwise one
 // failover-capable consumer.
 export async function resolveTagConsumers(): Promise<TagConsumer[]> {
+  const consumers = await resolveLegs();
+  for (const c of consumers) {
+    if ((c.lanes ?? 1) > 1) logEvent('info', `LLM ${c.label}: up to ${c.lanes} batches at once`);
+  }
+  return consumers;
+}
+
+async function resolveLegs(): Promise<TagConsumer[]> {
   const primary = primaryLeg(TAG_CALL_KIND);
+  const alone: TagConsumer[] = [{ label: primary.label, lanes: lanesFor(primary) }];
   const fb = sharedTagLeg();
   if (!fb) {
     if (fallbackLeg(TAG_CALL_KIND)) {
       logEvent('info', 'Backup LLM is set not to share library tagging — single-LLM mode');
     }
-    return [{ label: primary.label }];
+    return alone;
   }
 
   const sameHost =
@@ -290,18 +398,18 @@ export async function resolveTagConsumers(): Promise<TagConsumer[]> {
     (primary.cfg.baseUrl || '') === (fb.cfg.baseUrl || '');
   if (fb.label === primary.label && sameHost) {
     logEvent('info', 'Fallback LLM identical to primary — single-LLM mode');
-    return [{ label: primary.label }];
+    return alone;
   }
 
   if (!(await probeLegReachable(fb))) {
     logEvent('info', `Fallback LLM (${fb.label}) unreachable — single-LLM mode`);
-    return [{ label: primary.label }];
+    return alone;
   }
 
   logEvent('info', `Dual-LLM mode active: primary=${primary.label} + fallback=${fb.label}`);
   return [
-    { pin: 'primary', label: primary.label },
-    { pin: 'fallback', label: fb.label },
+    { pin: 'primary', label: primary.label, lanes: lanesFor(primary) },
+    { pin: 'fallback', label: fb.label, lanes: lanesFor(fb) },
   ];
 }
 

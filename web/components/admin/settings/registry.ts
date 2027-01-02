@@ -330,6 +330,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Tagger', section: 'library', card: 'Tagger', keywords: 'enabled tagging runs moods genres' },
   { label: 'Beat grids', section: 'library', card: 'Beat grids', keywords: 'legacy whole track beat this downbeats transition backfill remeasure cpu cuda' },
   { label: 'LLM batch size', section: 'library', card: 'Tagger', keywords: 'batch tracks per call seed' },
+  { label: 'Batches at once', section: 'library', card: 'Tagger', keywords: 'parallel concurrency concurrent llm calls faster speed rate limit' },
   { label: 'Provider', section: 'library', card: 'Embedding server', keywords: `embedding ${EMBEDDING_PROVIDER_IDS.join(' ')} inherit` },
   { label: 'Model', section: 'library', card: 'Embedding server', keywords: 'nomic-embed-text embedding model reindex' },
   { label: 'Embedding server URL', section: 'library', card: 'Embedding server', keywords: 'base url host' },

@@ -489,6 +489,13 @@ export function isOllamaCloudLeg(model: string, serverUrl: string): boolean {
   }
 }
 
+// Whether bulk work sends this leg one call at a time whatever the operator set:
+// a local Ollama answers one after another by default, so a second call only
+// waits in its queue, spends its request timeout there, and holds up the DJ's.
+export function oneCallAtATime(cfg: any): boolean {
+  return cfg?.provider === 'ollama' && !isOllamaCloudLeg(String(cfg?.model || ''), String(cfg?.ollamaUrl || ''));
+}
+
 // Whether an openai-compatible leg on Auto-detect was detected as Ollama's /v1
 // (#2575). Ollama's OpenAI layer reads exactly one thinking switch,
 // `reasoning_effort` (or `reasoning.effort`), and reads `reasoning` FIRST: the
