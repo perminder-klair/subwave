@@ -199,8 +199,11 @@ services:
     volumes:
       - ${STATE_DIR:-./state}/router:/var/sub-wave-router
       - ./router/src:/app/src
+    # bash over /dev/tcp, not `node -e fetch(...)`: starting a second Node for
+    # each check cost ~44 ms of CPU, most of the idle router's usage. Healthy
+    # is still a 2xx from /health inside the timeout.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4534 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -Eq '^HTTP/1\\.[01] 2[0-9][0-9] '"]
       interval: 15s
       timeout: 3s
       retries: 4
