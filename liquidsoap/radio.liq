@@ -2976,8 +2976,11 @@ def mic_chain(s) =
     gain=7.0,
     s
   )
-  # Makeup so the voice sits clearly above the ducked music bed.
-  s = amplify(1.4, s)
+  # Makeup so the voice sits clearly above the ducked music bed. override=null:
+  # the clip still carries its liq_amplify here, and the default override would
+  # swap the makeup for that gain: a -6 dB clip aired 12.4 dB down, and levelled
+  # takes came out as far apart as they went in, the other way round.
+  s = amplify(override=null, 1.4, s)
   # No slap echo here: with the compressor's makeup gain it lifted the TTS noise
   # floor into an audible wash behind station IDs. The voice stays dry.
   s
@@ -3234,7 +3237,7 @@ radio = smooth_add_track(
 # the 1 - p up, so the stinger airs at its own level; the bus limiter below
 # catches the sum's peaks. Change sfx_duck and the pre-gain follows.
 sfx_duck = 0.7
-sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)
+sfx_bed = amplify(override=null, 1. / (1. - sfx_duck), sfx_queue)
 radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
   p={sfx_duck},     # ~-3 dB

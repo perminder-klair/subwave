@@ -1,4 +1,5 @@
-// Every amplify inside the transition passes override=null.
+// Every amplify inside the transition passes override=null, and every amplify in
+// radio.liq says which override it takes.
 //
 // amplify's default override reads the liq_amplify metadata field, and every
 // analysed track carries one (its loudness gain, applied before the cross). The
@@ -11,6 +12,11 @@
 // pin over both copies: scripts/fx-render-test.sh mirrors the transition so
 // gestures can be rendered offline, and a harness that drifts from the mixer
 // proves nothing about it.
+//
+// The voice chain had the same fault outside the transition: mic_chain's bare
+// amplify(1.4, s) took the clip's own gain in place of its makeup, so every trim
+// landed twice and voice levelling turned the quiet takes into the loud ones.
+// Hence the file-wide rule.
 //
 // Run: `npm test -- transition-amplify-override`.
 
@@ -56,6 +62,17 @@ for (const { name, path, start, after } of SOURCES) {
     assert.deepEqual(bare, [], `${name}: amplify without override=null takes the track's liq_amplify instead of its own factor`);
   });
 }
+
+test('liquidsoap/radio.liq: no amplify anywhere leaves its override to the default', () => {
+  const code = readFileSync(join(repo, 'liquidsoap', 'radio.liq'), 'utf8')
+    .split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+  const calls = amplifyCalls(code);
+  assert.ok(calls.length >= 20, `expected the mixer's gains, found ${calls.length} amplify calls`);
+  assert.deepEqual(calls.filter((args) => !/^\s*(id="[^"]*",\s*)?override=/.test(args)), [],
+    'an amplify with the default override has its factor replaced by liq_amplify on any clip that carries one');
+  assert.match(code, /def mic_chain\(s\) =[\s\S]*?amplify\(override=null, 1\.4, s\)[\s\S]*?\nend/,
+    'the voice makeup holds on a clip that carries a gain');
+});
 
 test('the check sees a bare amplify', () => {
   const code = 'def t(a, b) =\n  x = amplify(0.5, a.source)\n  amplify(override=null, 1., x)\nend';

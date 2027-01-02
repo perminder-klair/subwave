@@ -25,14 +25,14 @@ const liq = readFileSync(RADIO_LIQ, 'utf8');
 
 test('the stinger airs at its own level: the pre-gain makes up the 1 - p', () => {
   assert.ok(
-    /^sfx_bed = amplify\(1\. \/ \(1\. - sfx_duck\), sfx_queue\)$/m.test(liq),
-    'radio.liq must define sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)',
+    /^sfx_bed = amplify\(override=null, 1\. \/ \(1\. - sfx_duck\), sfx_queue\)$/m.test(liq),
+    'radio.liq must define sfx_bed = amplify(override=null, 1. / (1. - sfx_duck), sfx_queue)',
   );
 });
 
 test('no fixed pre-gain on the sfx_queue survives', () => {
   assert.ok(
-    !/amplify\(\s*[0-9.]+\s*,\s*sfx_queue\s*\)/.test(liq),
+    !/amplify\(\s*(?:override=null,\s*)?[0-9.]+\s*,\s*sfx_queue\s*\)/.test(liq),
     'a fixed gain on sfx_queue leaves the stinger at 1 - p, buried under the music (#1689)',
   );
 });
