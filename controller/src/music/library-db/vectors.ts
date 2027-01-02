@@ -1,7 +1,7 @@
 // Vector search over the sqlite-vec tables — text embeddings, audio (CLAP)
 // embeddings, and the 2-D sound-map projection derived from them.
 
-import { requireDb } from './handle.js';
+import { requireDb, statementFor } from './handle.js';
 
 export interface KnnHit {
   id: string;
@@ -68,7 +68,7 @@ function knnByBuffer(
 ): KnnHit[] {
   const base = excludeId ? k + 1 : k;
   const want = excludeIds ? excludeIds.size : 0;
-  const stmt = requireDb().prepare(
+  const stmt = statementFor(
     `SELECT id, distance FROM ${table} WHERE embedding MATCH ? ORDER BY distance LIMIT ?`,
   );
   const run = (limit: number): KnnHit[] => {

@@ -249,7 +249,7 @@ async function main() {
     // it refreshed, prunes nothing and lets the analysis pass run.
     let walkComplete = true;
     try {
-      for await (const song of subsonic.iterateAllSongs({ requireComplete: true })) {
+      for await (const song of subsonic.iterateAllSongs({ requireComplete: true, readAhead: subsonic.WALK_READ_AHEAD })) {
         db.upsertTrackMeta(song.id, {
           title: song.title,
           artist: song.artist,

@@ -24,6 +24,30 @@ export async function mapPool<T, R>(
   return results;
 }
 
+// Yield `worker(item)` for every item in INPUT order, with at most `ahead` calls
+// started and not yet yielded. An item whose worker fails throws at its own turn,
+// so a consumer sees exactly what a serial loop would have shown it before the
+// failure. A call already started when the consumer stops is left to settle.
+export async function* readAhead<T, R>(
+  items: readonly T[],
+  ahead: number,
+  worker: (item: T, index: number) => Promise<R>,
+): AsyncGenerator<R, void, undefined> {
+  const width = Math.max(1, Math.floor(ahead) || 1);
+  const started: Promise<R>[] = [];
+  let next = 0;
+  while (next < items.length || started.length > 0) {
+    while (next < items.length && started.length < width) {
+      const p = worker(items[next], next);
+      next += 1;
+      // Awaited at its turn; until then a rejection is not an unhandled one.
+      p.catch(() => {});
+      started.push(p);
+    }
+    yield await started.shift()!;
+  }
+}
+
 // Run an async fn once, caching the in-flight PROMISE so concurrent first
 // callers share the one call instead of each starting their own. A rejection
 // clears it, so a failed first call can be retried by the next caller.

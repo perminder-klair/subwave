@@ -109,6 +109,9 @@ export function walkFileInfo(
   });
 }
 
+// Songs stored per transaction by the walk below.
+const WALK_WRITE_BATCH = 50;
+
 // Walk the whole Navidrome catalogue, upserting each song's metadata and
 // collecting the live id set. Shared by the full tagger run and
 // --reconcile-only. No embeddings and no LLM, but more than metadata: a file
@@ -142,7 +145,7 @@ export async function walkNavidrome(
   // folders), so a DJ's own compilation is never taken for a label's
   // (album-kind.labelOwner).
   const ownerCtx = rawDb ? libraryOwnerContext(rawDb, { fresh: true }) : undefined;
-  for await (const song of subsonic.iterateAllSongs({ requireComplete: true })) {
+  const storeSong = (song: any) => {
     const eraFields = eraWalkFields(song, eraOverrides, ownerCtx);
     const fileInfo = walkFileInfo(song);
     const fileReplaced = db.upsertTrackMeta(song.id, {
@@ -186,11 +189,32 @@ export async function walkNavidrome(
     if (song.albumEraUntrusted && song.albumEraReason) {
       eraReasons.set(song.albumEraReason, (eraReasons.get(song.albumEraReason) ?? 0) + 1);
     }
-    walked += 1;
-    if (walked % 500 === 0) {
-      console.log(`[tag] walked ${walked} tracks`);
-      reportProgress({ phase: 'walk', label: 'Scanning the music library', done: walked });
+  };
+  // Stored a few songs to a transaction: one commit per song was half the walk's
+  // own time. `immediate` takes the write lock up front, because a transaction
+  // that reads first and then writes fails at once when the controller committed
+  // in between, and the batch stays small so the controller never waits long for
+  // the lock. Nothing is awaited inside one.
+  let unstored: any[] = [];
+  const store = () => {
+    if (unstored.length === 0) return;
+    const batch = unstored;
+    unstored = [];
+    db.requireDb().transaction(() => { for (const song of batch) storeSong(song); }).immediate();
+  };
+  try {
+    for await (const song of subsonic.iterateAllSongs({ requireComplete: true, readAhead: subsonic.WALK_READ_AHEAD })) {
+      unstored.push(song);
+      if (unstored.length >= WALK_WRITE_BATCH) store();
+      walked += 1;
+      if (walked % 500 === 0) {
+        console.log(`[tag] walked ${walked} tracks`);
+        reportProgress({ phase: 'walk', label: 'Scanning the music library', done: walked });
+      }
     }
+  } finally {
+    // A walk that fails part-way keeps the metadata it did read.
+    store();
   }
   logEvent('info', `Scanned ${walked.toLocaleString('en-GB')} tracks`);
   // A repaired file can keep its exact size: Navidrome's own change time

@@ -144,11 +144,16 @@ async function embedIds(
       console.error(`[tag] embedding batch failed at offset ${i}: ${err.message}`);
       throw err;
     }
-    for (let j = 0; j < songs.length; j++) {
-      db.upsertTrackVector(songs[j].id, vecs[j], eraYears[j], embeddings.soundWords(acoustics[j]));
-      written.push(songs[j].id);
-    }
-    if ((i + batch.length) % 500 === 0 || i + batch.length === unique.length) {
+    // One commit per batch, not per track.
+    db.requireDb().transaction(() => {
+      for (let j = 0; j < songs.length; j++) {
+        db.upsertTrackVector(songs[j].id, vecs[j], eraYears[j], embeddings.soundWords(acoustics[j]));
+      }
+    }).immediate();
+    for (const s of songs) written.push(s.id);
+    // Every 500 tracks, whatever the batch size: a batch of 64 lands on a
+    // multiple of 500 once in 8,000.
+    if (Math.floor((i + batch.length) / 500) > Math.floor(i / 500) || i + batch.length === unique.length) {
       console.log(`[tag] embedded ${i + batch.length}/${unique.length}`);
       reportProgress({ phase: 'embed', label: 'Embedding tracks', done: i + batch.length, total: unique.length });
     }

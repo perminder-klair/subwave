@@ -44,6 +44,7 @@ The library, tagging, picking, playlists and the stem cache: one line per invari
 - The tagger's own `moods`/`energy` never enter the embed text. Bump `TAGGER_CONTRACT_VERSION` (`music/tagger-core.ts`) when the prompt asks for something different.
 - The tagging prompt hears a track's audio only through `tagInputFor`: `taggerSoundWords` (tempo word, key mode, `isInstrumental`) and its Last.fm tags, never raw BPM, audio moods, `audioEnergy`, LUFS, lyrics or descriptors. `tracks.tagged_measured` records whether it heard the audio, and only a Re-decide the operator starts revisits a blind row (#2281).
 - A write that moves a `Sound:` word marks the vector through `markTextVectorDirtyIfSoundChanged`: by part (measured or moods), against the words stored with the vector (`text_vector_sound`), never the row before the write. An unknown part never marks (#2236, #2313; the relabel-all and new-track cases are in `music.md`).
+- The tag spread's votes run one at a time in the run's order, each hearing the tags written before it; only the neighbour search runs ahead, on reader threads (`tag-library/propagate.ts`; `music.md`).
 - CLAP cosines are not comparable across moods, so calibrate per mood.
 - Sound descriptors (`music/audio-descriptors.ts`) are CLAP guesses, stored and read only through `usableDescriptors`, by the admin dossier: never the embed text, the `Sound:` line, Sleeve Notes, fact packets, the picker payload or a public read. Below the baseline floor they select nothing, and `isInstrumental` alone owns the vocal question.
 
