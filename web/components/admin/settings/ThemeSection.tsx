@@ -21,7 +21,7 @@ import { DEFAULT_SKIN_ID, SKINS } from '../../skins';
 import { THEME_TOKENS, THEME_TOKEN_KEYS, SWATCH_KEYS, DISPLAY_FONT_IDS, MONO_FONT_IDS, TEXTURE_IDS, FINISH_IDS } from '../../../lib/theme-tokens.generated';
 import {
   SectionHeader,
-  type SettingsData, type SaveSettings, type SettingsFieldErrors,
+  type SettingsData, type SaveSettings,
 } from './shared';
 import {
   adminThemeKeys,
@@ -36,8 +36,6 @@ interface ThemeSectionProps {
   busy: boolean;
   saveSettings: SaveSettings;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
-  /** Server-side errors from the last save, keyed by dotted path. */
-  fieldErrors: SettingsFieldErrors;
 }
 
 // Set by the controller's /themes responses. Built-ins ship in the image and

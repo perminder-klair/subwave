@@ -165,20 +165,6 @@ export function tempoText(from: Pick<SeamItem, 'bpm'> | null, to: Pick<SeamItem,
   return a || b ? `${a ?? b} BPM` : '';
 }
 
-/** How far the on-air track is toward its exit, 0..1, on the station's clock,
- *  or null when it can't be placed. `now` is the station's now (asOf plus the
- *  time since the read landed). */
-export function onAirProgress(
-  current: { startedAt?: number; heardAt?: number; durationSec?: number; onAirSec?: number } | null,
-  now: number,
-): number | null {
-  const from = current?.heardAt ?? current?.startedAt;
-  // Stem clips keep a track on air longer than its own file's span.
-  const length = current?.onAirSec ?? current?.durationSec;
-  if (!from || !length || length <= 0) return null;
-  return Math.min(1, Math.max(0, (now - from) / (length * 1000)));
-}
-
 /** Who decided the two sides of one join ("out: DJ · in: you"): the exit of
  *  the track before it and the entry of the track after. Empty when neither. */
 export function jointAskedBy(

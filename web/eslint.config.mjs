@@ -235,7 +235,7 @@ export default defineConfig([
   // absolutely positioned from a runtime getBoundingClientRect (top/left/width),
   // so the position style is intrinsically dynamic.
   {
-    files: ['components/admin/SettingsPanel.tsx', 'components/admin/llm/ModelCombobox.tsx'],
+    files: ['components/admin/llm/ModelCombobox.tsx'],
     rules: {
       'react/forbid-dom-props': 'off',
     },

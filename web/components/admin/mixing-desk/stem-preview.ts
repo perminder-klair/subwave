@@ -3,7 +3,6 @@
 // still happen in the renderer/mixer, not in this display.
 export const STEM_NAMES = ['vocals', 'drums', 'bass', 'other'] as const;
 export type StemName = typeof STEM_NAMES[number];
-export type StemLanes = Record<StemName, { outgoing: number[]; incoming: number[] }>;
 /** A Stem Blend that hands over between two lines, in clip seconds (stem-blend.ts `StemHandover`). */
 export type StemHandover = {
   beats: number; lineEndsSec: number; voiceInSec: number; arrivesSec: number; outgoingRate: number;
@@ -310,38 +309,4 @@ export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' |
     }
   }
   return source/timing.sampleRate;
-}
-
-export function stemPeaks(buffer: Pick<AudioBuffer,'numberOfChannels'|'getChannelData'|'sampleRate'|'length'>,
-  transition: StemTransition, side: 'outgoing' | 'incoming', bins = 240, stem: StemName = 'drums'): number[] {
-  const channels = Array.from({length:buffer.numberOfChannels}, (_,i) => buffer.getChannelData(i));
-  const region = transition.sources?.[side];
-  return Array.from({length:bins}, (_,bin) => {
-    let peak = 0;
-    // Bound drawing work and sample through loop edges instead of stretching
-    // the entire cached region to fit the clip. No audio is retained in cache.
-    for (let sample=0;sample<128;sample++) {
-      const source = stemSourceSeconds(transition,side,(bin+(sample+.5)/128)/bins*transition.durationSec,stem);
-      if (source == null) continue;
-      const index = Math.floor((source-(region?.startSec ?? 0))*buffer.sampleRate);
-      if (index < 0 || index >= buffer.length) continue;
-      for (const channel of channels) peak = Math.max(peak,Math.abs(channel[index] ?? 0)/(region?.storageGain ?? 1));
-    }
-    return peak;
-  });
-}
-
-/** Sample cached 100 ms source envelopes without transferring or decoding FLAC in the browser. */
-export function stemEnvelopePeaks(envelope: { peaks: number[]; startSec: number; storageGain: number },
-  transition: StemTransition, side: 'outgoing' | 'incoming', bins = 240, stem: StemName = 'drums'): number[] {
-  return Array.from({length:bins}, (_,bin) => {
-    let peak = 0;
-    for (let sample=0;sample<128;sample++) {
-      const source = stemSourceSeconds(transition,side,(bin+(sample+.5)/128)/bins*transition.durationSec,stem);
-      if (source == null) continue;
-      const index = Math.floor((source-envelope.startSec)*10);
-      if (index >= 0 && index < envelope.peaks.length) peak = Math.max(peak,envelope.peaks[index] ?? 0);
-    }
-    return peak/Math.max(0.000001,envelope.storageGain);
-  });
 }

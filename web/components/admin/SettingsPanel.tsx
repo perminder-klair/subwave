@@ -681,7 +681,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             )}
             {activeSection === 'theme' && (
               <ThemeSection
-                data={data} busy={busy} saveSettings={saveSettings} fieldErrors={fieldErrors}
+                data={data} busy={busy} saveSettings={saveSettings}
                 adminFetch={adminFetch}
               />
             )}
