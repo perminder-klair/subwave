@@ -42,6 +42,7 @@ import {
   headerMap,
   type SectionProps, type LlmHeaderRow, type FormState,
 } from './shared';
+import { saveSecret, testSecret, type KeyTestReply } from './secrets';
 import {
   LLM_HEADER_NAME_RE,
   LLM_HEADER_VALUE_RE,
@@ -359,9 +360,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
   const [resetCompatKey, setResetCompatKey] = useState(false);
   const [primaryKeyInput, setPrimaryKeyInput] = useState('');
   const [fallbackKeyInput, setFallbackKeyInput] = useState('');
-  const [primaryKeyTest, setPrimaryKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [primaryKeyTest, setPrimaryKeyTest] = useState<KeyTestReply | null>(null);
   const [primaryKeyTesting, setPrimaryKeyTesting] = useState(false);
-  const [fallbackKeyTest, setFallbackKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [fallbackKeyTest, setFallbackKeyTest] = useState<KeyTestReply | null>(null);
   const [fallbackKeyTesting, setFallbackKeyTesting] = useState(false);
 
   useEffect(() => { setPrimaryKeyInput(''); }, [form.llm.provider]);
@@ -371,8 +372,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
 
   const [compatKeyInput, setCompatKeyInput] = useState('');
   const [compatFallbackKeyInput, setCompatFallbackKeyInput] = useState('');
-  const [compatKeyTest, setCompatKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
-  const [compatFallbackKeyTest, setCompatFallbackKeyTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [compatKeyTest, setCompatKeyTest] = useState<KeyTestReply | null>(null);
+  const [compatFallbackKeyTest, setCompatFallbackKeyTest] = useState<KeyTestReply | null>(null);
   const [compatKeyTesting, setCompatKeyTesting] = useState(false);
   const [compatFallbackKeyTesting, setCompatFallbackKeyTesting] = useState(false);
   useEffect(() => { setCompatKeyInput(''); setCompatKeyTest(null); }, [form.llm.provider]);
@@ -545,64 +546,23 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
     adminFetch,
   });
 
-  const saveKey = async (envVar: string, value: string): Promise<boolean> => {
-    if (!value.trim()) return true;
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [envVar]: value.trim() }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({})) as { error?: string };
-        notify.err(j.error || `Key save failed (${r.status})`);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      notify.err(errorMessage(e));
-      return false;
-    }
-  };
-
-  const testKey = async (
+  const testKey = (
     envVar: string,
     value: string,
     setTesting: (v: boolean) => void,
-    setResult: (r: { ok: boolean; message: string; latencyMs: number } | null) => void,
+    setResult: (r: KeyTestReply | null) => void,
     clearInput?: () => void,
-  ) => {
-    const hasTyped = !!value.trim();
-    if (!hasTyped && !data.env?.[envVar]) return;
-    setTesting(true);
-    setResult(null);
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: envVar, value: value.trim() }),
-      });
-      const j = await r.json() as { ok: boolean; message: string; latencyMs: number };
-      setResult(j);
-      if (j.ok && hasTyped) {
-        const saved = await saveKey(envVar, value);
-        if (saved) { notify.ok('Key verified and saved'); clearInput?.(); refresh(); }
-      } else if (j.ok) {
-        notify.ok('Key verified (on file)');
-      }
-    } catch (e) {
-      setResult({ ok: false, message: errorMessage(e), latencyMs: 0 });
-    } finally {
-      setTesting(false);
-    }
-  };
+  ) => testSecret(adminFetch, {
+    envVar, value, onFile: !!data.env?.[envVar], setTesting, setResult,
+    onSaved: () => { clearInput?.(); refresh(); },
+  });
 
   const testCompatKey = async (
     apiKey: string,
     baseUrl: string,
     model: string,
     setTesting: (v: boolean) => void,
-    setResult: (r: { ok: boolean; message: string; latencyMs: number } | null) => void,
+    setResult: (r: KeyTestReply | null) => void,
     // The leg's custom headers as currently edited. A gateway that routes on a
     // header rejects a probe without it, so a test that omitted them would fail
     // against exactly the server being configured (#1618). Unsaved rows are
@@ -629,7 +589,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           provider,
         }),
       });
-      const j = await r.json() as { ok: boolean; message: string; latencyMs: number };
+      const j = await r.json() as KeyTestReply;
       setResult(j);
     } catch (e) {
       setResult({ ok: false, message: errorMessage(e), latencyMs: 0 });
@@ -722,12 +682,12 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
     // Save API keys if typed — these go to secrets.env, not settings.json
     const primaryKeyVar = LLM_ENV_VARS[activeProvider];
     if (primaryKeyVar && primaryKeyInput.trim()) {
-      const ok = await saveKey(primaryKeyVar, primaryKeyInput);
+      const ok = await saveSecret(adminFetch, primaryKeyVar, primaryKeyInput);
       if (ok) { notify.ok('API key saved'); setPrimaryKeyInput(''); refresh(); }
     }
     const fallbackKeyVar = LLM_ENV_VARS[activeFallbackProvider];
     if (fallbackKeyVar && fallbackKeyInput.trim()) {
-      const ok = await saveKey(fallbackKeyVar, fallbackKeyInput);
+      const ok = await saveSecret(adminFetch, fallbackKeyVar, fallbackKeyInput);
       if (ok) { notify.ok('API key saved'); setFallbackKeyInput(''); refresh(); }
     }
     if (INLINE_KEY_PROVIDERS.includes(activeProvider) && compatKeyInput.trim()) {
