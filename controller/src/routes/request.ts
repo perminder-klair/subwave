@@ -8,6 +8,7 @@ import * as dj from '../llm/dj.js';
 import * as library from '../music/library.js';
 import { getFullContext } from '../context.js';
 import { queue } from '../broadcast/queue.js';
+import { enqueueListenerTrack, listenerFlowAck } from '../broadcast/listener-flow.js';
 import * as djAgent from '../broadcast/dj-agent.js';
 import * as budget from '../broadcast/dj-budget.js';
 import * as session from '../broadcast/session.js';
@@ -445,10 +446,12 @@ function flagGuard(entry, verdict: string | null | undefined) {
 // was being written) or the forecast is unknown or short — which is exactly the
 // pre-block behaviour. The phrasing rules live in the pure `requestWaitClause`,
 // never inline here.
-function withWaitNotice(ack: string | null | undefined, trackId: string | null | undefined): string | null {
+function withWaitNotice(ack: string | null | undefined, trackId: string | null | undefined, requestId?: string): string | null {
   if (!ack) return ack ?? null;
   if (!trackId) return ack;
-  const idx = queue.upcoming.map(i => i.track?.id).lastIndexOf(trackId);
+  const idx = requestId
+    ? queue.upcoming.findIndex(i => i.requestId === requestId)
+    : queue.upcoming.map(i => i.track?.id).lastIndexOf(trackId);
   if (idx < 0) return ack;
   // The LAST block ahead of it is the one still playing when this request comes
   // round, so it is the one worth naming.
@@ -649,7 +652,6 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     let introDropped = false;
     if (await awaitReplacementDecision(entry)) return;
     if (stopped()) return;
-    // Adjacent to push, which inserts synchronously: nothing can interleave.
     entry.committed = true;
     const pos = await queue.push({
       track: pick, requestId: entry.id, requestedBy: requester, dedication: entry.dedication || null, intent: 'more_like_this', introScript,
@@ -690,9 +692,9 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     });
     entry.introScript = airedIntro;
     return resolved({
-      ack: withWaitNotice(ackLine, pick.id),
+      ack: withWaitNotice(ackLine, pick.id, entry.id),
       track: { title: pick.title, artist: pick.artist },
-      queuePosition: queue.upcoming.length,
+      queuePosition: queueStatusFor(entry.id)?.queuePosition ?? null,
     });
   }
 
@@ -735,7 +737,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     };
     try {
       const agentRes = await djAgent.runRequest(queue, {
-        requester, text,
+        requester, text, requestId: entry.id,
         alexa: entry.source === 'alexa' ? {
           requestId: entry.id,
           dedication: entry.dedication,
@@ -801,9 +803,9 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         }
         entry.introScript = agentRes.introScript || null;
         return resolved({
-          ack: withWaitNotice(agentRes.ack, agentRes.track.id),
+          ack: withWaitNotice(agentRes.ack, agentRes.track.id, entry.id),
           track: agentRes.track,
-          queuePosition: queue.upcoming.length,
+          queuePosition: queueStatusFor(entry.id)?.queuePosition ?? null,
         });
       }
     } catch (err) {
@@ -1227,6 +1229,22 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     entry.missedArtist = cleanMissedArtist(requestedArtist);
   }
   if (isRefusedOutcome(selection.outcome)) {
+    if (selection.outcome === 'already-queued' && settings.get().picker.flowListenerRequests === 'flow') {
+      if (await awaitReplacementDecision(entry) || stopped()) return;
+      const attached = queue.attachListenerFlow(pick.id, {
+        requestId: entry.id, requestedBy: requester, dedication: entry.dedication || null,
+      });
+      if (attached != null) {
+        entry.committed = true;
+        entry.pick = pick;
+        entry.pickSource = pickSource;
+        const flow = queue.upcoming.find(item => item.requestId === entry.id)?.flow;
+        const ack = flow ? listenerFlowAck(flow, pick.id) : 'The selected track is queued in a Flow.';
+        session.appendTurn({ role: 'dj', kind: 'request', text: ack, meta: { trackId: pick.id, requester } });
+        return resolved({ ack: withWaitNotice(ack, pick.id, entry.id), track: { title: pick.title, artist: pick.artist },
+          queuePosition: queueStatusFor(entry.id)?.queuePosition ?? attached });
+      }
+    }
     entry.pick = pick;
     entry.pickSource = `${pickSource}:${selection.outcome}`;
     entry.refused = true;
@@ -1281,12 +1299,8 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
 
   // 4. Enqueue. push() dedups a track a concurrent request already queued (#619).
   let introDropped = false;
-  if (await awaitReplacementDecision(entry)) return;
-  // The last deadline check, adjacent to push, which inserts synchronously:
-  // nothing can interleave, and from here the request is never a timeout.
-  if (stopped()) return;
-  entry.committed = true;
-  const pos = await queue.push({
+  let flowAck: string | null = null;
+  const pos = await enqueueListenerTrack(queue, {
     track: pick,
     requestId: entry.id,
     requestedBy: requester,
@@ -1301,8 +1315,13 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     linkPrev: generatedIntro.linkPrev,
     linkSeen: generatedIntro.linkSeen,
     onIntroDropped: () => { introDropped = true; },
+    onListenerFlow: (ack: string) => { flowAck = ack; },
+  }, async () => {
+    if (await awaitReplacementDecision(entry) || stopped()) return false;
+    entry.committed = true;
+    return true;
   });
-  if (cancelled()) return;
+  if (pos == null || cancelled()) return;
   entry.pick = pick;
   if (pos === -2) {
     // Blocklist refused the pick; standard not-found copy so it doesn't leak.
@@ -1328,9 +1347,9 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   entry.pickSource = pickSource;
   entry.introScript = airedIntro;
   return resolved({
-    ack: withWaitNotice(ack, pick.id),
+    ack: withWaitNotice(flowAck ?? ack, pick.id, entry.id),
     track: { title: pick.title, artist: pick.artist },
-    queuePosition: queue.upcoming.length,
+    queuePosition: queueStatusFor(entry.id)?.queuePosition ?? null,
   });
 }
 

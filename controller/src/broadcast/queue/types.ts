@@ -119,6 +119,12 @@ export interface LinkRow {
 export interface QueueItem {
   track: Track;
   requestId?: string | null;
+  // A listener can claim an unsent automatic Flow member without changing
+  // ownership of the occurrence. Cancellation restores these original fields.
+  listenerAttachment?: { requestId?: string | null; requestedBy?: string | null; dedication?: QueueItem['dedication'] };
+  // All members of a Flow created for a listener belong to that request.
+  // Only the requested member carries requestedBy and consumes a request slot.
+  listenerFlow?: boolean;
   // The row's own id (S2 queue editing): what an edit addresses, since a track
   // id is not unique in the queue (a block may carry one track twice), and what
   // the queue revision hashes (queue-edit-policy.ts). Stamped by push();

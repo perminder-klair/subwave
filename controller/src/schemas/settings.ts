@@ -1280,6 +1280,7 @@ export const flowProtectionSchema = z.object({
 
 export const pickerPatchSchema = settingsBlockOf({
   ...flowProtectionSchema.shape,
+  flowListenerRequests: z.enum(['track', 'flow']),
   flowAllowAboveMax: z.boolean(),
   albumHours: settingsNumberLike(
     PICKER_ALBUM_HOURS_BOUNDS,

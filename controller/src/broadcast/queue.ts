@@ -1,5 +1,7 @@
 import { outputStartedAt, outputTrackStartedAt } from './output-timeline.js';
 import { prepareEpisodeContext } from './show-preparation.js';
+import { FlowAdmissionRefused } from './flow-admission-error.js';
+import { dedicationSpeech } from '../alexa/dedications.js';
 // Queue class and public singleton; helper implementations live in queue/.
 
 import { copyFile, mkdir, readFile, readdir, stat, unlink } from 'node:fs/promises';
@@ -1546,17 +1548,21 @@ class Queue {
   }
 
   async queueFlow(flow: FlowPlayback, options: { automatic?: boolean } & Partial<Pick<QueueItem,
-    'intent' | 'introScript' | 'introLabelChecked' | 'introKind' | 'introPersona' | 'introHostSpeech' | 'linkPrev' | 'linkClockAt' | 'steer' | 'introByOperator'>> & { selectionShowAt?: Date | number | null } = {}) {
+    'intent' | 'introScript' | 'introLabelChecked' | 'introKind' | 'introPersona' | 'introHostSpeech' | 'linkPrev' | 'linkClockAt' | 'steer' | 'introByOperator'>> & {
+      selectionShowAt?: Date | number | null;
+      listener?: { trackId: string; requestId?: string | null; requestedBy: string; dedication?: QueueItem['dedication'] };
+    } = {}) {
     if ((flow.protectBeforeSec ?? 5) !== 5 || (flow.protectAfterSec ?? 5) !== 5) {
       const status = await liquidsoapControl.flowPlaybackStatus();
-      if (status.version < 2) throw new Error('Rebuild the broadcast service to use custom Flow protection times.');
+      if (status.version < 2) throw new FlowAdmissionRefused('Rebuild the broadcast service to use custom Flow protection times.');
     }
     // One prepared occurrence at a time. Members are
     // committed together, before the sender can see any of them.
-    if (this.current?.flow || this.upcoming.some(item => item.flow)) throw new Error('A Flow is already queued or playing.');
-    if (flow.members.some(track => blocklist.hitOf(track))) throw new Error('A Flow track is now blocked.');
+    if (this.current?.flow || this.upcoming.some(item => item.flow)) throw new FlowAdmissionRefused('A Flow is already queued or playing.');
+    if (options.listener && !flow.members.some(track => track.id === options.listener!.trackId)) throw new FlowAdmissionRefused('Requested track is not in the Flow.');
+    if (flow.members.some(track => blocklist.hitOf(track))) throw new FlowAdmissionRefused('A Flow track is now blocked.');
     const queued = this.queuedIds();
-    if (flow.members.some(track => queued.has(track.id) || this.current?.track.id === track.id)) throw new Error('A Flow track is already queued or playing.');
+    if (flow.members.some(track => queued.has(track.id) || this.current?.track.id === track.id)) throw new FlowAdmissionRefused('A Flow track is already queued or playing.');
     const at = options.selectionShowAt instanceof Date ? options.selectionShowAt.getTime() : options.selectionShowAt;
     const show = settings.resolveActiveShow(new Date(Math.max(Date.now(), at ?? 0)));
     if (options.automatic) {
@@ -1566,7 +1572,21 @@ class Queue {
     const items: QueueItem[] = flow.members.map((track, index) => ({
       track: { ...track, crossSec: index < flow.members.length - 1 ? 0 : undefined },
       ...(index === 0 ? {
-        intent: options.intent, introScript: options.introScript, introKind: options.introKind,
+        intent: options.intent,
+        // A protected join cannot carry speech. When the requested member is
+        // later, introduce it before the Flow with wording that allows the
+        // preceding members to play first.
+        introScript: options.introScript && options.listener && options.listener.trackId !== track.id
+          ? (() => {
+            const requested = flow.members.find(member => member.id === options.listener!.trackId)!;
+            const index = flow.members.findIndex(member => member.id === requested.id);
+            const dedication = options.listener?.dedication;
+            return [
+              dedication ? dedicationSpeech(dedication.target, dedication.locale) : '',
+              `“${requested.title}”${requested.artist ? ` by ${requested.artist}` : ''} is track ${index + 1} in this Flow, after “${flow.members[0]!.title}”.`,
+            ].filter(Boolean).join(' ');
+          })() : options.introScript,
+        introKind: options.introKind,
         introLabelChecked: options.introLabelChecked, introPersona: options.introPersona,
         introHostSpeech: options.introHostSpeech,
         linkPrev: options.linkPrev,
@@ -1574,12 +1594,16 @@ class Queue {
         introSessionKey: options.introScript ? session.getSession()?.key ?? null : null,
         introByOperator: options.introByOperator && options.introScript ? true : undefined,
       } : {}),
-      requestedBy: options.automatic ? null : 'studio', operator: !options.automatic,
+      ...(options.listener?.trackId === track.id ? {
+        requestId: options.listener.requestId, requestedBy: options.listener.requestedBy, dedication: options.listener.dedication,
+      } : { requestedBy: options.listener || options.automatic ? null : 'studio' }),
+      operator: !options.automatic && !options.listener,
       aiPicked: !!options.automatic, showKey: showKeyAt(at ?? Date.now()),
       steer: options.steer ?? undefined,
       selectionShowAt: at ?? null,
       queuedAt: new Date().toISOString(), sent: false,
       flow: { ...flow, index },
+      ...(options.listener ? { listenerFlow: true } : {}),
     }));
     this._flowAdmission = true;
     expectFlowPlayback(true);
@@ -1590,6 +1614,27 @@ class Queue {
     this.log('queued', `Sub/Flow “${flow.label}” — ${items.length} tracks, protected joins`);
     void this.drainToLiquidsoap();
     return this.upcoming.length;
+  }
+
+  attachListenerFlow(trackId: string, request: Pick<QueueItem, 'requestId' | 'requestedBy' | 'dedication'>): number | null {
+    if (settings.get().picker.flowListenerRequests !== 'flow' || !request.requestId || !request.requestedBy) return null;
+    const item = this.upcoming.find(row => row.track.id === trackId);
+    if (!item?.flow || !item.aiPicked || item.operator || item.requestedBy || item.requestId) return null;
+    if (blocklist.hitOf(item.track) || heldBackFromShow(item.track, settings.resolveActiveShow())) return null;
+    const members = this.upcoming.filter(row => row.flow?.occurrenceId === item.flow!.occurrenceId);
+    const current = this.current?.flow?.occurrenceId === item.flow.occurrenceId ? this.current : null;
+    if (current && (!current.aiPicked || current.requestedBy || current.requestId
+      || !current.flow || current.flow.index >= item.flow.index)) return null;
+    if ((!current && members.length !== item.flow.members.length)
+      || members.some(row => (!current && (row.sent || row.flow?.deliveryStartedAt))
+        || row.requestId || row.requestedBy || row.operator || blocklist.hitOf(row.track)
+        || heldBackFromShow(row.track, settings.resolveActiveShow()))) return null;
+    item.listenerAttachment = { requestId: item.requestId, requestedBy: item.requestedBy, dedication: item.dedication };
+    item.requestId = request.requestId;
+    item.requestedBy = request.requestedBy;
+    item.dedication = request.dedication;
+    this.persist();
+    return this.upcoming.indexOf(item) + 1;
   }
 
   flowQueueStartMs(): number | null {
@@ -7578,6 +7623,16 @@ class Queue {
     return this.removeUpcomingItem(item);
   }
 
+  // An attached request retains the automatic occurrence's original ownership
+  // when detached. Protect it while its requested member is still pending.
+  private listenerOwnsFlow(item: QueueItem | null): boolean {
+    if (!item?.flow) return false;
+    if (item.listenerFlow) return true;
+    const occurrence = item.flow.occurrenceId;
+    return [this.current, ...this.upcoming].some(row => row?.flow?.occurrenceId === occurrence
+      && !row.operator && !!row.requestedBy);
+  }
+
   // What is on air, and the picks chosen for another show than `onAirShow`,
   // minus requests. Taken the moment the programme resumes, so that what the
   // new show picks afterwards is never mistaken for the earlier show's. A pick
@@ -7585,7 +7640,7 @@ class Queue {
   // across the boundary, or one queued while the programme was paused.
   snapshotProgramme(onAirShow: string): { current: QueueItem | null; upcoming: QueueItem[] } {
     const isEarlierShow = (item: QueueItem | null) => {
-      if (!item || item.requestedBy) return false;
+      if (!item || item.requestedBy || this.listenerOwnsFlow(item)) return false;
       const key = programmeShowKey(item);
       return key !== null && key !== onAirShow;
     };
@@ -7611,6 +7666,7 @@ class Queue {
     let kept = 0;
     for (const item of stale.upcoming) {
       if (!this.upcoming.includes(item)) continue;   // aired or cancelled meanwhile
+      if (this.listenerOwnsFlow(item)) continue; // a listener may have claimed it since the snapshot
       const removed = await this.removeUpcomingItem(item, 'show changed while paused').catch(() => ({ ok: false }));
       if (removed.ok) dropped += 1;
       else kept += 1;
@@ -7621,7 +7677,7 @@ class Queue {
     // back airs next anyway, so cutting the track short would only bring that
     // one forward.
     const leftover = (item: QueueItem | null) =>
-      !!item && !item.requestedBy && (item === stale.current || stale.upcoming.includes(item));
+      !!item && !item.requestedBy && !this.listenerOwnsFlow(item) && (item === stale.current || stale.upcoming.includes(item));
     let skipped = false;
     if (skip && leftover(this.current) && kept === 0) {
       try {
@@ -7649,6 +7705,15 @@ class Queue {
     if (!item) {
       if (this.current?.requestId === requestId) return { ok: false, reason: 'already-playing' };
       return { ok: false, reason: 'not-queued' };
+    }
+    if (item.listenerAttachment) {
+      const original = item.listenerAttachment;
+      item.requestId = original.requestId;
+      item.requestedBy = original.requestedBy;
+      item.dedication = original.dedication;
+      delete item.listenerAttachment;
+      this.persist();
+      return { ok: true };
     }
     return this.removeUpcomingItem(item, 'listener request cancellation');
   }
@@ -7809,7 +7874,7 @@ class Queue {
   async dropQueuedPicks(reason = 'operator'): Promise<{ dropped: number; kept: number; pickInFlight: boolean }> {
     let dropped = 0;
     let kept = 0;
-    for (const item of this.upcoming.filter(startNowDrops)) {
+    for (const item of this.upcoming.filter(item => startNowDrops(item) && !this.listenerOwnsFlow(item))) {
       const result = await this.removeUpcomingItem(item, reason);
       if (result.ok) dropped++;
       else kept++;
@@ -7827,7 +7892,7 @@ class Queue {
   // what "start now" is about to drop, else the track on air. A pick the mixer
   // has already taken cannot be dropped and plays first.
   tailTrack(startNow: boolean) {
-    const kept = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const kept = startNow ? this.upcoming.filter(item => startNowKeeps(item) || this.listenerOwnsFlow(item)) : this.upcoming;
     return kept.at(-1)?.track ?? this.current?.track ?? null;
   }
 
@@ -7838,7 +7903,7 @@ class Queue {
   // on air or queued, and never below 0 (a track already inside the on-air
   // one's exit overlap would start as soon as it reached the mixer).
   secondsUntilQueuedTail(startNow: boolean): number | null {
-    const items = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const items = startNow ? this.upcoming.filter(item => startNowKeeps(item) || this.listenerOwnsFlow(item)) : this.upcoming;
     const start = this.current
       ? { endSec: this.remainingSecOnAir(), prev: this.current }
       : { endSec: 0, prev: null, idle: true };
@@ -7856,6 +7921,7 @@ class Queue {
   async removeOrphanSteerQueued(activeKey: string | null): Promise<number> {
     let removed = 0;
     for (const item of this.upcoming.filter(i => i.steer && i.steer !== STEER_ONCE_KEY && i.steer !== activeKey)) {
+      if (this.listenerOwnsFlow(item)) continue;
       if ((await this.removeUpcomingItem(item, 'steer ended —')).ok) removed++;
     }
     return removed;
@@ -7867,6 +7933,7 @@ class Queue {
     let removed = 0;
     let kept = 0;
     for (const item of this.steerQueued(key)) {
+      if (this.listenerOwnsFlow(item)) { kept++; continue; }
       const result = await this.removeUpcomingItem(item, 'steer ended —');
       if (result.ok) removed++;
       else kept++;

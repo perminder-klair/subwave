@@ -1474,6 +1474,7 @@ export async function load() {
       // composes explicitly. The crossfade floor is NOT re-applied on load —
       // load is lenient by contract, and a crossfade lowered after the fact
       // must not delete a floor the operator set deliberately.
+      flowListenerRequests: stored.picker?.flowListenerRequests === 'flow' ? 'flow' : 'track',
       flowAllowAboveMax: stored.picker?.flowAllowAboveMax === true,
       flowProtectBeforeSec: typeof stored.picker?.flowProtectBeforeSec === 'number' && Number.isFinite(stored.picker.flowProtectBeforeSec)
         ? Math.max(1, Math.min(30, Math.round(stored.picker.flowProtectBeforeSec))) : DEFAULTS.picker.flowProtectBeforeSec,
@@ -2443,6 +2444,7 @@ export async function prepareUpdate(
   }
   if ('picker' in patch) {
     const pk = parseSettingsPatchKey<Record<string, unknown>>('picker', patch.picker);
+    if (pk.flowListenerRequests !== undefined) next.picker.flowListenerRequests = pk.flowListenerRequests as 'track' | 'flow';
     if (pk.flowAllowAboveMax !== undefined) next.picker.flowAllowAboveMax = pk.flowAllowAboveMax as boolean;
     if (pk.flowProtectBeforeSec !== undefined) next.picker.flowProtectBeforeSec = pk.flowProtectBeforeSec as number;
     if (pk.flowProtectAfterSec !== undefined) next.picker.flowProtectAfterSec = pk.flowProtectAfterSec as number;

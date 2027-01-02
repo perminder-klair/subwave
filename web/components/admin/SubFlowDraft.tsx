@@ -23,6 +23,46 @@ type Track = { id: string; title: string; duration: number | null; artist: strin
 type Flow = { id: string; name: string; tracks: Track[]; enabled: boolean; revision: number; orderVerified: boolean; verification: 'pending' | 'verified' | 'failed'; verificationError: string | null };
 type Album = { id: string; name: string; artist: string | null; year: number | null; coverArt: string | null };
 
+function ListenerRequests() {
+  const { adminFetch, hydrated, needsAuth } = useAdminAuth();
+  const settings = useSettingsQuery<{ values?: { picker?: { flowListenerRequests?: 'track' | 'flow' } } }>({
+    adminFetch, enabled: hydrated && !needsAuth, refetchOnMount: 'always',
+  });
+  const save = useSettingsMutation({ adminFetch });
+  const [value, setValue] = useState<'track' | 'flow'>('track');
+  const [message, setMessage] = useState('');
+  const loaded = useRef<typeof settings.data>(undefined);
+  const saved = settings.data?.values?.picker?.flowListenerRequests ?? 'track';
+  useEffect(() => {
+    if (settings.data && loaded.current !== settings.data) {
+      loaded.current = settings.data;
+      setValue(settings.data.values?.picker?.flowListenerRequests ?? 'track');
+    }
+  }, [settings.data]);
+  return <Card headingLevel={2} title="Listener requests" sub="Choose how requests use enabled Flows">
+    <form className="grid gap-4" onSubmit={async event => {
+      event.preventDefault();
+      setMessage('');
+      try {
+        const receipt = await save.mutateAsync({ picker: { flowListenerRequests: value } });
+        setMessage(receipt.refreshError ? 'Saved, but could not reload settings. Reload to check.' : 'Listener request setting saved.');
+      } catch { setMessage('Could not save the setting. Try again.'); }
+    }}>
+      <p className="text-sm text-muted">Future requests can play the requested track alone or include its enabled Flow. If a Flow cannot be used, the requested track can still play alone when eligible.</p>
+      <label className="flex flex-wrap items-center gap-3">Playback
+        <select className="rounded-md border border-line bg-surface px-3 py-2" value={value} disabled={!settings.data || save.isPending}
+          onChange={event => setValue(event.target.value as 'track' | 'flow')}>
+          <option value="track">Requested track only</option>
+          <option value="flow">Include enabled Flow</option>
+        </select>
+      </label>
+      {settings.isError && <p role="alert">Could not load settings. <Btn sm onClick={() => { void settings.refetch(); }}>Try again</Btn></p>}
+      <Btn type="submit" tone="accent" disabled={!settings.data || save.isPending || value === saved}>Save listener requests</Btn>
+      {message && <p role="status" className="text-sm text-muted">{message}</p>}
+    </form>
+  </Card>;
+}
+
 function JoinProtection() {
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
   const settings = useSettingsQuery<{ values?: { picker?: { flowProtectBeforeSec?: number; flowProtectAfterSec?: number } } }>({
@@ -287,6 +327,7 @@ export default function SubFlowDraft() {
         </fieldset>
       </Card>
 
+      <ListenerRequests />
       <JoinProtection />
       <Card headingLevel={2} anchor="saved-flows" title={<span ref={savedHeading} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-vermilion">Saved Flows</span>} sub={`${flows.length} Flow${flows.length === 1 ? '' : 's'}`}>
         {queueFlow.isPending && <p role="status" className="mb-3 text-sm text-muted">Preparing the complete Flow and checking its audio…</p>}

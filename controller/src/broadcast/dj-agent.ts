@@ -2,6 +2,7 @@
 // stateless picker and link generator; both paths update the session.
 
 import * as subFlows from '../music/sub-flow.js';
+import { enqueueListenerTrack } from './listener-flow.js';
 import { selectionFlows } from '../music/sub-flow-selection.js';
 import { z } from 'zod';
 import * as settings from '../settings.js';
@@ -1955,6 +1956,7 @@ export function requestMatchingEnabled(): boolean {
 interface RequestAgentInput {
   requester: string;
   text: string;
+  requestId?: string;
   alexa?: {
     requestId: string;
     dedication?: RequestDedication | null;
@@ -2058,7 +2060,7 @@ async function exactRequestSpeechWithinDeadline(args: Omit<Parameters<typeof exa
   })).catch(() => null);
 }
 
-async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
+async function runRequestViaAgent(queue: any, { requester, text, requestId, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
   return withTrace({ kind: 'request', requester }, async () => {
     const throwIfAborted = () => {
       if (!signal?.aborted) return;
@@ -2501,7 +2503,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       ? `Coming up for you, ${requester}.`
       : 'Coming up for you.');
     if (screened.guard) queue.log('request-guard', `agent ack echoed request text — replaced`);
-    const ack = screened.ack;
+    let ack = screened.ack;
     // Several guards can fire on one request (the model echoed in the ack AND
     // in the intro, after misnaming the track) — join rather than let one
     // verdict hide another.
@@ -2513,20 +2515,9 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     let introDropped = false;
     // Queue.push inserts synchronously. Check the live receipt after every
     // awaited lookup, re-pick and intro rewrite, immediately before insertion.
-    if (alexa?.isCancelled()) return null;
-    if (alexa && await alexa.waitForCancellation?.()) return null;
-    // The wait itself yields to CancelRequestIntent. Recheck immediately after
-    // it and keep this check adjacent to push: queue.push inserts synchronously,
-    // so no cancellation can interleave between this decision and insertion.
-    if (alexa?.isCancelled()) return null;
-    // A passed deadline has already told the listener it timed out, so queue
-    // nothing. Like the cancellation check, it stays adjacent to push: once
-    // push() has taken the track, the deadline never removes it.
-    throwIfAborted();
-    onQueueCommit?.();
-    const pos = await queue.push({
+    const pos = await enqueueListenerTrack(queue, {
       track: trackFields(song),
-      ...(alexa && { requestId: alexa.requestId, dedication }),
+      requestId: alexa?.requestId ?? requestId, dedication,
       requestedBy: requester,
       intent: 'listener request',
       introScript: queuedIntro || null,
@@ -2537,7 +2528,15 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       linkPrev: introAhead.linkPrev,
       linkSeen: introAhead.linkSeen,
       onIntroDropped: () => { introDropped = true; },
+      onListenerFlow: (flowAck: string) => { ack = flowAck; },
+    }, async () => {
+      if (alexa?.isCancelled() || (alexa && await alexa.waitForCancellation?.())) return false;
+      if (alexa?.isCancelled()) return false;
+      throwIfAborted();
+      onQueueCommit?.();
+      return true;
     });
+    if (pos == null) return null;
     // Never-play blocklist refused the pick — throw so the route's stateless
     // fallback cascade runs; its own resolution is blocklist-filtered, so the
     // listener gets the standard not-found decline rather than a silent drop.

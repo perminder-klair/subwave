@@ -947,6 +947,7 @@ export const DEFAULTS = {
   // on how album-heavy their catalogue is. Off means an upgrade is
   // byte-identical. See music/recency.ts albumKey.
   picker: {
+    flowListenerRequests: 'track' as 'track' | 'flow',
     flowProtectBeforeSec: 5,
     flowProtectAfterSec: 5,
     flowAllowAboveMax: false,
