@@ -407,9 +407,23 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
       // Two fetches per genre, bounded fan-out; size budgets divide so the
       // collected total stays flat. Mirrors music/picker.ts §1e — keep in step.
       const targets: (string | undefined)[] = genreNames.length ? genreNames : [undefined];
+      // Each fetch fails alone, as in music/picker.ts: a genre Navidrome cannot
+      // answer loses only what that fetch would have brought, never the rest of
+      // the source. The failures are named once per refresh, below.
+      const failures: string[] = [];
+      let fetches = 0;
+      const fetched = async <T>(fetch: () => Promise<T[]>): Promise<T[]> => {
+        fetches++;
+        try {
+          return clean.pass(await fetch());
+        } catch (err) {
+          failures.push(err.message);
+          return [];
+        }
+      };
       const perGenre = await mapPool(targets, SHOW_GENRE_FETCH_CONCURRENCY, async (genreName) => {
         const got: any[] = [];
-        got.push(...clean.pass(await subsonic.getRandomSongs({
+        got.push(...await fetched(() => subsonic.getRandomSongs({
           size: Math.ceil(randomSize / Math.max(1, genreNames.length)),
           genre: genreName,
           fromYear: span.fromYear ?? undefined,
@@ -418,12 +432,15 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
         if (genreName) {
           // Sampled: a random page of the genre, not the same server-ordered
           // head every refresh.
-          const g = clean.pass(await subsonic.getSongsByGenreSampled(genreName, { count: Math.ceil(genreSetSize / genreNames.length) }));
+          const g = await fetched(() => subsonic.getSongsByGenreSampled(genreName, { count: Math.ceil(genreSetSize / genreNames.length) }));
           const ranged = inYearRange(g, eras);
           got.push(...(ranged.length ? ranged : g));
         }
         return got;
       });
+      if (failures.length) {
+        queue.log('error', `Show-genre fetch failed: ${failures[0]} (${failures.length} of ${fetches} fetches)`);
+      }
       const collected: any[] = perGenre.flat();
       // Tighten the coarse envelope to the exact union; never-starve back to
       // the envelope set when the union comes up empty.
