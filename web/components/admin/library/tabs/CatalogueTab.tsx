@@ -8,9 +8,11 @@
 //
 // An album page lists the record in the order `POST /dj/queue-block` queues it
 // (the controller sorts it), and "Queue album" is that block. Track rows are
-// Browse's rows, through RowsTable, so every row action works as it does there.
+// Browse's rows, through RowsTable, so every row action works as it does there,
+// ticking included: the panel's shared selection bar (`selectionBar`) sits
+// directly above an album's or an artist's Tracks card, as it does on Browse.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useDebounceValue } from 'usehooks-ts';
 import { ArrowLeft, ListPlus, Search } from 'lucide-react';
 import { Card, Btn, Seg } from '../../ui';
@@ -41,7 +43,11 @@ type View = { kind: 'album'; id: string } | { kind: 'artist'; id: string };
 
 const SORT_WORD: Record<string, string> = { recent: 'recently tagged', name: 'name', artist: 'artist', year: 'year', tracks: 'most tracks' };
 
-export default function CatalogueTab({ mode }: { mode: 'albums' | 'artists' }) {
+export default function CatalogueTab({ mode, selectionBar }: {
+  mode: 'albums' | 'artists';
+  // The shared selection bar (LibraryPanel), rendered right before the list it acts on.
+  selectionBar?: ReactNode;
+}) {
   const [stack, setStack] = useState<View[]>([]);
   // A tab switch is a fresh start at the listing.
   useEffect(() => { setStack([]); }, [mode]);
@@ -61,8 +67,8 @@ export default function CatalogueTab({ mode }: { mode: 'albums' | 'artists' }) {
       <div hidden={!!view}>
         {mode === 'albums' ? <AlbumListing onOpen={open} /> : <ArtistListing onOpen={open} />}
       </div>
-      {view?.kind === 'album' ? <AlbumView key={view.id} id={view.id} onOpen={open} /> : null}
-      {view?.kind === 'artist' ? <ArtistView key={view.id} id={view.id} onOpen={open} /> : null}
+      {view?.kind === 'album' ? <AlbumView key={view.id} id={view.id} onOpen={open} selectionBar={selectionBar} /> : null}
+      {view?.kind === 'artist' ? <ArtistView key={view.id} id={view.id} onOpen={open} selectionBar={selectionBar} /> : null}
     </>
   );
 }
@@ -203,7 +209,7 @@ function ArtistListing({ onOpen }: { onOpen: (v: View) => void }) {
   );
 }
 
-function AlbumView({ id, onOpen }: { id: string; onOpen: (v: View) => void }) {
+function AlbumView({ id, onOpen, selectionBar }: { id: string; onOpen: (v: View) => void; selectionBar?: ReactNode }) {
   const { queueBlock, queuing } = useLibrary();
   const query = useAdminQuery<AlbumPage>({
     key: libraryKeys.album(id),
@@ -239,6 +245,7 @@ function AlbumView({ id, onOpen }: { id: string; onOpen: (v: View) => void }) {
           {page.moods.length ? <span className="text-muted">{page.moods.join(', ')}</span> : null}
         </span>
       </Card>
+      {selectionBar}
       <Card title="Tracks" sub={`${rows.length} in running order`} bodyClass="!p-0">
         <RowsTable tab="browse" rows={rows} loading={query.isFetching} />
       </Card>
@@ -246,7 +253,7 @@ function AlbumView({ id, onOpen }: { id: string; onOpen: (v: View) => void }) {
   );
 }
 
-function ArtistView({ id, onOpen }: { id: string; onOpen: (v: View) => void }) {
+function ArtistView({ id, onOpen, selectionBar }: { id: string; onOpen: (v: View) => void; selectionBar?: ReactNode }) {
   const { queueBlock, queuing } = useLibrary();
   const [page, setPage] = useState(0);
   const query = useAdminQuery<ArtistPage>({
@@ -279,6 +286,7 @@ function ArtistView({ id, onOpen }: { id: string; onOpen: (v: View) => void }) {
           </div>
         ) : <div className="p-2 text-[11px] text-muted italic">no albums of their own: their tracks are on others&apos;</div>}
       </Card>
+      {selectionBar}
       <Card title="Tracks" sub={total > rows.length ? `${page * ARTIST_TRACKS_PAGE + 1}–${page * ARTIST_TRACKS_PAGE + rows.length} of ${num(total)}` : `${num(total)}`} bodyClass="!p-0">
         <RowsTable tab="browse" rows={rows} loading={query.isFetching} />
       </Card>
