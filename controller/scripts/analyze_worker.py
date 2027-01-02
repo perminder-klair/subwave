@@ -797,6 +797,12 @@ def resolve_device():
         _DEVICE = "mps"
         log("analysis device: mps (Apple Silicon GPU via PyTorch MPS backend)")
         return _DEVICE
+    elif want == "mps":
+        log(
+            "ANALYZE_DEVICE=mps but torch sees no MPS device "
+            "(requires Apple Silicon macOS and a PyTorch build with the MPS "
+            "backend); falling back to cpu"
+        )
     _DEVICE = "cpu"
     log("analysis device: cpu")
     return _DEVICE
@@ -816,8 +822,9 @@ def resolve_device():
 # and on a small host the kernel eventually parks ~1.5GB of cold weights in
 # swap indefinitely. So the thread arms on both devices now.
 #
-# The window is device-aware: cuda keeps 300s (VRAM contention is urgent and a
-# GPU reload is fast), cpu defaults longer because a cold CPU reload is seconds
+# The window is device-aware: cuda and mps keep 300s (VRAM contention is
+# urgent, a GPU reload is fast, and mps memory is shared unified memory), cpu
+# defaults longer because a cold CPU reload is seconds
 # of latency that lands on interactive callers (analyzer.embedTexts gives sound
 # search a 20s deadline), and swap pressure is not urgent the way a starved GPU
 # is. ANALYZE_IDLE_UNLOAD_S overrides both. NOTE: torch's imported modules (and
@@ -856,7 +863,7 @@ def _idle_unload_seconds():
                 f"ANALYZE_IDLE_UNLOAD_S={_IDLE_UNLOAD_ENV!r} is not a number; "
                 "using the per-device default"
             )
-    return IDLE_UNLOAD_CUDA_S if resolve_device() == "cuda" else IDLE_UNLOAD_CPU_S
+    return IDLE_UNLOAD_CUDA_S if resolve_device() in ("cuda", "mps") else IDLE_UNLOAD_CPU_S
 
 
 def _release_models(idle_s=None):
@@ -884,6 +891,15 @@ def _release_models(idle_s=None):
             # A card that failed its self-test is visible too, but the models
             # were on cpu: name where they actually were.
             if _DEVICE == "cuda":
+                where = "GPU memory"
+        if _DEVICE == "mps":
+            # gc.collect() drops the tensors, but MPS keeps its cached blocks
+            # until empty_cache() hands them back — unified memory, so they
+            # stay in use until then. Guarded: torch builds without it still
+            # fall through to the system-memory wording.
+            empty_cache = getattr(getattr(torch, "mps", None), "empty_cache", None)
+            if empty_cache is not None:
+                empty_cache()
                 where = "GPU memory"
     except Exception:  # noqa: BLE001 — freeing is best-effort
         pass

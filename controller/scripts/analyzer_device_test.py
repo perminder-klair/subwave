@@ -299,23 +299,25 @@ def main():
         torch, calls = fake_torch(available=False, mps=False)
         device, lines = resolve(None, torch)
         assert device == "cpu" and lines == ["analysis device: cpu"], lines
-        # An explicit mps with the backend off falls back to cpu, no warning
-        # about CUDA: the operator asked for mps, not for the card.
+        # An explicit mps with the backend off warns and falls back to cpu.
         device, lines = resolve("mps", torch)
-        assert device == "cpu" and lines == ["analysis device: cpu"], lines
+        assert device == "cpu" and lines == [
+            "ANALYZE_DEVICE=mps but torch sees no MPS device (requires Apple Silicon macOS and a PyTorch build with the MPS backend); falling back to cpu",
+            "analysis device: cpu",
+        ], lines
         assert calls["kernel"] == 0
 
-    test("mps unavailable or explicit mps without the backend falls back to cpu", mps_unavailable)
+    test("mps unavailable falls back to cpu; explicit mps warns", mps_unavailable)
 
     def mps_backend_missing_or_raising():
         torch, _ = fake_torch(available=False, mps_backend=False)
         device, lines = resolve("mps", torch)
-        assert device == "cpu" and lines == ["analysis device: cpu"], lines
+        assert device == "cpu" and len(lines) == 2 and "no MPS device" in lines[0], lines
         torch, _ = fake_torch(available=False, mps_raises=True)
         device, lines = resolve("mps", torch)
-        assert device == "cpu" and lines == ["analysis device: cpu"], lines
+        assert device == "cpu" and len(lines) == 2 and "no MPS device" in lines[0], lines
 
-    test("a torch without the MPS backend or a raising probe falls back to cpu", mps_backend_missing_or_raising)
+    test("a torch without the MPS backend or a raising probe warns and falls back to cpu", mps_backend_missing_or_raising)
 
     def unknown_device_warns_with_mps():
         torch, _ = fake_torch(available=False, mps=False)

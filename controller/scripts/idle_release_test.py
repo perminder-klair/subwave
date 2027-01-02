@@ -132,6 +132,56 @@ def main():
 
     test("malloc_trim failure is swallowed (non-glibc hosts)", case_trim_safe)
 
+    # ── MPS cache release ────────────────────────────────────────────────────
+    # gc.collect() drops the tensors, but MPS keeps its cached blocks until
+    # empty_cache() hands them back — and unlike CUDA, that is unified memory,
+    # so the log must not claim the GPU memory came back until it was called.
+    def case_mps_empty_cache():
+        import sys as _s
+        import types as _t
+        calls = []
+        torch_mod = _t.ModuleType("torch")
+        torch_mod.cuda = _t.SimpleNamespace(is_available=lambda: False)
+        torch_mod.mps = _t.SimpleNamespace(empty_cache=lambda: calls.append(1))
+        saved_mod = _s.modules.get("torch")
+        saved_dev = aw._DEVICE
+        try:
+            _s.modules["torch"] = torch_mod
+            aw._DEVICE = "mps"
+            reset(embedder=FakeModel(), detector=FakeModel())
+            aw._release_models()
+            assert calls == [1], f"torch.mps.empty_cache() must run once on mps, got {calls}"
+        finally:
+            if saved_mod is None:
+                _s.modules.pop("torch", None)
+            else:
+                _s.modules["torch"] = saved_mod
+            aw._DEVICE = saved_dev
+
+    test("release calls torch.mps.empty_cache() on mps", case_mps_empty_cache)
+
+    def case_mps_no_backend():
+        import sys as _s
+        import types as _t
+        torch_mod = _t.ModuleType("torch")
+        torch_mod.cuda = _t.SimpleNamespace(is_available=lambda: False)
+        saved_mod = _s.modules.get("torch")
+        saved_dev = aw._DEVICE
+        try:
+            _s.modules["torch"] = torch_mod
+            aw._DEVICE = "mps"
+            reset(embedder=FakeModel(), detector=FakeModel())
+            aw._release_models()  # must not raise
+            assert aw._embedder is None
+        finally:
+            if saved_mod is None:
+                _s.modules.pop("torch", None)
+            else:
+                _s.modules["torch"] = saved_mod
+            aw._DEVICE = saved_dev
+
+    test("release on mps tolerates a torch without mps.empty_cache", case_mps_no_backend)
+
     # ── Arming: the #1204 regression ─────────────────────────────────────────
     # Pre-#1204 the guard was `resolve_device() != "cuda"`, so a CPU host never
     # armed and a backfill's models sat resident until the container stopped.
@@ -166,8 +216,10 @@ def main():
     # ── The idle window ─────────────────────────────────────────────────────
     def case_window_defaults():
         cuda = with_device("cuda", lambda: with_env(None, aw._idle_unload_seconds))
+        mps = with_device("mps", lambda: with_env(None, aw._idle_unload_seconds))
         cpu = with_device("cpu", lambda: with_env(None, aw._idle_unload_seconds))
         assert cuda == aw.IDLE_UNLOAD_CUDA_S, f"cuda default, got {cuda}"
+        assert mps == aw.IDLE_UNLOAD_CUDA_S, f"mps shares the GPU window, got {mps}"
         assert cpu == aw.IDLE_UNLOAD_CPU_S, f"cpu default, got {cpu}"
         assert cpu > cuda, (
             "cpu window must be the longer one: a cold CPU reload lands on "
@@ -175,7 +227,7 @@ def main():
             "as urgent as a starved GPU"
         )
 
-    test("idle window defaults per device, cpu longer", case_window_defaults)
+    test("idle window defaults per device, mps same as cuda, cpu longer", case_window_defaults)
 
     def case_window_env_wins():
         for device in ("cpu", "cuda"):

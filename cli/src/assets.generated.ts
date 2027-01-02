@@ -1429,16 +1429,17 @@ SITE_URL=
 # ANALYZE_DEVICE=    # auto (default) / cpu / cuda / mps — torch device for
 #                    # CLAP/Demucs. auto picks cuda when a card passes its
 #                    # one-op self-test, else mps on Apple Silicon (native
-#                    # macOS venv; Docker on macOS cannot pass Metal through).
-#                    # auto and cuda both fall back to cpu, with a warning, when
-#                    # the card is absent or fails the self-test (no kernels).
+#                    # macOS venv; Docker on macOS cannot pass Metal through),
+#                    # else cpu. An explicit cuda or mps warns and falls back
+#                    # to cpu when unavailable; auto also warns when a card it
+#                    # sees fails the self-test (no kernels for it).
 # ANALYZE_IDLE_UNLOAD_S=  # seconds of no CLAP/Demucs use before the models are
 #                         # dropped (0 = keep resident). Defaults per device:
-#                         # 300 on cuda (frees the GPU for co-resident TTS/LLM
-#                         # between passes), 1800 on cpu (a backfill or sound
-#                         # search loads them once and they'd otherwise sit in
-#                         # RAM/swap forever; the longer window keeps the cold
-#                         # reload off interactive sound searches).
+#                         # 300 on cuda/mps (frees the GPU for co-resident
+#                         # TTS/LLM between passes), 1800 on cpu (a backfill or
+#                         # sound search loads them once and they'd otherwise sit
+#                         # in RAM/swap forever; the longer window keeps the
+#                         # cold reload off interactive sound searches).
 # ANALYZE_RECYCLE_IDLE_S= # sidecar only: seconds without any request before
 #                         # the whole worker process is recycled (default 3600;
 #                         # 0 = never). A plain bpm/key pass counts too: it
