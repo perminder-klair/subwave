@@ -774,7 +774,7 @@ export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySche
 // builtin here breaks the mirror. Everything impure — resolving an album id
 // from a track, reading the blocklist, ordering the songs, reading what is on
 // air — lives in broadcast/block-queue.ts, broadcast/skip-policy.ts and
-// routes/dj.ts.
+// routes/dj/.
 
 /** What a block is a block OF. `playlist` (S2) is a Navidrome playlist by
  *  id, queued in its own order or shuffled, up to the same cap. */
@@ -901,7 +901,7 @@ export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
  * The scripted segments `POST /dj/segment` fires on demand, defined once.
- * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * Each one needs a runner (routes/dj/on-air.ts `SEGMENTS`), a public booth label
  * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
  * enum, and all three are typed from this list, so a type added here without
  * one of them does not compile (#2485).
@@ -7436,7 +7436,7 @@ export function repairShowForLoad(
 
 // Shared skill schema — the operator-editable half of a skill (its SKILL.md
 // frontmatter + brief), executed on BOTH sides. The controller runs it in
-// routes/dj.ts for create, custom-edit, built-in-edit and community-install;
+// routes/dj/skills.ts for create, custom-edit, built-in-edit and community-install;
 // the browser runs the mirrored copy (web/lib/schemas.generated.ts) in the
 // skill editor.
 //
@@ -7484,7 +7484,7 @@ export const SKILL_ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
 // SHAPE ONLY — 5 fields, or 6 with node-cron's optional leading SECONDS field.
 // This file may import only zod, so the per-field range check (`59 * * * *` is
 // shape-valid and `99 * * * *` is not) belongs to node-cron's own validate(),
-// which routes/dj.ts runs at save time and scheduler.ts runs again at
+// which routes/dj/skills.ts runs at save time and scheduler.ts runs again at
 // registration. Both halves are needed and neither is redundant: the route
 // catches what an operator types, the scheduler catches what a hand-edited
 // SKILL.md carries.

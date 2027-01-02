@@ -173,7 +173,7 @@ test('a legacy persona keeps the original generator arguments and daypart guard'
 });
 
 test('the manual station-id route shares the gate-free runner', () => {
-  const route = readFileSync(new URL('../src/routes/dj.ts', import.meta.url), 'utf8');
+  const route = readFileSync(new URL('../src/routes/dj/on-air.ts', import.meta.url), 'utf8');
   assert.match(route, /'station-id': runStationId/);
 });
 

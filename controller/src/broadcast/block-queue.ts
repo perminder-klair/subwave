@@ -1,5 +1,5 @@
 // Operator blocks retain ordinary studio queue exemptions; blocklist refusal remains in
-// queue.push. This pure planner names skips and orders/caps tracks; routes/dj.ts performs
+// queue.push. This pure planner names skips and orders/caps tracks; routes/dj/queue.ts performs
 // lookups and pushes. #1622 FR 4, #1485 FR 3, #619, #447, #1574, #1465,
 // scripts/queue-block.test.ts.
 

@@ -256,7 +256,7 @@ test('cron accepts 5 fields and node-cron\'s optional 6th (seconds)', () => {
 
 test('cron shape-checks only — the range rules belong to node-cron', () => {
   // schemas/ may import nothing but zod, so "99 * * * *" passes here and is
-  // refused by routes/dj.ts's rejectInvalidCron() at save time. Pinning it
+  // refused by routes/dj/skills.ts's rejectInvalidCron() at save time. Pinning it
   // stops someone "fixing" the regex into a half-copy of node-cron's parser.
   assert.equal(builtinSkillFileSchema.parse({ brief: 'b', cron: '99 * * * *' }).cron, '99 * * * *');
 });

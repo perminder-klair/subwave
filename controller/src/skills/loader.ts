@@ -243,7 +243,7 @@ export async function readTemplate(kind: string): Promise<SkillTemplate | null> 
 }
 
 // The community skill catalog lives in the `community` repo and is fetched live
-// (community/registry.ts); routes/dj.ts and routes/public.ts read it from here.
+// (community/registry.ts); routes/dj/skills.ts and routes/public.ts read it from here.
 export { communitySkills as listCommunitySkills, readCommunitySkill } from '../community/registry.js';
 
 // Discover the shipped kinds from the template dir names and (re)build the

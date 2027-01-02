@@ -22,7 +22,9 @@ import type { SubwaveClient } from '../src/mcp/client.js';
 import { router as publicRouter } from '../src/routes/public.js';
 import { router as alexaRouter } from '../src/routes/alexa.js';
 import { router as requestRouter } from '../src/routes/request.js';
-import { router as djRouter } from '../src/routes/dj.js';
+import { router as djOnAirRouter } from '../src/routes/dj/on-air.js';
+import { router as djQueueRouter } from '../src/routes/dj/queue.js';
+import { router as djSkillsRouter } from '../src/routes/dj/skills.js';
 import { requireAdmin } from '../src/middleware/auth.js';
 import { QUEUE_EDIT_REFUSALS, QUEUE_CLEAR_KEPT_REASONS } from '../src/schemas/queue-edit.js';
 import { router as sfxRouter } from '../src/routes/sfx.js';
@@ -52,7 +54,7 @@ function routeKeys(router: any): Set<string> {
 }
 
 const real = new Set<string>();
-for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryMatchRouter, libraryPeaksRouter, nowPlayingPeaksRouter, nextTracksRouter]) {
+for (const r of [publicRouter, alexaRouter, requestRouter, djOnAirRouter, djQueueRouter, djSkillsRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryMatchRouter, libraryPeaksRouter, nowPlayingPeaksRouter, nextTracksRouter]) {
   for (const k of routeKeys(r)) real.add(k);
 }
 
@@ -64,13 +66,13 @@ for (const ep of ENDPOINTS) {
 }
 
 // The other direction, for one family: the catalog is a curated subset, but
-// every admin queue route (`/dj/queue*` in routes/dj.ts) belongs in it. They
+// every admin queue route (`/dj/queue*` in routes/dj/queue.ts) belongs in it. They
 // are what an external tool needs to build a show around the queue, and three
 // of them were once findable only by reading the source (#2550).
-test('every admin /dj/queue* route in routes/dj.ts is in the catalog', () => {
+test('every admin /dj/queue* route in routes/dj/queue.ts is in the catalog', () => {
   const documented = new Set(ENDPOINTS.map(ep => `${ep.method} ${ep.path}`));
   const adminQueueRoutes: string[] = [];
-  for (const layer of (djRouter as any).stack) {
+  for (const layer of (djQueueRouter as any).stack) {
     const route = layer.route;
     if (!route || typeof route.path !== 'string' || !route.path.startsWith('/dj/queue')) continue;
     if (!route.stack.some((l: any) => l.handle === requireAdmin)) continue;
