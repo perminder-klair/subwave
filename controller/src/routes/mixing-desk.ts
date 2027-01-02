@@ -1,6 +1,5 @@
 import { claimStemCacheGate } from '../music/stem-cache-gate.js';
 import { Router } from 'express';
-import { createReadStream } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
@@ -529,21 +528,6 @@ router.get('/now-playing/queue-status', requireAdmin, (_req, res) => {
   res.set('Cache-Control', 'no-store').json(safe);
 });
 
-router.get('/now-playing/stem-beats-preview', requireAdmin, async (req, res) => {
-  const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
-  const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
-  const role = req.query.role;
-  const stem = typeof req.query.stem === 'string' ? req.query.stem : '';
-  if (!outgoingId || !incomingId || (role !== 'outgoing' && role !== 'incoming')
-      || !['drums', 'bass', 'other', 'vocals'].includes(stem)) {
-    return res.status(400).json({ error: 'Choose a track pair, stem, and transition side.' });
-  }
-  const file = await extractedStemPreviewFile(outgoingId, incomingId, role, stem as PreviewStem, 'stem-beats');
-  if (!file) return res.status(404).json({ error: 'This Stem Beats preview is no longer available.' });
-  res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'audio/flac' });
-  await pipeline(createReadStream(file), res).catch(() => { if (!res.destroyed) res.destroy(); });
-});
-
 router.get('/now-playing/stem-beats-preview-peaks', requireAdmin, async (req, res) => {
   const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
   const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
@@ -562,27 +546,6 @@ router.get('/now-playing/stem-beats-preview-peaks', requireAdmin, async (req, re
     if (!controller.signal.aborted) res.set('Cache-Control', 'no-store').json(peaks);
   } catch {
     if (!controller.signal.aborted) res.status(503).json({ error: 'Could not prepare the stem waveform.' });
-  }
-});
-
-router.get('/now-playing/stem-blend-preview', requireAdmin, async (req, res) => {
-  const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
-  const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
-  const role = req.query.role;
-  const stem = typeof req.query.stem === 'string' ? req.query.stem : '';
-  if (!outgoingId || !incomingId || (role !== 'outgoing' && role !== 'incoming')
-      || !['drums', 'bass', 'other', 'vocals'].includes(stem)) {
-    return res.status(400).json({ error: 'Choose a track pair, stem, and transition side.' });
-  }
-  const release = claimStemCacheGate();
-  if (!release) return res.status(503).json({ error: 'Stem cache cleanup is running.' });
-  try {
-    const file = await stemBlendPreviewFile(outgoingId, incomingId, role, stem as PreviewStem);
-    if (!file) return res.status(404).json({ error: 'The source stem is no longer available for this blend.' });
-    res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'audio/flac' });
-    await pipeline(createReadStream(file), res).catch(() => { if (!res.destroyed) res.destroy(); });
-  } finally {
-    release();
   }
 });
 

@@ -50,7 +50,6 @@ export const config = {
   stateRoot: STATE_ROOT,
   // Container path of a relocated stem cache; '' = under stateDir.
   stemsDir: STEMS_DIR,
-  soundsDir: SOUNDS_DIR,
   navidrome: {
     ...resolveNavidrome({}, NAVIDROME_ENV_ENABLED),
     apiVersion: '1.16.1',

@@ -193,24 +193,17 @@ import {
 // Re-exported so every existing `from './settings.js'` import keeps working.
 export {
   DEFAULT_DJ_PROMPT_TEMPLATE,
-  DIAL_NEUTRAL,
-  DJ_SOULS,
   EMBEDDING_PROVIDERS,
-  FESTIVAL_DEFAULTS,
   FREQUENCIES,
   KOKORO_LANGS,
   KOKORO_VOICES,
   KOKORO_VOICE_LANGUAGES,
   LINK_STYLES,
   LLM_PROVIDERS,
-  LOUDNESS_SOURCES,
   MAX_OUTPUT_TOKENS_MAX,
   MAX_OUTPUT_TOKENS_MIN,
-  MOODS_LIMIT,
   MOOD_DEFAULTS,
   MOOD_PERIODS,
-  OVERRIDE_MAX_MINUTES,
-  OVERRIDE_MIN_MINUTES,
   PERIOD_MOOD_DEFAULTS,
   PERSONA_LIMIT,
   POCKET_TTS_VOICES,
@@ -219,7 +212,6 @@ export {
   POCKET_TTS_VOICE_LANGUAGES,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
-  SEED_PERSONAS,
   SHOWS_LIMIT,
   SHOW_ENERGY,
   SHOW_FILTER_VALUES_MAX,
@@ -227,9 +219,6 @@ export {
   SHOW_TOPIC_MAX,
   SOUL_MAX,
   TTS_CLOUD_PROVIDERS,
-  TTS_CORRECTIONS_LIMIT,
-  TTS_ENGINES,
-  TTS_GAIN_CLAMP_DB,
   TTS_SPEED_DEFAULT,
   WEATHER_CONDITIONS,
   WEATHER_MOOD_DEFAULTS,
@@ -237,7 +226,6 @@ export {
   clampEffectiveTtsSpeed,
   clampTtsGain,
   clampTtsSpeed,
-  composeTtsControlSpeeds,
   coerceShowVocals,
   normalizeTtsCorrections,
   personaToneDirectives,
@@ -259,9 +247,7 @@ export {
 } from './settings/store.js';
 export {
   assertNoOrphanMoods,
-  validateDjPromptsStrict,
   validatePersonasStrict,
-  validateShowsStrict,
 } from './settings/validate.js';
 export {
   agentLanguageReminder,
@@ -297,12 +283,9 @@ export {
   spokenOnAirLocation,
   spokenProperNounDirective,
 } from './settings/persona.js';
-export { writeLiquidsoapSettings } from './settings/liquidsoap.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
   EraWindow,
-  NormalizedShow,
-  ScheduleOverride,
 } from './settings/vocab.js';
 
 // Where uploaded persona avatars live. One file per persona, basename =

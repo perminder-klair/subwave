@@ -669,7 +669,6 @@ export const dbMaintenanceBtreeSchema = z.object({
   fillPct: z.number().min(0).max(100).nullable(),
   overflowPages: z.number().int().min(0),
 });
-export type DbMaintenanceBtree = z.infer<typeof dbMaintenanceBtreeSchema>;
 
 export const dbMaintenanceFlaggedSchema = z.object({
   table: z.string(),
@@ -764,19 +763,6 @@ export const dbMaintenanceVacuumBodySchema = z.object({
   restartNow: z.boolean(),
 }).strict();
 export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySchema>;
-
-// POST /library/db-maintenance/vacuum-on-restart: 202 when restarting.
-export const dbMaintenanceVacuumResponseSchema = z.object({
-  pending: dbMaintenancePendingSchema,
-  restarting: z.boolean(),
-});
-
-// POST /library/db-maintenance/report: 202, the refresh runs in the background.
-export const dbMaintenanceRefreshResponseSchema = z.object({
-  refreshing: z.literal(true),
-  // false when a refresh was already running (one at a time).
-  started: z.boolean(),
-});
 
 // ─── from controller/src/schemas/dj.ts ───────────────────────────────────
 
@@ -1678,7 +1664,6 @@ export const publicLyricsPayloadSchema = z.object({
   pending: z.boolean().optional(),
 });
 
-export type PublicLyricLine = z.infer<typeof publicLyricLineSchema>;
 export type PublicLyricsPayload = z.infer<typeof publicLyricsPayloadSchema>;
 
 // ─── from controller/src/schemas/music-source.ts ─────────────────────────
@@ -1776,7 +1761,6 @@ export const musicSelectionPatchSchema = z
     }
   });
 
-export type MusicSelectionPatch = z.infer<typeof musicSelectionPatchSchema>;
 
 /** POST /settings/music-source/test — one draft source. */
 export const musicSourceTestSchema = musicSourceEntrySchema;
@@ -1964,7 +1948,6 @@ export const routerActivityCallSchema = z.object({
   state: z.enum(['pending', 'ok', 'error', 'unsupported']).catch('error'),
 });
 
-export type RouterActivityCall = z.infer<typeof routerActivityCallSchema>;
 
 export const routerActivityRequestSchema = z.object({
   id: z.string(),
@@ -3316,7 +3299,6 @@ export const playlistCursorStoreSchema = z.object({
 });
 
 export type PlaylistCursor = z.output<typeof playlistCursorSchema>;
-export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 
 // ─── from controller/src/schemas/playlist.ts ─────────────────────────────
 
@@ -4174,8 +4156,6 @@ export const listenerDedicationSchema = z.object({
     .max(DEDICATION_TARGET_MAX, `Keep the dedication under ${DEDICATION_TARGET_MAX} characters.`),
   locale: z.enum(['en-US', 'en-IN', 'hi-IN']).default('en-IN'),
 });
-
-export type ListenerDedication = z.infer<typeof listenerDedicationSchema>;
 
 // ─── from controller/src/schemas/schedule.ts ─────────────────────────────
 
@@ -8266,8 +8246,6 @@ export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as cons
 export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
 export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
 export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
-export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
-export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
 
 /** The operator's ask on one track, one per side (POST /dj/seam/ask).
  *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
@@ -8289,7 +8267,6 @@ export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
  *  another than the one the entry ask was pressed behind (a move, a remove or
  *  a Play next put it there). */
 export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
-export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
 
 /** An operator ask that lapsed (#2518): which side, what was asked, and why.
  *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
@@ -8308,7 +8285,6 @@ export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
 
 /** Who decides one side of a track's seams: the AI DJ or an operator. */
 export const SEAM_ASKERS = ['dj', 'operator'] as const;
-export type SeamAsker = (typeof SEAM_ASKERS)[number];
 export const seamAskedBySchema = z.object({
   entry: z.enum(SEAM_ASKERS).optional(),
   exit: z.enum(SEAM_ASKERS).optional(),
@@ -8676,7 +8652,6 @@ export const seamReadSchema = z.object({
   fade: fadeStateSchema.optional(),
 });
 
-export type SeamDrop = z.infer<typeof seamDropSchema>;
 export type SeamItem = z.infer<typeof seamItemSchema>;
 export type SeamMarkers = z.infer<typeof seamMarkersSchema>;
 export type SeamRead = z.infer<typeof seamReadSchema>;

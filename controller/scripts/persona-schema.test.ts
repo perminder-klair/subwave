@@ -25,7 +25,6 @@ const {
   DJ_PROMPT_NAME_MAX,
   DJ_PROMPT_TEXT_MAX,
   DJ_PROMPT_TEXT_MIN,
-  PERSONA_AVATAR_FILENAME_RE,
   PERSONA_DIAL_NEUTRAL,
   PERSONA_FREQUENCIES,
   PERSONA_ID_RE,
@@ -43,7 +42,6 @@ const {
   TAGS_PER_PERSONA_LIMIT,
   TTS_CLOUD_PROVIDERS,
   TTS_ENGINES,
-  clampPersonaDial,
   clampTtsGain,
   clampTtsSpeed,
   djPromptsSchema,
@@ -104,8 +102,6 @@ test('settings/vocab.ts ALIASES the schema constants rather than restating them'
   assert.equal(vocab.DJ_PROMPT_NAME_MAX, DJ_PROMPT_NAME_MAX);
   assert.equal(vocab.DJ_PROMPT_TEXT_MIN, DJ_PROMPT_TEXT_MIN);
   assert.equal(vocab.DJ_PROMPT_TEXT_MAX, DJ_PROMPT_TEXT_MAX);
-  assert.equal(vocab.AVATAR_FILENAME_RE, PERSONA_AVATAR_FILENAME_RE);
-  assert.equal(vocab.normalizeDial, clampPersonaDial);
   assert.equal(vocab.clampTtsGain, clampTtsGain);
   assert.equal(vocab.clampTtsSpeed, clampTtsSpeed);
   assert.deepEqual([...vocab.FREQUENCIES], [...PERSONA_FREQUENCIES]);

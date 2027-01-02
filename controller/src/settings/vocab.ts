@@ -23,7 +23,6 @@ import {
   DJ_PROMPT_NAME_MAX as DJ_PROMPT_NAME_MAX_VALUE,
   DJ_PROMPT_TEXT_MAX as DJ_PROMPT_TEXT_MAX_VALUE,
   DJ_PROMPT_TEXT_MIN as DJ_PROMPT_TEXT_MIN_VALUE,
-  PERSONA_AVATAR_FILENAME_RE,
   PERSONA_DIAL_NEUTRAL,
   PERSONA_FREQUENCIES,
   PERSONA_LIMIT as PERSONA_LIMIT_VALUE,
@@ -40,7 +39,6 @@ import {
   GEMINI_TTS_MODELS as GEMINI_TTS_MODEL_VALUES,
   GEMINI_TTS_VOICES as GEMINI_TTS_VOICE_VALUES,
   TTS_SPEED_DEFAULT as TTS_SPEED_DEFAULT_VALUE,
-  clampPersonaDial,
   clampEffectiveTtsSpeed as clampEffectiveTtsSpeedFn,
   clampTtsGain as clampTtsGainFn,
   clampTtsSpeed as clampTtsSpeedFn,
@@ -124,10 +122,6 @@ const TONE_DIAL_PHRASES: Record<string, { low: string; high: string }> = {
     high: 'Be warm and earnest; speak to the listener like a friend.',
   },
 };
-
-// Integer 0-10, neutral when unparseable. One chokepoint for normalizePersona,
-// the seed roster and the admin form.
-export const normalizeDial = clampPersonaDial;
 
 // Returns '' when every dial sits in the neutral band, so renderDjPrompt
 // appends nothing. Pinned in controller/scripts/llm-pure.test.ts.
@@ -866,9 +860,6 @@ export const CHATTERBOX_VOICE_RE = TTS_CHATTERBOX_VOICE_RE;
 // rest of the controller imports, mirroring TTS_CLOUD_PROVIDERS above.
 export const GEMINI_TTS_MODELS: readonly string[] = GEMINI_TTS_MODEL_VALUES;
 export const GEMINI_TTS_VOICES: readonly string[] = GEMINI_TTS_VOICE_VALUES;
-// `<personaId>.(png|jpg|jpeg|webp)`. The id segment reuses SHOW_ID_RE so an avatar
-// field can never name a basename outside persona-avatars. Empty = no avatar.
-export const AVATAR_FILENAME_RE = PERSONA_AVATAR_FILENAME_RE;
 // Skill slugs. The skills registry owns which slugs exist; settings only checks
 // the shape, aliasing the shared skill schema's pattern (skills/loader.ts's
 // SLUG_RE is the third name for it) so the three cannot disagree.
