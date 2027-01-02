@@ -578,12 +578,15 @@ def capability_loss():
 
 
 # --- Torch device for the heavy models (CLAP / Demucs) ----------------------
-# ANALYZE_DEVICE ∈ auto (default) | cpu | cuda. `auto` picks cuda when torch
-# sees a GPU AND can run a kernel on it (the subwave-analyzer-cuda flavour on
-# an NVIDIA host), and cpu everywhere else — on the cpu-wheel images
-# torch.cuda.is_available() is always False, so existing installs behave
-# exactly as before. Device selection must never fail an analysis pass, so
-# both `auto` and an explicit `cuda` warn and fall back to cpu when the GPU is
+# ANALYZE_DEVICE ∈ auto (default) | cpu | cuda | mps. `auto` picks cuda when
+# torch sees a GPU AND can run a kernel on it (the subwave-analyzer-cuda
+# flavour on an NVIDIA host), then mps on an Apple Silicon host whose PyTorch
+# build offers the MPS backend (a native macOS venv — Docker on macOS cannot
+# pass Metal through to a Linux container), and cpu everywhere else — on the
+# cpu-wheel images torch.cuda.is_available() is always False and
+# torch.backends.mps.is_available() is False on Linux, so existing installs
+# behave exactly as before. Device selection must never fail an analysis pass,
+# so `auto` and an explicit `cuda` warn and fall back to cpu when the GPU is
 # not visible OR fails the self-test below.
 #
 # The self-test is the half `is_available()` cannot answer (#2280): it is True
@@ -751,6 +754,18 @@ def _cuda_fallback_warning(probe, error, kind):
     )
 
 
+def mps_available(torch):
+    """Whether torch's Apple Silicon MPS backend can take work on this host.
+    Guarded: a build without the backend (or a broken probe) answers False,
+    never raises."""
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    is_available = getattr(mps, "is_available", None)
+    try:
+        return bool(is_available is not None and is_available())
+    except Exception:  # noqa: BLE001 — a probe that raises is not usable
+        return False
+
+
 def resolve_device():
     global _DEVICE
     if _DEVICE is not None:
@@ -758,11 +773,11 @@ def resolve_device():
     import torch
 
     want = os.environ.get("ANALYZE_DEVICE", "").strip().lower() or "auto"
-    if want not in ("auto", "cpu", "cuda"):
-        log(f"ANALYZE_DEVICE={want} not recognised (auto|cpu|cuda); using auto")
+    if want not in ("auto", "cpu", "cuda", "mps"):
+        log(f"ANALYZE_DEVICE={want} not recognised (auto|cpu|cuda|mps); using auto")
         want = "auto"
     failed = None
-    if want != "cpu" and torch.cuda.is_available():
+    if want in ("auto", "cuda") and torch.cuda.is_available():
         failed = cuda_self_test(torch)
         if failed is None:
             _DEVICE = "cuda"
@@ -777,6 +792,16 @@ def resolve_device():
             "ANALYZE_DEVICE=cuda but torch sees no CUDA device "
             "(cpu-only wheels, no GPU exposed to the container, or missing "
             "nvidia-container-toolkit); falling back to cpu"
+        )
+    if want in ("auto", "mps") and mps_available(torch):
+        _DEVICE = "mps"
+        log("analysis device: mps (Apple Silicon GPU via PyTorch MPS backend)")
+        return _DEVICE
+    elif want == "mps":
+        log(
+            "ANALYZE_DEVICE=mps but torch sees no MPS device "
+            "(requires Apple Silicon macOS and a PyTorch build with the MPS "
+            "backend); falling back to cpu"
         )
     _DEVICE = "cpu"
     log("analysis device: cpu")
@@ -797,8 +822,9 @@ def resolve_device():
 # and on a small host the kernel eventually parks ~1.5GB of cold weights in
 # swap indefinitely. So the thread arms on both devices now.
 #
-# The window is device-aware: cuda keeps 300s (VRAM contention is urgent and a
-# GPU reload is fast), cpu defaults longer because a cold CPU reload is seconds
+# The window is device-aware: cuda and mps keep 300s (VRAM contention is
+# urgent, a GPU reload is fast, and mps memory is shared unified memory), cpu
+# defaults longer because a cold CPU reload is seconds
 # of latency that lands on interactive callers (analyzer.embedTexts gives sound
 # search a 20s deadline), and swap pressure is not urgent the way a starved GPU
 # is. ANALYZE_IDLE_UNLOAD_S overrides both. NOTE: torch's imported modules (and
@@ -837,7 +863,7 @@ def _idle_unload_seconds():
                 f"ANALYZE_IDLE_UNLOAD_S={_IDLE_UNLOAD_ENV!r} is not a number; "
                 "using the per-device default"
             )
-    return IDLE_UNLOAD_CUDA_S if resolve_device() == "cuda" else IDLE_UNLOAD_CPU_S
+    return IDLE_UNLOAD_CUDA_S if resolve_device() in ("cuda", "mps") else IDLE_UNLOAD_CPU_S
 
 
 def _release_models(idle_s=None):
@@ -865,6 +891,15 @@ def _release_models(idle_s=None):
             # A card that failed its self-test is visible too, but the models
             # were on cpu: name where they actually were.
             if _DEVICE == "cuda":
+                where = "GPU memory"
+        if _DEVICE == "mps":
+            # gc.collect() drops the tensors, but MPS keeps its cached blocks
+            # until empty_cache() hands them back — unified memory, so they
+            # stay in use until then. Guarded: torch builds without it still
+            # fall through to the system-memory wording.
+            empty_cache = getattr(getattr(torch, "mps", None), "empty_cache", None)
+            if empty_cache is not None:
+                empty_cache()
                 where = "GPU memory"
     except Exception:  # noqa: BLE001 — freeing is best-effort
         pass

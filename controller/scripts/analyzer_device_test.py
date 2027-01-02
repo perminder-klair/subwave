@@ -18,7 +18,11 @@
 #   - the warning's advice fits the cause: out of memory gets neither the
 #     driver nor the image-tag advice, and says a restart once memory is free
 #     puts the analyzer back on the GPU;
-#   - a failed self-test drops its tensor and empties torch's cache.
+#   - a failed self-test drops its tensor and empties torch's cache;
+#   - `mps` is recognised: `auto` or `mps` picks it when torch's MPS backend
+#     is available and CUDA is not, cuda still wins when both are, `cpu`
+#     never takes it, and a torch without the backend or a raising probe
+#     falls back to cpu.
 
 import gc
 import importlib.machinery
@@ -37,6 +41,7 @@ failures = 0
 CU128_ARCHES = ["sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"]
 CU124_ARCHES = ["sm_50", "sm_60", "sm_70", "sm_75", "sm_80", "sm_86", "sm_90"]
 NO_KERNEL = "CUDA error: no kernel image is available for execution on the device"
+MPS_LOG = "analysis device: mps (Apple Silicon GPU via PyTorch MPS backend)"
 
 
 def test(name, fn):
@@ -58,14 +63,19 @@ def fake_torch(
     capability_raises=False,
     arch_list_raises=False,
     errors=None,
+    mps=False,
+    mps_raises=False,
+    mps_backend=True,
 ):
     """A `torch` module shaped like the real one as far as resolve_device()
     goes. `kernel_error` set = the card is visible but every kernel fails,
     which is exactly what a wheel without the card's arch does. `errors`, a
     list, scripts one self-test after another instead (None = that one
-    passes; past the end the card works). `calls` counts how often the
-    self-test touched the card, `empty_cache` how often the cache was freed,
-    and `tensors` holds weak references to every tensor made."""
+    passes; past the end the card works). `mps` is what the MPS backend's
+    is_available() answers; `mps_backend=False` omits it, as on a torch
+    build without the backend. `calls` counts how often the self-test touched
+    the card, `empty_cache` how often the cache was freed, and `tensors` holds
+    weak references to every tensor made."""
     calls = {"kernel": 0, "empty_cache": 0}
     tensors = []
 
@@ -102,6 +112,11 @@ def fake_torch(
             raise RuntimeError("arch list unavailable")
         return list(arch_list)
 
+    def mps_is_available():
+        if mps_raises:
+            raise RuntimeError("MPS probe failed")
+        return mps
+
     cuda = types.SimpleNamespace(
         is_available=lambda: available,
         get_device_name=lambda _i=0: name,
@@ -112,6 +127,10 @@ def fake_torch(
     )
     mod = types.ModuleType("torch")
     mod.cuda = cuda
+    if mps_backend:
+        mod.backends = types.SimpleNamespace(
+            mps=types.SimpleNamespace(is_available=mps_is_available)
+        )
     mod.ones = ones
     mod.tensors = tensors
     return mod, calls
@@ -229,6 +248,84 @@ def main():
         assert device == "cpu" and lines == ["analysis device: cpu"], lines
 
     test("no visible GPU keeps its old fallback and wording", no_gpu)
+
+    # ── Apple Silicon MPS (native macOS venv) ───────────────────────────────
+    def mps_auto():
+        torch, calls = fake_torch(available=False, mps=True)
+        device, lines = resolve(None, torch)
+        assert device == "mps", f"expected mps, got {device}"
+        assert calls["kernel"] == 0, "no CUDA card to test"
+        assert lines == [MPS_LOG], lines
+
+    test("auto with no CUDA card on Apple Silicon picks mps", mps_auto)
+
+    def mps_explicit():
+        torch, calls = fake_torch(available=False, mps=True)
+        device, lines = resolve("mps", torch)
+        assert device == "mps", f"expected mps, got {device}"
+        assert calls["kernel"] == 0, "no CUDA card to test"
+        assert lines == [MPS_LOG], lines
+
+    test("an explicit ANALYZE_DEVICE=mps picks mps", mps_explicit)
+
+    def cuda_beats_mps():
+        torch, calls = fake_torch(name="NVIDIA GeForce RTX 3060", capability=(8, 6), mps=True)
+        device, lines = resolve("auto", torch)
+        assert device == "cuda", f"expected cuda, got {device}"
+        assert calls["kernel"] == 1
+        assert lines == ["analysis device: cuda (NVIDIA GeForce RTX 3060)"], lines
+
+    test("a working CUDA card still wins over mps under auto", cuda_beats_mps)
+
+    def mps_explicit_beats_cuda():
+        torch, calls = fake_torch(name="NVIDIA GeForce RTX 3060", capability=(8, 6), mps=True)
+        device, lines = resolve("mps", torch)
+        assert device == "mps", f"expected mps, got {device}"
+        assert calls["kernel"] == 0, "an explicit mps request must not test the CUDA card"
+        assert lines == [MPS_LOG], lines
+
+    test("an explicit ANALYZE_DEVICE=mps picks mps even when CUDA is available", mps_explicit_beats_cuda)
+
+    def cpu_forces_cpu_on_mps():
+        torch, calls = fake_torch(available=False, mps=True)
+        device, lines = resolve("cpu", torch)
+        assert device == "cpu", f"expected cpu, got {device}"
+        assert calls["kernel"] == 0
+        assert lines == ["analysis device: cpu"], lines
+
+    test("ANALYZE_DEVICE=cpu forces cpu even with mps available", cpu_forces_cpu_on_mps)
+
+    def mps_unavailable():
+        torch, calls = fake_torch(available=False, mps=False)
+        device, lines = resolve(None, torch)
+        assert device == "cpu" and lines == ["analysis device: cpu"], lines
+        # An explicit mps with the backend off warns and falls back to cpu.
+        device, lines = resolve("mps", torch)
+        assert device == "cpu" and lines == [
+            "ANALYZE_DEVICE=mps but torch sees no MPS device (requires Apple Silicon macOS and a PyTorch build with the MPS backend); falling back to cpu",
+            "analysis device: cpu",
+        ], lines
+        assert calls["kernel"] == 0
+
+    test("mps unavailable falls back to cpu; explicit mps warns", mps_unavailable)
+
+    def mps_backend_missing_or_raising():
+        torch, _ = fake_torch(available=False, mps_backend=False)
+        device, lines = resolve("mps", torch)
+        assert device == "cpu" and len(lines) == 2 and "no MPS device" in lines[0], lines
+        torch, _ = fake_torch(available=False, mps_raises=True)
+        device, lines = resolve("mps", torch)
+        assert device == "cpu" and len(lines) == 2 and "no MPS device" in lines[0], lines
+
+    test("a torch without the MPS backend or a raising probe warns and falls back to cpu", mps_backend_missing_or_raising)
+
+    def unknown_device_warns_with_mps():
+        torch, _ = fake_torch(available=False, mps=False)
+        device, lines = resolve("metal", torch)
+        assert device == "cpu", device
+        assert any("(auto|cpu|cuda|mps)" in l for l in lines), lines
+
+    test("an unknown ANALYZE_DEVICE names mps in the whitelist warning", unknown_device_warns_with_mps)
 
     # ── The warning's advice ────────────────────────────────────────────────
     def covered_but_broken():
