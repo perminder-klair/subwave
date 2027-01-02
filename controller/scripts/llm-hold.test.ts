@@ -278,3 +278,34 @@ test('the SDK does not sleep on a Retry-After past the same-leg budget', () => {
   const short = withPermanentNotRetryable(Object.assign(new Error('busy'), { statusCode: 503, isRetryable: true, responseHeaders: { 'retry-after': '2' } })) as any;
   assert.equal(short.isRetryable, true, 'a short wait keeps the SDK retry');
 });
+
+test('calls that were in flight when a hold began do not lengthen it', () => {
+  hold.resetHoldsForTest();
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const now = Date.now();
+    const busy = (retryAfter?: string) => Object.assign(new Error('Too many requests'), {
+      statusCode: 429, responseHeaders: retryAfter ? { 'retry-after': retryAfter } : {},
+    });
+    // Eight sent together all fail: one pause of about 30 s, not 15 minutes.
+    for (let i = 0; i < 8; i++) hold.noteFailure('k', 'x:y', busy(), now + i);
+    let [h] = hold.holdsSnapshot(now + 10);
+    assert.equal(h.failures, 2);
+    assert.ok(h.retryAt - now <= 36_001, `${h.retryAt - now} ms`);
+    // A longer Retry-After among them still counts.
+    hold.noteFailure('k', 'x:y', busy('120'), now + 20);
+    [h] = hold.holdsSnapshot(now + 30);
+    assert.equal(h.retryAt, now + 20 + 120_000);
+    // The probe after it fails: that is a new failure, and the hold grows.
+    const later = h.retryAt + 1;
+    hold.checkHold('k', later);
+    hold.noteFailure('k', 'x:y', busy(), later + 5);
+    [h] = hold.holdsSnapshot(later + 10);
+    assert.equal(h.failures, 3);
+    assert.ok(h.retryAt - later >= 48_000);
+  } finally {
+    console.log = log;
+    hold.resetHoldsForTest();
+  }
+});

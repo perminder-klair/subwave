@@ -249,6 +249,7 @@ export interface EmbeddingForm {
   audioFusionWeight: string; // '0' = text-only vote (fusion off)
   audioEnergy: AudioEnergyForm;
   batchSize: string;         // '5', '10', or '25'
+  llmConcurrency: string;    // '1' = one batch at a time
   enrichment: EmbeddingEnrichmentForm;
 }
 
@@ -606,6 +607,7 @@ export interface SettingsData {
       audioFusionWeight?: number;
       audioEnergy?: Partial<AudioEnergyForm>;
       batchSize?: number;
+      llmConcurrency?: number;
       enrichment?: Partial<Omit<EmbeddingEnrichmentForm, 'originalYearRetryDays'>> & { originalYearRetryDays?: number };
     };
     sfx?: { enabled?: boolean };

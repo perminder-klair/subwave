@@ -33,6 +33,7 @@ import { useHosted } from '../HostedContext';
 import { BeatGridOptIn } from '../library/BeatGridControls';
 
 const LLM_BATCH_SIZES = [5, 10, 25] as const;
+const LLM_CONCURRENCY = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 interface LibrarySectionProps extends SectionProps {
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -94,6 +95,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           : 0.5,
         audioEnergy: { fillEmpty: e.audioEnergy.fillEmpty, overruleLlm: e.audioEnergy.overruleLlm },
         batchSize: parseInt(e.batchSize, 10) || 25,
+        llmConcurrency: parseInt(e.llmConcurrency, 10) || 1,
         enrichment: {
           lastfmTags: e.enrichment.lastfmTags,
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
@@ -332,6 +334,30 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           <div className="field-hint">
             How many songs to tag in a single LLM call. Smaller models may need
             a lower batch size to avoid truncation or errors. 25 is the default.
+          </div>
+        </div>
+
+        <div className="field mt-5">
+          <Label>Batches at once</Label>
+          <Select
+            value={e.llmConcurrency}
+            onValueChange={v => setForm(f => ({ ...f, embedding: { ...f.embedding, llmConcurrency: v } }))}
+          >
+            <SelectTrigger className="max-w-[100px]" aria-label="Batches at once"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {LLM_CONCURRENCY.map(n => (
+                  <SelectItem key={n} value={String(n)}>{n}</SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <div className="field-hint">
+            How many batches each LLM tags at the same time. 1 is the default.
+            A cloud model finishes a large library sooner with 3 or 4, for about
+            the same tokens, but the DJ shares its rate limit. If the model can’t
+            keep up, the run slows down by itself. A local Ollama model always
+            gets one at a time.
           </div>
         </div>
       </Card>

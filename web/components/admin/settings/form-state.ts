@@ -329,6 +329,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         overruleLlm: v.embedding?.audioEnergy?.overruleLlm === true,
       },
       batchSize: String(v.embedding?.batchSize ?? 25),
+      llmConcurrency: String(v.embedding?.llmConcurrency ?? 1),
       enrichment: {
         // Unset is auto, never off: loading it as false wrote false on the next
         // Library save and stopped Last.fm enrichment on a keyed install (#2233).

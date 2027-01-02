@@ -51,6 +51,12 @@
 // one without (our own deadline, a cancel) frees the probe slot for the next
 // caller instead of turning calls away until PROBE_TIMEOUT_MS.
 //
+// A failed call that reports while its target is already on a `failing` hold,
+// with no probe out, was sent before the hold began, beside the ones that started
+// it. It is the same failure, so it never lengthens the hold, except to a longer
+// Retry-After of its own: eight tag batches in flight (music/tag-library/tag.ts)
+// would otherwise turn one rate limit's 30 s into 15 min.
+//
 // An operator's own press goes through regardless (withHoldBypass): manual
 // triggers are exempt from every automatic gate, and a press after a plan
 // upgrade on the same key is how the operator finds out it worked. It claims
@@ -252,6 +258,10 @@ export function noteFailure(key: string, label: string, err: unknown, now: numbe
     if (answered(err)) noteSuccess(key);
     else prev.probeUntil = 0;
     return null;
+  }
+  if (kind === 'failing' && prev?.kind && now < prev.until && !prev.probeUntil && !bypassing()) {
+    prev.until = Math.max(prev.until, now + Math.min(retryAfterMs(err) ?? 0, RETRY_AFTER_MAX_MS));
+    return prev.kind;
   }
   const failures = (prev?.failures ?? 0) + 1;
   const reason = errReason(err as any);

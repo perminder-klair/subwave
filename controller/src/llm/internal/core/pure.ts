@@ -724,6 +724,16 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
   return hasRetryAfter || RATE_LIMIT_RE.test(msg);
 }
 
+// The leg could not keep up with this call: a rate limit, an overload, a 5xx, a
+// dropped or silent connection, or a provider request timeout. Never a refusal,
+// which sending less does not cure. A caller with several calls in flight sends
+// fewer on it (music/tag-library/tag.ts).
+export function isLegBusy(err: ErrorLike | null | undefined): boolean {
+  if (!err || isQuotaOrAuthError(err) || isModelUnavailable(err)) return false;
+  return isProviderRequestTimeout(err) || isTransient(err) || isRateLimited(err)
+    || isServerExhausted(err) || isUpstreamOverloaded(err);
+}
+
 // The agent's own wall-clock budget ran out (withDeadline in retry.ts).
 function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
   return unwrapSdkError(err)?.name === 'AgentDeadlineError';
