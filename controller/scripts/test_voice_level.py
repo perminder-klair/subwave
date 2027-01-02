@@ -6,8 +6,8 @@ runs it:
 
     python3 controller/scripts/test_voice_level.py
 
-CI runs eslint + tsc only (no Python runner), so this is a manual/regression
-harness, like test_chatterbox_chunk.py. Exits non-zero on the first failure.
+`npm test` runs it through analyzer-python.test.ts, like
+test_chatterbox_chunk.py. Exits non-zero on the first failure.
 """
 
 import os

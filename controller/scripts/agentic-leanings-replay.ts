@@ -5,6 +5,11 @@
 // The fixture's verdict is deliberately about Leanings provenance, not whether
 // a model happens to choose the same track as the live run.
 //
+// `frozen-final` replays the live Track Shortlist pick over the recorded
+// candidates. That pick is never shown the Leanings (a separate review applies
+// them, `npm run leanings:review-replay`), so it reports which tracks get
+// chosen and how often, and no provenance.
+//
 // The station's model, personas and schedule come from copies in a temp
 // STATE_DIR (test-utils/isolated-state.ts), so the replay's telemetry never
 // reaches the station's logs. The dir is printed and removed on exit.
@@ -41,8 +46,10 @@ type SessionTurn = {
   };
 };
 
+type ToolCalls = NonNullable<NonNullable<SessionTurn['meta']>['toolCalls']>;
+
 function usage(): never {
-  console.error('Usage: npm run leanings:replay -- [fixture-path] [iterations] [baseline|no-tie-break|soul-only|frozen-final|frozen-final-no-leanings]');
+  console.error('Usage: npm run leanings:replay -- [fixture-path] [iterations] [baseline|no-tie-break|soul-only|frozen-final]');
   process.exit(2);
 }
 
@@ -52,7 +59,7 @@ function schemaForTool(name: string) {
   return z.object({});
 }
 
-function buildTools(calls: NonNullable<SessionTurn['meta']>['toolCalls']) {
+function buildTools(calls: ToolCalls) {
   return Object.fromEntries(calls.map((call) => [call.name, tool({
     description: `Replay-only ${call.name}; returns the candidates captured in this station run.`,
     inputSchema: schemaForTool(call.name),
@@ -60,7 +67,7 @@ function buildTools(calls: NonNullable<SessionTurn['meta']>['toolCalls']) {
   })]));
 }
 
-function resultIds(calls: NonNullable<SessionTurn['meta']>['toolCalls']) {
+function resultIds(calls: ToolCalls) {
   const ids = new Set<string>();
   for (const call of calls) {
     if (!Array.isArray(call.result)) continue;
@@ -71,7 +78,7 @@ function resultIds(calls: NonNullable<SessionTurn['meta']>['toolCalls']) {
   return ids;
 }
 
-function frozenCandidates(calls: NonNullable<SessionTurn['meta']>['toolCalls']) {
+function frozenCandidates(calls: ToolCalls) {
   const candidates = new Map<string, any>();
   for (const call of calls) {
     if (!Array.isArray(call.result)) continue;
@@ -96,7 +103,7 @@ function candidateLabel(candidate: { artist?: unknown; title?: unknown } | undef
 async function main() {
   const [fixtureArg = 'scripts/fixtures/agentic-leanings/dante-porcupine-tree.json', iterationsArg = '5', variant = 'baseline'] = process.argv.slice(2);
   const iterations = Number.parseInt(iterationsArg, 10);
-  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 50 || !['baseline', 'no-tie-break', 'soul-only', 'frozen-final', 'frozen-final-no-leanings'].includes(variant)) usage();
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 50 || !['baseline', 'no-tie-break', 'soul-only', 'frozen-final'].includes(variant)) usage();
 
   const fixture = JSON.parse(await readFile(resolve(fixtureArg), 'utf8')) as Fixture;
   const session = JSON.parse(await readFile(fixture.sessionPath, 'utf8')) as { persona?: { id?: string; name?: string }; show?: { name?: string; topic?: string }; messages?: SessionTurn[]; turns?: SessionTurn[] };
@@ -124,21 +131,18 @@ async function main() {
   ].filter(Boolean).join('\n\n');
   const noTieBreak = variant === 'no-tie-break';
   const soulOnly = variant === 'soul-only';
-  const frozenFinal = variant === 'frozen-final' || variant === 'frozen-final-no-leanings';
-  const frozenFinalNoLeanings = variant === 'frozen-final-no-leanings';
-  const provenanceUnavailable = soulOnly || frozenFinalNoLeanings;
-  if (frozenFinal && (!persona || !soulLeanings)) {
-    throw new Error(`fixture persona ${session.persona?.id ?? '(unknown)'} has no resolved Musical Leanings`);
+  const frozenFinal = variant === 'frozen-final';
+  const provenanceUnavailable = soulOnly || frozenFinal;
+  if (frozenFinal && !persona) {
+    throw new Error(`fixture persona ${session.persona?.id ?? '(unknown)'} is not on this station`);
   }
-  const editorialLeanings = frozenFinal && !frozenFinalNoLeanings
-    ? { host: soulLeanings, guest: null, promptValue: `Host: ${soulLeanings}` }
-    : null;
+  const noLeanings = { host: null, guest: null, promptValue: null };
   const system = soulOnly
     ? pickSystem(
       new Date(fixture.eventAt),
       true,
       false,
-      { host: null, guest: null, promptValue: null },
+      noLeanings,
       { ...persona, soul: `${soul}\n${soulLeanings}` },
     )
     : compactSystem;
@@ -156,17 +160,12 @@ async function main() {
     ? shortlistPickPrompt(candidates, {
       currentTrack: currentMatch ? { title: currentMatch[1], artist: currentMatch[2] } : null,
       link: 'No link airs for this pick.',
-    }, editorialLeanings)
+    })
     : `${event.text}\n${replaySuffix}`;
   const schema = soulOnly
     ? modelTolerant(pickSchemaBase().omit({ usedMusicalLeanings: true, leaningsTieBreak: true }))
     : noTieBreak
     ? modelTolerant(pickSchemaBase().omit({ leaningsTieBreak: true }))
-    : frozenFinalNoLeanings
-    ? modelTolerant(pickSchemaBase().omit({ reason: true, usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
-      id: z.enum(candidates.map((candidate) => candidate.id) as [string, ...string[]]),
-      selectionReason: z.string().trim().min(24).max(280),
-    }), { objectFallbacks: { selectionReason: '[selection note unavailable]' } })
     : frozenFinal
     ? shortlistPickSchema(candidates.map((candidate) => candidate.id))
     : pickSchema();
@@ -186,7 +185,7 @@ async function main() {
     try {
       const pick = (frozenFinal
         ? await djObject({
-          system: pickSystem(new Date(fixture.eventAt), true, true, editorialLeanings, persona),
+          system: pickSystem(new Date(fixture.eventAt), true, true, noLeanings, persona),
           prompt: message,
           schema,
           temperature: 0.5,
@@ -200,26 +199,26 @@ async function main() {
           maxSteps: 4,
           timeoutMs: 90_000,
           kind: 'agenticLeaningsReplay',
-        })).object) as { id?: unknown; reason?: unknown; selectionReason?: unknown; usedMusicalLeanings?: unknown; leaningsTieBreak?: unknown } | undefined;
+        })).object) as { id?: unknown; reason?: unknown; musicalReason?: unknown; usedMusicalLeanings?: unknown; leaningsTieBreak?: unknown } | undefined;
       const id = typeof pick?.id === 'string' ? pick.id : null;
       const used = pick?.usedMusicalLeanings === true;
       const tieBreak = typeof pick?.leaningsTieBreak === 'string' ? pick.leaningsTieBreak : null;
       const reason = typeof pick?.reason === 'string'
         ? pick.reason
-        : typeof pick?.selectionReason === 'string' ? pick.selectionReason : null;
+        : typeof pick?.musicalReason === 'string' ? pick.musicalReason : null;
       const isValid = !!id && candidateIds.has(id);
       if (isValid) {
         valid += 1;
         if (frozenFinal) selectionFrequency.set(id, (selectionFrequency.get(id) ?? 0) + 1);
       }
       if (!provenanceUnavailable && used === fixture.expected.usedMusicalLeanings) expectedProvenance += 1;
-      const evidenceMatches = !provenanceUnavailable && !noTieBreak && !frozenFinal && fixture.expected.usedMusicalLeanings
+      const evidenceMatches = !provenanceUnavailable && !noTieBreak && fixture.expected.usedMusicalLeanings
         ? !!tieBreak && fixture.expected.tieBreakPatterns.some((pattern) => new RegExp(pattern, 'i').test(tieBreak))
-        : soulOnly || noTieBreak || tieBreak === null;
+        : provenanceUnavailable || noTieBreak || tieBreak === null;
       if (evidenceMatches) expectedEvidence += 1;
       if (/warm vocal and melodic hook/i.test(tieBreak ?? '')) copiedExample += 1;
       const provenance = provenanceUnavailable ? 'unreported' : used === fixture.expected.usedMusicalLeanings ? 'match' : 'mismatch';
-      const evidence = provenanceUnavailable || noTieBreak || frozenFinal ? 'omitted' : evidenceMatches ? 'match' : 'mismatch';
+      const evidence = provenanceUnavailable || noTieBreak ? 'omitted' : evidenceMatches ? 'match' : 'mismatch';
       console.log(`${isValid ? 'OK  ' : 'BAD '} run ${run}: id=${id ?? '-'} leanings=${provenanceUnavailable ? 'n/a' : used} (${provenance}) evidence=${evidence} reason=${JSON.stringify(reason)}`);
     } catch (error) {
       console.log(`FAIL run ${run}: ${String(error).replace(/\s+/g, ' ').slice(0, 220)}`);
@@ -229,9 +228,9 @@ async function main() {
   console.log('\n=== summary ===');
   console.log(`valid picks: ${valid}/${iterations}`);
   console.log(provenanceUnavailable
-    ? `expected Leanings provenance: n/a (${soulOnly ? 'Soul-only' : 'no Leanings control'})`
+    ? `expected Leanings provenance: n/a (${soulOnly ? 'Soul-only' : 'the Shortlist pick never sees Leanings'})`
     : `expected Leanings provenance: ${expectedProvenance}/${iterations}`);
-  console.log(provenanceUnavailable || noTieBreak || frozenFinal
+  console.log(provenanceUnavailable || noTieBreak
     ? 'expected tie-break evidence: n/a (field omitted)'
     : `expected tie-break evidence: ${expectedEvidence}/${iterations}`);
   if (provenanceUnavailable) {

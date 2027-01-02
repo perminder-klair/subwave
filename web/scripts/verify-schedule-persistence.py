@@ -5,6 +5,11 @@ The caller must point this at a disposable controller whose background services
 and provider calls were disabled before boot. Unlike the drag regression script,
 this file does not intercept requests: setup, PUT /schedule, browser save and
 reload all cross the real HTTP/storage boundary.
+
+It overwrites two shows and the whole week's schedule, and its target comes
+from the environment, so it refuses to run without an explicit opt-in:
+
+    SUBWAVE_VERIFY_ALLOW_DESTRUCTIVE=1 python3 web/scripts/verify-schedule-persistence.py
 """
 
 from __future__ import annotations
@@ -23,6 +28,13 @@ WEB = os.environ.get("SUBWAVE_VERIFY_WEB", "http://127.0.0.1:7793")
 API = os.environ.get("SUBWAVE_VERIFY_API", "http://127.0.0.1:7791")
 AUTH_RAW = os.environ.get("SUBWAVE_VERIFY_AUTH", "test:test")
 AUTH = base64.b64encode(AUTH_RAW.encode()).decode()
+ALLOW_DESTRUCTIVE_ENV = "SUBWAVE_VERIFY_ALLOW_DESTRUCTIVE"
+
+if os.environ.get(ALLOW_DESTRUCTIVE_ENV) != "1":
+    sys.exit(
+        f"refusing to run: this overwrites shows and the whole schedule on {API}. "
+        f"Set {ALLOW_DESTRUCTIVE_ENV}=1 only for the isolated verify stack"
+    )
 
 passes: list[str] = []
 failures: list[str] = []

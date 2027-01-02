@@ -80,9 +80,8 @@ import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, pickNoteWith
 import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
 import { soleCandidatePick, type SoleCandidateRule } from './dj-agent/sole-candidate.js';
 
-// Re-exported so every existing `from './dj-agent.js'` import keeps working —
-// including scripts/llm-bench, which sits outside tsconfig's include and so
-// wouldn't have surfaced here as a type error.
+// Re-exported so every existing `from './dj-agent.js'` import keeps working,
+// scripts/llm-bench and the tests included.
 export { runActive } from './dj-agent/runs.js';
 export {
   pickSchema, pickSystem, requestSchema, requestSystem,

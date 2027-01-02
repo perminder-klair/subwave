@@ -29,6 +29,8 @@ const SUITES = [
   'idle_release_test.py', // idle model release + heavy clock (#1099/#1204)
   'vocal_gate_test.py', // vocal-stem gate thresholds (#1125) + DEMUCS_OVERLAP + DEMUCS_MODEL; case 7 needs torch, skips here
   'test_chatterbox_chunk.py', // chatterbox chunk_text (#1130)
+  'test_voice_level.py', // the on-air leveller both heavy-engine workers use
+  'pocket_tts_runtime_test.py', // PocketTTS language-model cache (#2667)
   'tts_heavy_idle_test.py', // tts-heavy idle unload + cold-engine health (#1579)
   'analyzer_noise_test.py', // decode-noise filter + capability loss (#1300)
   'analyzer_silence_test.py', // edge dead-air measurement (silence trim)
