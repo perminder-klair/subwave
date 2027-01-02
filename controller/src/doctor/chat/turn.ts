@@ -276,7 +276,8 @@ function toolsFor(t: Turn, names: readonly string[], maxChars: number, station: 
           const card = await ready;
           return forModel(card.risk === 'now'
             ? { state: card.state, title: card.title, result: card.result }
-            : { state: 'waiting for the operator to press the card', title: card.title, detail: card.detail, ...(card.changes ? { pressingItChanges: card.changes } : {}) });
+            // Said this bluntly because a small model reads "waiting" and still reports it done.
+            : { state: 'NOT DONE. Nothing has changed yet: the card is waiting for the operator to press it. Tell them to press it.', title: card.title, detail: card.detail, ...(card.changes ? { pressingItChanges: card.changes } : {}) });
         } catch (err) {
           made.delete(key);
           return failed(err);
