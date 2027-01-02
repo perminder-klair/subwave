@@ -63,7 +63,7 @@ function briefLlmError(err: unknown, target?: { url: string; name: string }): st
 
 // Non-mutating probe of one secret; builds a one-off client and never writes
 // process.env or secrets.env. `hint` disambiguates a key shared by several
-// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl or SpecStream;
+// providers (SEARCH_API_KEY is Tavily, Brave, Keenable, Firecrawl, Outcrawl, SpecStream or SearchApi;
 // DuckDuckGo, Parallel and SearXNG take none) because the UI tests before
 // saving, so the stored provider can't be trusted mid-edit; it falls back to
 // the saved provider, then Tavily. maxOutputTokens stays at 32: OpenAI's
@@ -259,6 +259,31 @@ async function probeKey(
           return { ok: false, message: `Request failed (${r.status})` };
         }
         return { ok: true, message: '✓ SpecStream key valid' };
+      }
+      if (provider === 'searchapi') {
+        // SearchApi searches refuse a key carrying another provider's prefix, so
+        // the probe does too.
+        const refusal = refused('searchapi');
+        if (refusal) return refusal;
+        // The account endpoint rather than a search, which would spend a search
+        // on every click. It answers a bad key with a 401 all the same.
+        const r = await fetch('https://www.searchapi.io/api/v1/me', {
+          headers: { Accept: 'application/json', Authorization: `Bearer ${value}` },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!r.ok) {
+          return { ok: false, message: r.status === 401 || r.status === 403 ? 'Key rejected — check it\'s correct and active' : `Request failed (${r.status})` };
+        }
+        // A 200 proves the key, not its balance, so the count goes in the message
+        // and a drained key doesn't read as valid. A body without a count stays a
+        // plain pass: the key itself was accepted.
+        const j = await r.json().catch(() => ({})) as { account?: { remaining_searches?: unknown } };
+        const left = j?.account?.remaining_searches;
+        if (typeof left !== 'number' || !Number.isFinite(left)) {
+          return { ok: true, message: '✓ SearchApi key valid' };
+        }
+        if (left <= 0) return { ok: false, message: 'SearchApi key valid, but it has no searches left' };
+        return { ok: true, message: `✓ SearchApi key valid · ${left} search${left === 1 ? '' : 'es'} left` };
       }
       const refusal = refused('tavily');
       if (refusal) return refusal;

@@ -1,7 +1,7 @@
 // All providers return { answer, results: [{ title, content }] } behind a 30-minute memo.
 // DDG instant answers may be empty; Tavily/Brave need keys; SearXNG needs a base URL;
 // Keenable is keyless, with an optional key that raises its rate limit; Firecrawl,
-// Outcrawl and SpecStream need a key. Parallel uses anonymous MCP search.
+// Outcrawl, SpecStream and SearchApi need a key. Parallel uses anonymous MCP search.
 // Brave supports artist-name queries (#623); searxngEngines pins only these calls (#1353).
 
 import { parallelSearch } from './parallel-search.js';
@@ -22,6 +22,7 @@ const KEENABLE_ENDPOINT = 'https://api.keenable.ai/v1/search';
 const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/search';
 const OUTCRAWL_ENDPOINT = 'https://api.outcrawl.ai/v1/search';
 const SPECSTREAM_ENDPOINT = 'https://api.specstream.ai/v1/web-search';
+const SEARCHAPI_ENDPOINT = 'https://www.searchapi.io/api/v1/search';
 
 export type WebSearchFailureReason = 'timeout' | 'rate-limit' | 'captcha' | 'malformed' | 'unavailable';
 
@@ -723,6 +724,116 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
   return { answer: '', results };
 }
 
+// SearchApi backend: Google web results through SearchApi's REST API. Keyed via
+// the shared settings.search.apiKey / SEARCH_API_KEY slot, like Tavily and
+// Brave: SearchApi publishes no key prefix, so only a key carrying another
+// provider's known prefix is refused here (search-key-policy.ts), and it then
+// reads as not ready in searchReady(). Threads optional recency through
+// Google's `time_period` window (last_day / last_week / last_month).
+//
+// A 200 is not always a result page. SearchApi answers a search Google found
+// nothing for with `error: "Google didn't return any results."` and no
+// `organic_results`, which is an empty result; any other `error` on a 200 (a
+// refused parameter, an engine failure) is a failed search and throws, so the
+// caller's fallback runs instead of airing silence as "nothing found".
+export async function searchapiSearch(
+  query: string,
+  recency?: 'day' | 'week' | 'month',
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const apiKey = searchKeySlot().key;
+  if (!apiKey) throw new Error('SearchApi API key not configured');
+  const refusal = keyOnFileRefusal('searchapi', apiKey);
+  if (refusal) throw new Error(refusal);
+  const { url, init } = buildSearchApiRequest({ query, apiKey, recency });
+  const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true });
+  if (!res.ok) throw new Error(`SearchApi HTTP ${res.status}`);
+  const data = await res.json();
+  const failure = searchapiFailure(data);
+  if (failure) throw new Error(failure);
+  return parseSearchApiResponse(data);
+}
+
+// Pure request builder for a SearchApi search, exported so endpoint, headers
+// and query can be pinned without mocking fetch. `engine=google` names the
+// Google web search; `num` is not sent, because Google phased that parameter
+// out and one page is up to 10 results, trimmed to 5 in the parser. Recency
+// maps onto `time_period`, Google's own time window.
+export function buildSearchApiRequest(opts: {
+  query: string;
+  apiKey: string;
+  recency?: 'day' | 'week' | 'month';
+}): { url: string; init: RequestInit } {
+  const url = new URL(SEARCHAPI_ENDPOINT);
+  url.searchParams.set('engine', 'google');
+  url.searchParams.set('q', opts.query);
+  if (opts.recency) {
+    url.searchParams.set('time_period', { day: 'last_day', week: 'last_week', month: 'last_month' }[opts.recency]);
+  }
+  return {
+    url: url.toString(),
+    init: {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${opts.apiKey.trim()}` },
+    },
+  };
+}
+
+// The sentence SearchApi puts in `error` on a 200 when Google found nothing.
+const SEARCHAPI_NO_RESULTS = /didn't return any results/i;
+
+// Why a 200 body is a failed search, or null when it is a result page or an
+// empty one. Exported for the doctor's live probe and the tests. A body that
+// is not an object, or an object with neither `organic_results`, the no-results
+// `error` nor a `search_metadata.status` of Success, is malformed: the parser
+// would read it as empty, and an empty answer is never a failure's disguise.
+export function searchapiFailure(data: unknown): string | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'SearchApi returned malformed JSON';
+  const d = data as Record<string, unknown>;
+  const error = typeof d.error === 'string' ? d.error.trim() : '';
+  if (error && !SEARCHAPI_NO_RESULTS.test(error)) return `SearchApi error: ${error}`;
+  if (error || Array.isArray(d.organic_results)) return null;
+  const meta = d.search_metadata;
+  const status = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).status : undefined;
+  return status === 'Success' ? null : 'SearchApi returned malformed JSON';
+}
+
+// Pure parser for SearchApi's Google JSON (organic_results[] of title/link/
+// domain/snippet/date). Only those text fields are read: the rows also carry
+// `favicon` and `thumbnail` as inline base64 images, and side blocks (inline
+// images, videos, "people also ask") carry more, none of which belongs in a
+// prompt. Snippets go through the same cleanup as Brave's, then whitespace is
+// collapsed before the 300-char cap, and Google's date, when it shows one, is
+// appended as written ("3 days ago", "Oct 26, 2026") so the DJ can tell this
+// week's news from last year's. A row with a snippet but no title takes its
+// site as the title. `url` is the page's own address; some Google results come
+// as a `google.com/goto` redirect instead, and those rows carry no `url`, since
+// the station reads only the title and snippet. There is no answer field. Any
+// shape mismatch yields { answer: '', results: [] }.
+export function parseSearchApiResponse(data: unknown): SearchResponse {
+  if (!data || typeof data !== 'object') return { answer: '', results: [] };
+  const raw = (data as Record<string, unknown>).organic_results;
+
+  const text = (v: unknown): string => cleanSnippet(v).replace(/\s+/g, ' ').trim();
+  const results: SearchResult[] = [];
+  for (const r of Array.isArray(raw) ? raw : []) {
+    if (!r || typeof r !== 'object') continue;
+    const rec = r as Record<string, unknown>;
+    const link = typeof rec.link === 'string' ? rec.link.trim() : '';
+    const redirect = /^https?:\/\/(?:www\.)?google\.[a-z.]+\/goto\b/i.test(link);
+    const site = text(rec.domain);
+    const title = text(rec.title) || (redirect ? site : link);
+    const snippet = text(rec.snippet).slice(0, 300);
+    if (!title || !snippet) continue;
+    const date = text(rec.date);
+    const content = date ? `${snippet} (${date})` : snippet;
+    results.push({ title, content, ...(link && !redirect ? { url: link } : {}) });
+    if (results.length >= 5) break;
+  }
+
+  return { answer: '', results };
+}
+
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
 // 30-min memo. Cache key includes the provider, recency and objective so two
@@ -748,6 +859,7 @@ export async function searchWeb(
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
       if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
+      if (provider === 'searchapi') return searchapiSearch(query, recency, opts?.signal);
       return duckduckgoSearch(query, opts?.signal);
     });
   } catch (error) {
@@ -765,12 +877,13 @@ export async function searchWeb(
 //   firecrawl:    the same, and it has to be an fc- key
 //   outcrawl:     the same, and it has to be an ock_ key
 //   specstream:   the same, and it has to be an ss_ key
+//   searchapi:    as tavily/brave (SearchApi publishes no key prefix)
 //   searxng:      needs settings.search.baseUrl (no env fallback by design)
 export function searchReady(): boolean {
   const s = settings.get().search;
   const provider = s?.provider || 'duckduckgo';
   if (provider === 'duckduckgo' || provider === 'keenable' || provider === 'parallel') return true;
   if (provider === 'searxng') return !!(s?.baseUrl && s.baseUrl.trim());
-  // tavily / brave / firecrawl / outcrawl / specstream (and any future keyed provider)
+  // tavily / brave / firecrawl / outcrawl / specstream / searchapi (and any future keyed provider)
   return searchKeyFits(provider, searchKeySlot().key);
 }

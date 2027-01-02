@@ -2,8 +2,8 @@
 // else SEARCH_API_KEY), so switching provider without replacing the key leaves
 // another provider's key in it (#2223). search-key-policy.ts decides which key
 // each provider may send: Firecrawl, Keenable, Outcrawl and SpecStream only their own prefix,
-// Tavily and Brave anything but another provider's known prefix, because their formats
-// aren't confirmed. This pins that rule and every surface that asks it: the two
+// Tavily, Brave and SearchApi anything but another provider's known prefix, because their
+// formats aren't confirmed (SearchApi publishes no prefix). This pins that rule and every surface that asks it: the two
 // searchers refuse before sending, searchReady(), searchKeyProblem(), the doctor
 // and GET /settings, for a saved key and an env one. fetch is stubbed, so nothing
 // reaches a provider. The Test-key probe is pinned in settings-secret-probes.
@@ -97,12 +97,21 @@ test('searchKeyFits: each provider takes its own key and refuses the others', ()
     ['brave', 'tvly-abc', false],
     ['brave', 'ock_abc.def', false],
     ['brave', 'ss_live_abc', false],
+    // SearchApi: no prefix of its own, so the same rule as Tavily and Brave.
+    ['searchapi', 'legacy-unprefixed', true],
+    ['searchapi', 'Ab12Cd34Ef56Gh78Ij90Kl12', true],
+    ['searchapi', 'BSAabc', true],
+    ['searchapi', 'tvly-abc', false],
+    ['searchapi', 'fc-abc', false],
+    ['searchapi', 'keen_abc', false],
+    ['searchapi', 'ock_abc.def', false],
+    ['searchapi', 'ss_live_abc', false],
   ];
   for (const [provider, key, fits] of table) {
     assert.equal(searchKeyFits(provider, key), fits, `${provider} ${key}`);
     assert.equal(searchKeyFits(provider, ` ${key} `), fits, `${provider} ${key}, padded`);
   }
-  for (const provider of ['tavily', 'brave', 'firecrawl', 'keenable', 'outcrawl', 'specstream']) {
+  for (const provider of ['tavily', 'brave', 'firecrawl', 'keenable', 'outcrawl', 'specstream', 'searchapi']) {
     assert.equal(searchKeyFits(provider, ''), false, `${provider} empty`);
     assert.equal(searchKeyFits(provider, '   '), false, `${provider} blank`);
   }
@@ -121,6 +130,10 @@ test('searchKeyMismatch names whose key it is, and an empty key is not a mismatc
   assert.equal(searchKeyMismatch('specstream', 'ock_abc.def'), 'not a SpecStream key (they start with ss_)');
   assert.equal(searchKeyMismatch('tavily', 'ss_live_abc'), 'a SpecStream key, not a Tavily key');
   assert.equal(searchKeyMismatch('specstream', 'ss_live_abc'), null);
+  assert.equal(searchKeyMismatch('searchapi', 'ock_abc.def'), 'an Outcrawl key, not a SearchApi key');
+  assert.equal(searchKeyMismatch('searchapi', 'tvly-abc'), 'a Tavily key, not a SearchApi key');
+  assert.equal(searchKeyMismatch('searchapi', 'legacy-unprefixed'), null);
+  assert.equal(searchKeyMismatch('searchapi', 'BSAabc'), null);
   assert.equal(searchKeyMismatch('tavily', 'tvly-abc'), null);
   assert.equal(searchKeyMismatch('tavily', ''), null);
 });
@@ -144,12 +157,14 @@ test('withIndefiniteArticle and searchProviderEntry read the catalogue', () => {
 });
 
 test('searchProvidersRefusing lists the keyed providers that would refuse a key', () => {
-  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchProvidersRefusing('fc-abc'), ['tavily', 'brave', 'outcrawl', 'specstream', 'searchapi']);
+  assert.deepEqual(searchProvidersRefusing('tvly-abc'), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'searchapi']);
+  assert.deepEqual(searchProvidersRefusing('keen_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'specstream', 'searchapi']);
   assert.deepEqual(searchProvidersRefusing('BSAabc'), ['firecrawl', 'outcrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream']);
-  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl']);
+  assert.deepEqual(searchProvidersRefusing('ock_abc.def'), ['tavily', 'brave', 'firecrawl', 'specstream', 'searchapi']);
+  assert.deepEqual(searchProvidersRefusing('ss_live_abc'), ['tavily', 'brave', 'firecrawl', 'outcrawl', 'searchapi']);
+  // An unprefixed key could be Tavily's, Brave's or SearchApi's: only the prefixed providers refuse it.
+  assert.deepEqual(searchProvidersRefusing('legacy-unprefixed'), ['firecrawl', 'outcrawl', 'specstream']);
   assert.deepEqual(searchProvidersRefusing(''), []);
   assert.equal(searchKeyRequired('tavily'), true);
   assert.equal(searchKeyRequired('keenable'), false);
@@ -251,9 +266,9 @@ test('searchKeyRefusedBy follows the key on file, saved or env', async (t) => {
   await settings.update({ search: { provider: 'duckduckgo', apiKey: '' } });
   assert.deepEqual(searchKeyRefusedBy(), []);
   process.env.SEARCH_API_KEY = 'fc-env';
-  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['tavily', 'brave', 'outcrawl', 'specstream', 'searchapi']);
   await settings.update({ search: { apiKey: 'tvly-saved' } });
-  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream']);
+  assert.deepEqual(searchKeyRefusedBy(), ['brave', 'firecrawl', 'outcrawl', 'specstream', 'searchapi']);
 });
 
 test('GET /settings serves keyRefusedBy', async (t) => {
@@ -268,5 +283,5 @@ test('GET /settings serves keyRefusedBy', async (t) => {
   const { server, url } = await listenHttp(app);
   server.unref();
   const body = await (await fetch(`${url}/settings`)).json() as { search: { keyRefusedBy: unknown } };
-  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream']);
+  assert.deepEqual(body.search.keyRefusedBy, ['tavily', 'brave', 'outcrawl', 'specstream', 'searchapi']);
 });

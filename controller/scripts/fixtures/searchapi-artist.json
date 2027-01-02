@@ -1,0 +1,220 @@
+{
+  "search_metadata": {
+    "id": "search_fixture_0000000000",
+    "status": "Success",
+    "created_at": "2026-12-25T09:47:33Z",
+    "request_time_taken": 1.88,
+    "total_time_taken": 1.93
+  },
+  "search_parameters": {
+    "engine": "google",
+    "q": "Phoebe Bridgers musician latest news",
+    "device": "desktop",
+    "hl": "en",
+    "gl": "us"
+  },
+  "search_information": {
+    "query_displayed": "Phoebe Bridgers musician latest news",
+    "total_results": 68,
+    "time_taken_displayed": 0.25,
+    "detected_location": "Unknown",
+    "has_no_results_for": false
+  },
+  "organic_results": [
+    {
+      "position": 1,
+      "title": "did phoebe bridgers release an album today?",
+      "link": "https://x.com/didphoebe",
+      "source": "X · didphoebe",
+      "domain": "x.com",
+      "displayed_link": "17.8K+ followers",
+      "snippet": "did phoebe bridgers release an album today? ... no she didn't but insider reports suggest that phoebe bridgers' next album will be her third studio album.",
+      "snippet_highlighted_words": [
+        "phoebe bridgers",
+        "phoebe bridgers"
+      ],
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "images": [
+        "data:image/jpeg;base64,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",
+        "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5OjcBCgoKDQwNGg8PGjclHyU3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3N//AABEIADYAXAMBIgACEQEDEQH/xAAcAAACAgMBAQAAAAAAAAAAAAAAAQIHBAUGAwj/xAAyEAABBAECBAQDBwUAAAAAAAABAAIDBBEFBhIhMVEHE0GBYXGhCCIykbGy0RQjUnKi/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALpCEkIJZSyllIlApXYaVqifOk45LGWuzwx8u62Fh4aw5WnrQ1ZLBEcbmuhe5wIDmjLuZ+BQZT7ccOOHJ54OFntfxN5LSzGHznMc4B2eg9Vsq7vu4QZIKMqAPNPKB5QllGUHsjKSWUDyouPJPKx7UnBGSOyCjfHu7qMWu0GQ3Z46clU4iY8tbxhx4icdeRb+S7nw0r227O0yea5NYMsJeWvdkHLsjmefIcsKo/GHU5L285oH5DKcTImDvkcZP/X0W1274onb/h/FpVSAyarFLIyJ8gyyOMniDj3OXEAfDn2IWB4g7wpbRbGBE2fUJh/biDubW/5HsPT4+xS2L4labuWVlOdpp6m/PDA4lzZcDJLXYx0HQ/VfPV+7a1G5NcvTvnszO4pJJDkuK6nwn02a/v3TGxA4ruNiUg/ha0fyQPdB9NsdyypgqIbgJgIJoSQg9kicIJUUC4uwXL793VS2ppH9XczLNISyvXby8x+PXs0epXR2rMNSvJZtSsigiaXySPOGtaOpJXy9vzed/dN2Tie9untlJgjIxy9CUGh1a3JqWoT3bE7ZJ53l7z0GT6DsB0A7LD4H5xwlRXtXIDjn8kGTplLz3WZZTwRVoXSuJ9TjDR7uI+qtP7OlJkl/Wr72gyRxRQtd2Di4n9jVX1uSvX2tXrwFps3ZjLMQOjWkta0/LGfcq7fAvTG0dlNs5BkvTvldgg4A+6By/wBSfdBYxGeigWr0HRGMoPPCSmRhLCBpEoQgqX7QGpWINJ0zT43YgtSSSTAH8Xl8HCPll+fmAqK8w5TQgg4YcQEDkQR1CEILf8Pdm6brW2pLF+GOWS058cbiOcQBIBB9DnmrO2Ns6ns/T316k888sxDp5JHnDnD1DOjf17kpIQdQE0kIGokJoQf/2Q==",
+        "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5OjcBCgoKDQwNGg8PGjclHyU3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3N//AABEIADYAXAMBIgACEQEDEQH/xAAbAAACAgMBAAAAAAAAAAAAAAADBQAEAQIGB//EADQQAAIBAwIDBQUHBQAAAAAAAAECAwAEEQUhEjFBBhMiUWEUcaGxwSMyM0JigZEHF3Lh8P/EABQBAQAAAAAAAAAAAAAAAAAAAAD/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwDy124tBs+XgnmX13CH61SHPNWxOJdJSIQohjm+8pPiyu5OSdzgcsDblQEXK0GUYUQYJrQLWyrigIOYBFPNE7Oahqo76JFhts/jzeFT7up/arPY3SYp5p9UvQrWtivF3RH4sh+6vwzXWatqF1BAJL+5RQRtGoxj3Dp9POgXf211Ga2abT76zumQZaPJQ49CdvlSDtH2X1Ps93B1GNBHcAmOSN+JTjmPQ11WgdrbrS9QK4ieKRSpVgSd/wBX/Cm/9QsSdgbV3X2h1uYwsy4+zypzn0PL34oPJMADlQiM5osinzoQ2O9AGSPioHd1bZgDWh4CdzQDsDxWNyuASjo2fIbit1XxDG1D0+RTHcLxDLovTyYUX8pNAQoPzEAdSayk9skgDy7DclNyKX6hMSAmc9TVNZCORoPUJ9XtmmsNLsTF7HCVMjLgd7JjJY4xnmNzzFVtWa1u7viv5zwJjGTyOdhjyrzuG4lhnE0b4cdabDVJtRl454ge6UlmHLlQN7ZdQu2ldYsWgcLJKi7RcWcD0OBinnazUZks9O0uJx7GsCyMUYkSPuBknqowMdCTTFZ4R/SjUvYWMcwnjk44/wDIYB9OQrjey07asb7SbyXimmQ3Fo7NgidB933Muc+WAelBXYBhnP7UNhgb0TkOoPUHagyN50AJDk0M+lGUqzYNasgztQUrZhC0gA4uJMbf791WEfAqw1ipJOceQHStO5MaMxXiAGd6BTMxdyT1rQVDUFBk86JHKUjeNQPHsTQzV7SrVp5GkCMwjGdhnegwbrULS1az7+aO2kPEYg5Ctt1/nlQLe5kt7mOeMkPG3ECPlTefhkTDrkdc1Z0zsddalaPcQzLHneJGUni9Segzt1oNbiY3LC6JH2+XJHU9fj86qyNmmV3od1o+j2zX7IsxmYCJXDYUjIJI2zkfGk8jk8xQbRn7QfvWxbegRN49/KsM+DigfzRDI6e6qWoL3dlM36cfztUqUHOGsCpUoCwMFdSyhlB3U9a6S2uJrdzJC3C0TALw+ELz5AVKlB0WkX0WqR3KaqjtwEIvdBAd1znJB86c3WvppEUMdtaojywM8AAyqhNgG8+lZqUHNSi67RXssd1dHiVUnhYoMKHHiXAwMZAx1pbf9mL23yyzwOB55X6GpUoEBLJIwOMrtQGc5qVKD//Z"
+      ]
+    },
+    {
+      "position": 2,
+      "title": "Phoebe Bridgers - FLOOD Magazine",
+      "link": "https://floodmagazine.com/t/phoebe-bridgers/",
+      "source": "floodmagazine.com",
+      "domain": "floodmagazine.com",
+      "displayed_link": "https://floodmagazine.com › phoebe-bridgers",
+      "snippet": "Phoebe Bridgers Announces New Album, Lost Weekend The record will be released on August 14 via Dead Oceans",
+      "snippet_highlighted_words": [
+        "Phoebe Bridgers Announces New Album, Lost Weekend"
+      ],
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+    },
+    {
+      "position": 3,
+      "title": "phoebe bridgers — news",
+      "link": "https://www.google.com/goto?url=CAESfQHEIkXXj_-a4i8dSMHqJpY_UQP3AuMOA-Yuq2xzG83w4mmcZSd5VQcr&token=redacted",
+      "link_token": "tok_9NaKwtI2loH2",
+      "source": "Still Listening",
+      "domain": "www.stilllisteningmagazine.com",
+      "displayed_link": "https://www.stilllisteningmagazine.com › news › tag › p...",
+      "snippet": "Phoebe Bridgers Announced As First All Points East 2027 Headliner. Still Listening is an independent music magazine.",
+      "snippet_highlighted_words": [
+        "Phoebe Bridgers Announced As First All Points East 2027 Headliner"
+      ],
+      "date": "Oct 26, 2026",
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+    },
+    {
+      "position": 4,
+      "title": "Phoebe Bridgers Updates (@bridgersupdates)",
+      "link": "https://www.google.com/goto?url=CAESbgHEIkXXeCHVhjAb8Z5jmFn-Nkzv8wZBIdx8XkvW75qwjhVyanIiqCsA&token=redacted",
+      "link_token": "tok_MIUEAMkzlPh5",
+      "source": "Instagram",
+      "domain": "www.instagram.com",
+      "displayed_link": "https://www.instagram.com › bridgersupdates",
+      "snippet": "65K followers · 187 following · 834 posts · @bridgersupdates: “Your source for the latest on Phoebe fucking Bridgers. ☆ Est. 2022 | For fans, by a fan.”",
+      "snippet_highlighted_words": [
+        "Phoebe fucking Bridgers"
+      ],
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    },
+    {
+      "position": 5,
+      "title": "",
+      "link": "https://www.google.com/goto?url=CAESbQHEIkXXPRCaacKjZjeASq5Oe_O9K8KKNu9QTLTx_sveqfbsmWYMXR-O&token=redacted",
+      "link_token": "tok_BXvfdzjqEzn5",
+      "source": "The Fader",
+      "domain": "www.thefader.com",
+      "displayed_link": "https://www.thefader.com › artist › phoebe-bridgers",
+      "snippet": "Phoebe Bridgers has announced her new album, 'Lost Weekend' out August 14 via Dead Oceans alongside an album cover ahead of her massive fall tour.",
+      "snippet_highlighted_words": [
+        "Phoebe Bridgers has announced her new album, 'Lost Weekend' out August 14"
+      ],
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQZRsLVVI3Izg3r8DtiIYzIwgxRhH5wOONc1f7c-Ij9EljCKJOt9GBM&usqp=CAE&s"
+    },
+    {
+      "position": 6,
+      "title": "Phoebe Bridgers takes the road again with “The Lost Tour”",
+      "link": "https://www.google.com/goto?url=CAESqAEBxCJF16eAz5vz5Ld2TyUewYpyBsFvdho3F-0WUxXn68zX4GfFp0_j&token=redacted",
+      "link_token": "tok_eyFRJ7ihRb58",
+      "source": "hchsdevilsadvocate.org",
+      "domain": "hchsdevilsadvocate.org",
+      "displayed_link": "https://hchsdevilsadvocate.org › entertainment › phoebe...",
+      "snippet": "On June 5, 2026, singer and songwriter Phoebe Bridgers announced that she will be back on the road for her first tour in three years with ...",
+      "snippet_highlighted_words": [
+        "Phoebe Bridgers"
+      ],
+      "date": "Oct 30, 2026",
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRce5KO0xgzO7mBRh_nFWzOzp1jsSBrk4-ZTCrmsBMtnFYhELXUdPgF&usqp=CAE&s"
+    },
+    {
+      "position": 7,
+      "title": "Phoebe Bridgers Concert Review, DIIV, and Widowspeak",
+      "link": "https://www.youtube.com/watch?v=cDNNhOd_wFc",
+      "source": "YouTube · Major Label Debut",
+      "domain": "www.youtube.com",
+      "displayed_link": "50+ views  ·  1 month ago",
+      "snippet": "John Paul talks about a great ‪@phoebebridgersmusic‬ show he saw in LA. News: Phoebe Bridgers Concert Review, DIIV, and Widowspeak. Phoebe ...",
+      "snippet_highlighted_words": [
+        "Phoebe Bridgers Concert Review, DIIV, and Widowspeak"
+      ],
+      "date": "1 month ago",
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "video": {
+        "link": "https://encrypted-vtbn0.gstatic.com/video?q=tbn:ANd9GcTL6caa9R0FwbtWDxKf0dagM67tiVo6cepjqQ",
+        "source": "YouTube",
+        "channel": "Major Label Debut",
+        "date": "1 month ago",
+        "length": "20:35"
+      },
+      "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRtkF2hanabRvMjXVyhAHh5BhH25J8frKt5T8M9tAQuM1ng979GSuipew&s"
+    },
+    {
+      "position": 8,
+      "title": "Phoebe bridgers",
+      "link": "https://www.google.com/goto?url=CAEScQHEIkXXcZXZVVNw2ZvM78QsywA0-8-zOUwFZRkxDi0MtRTus74ZkYr1&token=redacted",
+      "link_token": "tok_XKH6jUFUAHBM",
+      "source": "Fast Company",
+      "displayed_link": "https://www.fastcompany.com › section › phoebe-bridg...",
+      "snippet": "Find the latest Phoebe bridgers news from Fast company. See related business and technology articles, photos, slideshows and videos.",
+      "snippet_highlighted_words": [
+        "Phoebe bridgers news"
+      ],
+      "favicon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQKw7fGuCPQ9g5Uoa9N8hEkDDv8Dli-gph51O2T8bApuUgzawmmtizk&usqp=CAE&s"
+    }
+  ],
+  "inline_images": {
+    "images": [
+      {
+        "title": "Phoebe Bridgers Interview on 'Lost Weekend,' 2026 Tour ...",
+        "source": {
+          "name": "Rolling Stone",
+          "link": "https://www.rollingstone.com/music/music-features/phoebe-bridgers-lost-weekend-tour-interview-1235674572/"
+        },
+        "original": {
+          "link": "https://www.rollingstone.com/wp-content/uploads/2026/12/PhoebeBridgers_Philly_Wes-Ellis-09282026_10-1.jpg",
+          "height": 1601,
+          "width": 2400,
+          "size": "383KB"
+        },
+        "thumbnail": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+      },
+      {
+        "title": "Phoebe Bridgers Interview on 'Lost Weekend,' 2026 Tour ...",
+        "source": {
+          "name": "Rolling Stone",
+          "link": "https://www.rollingstone.com/music/music-features/phoebe-bridgers-lost-weekend-tour-interview-1235674572/"
+        },
+        "original": {
+          "link": "https://www.rollingstone.com/wp-content/uploads/2026/12/GettyImages-532372798.jpg?w=1024",
+          "height": 713,
+          "width": 1024,
+          "size": "124KB"
+        },
+        "thumbnail": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+      },
+      {
+        "title": "Phoebe Bridgers Interview on 'Lost Weekend,' 2026 Tour ...",
+        "source": {
+          "name": "Rolling Stone",
+          "link": "https://www.rollingstone.com/music/music-features/phoebe-bridgers-lost-weekend-tour-interview-1235674572/"
+        },
+        "original": {
+          "link": "https://www.rollingstone.com/wp-content/uploads/2026/12/voices-desktop.png",
+          "height": 162,
+          "width": 932,
+          "size": "25KB"
+        },
+        "thumbnail": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+      }
+    ]
+  },
+  "related_searches": [
+    {
+      "query": "Phoebe Bridgers tour",
+      "link": "https://www.google.com/search?sca_esv=a9a4257dc061e54b&hl=en&pws=0&gl=us&sxsrf=AKL5yDgmNke-fC7udugeMBOrj3nKppyyRA:1798192054153&q=Phoebe+Bridgers+tour&sa=X&ved=2ahUKEwiWvv-0o-6YAxV9_rsIHXfHEIIQ1QJ6BAgyEAE"
+    },
+    {
+      "query": "Phoebe Bridgers Roswell",
+      "link": "https://www.google.com/search?sca_esv=a9a4257dc061e54b&hl=en&pws=0&gl=us&sxsrf=AKL5yDgmNke-fC7udugeMBOrj3nKppyyRA:1798192054153&q=Phoebe+Bridgers+Roswell&sa=X&ved=2ahUKEwiWvv-0o-6YAxV9_rsIHXfHEIIQ1QJ6BAg-EAE"
+    },
+    {
+      "query": "Phoebe Bridgers Instagram",
+      "link": "https://www.google.com/search?sca_esv=a9a4257dc061e54b&hl=en&pws=0&gl=us&sxsrf=AKL5yDgmNke-fC7udugeMBOrj3nKppyyRA:1798192054153&q=Phoebe+Bridgers+Instagram&sa=X&ved=2ahUKEwiWvv-0o-6YAxV9_rsIHXfHEIIQ1QJ6BAg9EAE"
+    }
+  ],
+  "pagination": {
+    "current": 1,
+    "next": "https://www.google.com/search?q=Phoebe+Bridgers+musician+latest+news&oq=Phoebe+Bridgers+musician+latest+news&gl=us&hl=en&start=10"
+  }
+}

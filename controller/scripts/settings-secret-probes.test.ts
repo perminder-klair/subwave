@@ -162,6 +162,7 @@ test('a key with a control character is refused before any probe, without echoin
     { key: 'SEARCH_API_KEY', provider: 'firecrawl' },
     { key: 'SEARCH_API_KEY', provider: 'outcrawl' },
     { key: 'SEARCH_API_KEY', provider: 'specstream' },
+    { key: 'SEARCH_API_KEY', provider: 'searchapi' },
     { key: 'ELEVENLABS_API_KEY' },
     { key: 'LISTENBRAINZ_USER_TOKEN' },
     { key: 'EMBEDDING_API_KEY' },
@@ -408,6 +409,58 @@ test("SpecStream: another provider's key is refused without a request", async (t
   const r = await testKey({ key: 'SEARCH_API_KEY', value: 'ock_left.over', provider: 'specstream' });
   assert.equal(r.ok, false);
   assert.equal(r.message, 'Not a SpecStream key (they start with ss_)');
+  assert.equal(outbound.length, 0);
+});
+
+test('SearchApi: the key is probed against the account endpoint, never a search, and the searches left ride the message', async (t) => {
+  const outbound = stubProvider(t, 200, { account: { remaining_searches: 73, remaining_credits: 0 }, api_usage: { searches_this_hour: 0 } });
+  const r = await testKey({ key: 'SEARCH_API_KEY', value: 'searchapi-good-key', provider: 'searchapi' });
+  assert.equal(r.ok, true);
+  assert.equal(r.message, '✓ SearchApi key valid · 73 searches left');
+  assert.equal(outbound.length, 1);
+  const sent = new URL(outbound[0].url);
+  assert.equal(sent.origin + sent.pathname, 'https://www.searchapi.io/api/v1/me');
+  assert.equal(sent.search, '', 'no search is run to test a key');
+  assert.equal(outbound[0].method, 'GET');
+  assert.equal(outbound[0].headers.get('authorization'), 'Bearer searchapi-good-key');
+  t.mock.restoreAll();
+
+  // A body without the count still proves the key; a drained account does not read as valid.
+  stubProvider(t, 200, { account: {} });
+  const bare = await testKey({ key: 'SEARCH_API_KEY', value: 'searchapi-good-key', provider: 'searchapi' });
+  assert.equal(bare.ok, true);
+  assert.equal(bare.message, '✓ SearchApi key valid');
+  t.mock.restoreAll();
+  stubProvider(t, 200, { account: { remaining_searches: 1 } });
+  assert.equal((await testKey({ key: 'SEARCH_API_KEY', value: 'searchapi-good-key', provider: 'searchapi' })).message, '✓ SearchApi key valid · 1 search left');
+  t.mock.restoreAll();
+  stubProvider(t, 200, { account: { remaining_searches: 0 } });
+  const drained = await testKey({ key: 'SEARCH_API_KEY', value: 'searchapi-good-key', provider: 'searchapi' });
+  assert.equal(drained.ok, false);
+  assert.equal(drained.message, 'SearchApi key valid, but it has no searches left');
+  t.mock.restoreAll();
+
+  const cases: Array<[number, string]> = [
+    [401, 'Key rejected — check it\'s correct and active'],
+    [403, 'Key rejected — check it\'s correct and active'],
+    [429, 'Request failed (429)'],
+    [500, 'Request failed (500)'],
+  ];
+  for (const [status, message] of cases) {
+    stubProvider(t, status, { error: 'Invalid API key.' });
+    const res = await testKey({ key: 'SEARCH_API_KEY', value: 'searchapi-any-key', provider: 'searchapi' });
+    assert.equal(res.ok, false, `${status}`);
+    assert.equal(res.message, message, `${status}`);
+    assert.doesNotMatch(res.message, /searchapi-any-key/);
+    t.mock.restoreAll();
+  }
+});
+
+test("SearchApi: another provider's key is refused without a request", async (t) => {
+  const outbound = stubProvider(t, 200);
+  const r = await testKey({ key: 'SEARCH_API_KEY', value: 'ock_left.over', provider: 'searchapi' });
+  assert.equal(r.ok, false);
+  assert.equal(r.message, 'An Outcrawl key, not a SearchApi key');
   assert.equal(outbound.length, 0);
 });
 
