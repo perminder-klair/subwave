@@ -30,9 +30,10 @@ export default function Prerequisites() {
               first step of each platform page.
             </p>
             <p>
-              Installing on a Mac with the{' '}
+              Installing on your own computer with the{' '}
               <Link href="/setup/desktop" className="bs-link">desktop app</Link>? Skip this
-              one: the app brings its own engine. On Linux it still needs Docker.
+              one: the app brings its own engine. On Linux it needs QEMU
+              instead, and on Windows WSL.
             </p>
           </li>
           <li>
@@ -91,7 +92,7 @@ export default function Prerequisites() {
           the wizard, <Link href="/setup/manual" className="bs-link">Manual
           Install</Link> to run the commands yourself, or the{' '}
           <Link href="/setup/desktop" className="bs-link">Desktop App</Link> page to do it
-          without a terminal on macOS or Linux.
+          without a terminal on macOS, Linux or Windows.
         </p>
         <p>
           Want it spelled out for the machine in front of you? The platform pages
