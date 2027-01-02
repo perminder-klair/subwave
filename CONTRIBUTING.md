@@ -60,7 +60,7 @@ Open an issue with:
 - Branch off `develop` (the integration branch) and target it in your PR — keep PRs focused on one change.
 - Explain the *why*, not just the *what*, in the description.
 - If you touch the queue/playback path, `radio.liq`, the crossfade, ducking, or
-  the LLM layer, read the relevant note in `CLAUDE.md` first — those areas have
+  the LLM layer, read that folder's `CLAUDE.md` first (the root one lists them) — those areas have
   non-obvious constraints that are easy to regress.
 - Don't commit secrets. `.env` files are gitignored; update the `.env.example`
   files instead when you add config.

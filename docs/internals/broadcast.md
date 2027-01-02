@@ -1,7 +1,7 @@
 # Internals: broadcast, queue and speech timing
 
 Why the queue, transition and speech-timing code is shaped the way it is. The
-short invariants are in the root `CLAUDE.md`; read the matching section here
+short invariants are in `controller/src/broadcast/CLAUDE.md`; read the matching section here
 before changing any of them, because most of these paragraphs record a measured
 failure and the fix that was chosen over the obvious one.
 

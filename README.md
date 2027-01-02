@@ -354,8 +354,8 @@ bin/subwave        Operator CLI entry: setup, status, doctor, lifecycle
   still works.
 - Several areas (queue/playback path, `radio.liq`, the crossfade, voice
   ducking, the LLM layer) have **non-obvious constraints** that are easy to
-  regress. Read the relevant note in **[`CLAUDE.md`](CLAUDE.md)** before
-  touching them.
+  regress. Read that folder's `CLAUDE.md` before touching them:
+  the root **[`CLAUDE.md`](CLAUDE.md)** lists them.
 
 ## Documentation
 
@@ -370,8 +370,9 @@ bin/subwave        Operator CLI entry: setup, status, doctor, lifecycle
 - **[`docs/private-station.md`](docs/private-station.md):** locking the player and the stream behind a password — and how to tune in from apps, VLC and hardware once it's on, including a station behind reverse-proxy HTTP Basic Auth.
 - **[`docs/music-source-plugins.md`](docs/music-source-plugins.md):** playing from Jellyfin, Plex or anything else — and writing a music-source plugin for the router, with a worked example and a conformance kit.
 - **[`docs/navidrome-traffic.md`](docs/navidrome-traffic.md):** DNS counts versus HTTP requests, the two empty-room controls, and how to identify catalogue, analysis and playback traffic.
-- **[`CLAUDE.md`](CLAUDE.md):** the architecture map and one line per
-  non-obvious constraint, each pointing at its reasoning in
+- **[`CLAUDE.md`](CLAUDE.md):** the architecture map. It lists the
+  per-folder `CLAUDE.md` files, which hold one line per non-obvious
+  constraint, each pointing at its reasoning in
   [`docs/internals/`](docs/internals/).
 - **[`CONTRIBUTING.md`](CONTRIBUTING.md):** how to contribute.
 - **[`docs/community.md`](docs/community.md):** the community catalog — sharing and installing DJ skills, personas, and shows, plus the public station map. The content itself lives in [`getsubwave/community`](https://github.com/getsubwave/community).
