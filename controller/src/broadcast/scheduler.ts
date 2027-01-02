@@ -1453,7 +1453,7 @@ async function nightlyDoctor() {
 // than by age. Most hours this reads the usage snapshot and walks nothing
 // (stem-cache.ts); a full walk runs at least once a day, which is what catches
 // dirs added or removed by hand. Run by the hourly cleanup.
-export async function stemCacheSweepTick() {
+async function stemCacheSweepTick() {
   try {
     const { removed, freedBytes, failedDirs, overBudgetBytes, offline } = await stemCacheStore.sweep();
     if (offline) queue.log('error', offline);

@@ -31,7 +31,7 @@ export const REPORT_FILE = 'db-maintenance-report.json';
 
 // The file a `--db` name points at, which must sit inside the state dir: the
 // tool writes rollback copies beside it and an operator typo must never reach
-// another station's or the host's files. `realStateDir`/`realTarget` are the
+// another station's or the host's files. `realRoot`/`realTarget` are the
 // symlink-resolved paths when the caller has them (the target may not exist).
 export function resolveDbPath(stateDir: string, name: string, realpath?: (p: string) => string): string {
   if (!name || !name.trim()) throw new Error('--db needs a file name inside the state dir');

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { cleanDedicationTarget, dedicationSpeech } = await import('../src/alexa/dedications.js');
+const { dedicationSpeech } = await import('../src/alexa/dedications.js');
+const { cleanDedicationTarget } = await import('../src/util/request-guard.js');
 const { generateQueuedRequestIntro } = await import('../src/broadcast/request-intro.js');
 const { promptMemoryEntries, VERBATIM_META } = await import('../src/broadcast/prompt-memory.js');
 

@@ -43,7 +43,7 @@ import { showPreparation } from './show-preparation.js';
 import type { SessionContext } from './session.js';
 
 export const NEXT_TRACKS_DEFAULT_LIMIT = 3;
-export const NEXT_TRACKS_MAX_LIMIT = 12;
+const NEXT_TRACKS_MAX_LIMIT = 12;
 
 const KEEP_MS = 10 * 60_000;
 // A short list is as likely a music server that didn't answer as a small

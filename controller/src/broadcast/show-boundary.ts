@@ -183,7 +183,7 @@ export function nextShowBoundaryMs(fromMs: number, horizonSec: number): number |
 
 // How far back a show run is looked for. A show longer than this has no known
 // start, so it has no position: the curve then simply does not steer.
-export const SHOW_SPAN_MAX_HORIZON_SEC = 12 * 3600;
+const SHOW_SPAN_MAX_HORIZON_SEC = 12 * 3600;
 
 /** The previous show change at or before `atMs`, within `horizonSec`: the instant
  *  the show on air at `atMs` began. Pure over its inputs, like nextShowChangeMs. */
