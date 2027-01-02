@@ -12,7 +12,7 @@ The preview exposes the refinement version, previous Track proposal and score ma
 
 ## Station preview trial
 
-A proposal awaiting review can qualify for bulk Apply when the leading pulse has a sufficient gap over the runner-up and passes the competing-tempo checks in `reviewTrack`. Its displayed margin measures that gap. Existing Head and Tail measurements are retained. A missing Head can use a measured opening distinct from the new Track and its common subdivisions. A missing Tail still falls back to the existing outro or Track. A vote to keep the stored Track does not remove the review.
+A saved preview qualifies for bulk Apply by one rule, `eligiblePreview` in `music/bpm-review.ts`: it is current, carries no reason to hold it, and its pulse was scored or it records the fallback it used. A reading the operator has decided on never qualifies. Existing Head and Tail measurements are retained. A missing Head can use a measured opening distinct from the new Track and its common subdivisions. A missing Tail still falls back to the existing outro or Track. A vote to keep the stored Track does not remove the review.
 
 For proposals already eligible before scoring, the analyzer checks the last 20 seconds of the musical exit against a longer or preceding window. It reuses the decoded recording. A strong onset peak supporting the previous estimate or its half blocks replacement. Stale placements and nonstandard window lengths skip this step.
 

@@ -23,8 +23,19 @@ STATE_DIR=$CLAUDE_JOB_DIR/tmp/state PORT=7791 ADMIN_USER=test ADMIN_PASS=test \
   redirects every page to `/onboarding`, so UI tests never find their controls.
 - Drive `/settings` etc. with `curl -u test:test http://localhost:7791/...`.
 - To test load-time migrations: stop the server, hand-edit `settings.json`, restart, GET.
-- Kill by port (`fuser -k 7791/tcp`) — a `pkill -f "tsx src/server.ts"` matches the Bash tool's
-  own wrapper cmdline and kills your shell (exit 144).
+- Other agents may be running their own stacks on this machine. Before booting, check the port is
+  free (`ss -ltnH 'sport = :7791'` prints nothing) and take another if it isn't.
+- Stop only the server you started. Find what listens on your port, check that it runs from your
+  worktree, then kill that pid:
+
+  ```bash
+  PID=$(ss -ltnpH 'sport = :7791' | grep -oP 'pid=\K\d+' | head -1)
+  readlink /proc/$PID/cwd   # must be your worktree
+  kill $PID
+  ```
+
+  Never `fuser -k`, which kills whoever holds the port. Never `pkill -f "tsx src/server.ts"`,
+  which matches every agent's controller and the Bash tool's own wrapper (exit 144).
 
 ## Worktree web dev server (UI surface)
 
