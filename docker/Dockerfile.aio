@@ -95,7 +95,12 @@ RUN dpkg-deb --fsys-tarfile /tmp/deb-multimedia-keyring.deb \
 # icecast2 + sudo/openssl/curl: broadcast pair. espeak-ng/libsndfile1: Kokoro.
 # ffmpeg: jingle/SFX import transcode. python3/venv + wget/tar/xz-utils: the
 # TTS/analyzer venvs and model pulls. iputils-ping: in-container debugging.
+# upgrade and hold: as in Dockerfile.broadcast. Here the release build may reuse
+# a cached copy of this layer: everything below it is gigabytes that would be
+# built, and downloaded by every station, again on each release.
 RUN apt-get update -qq \
+ && apt-mark hold liquidsoap liquidsoap-dbgsym \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
         icecast2 sudo openssl curl ca-certificates \
         iputils-ping \

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PokePart } from '../booth-buddy/LiveBuddy';
 import OnAirBuddy from './OnAirBuddy';
-import { useStationFeed } from '@/hooks/useStationFeed';
+import { useAdminStationFeed } from './AdminStationFeed';
 import { cn } from '@/lib/cn';
 import { SpeechBubble, usePassingLine } from '../booth-buddy/SpeechBubble';
 import { doctorPageMood } from './doctor-mood';
@@ -17,7 +17,7 @@ import { doctorLine, onTheMeter, pokeLine, type DoctorTalk } from './doctor-line
 const VERDICT_LOOK_MS = 3200;
 
 export default function DoctorStage({ talk, className }: { talk: DoctorTalk; className?: string }) {
-  const { nowPlaying } = useStationFeed();
+  const { nowPlaying } = useAdminStationFeed();
   const trackId = nowPlaying?.subsonic_id ?? null;
   const [poked, say] = usePassingLine();
   const onPoke = useCallback((part: PokePart, streak: number) => say(pokeLine(part, streak)), [say]);

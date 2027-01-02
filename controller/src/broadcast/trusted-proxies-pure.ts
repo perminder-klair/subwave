@@ -50,10 +50,3 @@ export function trustedProxyState(marker: unknown): TrustedProxyState {
 
   return { known: true, count: m.count, source, proxies, dropped: strings(m.dropped) };
 }
-
-/** Whether the Listeners table should explain itself. True only when the render
- *  actually reported a problem: nothing trusted (so every row is the edge), or
- *  something the operator configured was thrown away. */
-export function needsTrustedProxyHint(s: TrustedProxyState): boolean {
-  return s.known && (s.count === 0 || s.dropped.length > 0);
-}

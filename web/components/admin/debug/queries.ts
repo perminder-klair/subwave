@@ -1,5 +1,6 @@
 import { adminJson, type AdminFetch } from '../../../lib/admin-query';
 import { playbackFailureHistorySchema } from '../../../lib/schemas.generated';
+import { heldSections, mergeDebug } from './delta';
 import type { DebugData, PlaybackFailureHistory } from './types';
 
 export const debugKeys = {
@@ -12,8 +13,10 @@ export const debugKeys = {
   subsonicCalls: () => ['debug', 'subsonic-calls'] as const,
 };
 
-export function fetchDebug(fetcher: AdminFetch, signal: AbortSignal): Promise<DebugData> {
-  return adminJson(fetcher, '/debug', undefined, signal);
+/** One poll: names the sections of `held` so only the changed ones are sent. */
+export async function fetchDebug(fetcher: AdminFetch, signal: AbortSignal, held?: DebugData): Promise<DebugData> {
+  const answer = await adminJson<DebugData>(fetcher, `/debug?have=${encodeURIComponent(heldSections(held))}`, undefined, signal);
+  return mergeDebug(held, answer);
 }
 
 export interface StateEntry {

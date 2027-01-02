@@ -92,7 +92,6 @@ export const musicSelectionPatchSchema = z
     }
   });
 
-export type MusicSelectionPatch = z.infer<typeof musicSelectionPatchSchema>;
 
 /** POST /settings/music-source/test — one draft source. */
 export const musicSourceTestSchema = musicSourceEntrySchema;
@@ -280,7 +279,6 @@ export const routerActivityCallSchema = z.object({
   state: z.enum(['pending', 'ok', 'error', 'unsupported']).catch('error'),
 });
 
-export type RouterActivityCall = z.infer<typeof routerActivityCallSchema>;
 
 export const routerActivityRequestSchema = z.object({
   id: z.string(),

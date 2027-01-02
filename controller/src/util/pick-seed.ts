@@ -1,7 +1,7 @@
-// The on-air seed is excluded from tool results and cannot be the next pick (#1247).
+// The seed (the on-air track, or the queued predecessor) is excluded from tool results and cannot be the next pick (#1247).
 // Share this wording across pick/request schemas and empty-result rules.
 export const SEED_NOT_A_PICK_CLAUSE =
-  'The track already playing is only the SEED you pass to the discovery tools — its id is never a valid answer, even when a tool comes back empty.';
+  'The track already playing, or the queued one this pick follows, is only the SEED you pass to the discovery tools — its id is never a valid answer, even when a tool comes back empty.';
 
 export type PickFailureKind = 'no-candidates' | 'no-discovery' | 'seed-echo' | 'unknown-id';
 

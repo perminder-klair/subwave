@@ -1,5 +1,5 @@
 """The New Style Stem Blend's tempo match on rendered audio
-(`transitions.newStyleTempoMatch`, broadcast/stem-tempo-match.ts).
+(broadcast/stem-tempo-match.ts).
 
 What is pinned:
   * two tracks 2% apart drift into a flam without the match (the defect), and

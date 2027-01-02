@@ -20,6 +20,12 @@ export default function Linux() {
           <div className="bs-step-body">
             <h3>Install Docker Engine</h3>
             <p>
+              On a Linux desktop you can skip all four steps and let the{' '}
+              <Link href="/setup/desktop" className="bs-link">desktop app</Link> install the
+              station, without Docker. That route has had less testing on Linux than on a Mac.
+              On a server, carry on here.
+            </p>
+            <p>
               Use Docker's own convenience script or your distro's official
               Docker repo — <em>not</em> the packaged{' '}
               <code className="bs-code-inline">docker.io</code> +{' '}

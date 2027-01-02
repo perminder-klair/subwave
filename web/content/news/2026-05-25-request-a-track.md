@@ -20,7 +20,7 @@ Open the request panel in the player and type what you're after. You don't need 
 Send it. The DJ reads what you meant (the artist, the mood, the intent), finds candidates in your library, and lines one up. More phrasing tricks live in the manual's [Making Requests](/manual/requests) page.
 
 <figure data-shot="phone">
-  <img src="/screenshots/player-request-song.webp" alt="The request panel on a phone: a slip headed LINE OPEN with a handwritten-looking note and a signature underneath, four suggestion chips reading more like this, drive home vibes, overcast mood and surprise me, and a red SEND TO THE BOOTH button." />
+  <img src="/screenshots/news/player-request-song.webp" alt="The request panel on a phone: a slip headed LINE OPEN with a handwritten-looking note and a signature underneath, four suggestion chips reading more like this, drive home vibes, overcast mood and surprise me, and a red SEND TO THE BOOTH button." />
 </figure>
 
 ## What happens next

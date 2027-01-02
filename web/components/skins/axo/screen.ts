@@ -52,11 +52,14 @@ export const SEGMENTS = 36;
 // Advance per character in ems. An estimate that leans wide: the display
 // face's italic runs about half an em, the mono 0.6 plus its tracking. The
 // scene measures each row once drawn and squeezes any that still overflow.
-const DISPLAY_EM = 0.52;
+export const DISPLAY_EM = 0.52;
 const MONO_EM = 0.6;
 
-const charsAt = (size: number, em: number) => Math.max(1, Math.floor(SCREEN.w / (size * em)));
+/** Characters of a size that fit the window's width. */
+export const charsAt = (size: number, em: number) => Math.max(1, Math.floor(SCREEN.w / (size * em)));
 const monoChars = (row: { size: number; tracking: number }) => charsAt(row.size, MONO_EM + row.tracking);
+/** What the eyebrow row holds. */
+export const EYEBROW_CHARS = monoChars(ROW.eyebrow);
 
 /** Cut a line to `max` characters, ending it with an ellipsis if it ran over. */
 export function clip(s: string, max: number): string {
@@ -85,14 +88,20 @@ export function wrapLines(text: string, maxChars: number, maxLines = Infinity): 
   return kept;
 }
 
-/** The largest title size whose wrap fits its line budget. */
-export function titleFit(title: string): { size: number; lines: string[] } {
-  for (const fit of TITLE_FITS.slice(0, -1)) {
-    const lines = wrapLines(title, charsAt(fit.size, DISPLAY_EM));
+/** The largest of `fits` whose wrap keeps to its line budget; past the last,
+ *  the text is cut short. */
+export function fitLines(text: string, fits: ReadonlyArray<{ size: number; lines: number }>): { size: number; lines: string[] } {
+  for (const fit of fits.slice(0, -1)) {
+    const lines = wrapLines(text, charsAt(fit.size, DISPLAY_EM));
     if (lines.length <= fit.lines) return { size: fit.size, lines };
   }
-  const last = TITLE_FITS[TITLE_FITS.length - 1]!;
-  return { size: last.size, lines: wrapLines(title, charsAt(last.size, DISPLAY_EM), last.lines) };
+  const last = fits[fits.length - 1]!;
+  return { size: last.size, lines: wrapLines(text, charsAt(last.size, DISPLAY_EM), last.lines) };
+}
+
+/** The largest title size whose wrap fits its line budget. */
+export function titleFit(title: string): { size: number; lines: string[] } {
+  return fitLines(title, TITLE_FITS);
 }
 
 export interface ScreenRow { text: string; y: number }
@@ -152,7 +161,7 @@ export function screenLayout(info: LidScreenInfo): ScreenLayout {
   const bar = { x: SCREEN.x + inset, y: round2(timeY - 4.3), w: round2(SCREEN.w - inset * 2), h: 4 };
 
   return {
-    eyebrow: { text: clip(info.eyebrow.toUpperCase(), monoChars(ROW.eyebrow) - (info.onAir ? 2 : 0)), y: eyebrowY },
+    eyebrow: { text: clip(info.eyebrow.toUpperCase(), EYEBROW_CHARS - (info.onAir ? 2 : 0)), y: eyebrowY },
     title: { size: fit.size, rows: titleRows },
     artist,
     detail,

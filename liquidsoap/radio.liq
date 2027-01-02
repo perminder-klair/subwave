@@ -148,6 +148,7 @@ archive_bitrate = ref(128)
 opus_enabled = ref(false)
 opus_bitrate = ref(96)
 flac_enabled = ref(false)
+flac_titles = ref(true)
 aac_enabled = ref(false)
 aac_bitrate = ref(192)
 stream_bitrate = ref(192)
@@ -291,12 +292,19 @@ if file.exists("#{state_dir}/liquidsoap_flac_enabled.txt") then
   flac_enabled := (raw == "true")
 end
 
+# Song titles inside /stream.flac. ON unless the file says "false": see the
+# output for what each choice costs.
+if file.exists("#{state_dir}/liquidsoap_flac_titles.txt") then
+  raw = string.trim(file.contents("#{state_dir}/liquidsoap_flac_titles.txt"))
+  flac_titles := (raw != "false")
+end
+
 if file.exists("#{state_dir}/liquidsoap_station_name.txt") then
   raw = string.trim(file.contents("#{state_dir}/liquidsoap_station_name.txt"))
   if raw != "" then station_name := raw end
 end
 
-log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} ogg_metadata=native station_name=#{station_name()}")
+log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} flac_titles=#{flac_titles()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} ogg_metadata=native station_name=#{station_name()}")
 
 # subhttp:<full-url> — whole-file download via curl (http.get.stream returns
 # spurious 522s on the Cloudflare-fronted Navidrome origin).
@@ -2968,8 +2976,11 @@ def mic_chain(s) =
     gain=7.0,
     s
   )
-  # Makeup so the voice sits clearly above the ducked music bed.
-  s = amplify(1.4, s)
+  # Makeup so the voice sits clearly above the ducked music bed. override=null:
+  # the clip still carries its liq_amplify here, and the default override would
+  # swap the makeup for that gain: a -6 dB clip aired 12.4 dB down, and levelled
+  # takes came out as far apart as they went in, the other way round.
+  s = amplify(override=null, 1.4, s)
   # No slap echo here: with the compressor's makeup gain it lifted the TTS noise
   # floor into an audible wash behind station IDs. The voice stays dry.
   s
@@ -3226,7 +3237,7 @@ radio = smooth_add_track(
 # the 1 - p up, so the stinger airs at its own level; the bus limiter below
 # catches the sum's peaks. Change sfx_duck and the pre-gain follows.
 sfx_duck = 0.7
-sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)
+sfx_bed = amplify(override=null, 1. / (1. - sfx_duck), sfx_queue)
 radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
   p={sfx_duck},     # ~-3 dB
@@ -3456,20 +3467,38 @@ radio.on_metadata(synchronous=true, fun (m) -> begin
     stream_clock := {subsonic_id=track_id, filename=filename, requestId=rid, clip=is_clip, startedAtMs=output_at, trackStartedAtMs=song_at}
   end
 end)
-thread.run(every=0.1, fun () -> begin
+# The single writer. The streaming thread only notices an unpublished stamp
+# (the frame check below) and starts this, never while a write is under way:
+# the flag is cleared last, after the write, so two writes never overlap, and
+# a stamp that lands during one is picked up at the next frame.
+stream_clock_writing = ref(false)
+def publish_stream_clock() =
   stamp = stream_clock()
-  if stamp.startedAtMs != written_stream_clock() then
-    try
-      file.write(
-        data=json.stringify(compact=true, stamp),
-        atomic=true,
-        temp_dir=stream_clock_tmp_dir,
-        "#{state_dir}/stream-clock.json"
-      )
-    catch err do
-      log(label="stream.clock", level=2, "Could not publish final mix timing: #{error.message(err)}")
-    end
-    written_stream_clock := stamp.startedAtMs
+  try
+    file.write(
+      data=json.stringify(compact=true, stamp),
+      atomic=true,
+      temp_dir=stream_clock_tmp_dir,
+      "#{state_dir}/stream-clock.json"
+    )
+  catch err do
+    log(label="stream.clock", level=2, "Could not publish final mix timing: #{error.message(err)}")
+  end
+  written_stream_clock := stamp.startedAtMs
+  stream_clock_writing := false
+end
+# Checked once a frame, on the streaming thread: two refs, and a task only
+# when there is something to write. It was a thread.run poll every 0.1 s, and
+# every periodic task wakes the whole scheduler (five generic and two
+# non-blocking threads): that poll alone cost 0.54 points of a core while idle
+# and 0.26 off air, and this check costs a little of it back, so the station
+# is 0.24-0.37 lighter idle and 0.18 off air (2.4.6, paired runs). The stamps
+# are the same; the file lands within a frame or two of the mark instead of
+# within 0.1 s.
+radio.on_frame(before=false, synchronous=true, fun () -> begin
+  if not stream_clock_writing() and stream_clock().startedAtMs != written_stream_clock() then
+    stream_clock_writing := true
+    thread.run(fast=false, publish_stream_clock)
   end
 end)
 
@@ -3769,6 +3798,7 @@ def make_stream_outputs() =
   # and 16-bit is universally decodable.
   flac_shutdown =
     if flac_enabled() then
+      flac_source = if flac_titles() then (radio : source) else source.drop.metadata(radio) end
       flac_out = output.icecast(
         %ogg(
           %flac(
@@ -3782,6 +3812,9 @@ def make_stream_outputs() =
         fallible=true,
         # Ogg-FLAC metadata must stay in the encoder: Icecast does not apply
         # external ICY updates to this codec, while false emits native chained tags.
+        # Each tag starts a new Ogg section with its clock back at zero, where
+        # some players stop or reconnect (VLC 3): flac_titles off sends one
+        # section for the whole connection, and no titles.
         send_icy_metadata=false,
         host=environment.get(default="icecast", "ICECAST_HOST"),
         port=7702,
@@ -3791,7 +3824,7 @@ def make_stream_outputs() =
         description="Personal frequency from the homelab — lossless",
         genre="Various",
         url="http://localhost:7700",
-        radio
+        flac_source
       )
       flac_out.shutdown
     else

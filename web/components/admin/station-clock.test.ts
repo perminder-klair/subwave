@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clockFace, viewerTime } from './station-clock';
+import { clockFace, viewerTime, withoutSeconds } from './station-clock';
 
 const t = (iso: string) => Date.parse(iso);
 
@@ -40,4 +40,10 @@ test('the viewer’s own time shows only when it differs', () => {
   assert.equal(viewerTime(now, 'Europe/London', 'en-GB', 'UTC'), null);
   assert.equal(viewerTime(now, 'Europe/London', 'en-GB', 'Europe/Paris'), '17:48');
   assert.equal(viewerTime(now, null, 'en-GB', 'Europe/Paris'), null);
+});
+
+test('the bar drops the seconds in either convention, and keeps what follows them', () => {
+  assert.equal(withoutSeconds('9:41:07 pm'), '9:41 pm');
+  assert.equal(withoutSeconds(clockFace(t('2026-12-22T16:48:03Z'), 'UTC', 'en-GB').time), '16:48');
+  assert.match(withoutSeconds(clockFace(t('2026-12-22T16:48:03Z'), 'UTC', 'en-US').time), /^0?4:48\sPM$/);
 });

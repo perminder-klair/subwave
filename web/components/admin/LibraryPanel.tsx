@@ -16,7 +16,8 @@ import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
 import CatalogueTab from './library/tabs/CatalogueTab';
 import MixesTab from './library/tabs/MixesTab';
-import { Tabs } from './library/Tabs';
+import SuspectBpmTab from './library/tabs/SuspectBpmTab';
+import { Tabs, TidySwitch, isTidyTab } from './library/Tabs';
 import { AddToPlaylistBar } from './library/AddToPlaylistBar';
 
 export default function LibraryPanel() {
@@ -162,6 +163,8 @@ function LibraryBody() {
       <Tabs tab={tab} setTab={setTab} counts={tabCounts} />
 
       <div className="lib-tabpanel" role="tabpanel" aria-label={tab}>
+      {isTidyTab(tab) && <TidySwitch tab={tab} setTab={setTab} counts={tabCounts} />}
+
       {tab === 'browse' && (
         <BrowseTab
           moods={moods} setMoods={setMoods}
@@ -188,6 +191,7 @@ function LibraryBody() {
 
       {tab === 'mixes' && <MixesTab />}
 
+      {tab === 'suspect-bpm' && <SuspectBpmTab />}
       {tab === 'era' && <EraReviewSection />}
 
       {tab === 'genres' && <SceneVocabSection />}

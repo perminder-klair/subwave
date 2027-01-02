@@ -16,12 +16,13 @@ import { Card, Btn, Pill, Seg } from '../ui';
 import { SkeletonRows } from '../../ui/skeleton';
 import { AiFill } from '../AiFill';
 import { cn } from '../../../lib/cn';
+import { WEB_PLAYER_GUIDE_URL, WEB_PLAYER_REPO_URL } from '../../../lib/repo';
 import { SkinGallery } from './SkinGallery';
 import { DEFAULT_SKIN_ID, SKINS } from '../../skins';
 import { THEME_TOKENS, THEME_TOKEN_KEYS, SWATCH_KEYS, DISPLAY_FONT_IDS, MONO_FONT_IDS, TEXTURE_IDS, FINISH_IDS } from '../../../lib/theme-tokens.generated';
 import {
   SectionHeader,
-  type SettingsData, type SaveSettings, type SettingsFieldErrors,
+  type SettingsData, type SaveSettings,
 } from './shared';
 import {
   adminThemeKeys,
@@ -36,8 +37,6 @@ interface ThemeSectionProps {
   busy: boolean;
   saveSettings: SaveSettings;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
-  /** Server-side errors from the last save, keyed by dotted path. */
-  fieldErrors: SettingsFieldErrors;
 }
 
 // Set by the controller's /themes responses. Built-ins ship in the image and
@@ -46,6 +45,8 @@ type ThemeDef = AdminTheme;
 
 // SWATCH_KEYS + THEME_TOKENS come from the generated registry mirror, so this
 // form, the controller validator and the no-flash bootstrap can't drift.
+
+const playerLinkClass = 'text-[13px] font-bold text-ink underline underline-offset-2';
 
 // One ref per swatch because useDynamicStyle takes a single element. Arbitrary
 // token values can't go through Tailwind utilities and #50 bans the inline
@@ -525,6 +526,29 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
           <div className="field-hint">
             The station default. A listener can still pick another skin for their own browser from
             the player’s palette menu.
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Your own player" sub="when a skin isn’t enough">
+        <div className="grid gap-3">
+          <p className="max-w-[600px] text-[13px] leading-[1.55] text-muted">
+            The <strong>SUB/WAVE Web Player</strong> is a separate, open-source player made to be
+            copied and redesigned. It has looks of its own, such as a turntable, a DJ console and a
+            CD deck, and it is set up for a coding agent to restyle from a description. Host it
+            anywhere and it plays your station; the built-in player stays as it is.
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <a href={WEB_PLAYER_REPO_URL} target="_blank" rel="noopener noreferrer" className={playerLinkClass}>
+              Get it on GitHub ↗
+            </a>
+            <a href={WEB_PLAYER_GUIDE_URL} target="_blank" rel="noopener noreferrer" className={playerLinkClass}>
+              Read the guide ↗
+            </a>
+          </div>
+          <div className="field-hint">
+            To point it at this station, build it with <code>VITE_STATION_URL</code> set to your
+            station’s address. On a private station it asks listeners for the password.
           </div>
         </div>
       </Card>

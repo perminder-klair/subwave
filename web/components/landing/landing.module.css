@@ -5,11 +5,11 @@
    only under prefers-reduced-motion: no-preference, and html.lite stills it. */
 
 /* ── Site header ─────────────────────────────────────────────────────────── */
-/* The bar never leaves: the nameplate, the on-air chip and the ground behind
+/* The bar never leaves: the nameplate, the Listen button and the ground behind
    them (.plate) stay put. What folds is the sections, and it is a transform, so
    the page under the header never moves. On a phone they are a second row that
-   slides up behind the bar; on a wide screen the landing page's section index
-   takes their place in the middle of it. MastheadView sets `data-folded`
+   fades as the ground under it is trimmed away; on a wide screen the landing
+   page's section index takes their place in the middle of it. MastheadView sets `data-folded`
    (headerFold.ts has the rule), and neither look folds away a link that holds
    the keyboard's focus or an open menu.
 
@@ -53,25 +53,13 @@
   backdrop-filter: blur(20px) saturate(1.6);
   box-shadow: 0 12px 32px -16px color-mix(in oklab, var(--ink) 45%, transparent);
 }
-/* On a touch screen the ground is plain paper. Blurring the page behind the bar
-   on every frame of a scroll is the dearest thing a phone can be asked for, and
-   iOS shows the page above the bar, behind the clock, unless something covers
-   it: the plate runs on up past the top of the screen. */
+/* Glass on a touch screen too: iOS shows the page above the bar, behind the
+   clock, and a solid bar under that strip reads as a stray block. A blur is
+   redrawn on every frame of a scroll, so a phone gets a shorter one, and only
+   ever this one sheet of it. */
 @media (max-width: 700px), (hover: none) {
-  .header {
-    --hdr-glass: var(--bg);
-  }
   .header[data-scrolled] > .plate {
-    backdrop-filter: none;
-  }
-  .plate::before {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 100%;
-    left: 0;
-    height: 160px;
-    background: var(--bg);
+    backdrop-filter: blur(12px) saturate(1.6);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -156,13 +144,12 @@
     transform: none;
   }
 }
-/* The landing page's section index (Chapters.tsx), in the bar where the
-   sections were. */
+/* The section index (BarIndex.tsx), in the bar where the sections were. */
 .header > .chapters {
   position: absolute;
   top: var(--hdr-safe);
-  right: 340px;
-  left: 340px;
+  right: 180px;
+  left: 180px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -200,13 +187,6 @@
 .chapterPill:hover .chapterCaret,
 .chapters[data-state='open'] .chapterCaret {
   color: var(--accent);
-}
-.chapterNum {
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  opacity: 0.6;
 }
 .chapterCaret {
   font-size: 10px;
@@ -247,11 +227,11 @@
 .chapterList a:focus-visible {
   background: color-mix(in oklab, var(--ink) 8%, transparent);
 }
-.chapterList a[aria-current='location'] {
+.chapterList a[aria-current] {
   background: var(--ink);
   color: var(--bg);
 }
-.chapterList a[aria-current='location'] span {
+.chapterList a[aria-current] span {
   color: var(--accent);
   opacity: 1;
 }
@@ -287,6 +267,7 @@
   }
   .header > .plate {
     transition:
+      clip-path 320ms cubic-bezier(0.2, 0.7, 0.2, 1),
       background-color 200ms,
       box-shadow 280ms;
   }
@@ -334,9 +315,14 @@
   cursor: pointer;
   transition: color 120ms;
 }
-.navLink:hover,
 .navLink[data-state='open'] {
   color: var(--accent);
+}
+/* A tap leaves :hover behind on a touch screen, which kept a closed menu lit. */
+@media (hover: hover) {
+  .navLink:hover {
+    color: var(--accent);
+  }
 }
 .navLink[aria-current='page'] {
   box-shadow: inset 0 -4px 0 var(--accent);
@@ -344,10 +330,9 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  max-width: min(320px, 60vw);
-  padding: 0 14px;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
   background: var(--ink);
   color: var(--bg);
   font-size: 14px;
@@ -357,15 +342,6 @@
 .chip:hover {
   background: var(--accent);
   color: var(--ink);
-}
-.chipText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chipArtist {
-  font-weight: 500;
-  opacity: 0.8;
 }
 .dot {
   position: relative;
@@ -379,9 +355,37 @@
   background: var(--ink);
 }
 
+/* On a small tablet the bar stays one row: the sections close up as the window
+   narrows. Sized for the seven links of the project's own site (Cloud is the
+   seventh) at 701px, so one more link there needs this measured again. */
+@media (min-width: 701px) and (max-width: 899px) {
+  .header {
+    flex-wrap: nowrap;
+    gap: 0 12px;
+  }
+  .nav {
+    flex: 1;
+    flex-wrap: nowrap;
+    justify-content: center;
+    gap: 0 clamp(10px, calc(8vw - 46px), 26px);
+    white-space: nowrap;
+  }
+  .navLink {
+    font-size: 14px;
+  }
+  .nav > a > span {
+    display: none;
+  }
+  .header > .wmSmall,
+  .header > .chip {
+    flex: none;
+  }
+}
+
 /* On a phone the header is two rows: the bar, then the sections on one line that
-   scrolls sideways. Folded, that line is behind the bar and the lower edge comes
-   up with it, which leaves 52px. */
+   scrolls sideways. One ground lies under both. Folded, that line fades, the ground
+   is trimmed by its height and the lower edge moves up by it, which leaves 52px.
+   The line can't hide behind the bar, because the bar is glass. */
 @media (max-width: 700px) {
   .header {
     --hdr-row: 52px;
@@ -391,35 +395,34 @@
   .header > .wmSmall {
     min-height: var(--hdr-row);
   }
-  .header > .plate {
-    bottom: auto;
-    height: calc(var(--hdr-row) + var(--hdr-safe));
-  }
   .header[data-scrolled] > .plate {
     box-shadow: none;
   }
   .header > .chip {
-    max-width: min(240px, 52vw);
+    min-height: 40px;
+    padding-right: 13px;
     margin-left: auto;
     clip-path: inset(0);
   }
+  /* Room before the play key, so none of the word shows once it draws in. */
+  .chip > :last-child {
+    margin-left: 5px;
+  }
   /* Naming a section, the chip draws in to its play key and lends its room. */
   .header:has(> .chapters[data-shown]) > .chip {
-    clip-path: inset(0 0 0 calc(100% - 40px));
+    clip-path: inset(0 0 0 calc(100% - 34px));
   }
   .header > .chapters {
     right: calc(var(--hdr-pad) + 48px);
     left: calc(var(--hdr-pad) + 122px);
   }
   .header > .nav {
-    z-index: 1;
     order: 3;
     flex: 1 0 100%;
     flex-wrap: nowrap;
     gap: 0 22px;
     margin-inline: calc(-1 * var(--hdr-pad));
     padding-inline: var(--hdr-pad);
-    background: var(--bg);
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
@@ -431,11 +434,21 @@
     flex: none;
   }
   .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .nav {
-    transform: translateY(-100%);
+    opacity: 0;
+    transform: translateY(-12px);
     pointer-events: none;
   }
   .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .edge {
     transform: translateY(calc(-1 * var(--hdr-fold)));
+  }
+  /* Trimmed, not moved: slid part-way off the top of the screen, the sheet loses
+     its blur in Chromium and the page reads through it. */
+  .header > .plate {
+    clip-path: inset(0);
+  }
+  .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .plate {
+    clip-path: inset(0 0 var(--hdr-fold));
+    pointer-events: none;
   }
 }
 
@@ -571,14 +584,18 @@
 .poster > :not(.posterRecord) {
   position: relative;
 }
-/* The band the skyline stands in (components/art/Skyline.tsx): bare paper
-   above it for sky, and no gap under it, so the town stands on the edge of
-   the section that follows. */
+/* The band the skyline stands in (components/art/Skyline.tsx), with no gap
+   under it, so the town stands on the edge of the section that follows. It is
+   tucked up into the foot of the section before it, and the sun's rings, taller
+   than the band, run on up behind that section, which is lifted in front of
+   them. So the band is cut at the sides and the foot only, never at its top. */
 .skyBand {
-  padding-top: clamp(48px, 7vw, 112px);
-  background: var(--bg);
+  margin-top: clamp(-72px, -4vw, -20px);
   line-height: 0;
-  overflow: hidden;
+  clip-path: inset(-100vw 0 0);
+}
+.sec:has(+ .skyBand) {
+  z-index: 1;
 }
 .hot {
   background: var(--accent);
@@ -696,161 +713,86 @@
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
+/* Two columns under the mark: the pitch over its buttons, and what it is over
+   the platforms it runs on. The columns start on one line and end on one line,
+   whichever is taller. Narrower, they stack in reading order. */
 .heroSay {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 16px 64px;
-}
-.heroLead {
-  display: flex;
-  flex: 3 1 520px;
-  flex-direction: column;
-  gap: clamp(16px, 1.8vw, 24px);
-  min-width: 0;
-}
-.heroActs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-/* Says where "Get the apps" leads: the desktop and phone downloads. */
-.heroApps {
-  margin: -4px 0 0;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  opacity: 0.8;
+  display: grid;
+  gap: 16px;
 }
 .heroLine {
+  min-width: 0;
   margin: 0;
   font-size: clamp(30px, 3.4vw, 50px);
   font-weight: 800;
   line-height: 1.02;
   letter-spacing: -0.03em;
-}
-.heroSide {
-  display: flex;
-  flex: 2 1 340px;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
+  text-wrap: balance;
 }
 .heroSub {
+  min-width: 0;
+  max-width: 620px;
   margin: 0;
   font-size: 19px;
   line-height: 1.45;
+  text-wrap: pretty;
 }
-/* The on-air card: ink on the accent, like the hero's buttons, with the cover
-   on the left and a play key on the right. */
-.airCard {
+.heroActs {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 460px;
-  padding: 10px 14px 10px 10px;
-  background: var(--ink);
-  color: var(--bg);
-  text-decoration: none;
-}
-.airCover {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  overflow: hidden;
-  background: color-mix(in oklab, var(--bg) 12%, var(--ink));
-}
-.airCover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.airCover .disc {
-  width: 48px;
-  height: 48px;
-}
-.airText {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.airText > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Its dot sends out a ring, which a clipped line would cut in half. */
-.airText > .airLabel {
-  overflow: visible;
-}
-.airLabel {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 3px;
-  color: var(--accent);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-.airTitle {
-  font-size: 18px;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-.airArtist {
-  font-size: 15px;
-  opacity: 0.85;
-}
-.airHost {
-  margin-top: 2px;
-  font-size: 13px;
-  opacity: 0.6;
-}
-.airPlay {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--ink);
-  font-size: 14px;
-  transition: transform 160ms;
-}
-.airCard:hover .airPlay,
-.airCard:focus-visible .airPlay {
-  transform: scale(1.08);
-}
-/* The rule between the hero and the player: what is on air, pointing down. */
-.heroAir {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  margin-top: 8px;
+}
+/* Says where "Get the apps" leads: the desktop and phone downloads. */
+.heroApps {
   margin: 0;
-  padding-top: 14px;
-  border-top: 4px solid var(--ink);
-  font-size: clamp(16px, 1.5vw, 20px);
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-wrap: balance;
+  opacity: 0.8;
 }
-.heroAir span span {
-  font-weight: 500;
+/* On a phone the two buttons share a row, so the player starts higher. */
+@media (max-width: 700px) {
+  .heroActs {
+    gap: 8px;
+  }
+  .heroActs .btn,
+  .heroActs .btnPaper {
+    gap: 8px;
+    min-height: 52px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
 }
-.heroAir .dot {
-  background: var(--ink);
-}
-.heroDown {
-  margin-left: auto;
+@media (min-width: 901px) {
+  .heroSay {
+    grid-template:
+      'line sub' auto
+      'acts sub' 1fr
+      'acts apps' auto / minmax(0, 3fr) minmax(0, 2fr);
+    gap: 0 64px;
+  }
+  .heroLine {
+    grid-area: line;
+  }
+  .heroSub {
+    grid-area: sub;
+    /* Its first line's capitals level with the headline's. */
+    margin-top: -2px;
+  }
+  .heroActs {
+    grid-area: acts;
+    align-self: end;
+    margin-top: 28px;
+  }
+  .heroApps {
+    grid-area: apps;
+    margin-top: 20px;
+  }
 }
 
 /* ── Live player ───────────────────────────────────────────────────────────
@@ -865,15 +807,6 @@
   );
 }
 /* The receiver around the player: what it is tuned to, the preset keys, the screen. */
-/* On a phone the tune-in gate lies over the player as a veil, not a lens
-   (classic/TuneInOverlay.tsx): the lens re-samples the player on every frame of
-   a scroll. */
-@media (max-width: 700px) {
-  .rx {
-    --tunein-veil: 86%;
-    --tunein-lens: none;
-  }
-}
 .rx {
   position: relative;
   isolation: isolate;
@@ -1014,9 +947,10 @@
     padding: 0 14px;
   }
 }
+/* As wide as the hero's columns on a laptop, so their edges meet. */
 .playerFrame {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1344px;
   align-self: center;
 }
 /* The station's motto under the receiver, between two ink rules. */
@@ -1025,7 +959,7 @@
   align-items: center;
   gap: clamp(10px, 1.6vw, 22px);
   width: 100%;
-  max-width: 1200px;
+  max-width: 1344px;
   margin: 0;
   padding-top: 4px;
   align-self: center;
@@ -1201,19 +1135,21 @@
   text-transform: uppercase;
 }
 /* ── The DJ ──────────────────────────────────────────────────────────────── */
+/* The line on the mic: an ink panel, like the dials beside it. Its label is
+   paper, not accent: small accent text falls short of 4.5:1 on either ground. */
 .mic {
   display: flex;
   flex-direction: column;
   gap: 18px;
   margin: 0;
   padding: clamp(20px, 2.6vw, 36px);
-  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--bg);
 }
 .mic figcaption {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 13px;
   font-weight: 700;
@@ -1235,8 +1171,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--bg);
+  color: var(--ink);
   font: inherit;
   cursor: pointer;
 }
@@ -1285,7 +1221,6 @@
   cursor: pointer;
 }
 .dialKey small {
-  color: var(--accent);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.12em;
@@ -1333,7 +1268,6 @@
 }
 .log b {
   display: block;
-  color: var(--accent);
   font-weight: 700;
   text-transform: uppercase;
 }
@@ -1985,6 +1919,7 @@
   gap: 8px 12px;
 }
 .wayLinks .textLink {
+  gap: 6px;
   margin-right: 16px;
 }
 /* The three apps in a row from the left margin to the right one, each a step
@@ -2035,21 +1970,63 @@
   width: 15%;
   padding: 1%;
 }
+/* On a phone the three ways line up: full-width buttons, then one ruled row per
+   link. The devices stand whole, each big enough to read: the desktop window
+   across the top, the phone in front of it, the watch in the space beside it. */
 @media (max-width: 700px) {
+  .get,
+  .rhythm .get {
+    padding-bottom: 48px;
+  }
+  .ways {
+    gap: 44px;
+  }
+  .way {
+    align-items: stretch;
+  }
+  .way p {
+    text-wrap: balance;
+  }
+  .way .btn,
+  .way .btnPaper {
+    align-self: stretch;
+    justify-content: space-between;
+    padding: 0 min(18px, 4vw);
+    white-space: nowrap;
+  }
+  /* The two stores share a row where both fit, and take one each where not. */
+  .way .btnPaper {
+    flex: 1 1 auto;
+  }
+  .wayLinks .textLink {
+    flex: 1 0 100%;
+    min-height: 52px;
+    justify-content: space-between;
+    margin-right: 0;
+    border-bottom: 1.5px solid color-mix(in oklab, var(--ink) 35%, transparent);
+    text-decoration: none;
+  }
   .lineup {
-    aspect-ratio: 3 / 2;
+    aspect-ratio: 100 / 122;
+    margin-top: 48px;
   }
   .lineup .devDesk {
-    left: -14%;
-    width: 90%;
+    width: 100%;
   }
   .devPhone {
-    left: 60%;
-    width: 30%;
-    padding: 1.2%;
+    top: auto;
+    right: 4%;
+    bottom: 0;
+    left: auto;
+    width: 45%;
+    padding: 1.4%;
   }
   .devWatch {
-    display: none;
+    top: auto;
+    bottom: 5%;
+    left: 12%;
+    width: 28%;
+    padding: 1.6%;
   }
 }
 .footer {
@@ -2304,24 +2281,6 @@
     opacity: 0;
   }
 }
-@keyframes approach {
-  from {
-    transform: scale(0.8);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes follow {
-  from {
-    opacity: 0;
-    transform: translateY(-48px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
 @media (prefers-reduced-motion: no-preference) {
   .wm {
@@ -2440,39 +2399,15 @@
   .signal {
     animation: travel 5s linear infinite;
   }
-  /* The live player starts set back and comes up to full size as it scrolls into
-     place, growing down from its top edge so it never leaves the seam it sits
-     across. It needs scroll-driven animations; a browser without them shows the
-     still page. The view timeline reads the frame's layout box, which the scale
-     does not move. Not on a phone: rescaling a live player on every frame of a
-     scroll is what made the hero stick there. */
-  @supports (animation-timeline: view()) {
-    @media (min-width: 701px) {
-      .playerSec .playerFrame {
-        transform-origin: 50% 0;
-        animation: approach linear both;
-        animation-timeline: view();
-        animation-range: entry 0% cover 40%;
-      }
-      .playerSec .motto {
-        animation: follow linear both;
-        animation-timeline: view();
-        animation-range: entry 0% cover 30%;
-      }
-    }
-  }
 }
 
 /* A section off screen holds still (PageStage.tsx). A scroll-driven animation is
-   not a loop: paused, it would come back out of step with the page. */
+   not a loop: paused, it would come back out of step with the page, so one added
+   to a section is set back to running here. */
 .page [data-offstage] *,
 .page [data-offstage] *::before,
 .page [data-offstage] *::after {
   animation-play-state: paused !important;
-}
-.page .playerSec[data-offstage] .playerFrame,
-.page .playerSec[data-offstage] .motto {
-  animation-play-state: running !important;
 }
 
 /* The paper grain (globals.css, body::after) lies over the whole window with a
@@ -2663,18 +2598,18 @@
 }
 
 @media (max-width: 700px) {
-  /* The panel spans the header, so it never hangs off a phone's edge. */
-  .cmItem {
-    position: static;
-  }
+  /* Drawn in the header, not in its scrolling row (CommunityMenu.tsx). It spans
+     the header, so it never hangs off a phone's edge, and scrolls inside itself
+     when it is taller than the screen left under it. */
   .cmPanel {
-    position: fixed;
-    top: auto;
+    top: calc(100% + 8px);
     right: 12px;
     left: 12px;
     width: auto;
-    margin-top: 8px;
+    max-height: calc(100svh - var(--hdr-safe) - var(--hdr-row) - var(--hdr-fold) - 20px);
     translate: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .cmCommons {
     grid-template-columns: 1fr;

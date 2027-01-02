@@ -18,11 +18,11 @@ A skin is a full-screen layout drawn on the same live data. The stream underneat
 - Subamp is a compact modular player, with the deck, booth and log stacked like it's 1998.
 - TTY is the station as a live process, all panes and a status line where everything tails.
 
-![The Classic skin: a masthead across the top carrying the show, mood and weather, cover art beside the track title and artist, a line from the booth underneath, the panel rail down the right, and a waveform above the transport bar](/screenshots/listen.webp)
+![The Classic skin: a masthead across the top carrying the show, mood and weather, cover art beside the track title and artist, a line from the booth underneath, the panel rail down the right, and a waveform above the transport bar](/screenshots/news/listen.webp)
 
 ![The Subamp skin: three stacked windows on a flat blue field, a broadcast deck with a bar spectrum analyzer and transport buttons, a booth feed reading the DJ's last line, and a numbered station log with a request box at the bottom](/screenshots/gallery/subamp-blueprint.webp)
 
-![The TTY skin: the station as a terminal, the track title in giant cyan block capitals, an ASCII progress bar, panes for the booth tail, the queue and the recent-plays log, and a status line reading TUNED with the listener count](/screenshots/gallery/tty-cyberpunk.webp)
+![The TTY skin: the station as a terminal, the track title in giant cyan block capitals, an ASCII progress bar, panes for the booth tail, the queue and the recent-plays log, and a status line reading TUNED with the listener count](/screenshots/news/tty-cyberpunk.webp)
 
 ## How to use it
 

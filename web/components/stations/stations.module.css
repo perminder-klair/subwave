@@ -1,0 +1,734 @@
+/* The stations page: a world receiver over a wall of reception cards. Two
+   grounds only, the light one for day and the dark one for night, whichever of
+   the theme's paper and ink that is. Every resting rule is the finished still
+   frame; motion layers on under prefers-reduced-motion: no-preference, and
+   html.lite stills it. */
+
+/* ── Day and night ───────────────────────────────────────────────────────── */
+.directory {
+  --day: var(--bg);
+  --night-ground: var(--ink);
+  /* A card on the wall whose light is the page's own ground is a shade off it. */
+  --day-card: color-mix(in oklab, var(--bg) 35%, white);
+  --night-card: var(--ink);
+  --gutter: clamp(16px, 3.4vw, 48px); /* .bs-paper's own side padding */
+  --turn: 620ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+:global([data-theme='dark']) .directory {
+  --day: var(--ink);
+  --night-ground: var(--bg);
+  --day-card: var(--ink);
+  --night-card: color-mix(in oklab, var(--bg) 88%, var(--ink));
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme])) .directory {
+    --day: var(--ink);
+    --night-ground: var(--bg);
+    --day-card: var(--ink);
+    --night-card: color-mix(in oklab, var(--bg) 88%, var(--ink));
+  }
+}
+.panel,
+.card {
+  --ground: var(--day);
+  --figure: var(--night-ground);
+  --quiet: color-mix(in oklab, var(--figure) 72%, var(--ground));
+  background: var(--ground);
+  color: var(--figure);
+}
+.panel[data-light='night'],
+.card[data-light='night'] {
+  --ground: var(--night-ground);
+  --figure: var(--day);
+}
+.card {
+  --ground: var(--day-card);
+}
+.card[data-light='night'] {
+  --ground: var(--night-card);
+}
+
+/* ── Heading ─────────────────────────────────────────────────────────────── */
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px 48px;
+  padding: clamp(14px, 1.6vw, 22px) 0 clamp(14px, 1.4vw, 20px);
+}
+.hero h1 {
+  margin: 0;
+  font-family: var(--font-anton), sans-serif;
+  font-size: clamp(56px, 7vw, 104px);
+  font-weight: 400;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+.hero > div {
+  max-width: 480px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.hero p {
+  margin: 0;
+}
+.hero p + p {
+  margin-top: 8px;
+}
+
+/* ── The receiver, edge to edge ──────────────────────────────────────────── */
+.receiver {
+  margin-inline: calc(-1 * var(--gutter));
+  container-type: inline-size;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 32px;
+  padding: 0 var(--gutter) 10px;
+  font-size: 14px;
+}
+.legend p {
+  margin: 0;
+}
+.legend time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* `--x` and `--y` are where the tuned station falls on the map, 0 to 1. `--k` is
+   how many screens wide the map is: on a phone it is wider than the screen and
+   slides to keep the station in view. `--a` is the map's height over its width. */
+.world {
+  --k: 1;
+  --a: calc(110 / 360);
+  --slide: clamp(0, var(--x) * var(--k) - 0.5, var(--k) - 1);
+  position: relative;
+  box-sizing: content-box; /* the rule on top is not part of the map */
+  height: calc(var(--k) * var(--a) * 100cqw);
+  border-top: 2px solid var(--ink);
+  background: var(--day);
+  overflow: hidden;
+}
+.pan {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--k) * 100cqw);
+  transform: translateX(calc(var(--slide) * -100cqw));
+}
+.map {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.map use {
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: 1.45;
+}
+.dayLand {
+  stroke: color-mix(in oklab, var(--night-ground) 38%, var(--day));
+}
+.night {
+  fill: var(--night-ground);
+}
+.nightLand {
+  stroke: color-mix(in oklab, var(--day) 46%, var(--night-ground));
+}
+
+.pin {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.pin::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+}
+.pin[data-on]::before {
+  background: var(--accent);
+}
+.pin[data-tuned] {
+  z-index: 2;
+}
+.pin[data-tuned]::before {
+  inset: 4px;
+}
+.ring {
+  display: none;
+}
+
+/* From the dial's own needle up to the station on the map. A hundred units long
+   and scaled to the distance, so it is all transform. */
+.needle {
+  --dx: calc(var(--x) * var(--k) - var(--slide) - 0.5);
+  --dy: calc((1 - var(--y)) * var(--a) * var(--k));
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 3px;
+  height: 100cqw;
+  margin-left: -1.5px;
+  background: var(--accent);
+  transform: rotate(atan2(var(--dx), var(--dy))) scaleY(hypot(var(--dx), var(--dy)));
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+.world[data-nowhere] .needle {
+  opacity: 0;
+}
+
+/* ── The dial ────────────────────────────────────────────────────────────── */
+.tuner {
+  position: relative;
+  border-top: 2px solid var(--ink);
+  background: var(--bg);
+}
+.strip {
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+  opacity: 0;
+}
+.strip[data-ready] {
+  opacity: 1;
+}
+.strip::-webkit-scrollbar {
+  display: none;
+}
+.strip[data-dragging] {
+  scroll-snap-type: none;
+  cursor: grabbing;
+  user-select: none;
+}
+.marks {
+  display: flex;
+  width: max-content;
+  padding: 0 50cqw;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 60px) 0 0 / 100% 14px no-repeat,
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 12px) 0 0 / 100% 8px no-repeat;
+}
+.mark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 40px clamp(16px, 2.2vw, 32px) 18px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: inherit;
+  scroll-snap-align: center;
+}
+.city {
+  font-family: var(--font-anton), sans-serif;
+  font-size: clamp(26px, 2.6vw, 38px);
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.call {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mark:hover,
+.mark[aria-checked='true'] {
+  color: var(--ink);
+}
+.mark:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -6px;
+}
+.pointer {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 3px;
+  height: 24px;
+  margin-left: -1.5px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* ── What is tuned ───────────────────────────────────────────────────────── */
+.panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px clamp(20px, 3vw, 44px);
+  padding: clamp(20px, 2.2vw, 32px) var(--gutter);
+  border-block: 2px solid var(--ink);
+}
+.panelStamp {
+  --stamp: clamp(96px, 11vw, 152px);
+}
+.panelText p {
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panelText h2 {
+  margin: 2px 0 8px;
+  overflow: hidden;
+  font-family: var(--font-anton), sans-serif;
+  font-size: clamp(36px, 5vw, 72px);
+  font-weight: 400;
+  line-height: 1.08;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+/* An empty line keeps its height, so nothing moves as the dial turns. */
+.panelText .panelShow {
+  min-height: 1.45em;
+  color: var(--quiet);
+}
+.panelText .panelPlace {
+  color: var(--quiet);
+}
+.panelActs {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.play,
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  background: var(--figure);
+  color: var(--ground);
+  font: inherit;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+}
+.play {
+  --figure: var(--accent);
+  --ground: var(--night-ground);
+  position: absolute;
+  top: -30px;
+  left: 50%;
+  width: 168px;
+  height: 58px;
+  margin-left: -84px;
+  font-size: 19px;
+}
+.key {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+.key:hover {
+  background: var(--accent);
+  color: var(--night-ground);
+}
+.play:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+.play:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.key:focus-visible,
+.site:focus-visible {
+  outline: 2px solid var(--figure);
+  outline-offset: 3px;
+}
+.site {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.site > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site:hover > :first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fault {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+}
+.fault:empty {
+  display: none;
+}
+
+/* ── Stamps ──────────────────────────────────────────────────────────────── */
+.stamp,
+.noStamp {
+  display: block;
+  flex: none;
+  width: var(--stamp, 104px);
+  aspect-ratio: 1;
+}
+.stamp {
+  --r: 4px;
+  padding: 9px;
+  background: #fbf9f3;
+  /* Perforations: a row of holes punched along each edge, solid inside them. */
+  mask:
+    radial-gradient(circle, transparent 64%, #000 68%) calc(-1 * var(--r)) calc(-1 * var(--r)) /
+      calc(2 * var(--r)) calc(2 * var(--r)) round,
+    linear-gradient(#000 0 0) 50% / calc(100% - 2 * var(--r)) calc(100% - 2 * var(--r)) no-repeat;
+}
+.stampEdge {
+  display: block;
+  /* Outside the mask, so the perforations show on paper of their own colour. */
+  filter: drop-shadow(0 0 0.8px rgb(0 0 0 / 0.65));
+}
+.stamp img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* The station's own stamp, in the site's three printing inks. */
+.issue {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #f3efe6;
+  stroke-opacity: 0.3;
+}
+.issue rect {
+  fill: var(--accent);
+  stroke: none;
+}
+.issue .issueDisc {
+  fill: #161412;
+  stroke: none;
+}
+.issue .issueLabel {
+  fill: #f3efe6;
+  stroke: none;
+}
+.issue text {
+  fill: #161412;
+  stroke: none;
+  font-family: var(--font-anton), sans-serif;
+  font-size: 34px;
+  text-transform: uppercase;
+}
+.noStamp {
+  align-self: start;
+  border: 2px dashed color-mix(in oklab, currentColor 45%, transparent);
+}
+.postmark {
+  position: absolute;
+  /* Its ring sits on the stamp's lower left corner, and its waves cross the
+     sleeve. The blend keeps it legible on both: light on dark, dark on light. */
+  bottom: -40px;
+  left: -42px;
+  width: 150px;
+  color: #e6e2d9;
+  mix-blend-mode: difference;
+  overflow: visible;
+  pointer-events: none;
+}
+.postmark circle,
+.postmark g > path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.postmark g > path:first-child {
+  stroke: none;
+}
+.postmark text {
+  fill: currentColor;
+  font-family: var(--font-sans), sans-serif;
+  font-weight: 800;
+}
+.postmarkCity {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.postmarkDate {
+  font-size: 8.5px;
+}
+
+/* ── The wall ────────────────────────────────────────────────────────────── */
+.wall {
+  padding-top: clamp(40px, 5vw, 72px);
+}
+.wallHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px 48px;
+  padding-bottom: clamp(20px, 2.4vw, 32px);
+}
+.wallHead h2 {
+  margin: 0;
+  font-family: var(--font-anton), sans-serif;
+  font-size: clamp(36px, 4.6vw, 64px);
+  font-weight: 400;
+  line-height: 0.98;
+  text-transform: uppercase;
+}
+.wallHead p {
+  max-width: 460px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: clamp(14px, 1.6vw, 22px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card,
+.blank {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: 22px;
+  border: 2px solid var(--ink);
+}
+.card {
+  isolation: isolate;
+}
+.card[data-heard] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+.blank {
+  --ground: var(--bg);
+  --figure: var(--ink);
+  --quiet: var(--muted);
+  border-style: dashed;
+}
+.cardTop {
+  display: flex;
+  justify-content: space-between;
+  gap: 48px; /* room for the postmark */
+  min-height: 132px;
+}
+.cardName {
+  min-width: 0;
+}
+.cardName h3 {
+  margin: 0 0 6px;
+  font-family: var(--font-anton), sans-serif;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.04;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.cardName p {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.cardStamp {
+  position: relative;
+  flex: none;
+  align-self: start;
+}
+.cardNote {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.cardFacts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.cardFacts > div {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+}
+.cardFacts dt {
+  color: var(--quiet);
+}
+.cardFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cardActs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: auto;
+}
+.cardActs .key {
+  flex: none;
+}
+
+/* Holds the receiver's room while the list loads. */
+.receiverSkeleton {
+  margin-bottom: 40px;
+}
+.receiverSkeleton > span {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+}
+
+/* A name is a way in to its station. */
+.cardName h3 a,
+.panelText h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.cardName h3 a:hover,
+.panelText h2 a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 5px;
+}
+.cardName h3 a:focus-visible,
+.panelText h2 a:focus-visible {
+  outline: 2px solid var(--figure);
+  outline-offset: 2px;
+}
+/* Under a mouse the card comes up off the wall. */
+@media (hover: hover) {
+  .card:hover,
+  .blank:hover {
+    box-shadow: 8px 8px 0 color-mix(in oklab, var(--ink) 22%, transparent);
+  }
+  .card[data-heard]:hover {
+    box-shadow:
+      inset 0 0 0 3px var(--accent),
+      8px 8px 0 color-mix(in oklab, var(--ink) 22%, transparent);
+  }
+  .blank:hover {
+    border-style: solid;
+  }
+}
+
+/* ── Phone ───────────────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .world {
+    --k: 2.1;
+  }
+  .panel {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .panelStamp {
+    --stamp: 88px;
+  }
+  .panelText p {
+    font-size: 15px;
+  }
+  .panelActs {
+    grid-column: 1 / -1;
+  }
+  .card,
+  .blank {
+    padding: 18px;
+  }
+  .cardName h3 {
+    font-size: 27px;
+  }
+}
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: no-preference) {
+  .pan,
+  .needle {
+    transition: transform var(--turn);
+  }
+  .strip {
+    transition: opacity 240ms;
+  }
+  .panel {
+    transition:
+      background-color 320ms,
+      color 320ms;
+  }
+  .card,
+  .blank {
+    transition:
+      background-color 320ms,
+      color 320ms,
+      box-shadow 180ms,
+      transform 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .card .stamp {
+    transition: transform 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  @media (hover: hover) {
+    .card:hover,
+    .blank:hover {
+      transform: translate(-4px, -4px);
+    }
+    .card:hover .stamp {
+      transform: rotate(4deg) scale(1.08);
+    }
+  }
+  .mark {
+    transition: color 160ms;
+  }
+  .ring {
+    display: block;
+    position: absolute;
+    inset: 7px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    opacity: 0;
+    animation: ping 1.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+    pointer-events: none;
+  }
+}
+@keyframes ping {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(4.5);
+  }
+}
+:global(html.lite) .ring {
+  display: none;
+}

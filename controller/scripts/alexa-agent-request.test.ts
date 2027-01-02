@@ -16,7 +16,7 @@ const ledger = await import('../src/broadcast/request-ledger.js');
 const requestLog = await import('../src/broadcast/request-log.js');
 const { windowMessages, getSession } = await import('../src/broadcast/session.js');
 const { submitListenerRequest, cancelLatestAlexaRequest, getLatestAlexaRequestStatus } = await import('../src/routes/request.js');
-const { createAlexaSkill } = await import('../src/routes/alexa.js');
+const { createAlexaSkill } = await import('../src/alexa/skill.js');
 const { AlexaListenerFeatureService } = await import('../src/alexa/listener-features.js');
 
 const confirmed = { id: 'confirmed', title: 'Crystal Sea', artist: 'River Band', duration: 180 };

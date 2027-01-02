@@ -10,6 +10,7 @@ import * as settings from '../../settings.js';
 import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
 import { letterScript, writtenWithoutSpaces } from '../../util/script-leak-policy.js';
 import type { LinkRow, QueueItem, Track } from './types.js';
+import type { MixInStamps } from '../../music/hot-mix-seam.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 
@@ -316,9 +317,8 @@ export function bedLinkClockDriftSec(
 //
 // `clockOffered` is the question, and it is not the same as "we computed an
 // air time". `airAt` says the air moment is FORECASTABLE; whether the model
-// was actually handed a clock is a second decision on top of it — the agent
-// path also needs a clock in its context (`airClock`), and either path can be
-// overruled by the station clock switch (broadcast/clock-policy.ts). Stamping
+// was actually handed a clock is a second decision on top of it: either path
+// can be overruled by the station clock switch (broadcast/clock-policy.ts). Stamping
 // on `airAt` alone is how a link written under a flat ban still got dropped for
 // drifting away from a time it was never allowed to say.
 //
@@ -874,6 +874,11 @@ export function requestWaitClause(input: {
 //     clip fades in: an ordinary overlap on the outgoing's stamp (the clip's
 //     lead). The clip's own length is the incoming's, and `stemClipExtraSec`
 //     adds it to that track's span.
+//   * a DJ Hot Mix seam (queue.planHotMixSeam) overlaps by its planned lead,
+//     the beat-matched seam's or the safe transition's (hotMixLeadSec), read
+//     off the outgoing's mixOut / safeOut stamps. The tempo stretch on either
+//     side is counted in each track's own span (queue.playableSecOf,
+//     broadcast/hot-mix-airtime.ts), not here.
 // Not counted, because the queue cannot see them: a jingle the mixer's rotate
 // or an operator press puts between two songs (a jingle seam is a `sequence`,
 // with no overlap), and a mixer whose crossfade differs from the saved one
@@ -892,7 +897,7 @@ export function requestWaitClause(input: {
 //     proposal the mixer did not take, so the forecast follows the seam.
 export function seamStartSec(
   outgoingEndSec: number,
-  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec' | 'mixOut' | 'safeOut'> | null | undefined,
   incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'>,
   stationCrossSec: number,
 ): number {
@@ -908,10 +913,14 @@ export function seamStartSec(
 // How long OUTGOING's exit overlaps whatever follows it: its own stamp when it
 // carries one, else the station crossfade. Unknown outgoing (an untracked
 // auto.m3u play) carries no stamp, so the mixer uses its crossfade there too.
+// A DJ Hot Mix seam planned out of it overlaps by its lead, whatever the cross
+// stamp says (hotMixLeadSec).
 export function exitOverlapSec(
-  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec' | 'mixOut' | 'safeOut'> | null | undefined,
   stationCrossSec: number,
 ): number {
+  const planned = hotMixLeadSec(outgoing);
+  if (planned != null) return planned;
   const own = outgoing?.track?.crossSec;
   const stamp = typeof own === 'number' && Number.isFinite(own) && own >= 0 ? own : stationOverlapSec(stationCrossSec);
   const grid = outgoing?.gridCrossSec;
@@ -932,6 +941,39 @@ export function seamOverlapSec(
   const next = incoming ?? {};
   const hidden = (Number(next.bedDelaySec) || 0) + (Number(next.pauseDelaySec) || 0);
   return Math.max(0, hidden - seamStartSec(0, outgoing, next, stationCrossSec));
+}
+
+// The overlap of a DJ Hot Mix seam planned out of OUTGOING, or null with none.
+// The mixer starts the incoming track one lead before the outgoing end
+// (radio.liq HOT MIX SEAMS: B waits d - lead; HOT MIX SAFE OUT: d - lead):
+// the beat-matched seam's lead (mixOut.leadSec), or the safe transition's
+// (safeOut.leadSec: one bar plus the incoming pre-roll). The safe transition's
+// cross stamp is its BUFFER (two bars more, safe-out-policy.ts safeCrossSec),
+// never its overlap, so the forecast reads the lead itself.
+export function hotMixLeadSec(outgoing: Pick<QueueItem, 'mixOut' | 'safeOut'> | null | undefined): number | null {
+  const lead = outgoing?.mixOut?.leadSec ?? outgoing?.safeOut?.leadSec;
+  return typeof lead === 'number' && Number.isFinite(lead) && lead > 0 ? lead : null;
+}
+
+// The DJ Hot Mix stamps one handoff's annotation carries (subsonic.ts
+// getAnnotatedUri, radio.liq HOT MIX SEAMS / SAFE OUT). `mixInNow` is the seam
+// INTO the item as it still stands at its handoff (hot-mix-seam.ts
+// incomingStamps), `landedLate` the probed landing of its live cue-in. A
+// planned mixOut always rides with its safe fallback, so a partner that does
+// not arrive gets the safe transition, never an unsynced crossfade over the
+// whole lead; a seam that could not be beat-matched carries its safeOut.
+export function hotMixAnnotation(
+  item: Pick<QueueItem, 'mixOut' | 'safeOut'>,
+  mixInNow: { mixIn: MixInStamps | null; cueLateSec: number | null },
+  landedLate: number | null,
+) {
+  return {
+    mixCueLateSec: mixInNow.cueLateSec,
+    mixOut: item.mixOut ?? null,
+    mixOutLateSec: item.mixOut ? landedLate : null,
+    mixIn: mixInNow.mixIn ?? null,
+    safeOut: item.safeOut ?? item.mixOut?.safeFallback ?? null,
+  };
 }
 
 // The grid cross a started track keeps: the drain's proposal only when the
@@ -958,8 +1000,9 @@ function stationOverlapSec(stationCrossSec: number): number {
 // handoff. Older single-file clips still put the whole render on the incoming clock.
 export function stemOutgoingLeadSec(item: Pick<QueueItem, 'stemBlend'> | null | undefined): number {
   const blend = item?.stemBlend;
-  const timing = blend?.beatsPlayback?.timing;
-  return blend?.leadPath && blend.entryPath && timing ? timing.incomingEntryFrame / timing.sampleRate : 0;
+  if (!blend?.leadPath || !blend.entryPath) return 0;
+  const timing = blend.beatsPlayback?.timing;
+  return timing ? timing.incomingEntryFrame / timing.sampleRate : blend.regular?.handover?.lineEndsSec ?? 0;
 }
 
 export function stemClipExtraSec(
@@ -983,6 +1026,32 @@ export function pendingStemCueInSec(
   if (!incoming.stemSeam || incoming.cueInSec != null) return 0;
   const cue = Number(incoming.stemCueInSec);
   return Number.isFinite(cue) && cue > 0 ? cue : 0;
+}
+
+// What stem clips add to ITEM's time on air beyond its own file's span: the clip
+// it came in through, on air under its own title from its start stamp
+// (`headSec`), and the part of the clip it leaves in before the next song is
+// heard (`tailSec`). PRECEDING is the row that aired before it.
+export interface StemClips { headSec: number; tailSec: number }
+export function stemClips(
+  preceding: Parameters<typeof stemClipExtraSec>[0],
+  item: Pick<QueueItem, 'stemSeam' | 'stemBlend'>,
+  stationCrossSec: number,
+): StemClips {
+  return { headSec: stemClipExtraSec(preceding, item, stationCrossSec), tailSec: stemOutgoingLeadSec(item) };
+}
+
+// Seconds ITEM is on air from its start stamp, or null when no clip adds to its
+// playable span (or that is unknown). Published beside `duration`, never in
+// place of it: consoles add the clips to `duration` themselves.
+export function onAirSecWith(
+  playableSec: number | null | undefined,
+  item: Parameters<typeof pendingStemCueInSec>[0],
+  clips: StemClips,
+): number | null {
+  const extra = clips.headSec + clips.tailSec;
+  if (playableSec == null || !(extra > 0)) return null;
+  return Math.max(0, playableSec - pendingStemCueInSec(item)) + extra;
 }
 
 // When a track after a between-tracks jingle is first HEARD, as ms past its

@@ -35,7 +35,6 @@ import {
 import { SHOW_MAX_TRACK_SECONDS, SHOW_MIN_TRACK_LENGTH_MAX } from '../schemas/show.js';
 import type { ReasoningEffort } from '../schemas/reasoning.js';
 import { DEFAULT_THEME_ID } from '../themes.js';
-import { stemMixFields } from './stem-mixes.js';
 import {
   AAC_BITRATES,
   FESTIVAL_DEFAULTS,
@@ -107,6 +106,9 @@ export const DEFAULTS = {
     opusEnabled: false,
     opusBitrate: 96,
     flacEnabled: false,
+    // Song titles inside the FLAC stream. Each one starts a new Ogg section, and
+    // a player that can't follow one stops or reconnects there (VLC 3).
+    flacTitles: true,
     aacEnabled: false,
     aacBitrate: 192,
     bitrate: 192,
@@ -631,10 +633,14 @@ export const DEFAULTS = {
     // retries once here, then routes straight back to the primary next call
     // (stateless fail-back). Built for "primary is a GPU box that's sometimes
     // powered off" (discussion #320). Station-level toggles (pickerAgent,
-    // pauseWhenEmpty) are not per-leg, and heavy work (library tagging via
-    // embeddings) does NOT fail over.
+    // pauseWhenEmpty) are not per-leg, and the embedding calls do NOT fail over.
     fallback: {
       enabled: false,
+      // A tagging run hands its batches to both LLMs at once. Off keeps them on
+      // the primary, for a smaller or metered backup (#2453); the backup then
+      // tags only when the primary can't be reached. Like `enabled`, it is about
+      // the backup's role and not its connection, so a swap leaves it alone.
+      shareTagging: true,
       provider: 'ollama',
       model: '',
       apiKey: '',
@@ -775,16 +781,13 @@ export const DEFAULTS = {
     // with its curve (the waveform bars) and edges, on every analysis run. On
     // by default (#2585); ANALYZE_WHOLE_FILE, when set, wins either way.
     wholeFile: true,
+    pickTimeHybrid: false,
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
-    // Keep the Demucs stems the analysis pass already computes (head + tail
-    // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
-    // mix instead of a fresh separation. Needs the demucs stack like
-    // vocalActivity; ~13-25 MB per track (#1257), swept to stemCacheGb by the
-    // music/stem-priority.ts ranking (lowest value out first, mtime to break
-    // ties) — the same order the backfill scans in.
-    stemCache: false,
+    // Space for stems on disk: the windows Stem mixes keep for reuse, and the
+    // per-track folders an older version saved, swept to this by the
+    // music/stem-priority.ts ranking (lowest value out first, mtime to break ties).
     stemCacheGb: 15,
     // Daily orphan stem-dir purge (quarantine, then delete after a week).
     // Off by default — deleting operator files is opt-in (#1570 discipline).
@@ -799,13 +802,15 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
-    // The one stem switch. The station picks the mix for each pair, and the
-    // switches this replaced are written from it (settings/stem-mixes.ts).
+    // The one stem switch. The station picks the mix for each pair
+    // (settings/stem-mixes.ts).
     stemMixes: false,
+    // The mix tried first for a pair that suits both, 'blend' or 'beats'
+    // (broadcast/stem-beats-prep-policy.ts stemBeatsGoFirst).
+    stemMixFirst: 'blend' as 'blend' | 'beats',
     // The admin's note to a station the upgrade moved off Legacy blends, until
     // it is dismissed.
     stemMixesNotice: false,
-    ...stemMixFields(false),
     cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and

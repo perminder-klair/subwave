@@ -184,6 +184,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* Room for g and p inside the clip, given back below. */
+    padding-bottom: 0.12em;
+    margin-bottom: -0.12em;
     max-width: 134px;
 }
 .tunerKnobs {

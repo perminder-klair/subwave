@@ -336,15 +336,14 @@ async def test_path_contract():
     assert result["ok"] is True, result
     assert worker_calls == [{"id": "1", "path": audio.name}], worker_calls
 
-    # The stems marker flag reaches the worker with the stems dir it guards.
+    # The analysis pass no longer saves stems (#2661). An older controller that
+    # still asks for them is served without them, never refused.
     worker_calls.clear()
     with tempfile.NamedTemporaryFile() as audio:
         await server.analyze(server.AnalyzeRequest(
-            path=audio.name, stems_dir="/stems/t1", stems_require_marker=True,
+            path=audio.name, stems_dir="/stems/t1", stems_require_marker=True, stems_windows=["tail"], source_size=5,
         ))
-    assert worker_calls == [{
-        "id": "1", "path": audio.name, "stems_dir": "/stems/t1", "stems_require_marker": True,
-    }], worker_calls
+    assert worker_calls == [{"id": "1", "path": audio.name}], worker_calls
 
 
 async def test_facet_contract():
@@ -453,62 +452,21 @@ async def test_facet_contract():
     assert flat.get("tail_window") == "edges" and flat.get("tail_start_ms") == 180000, flat
     # A capable meter that failed says so, or the tail is re-read every pass.
     assert flat.get("tail_curve_unavailable") == "meter-failed", flat
-    # The stem outcome passes through, tail_stems_landed included (#2238): the
-    # controller's stems_at decision reads it.
-    async def stems_request(payload):
-        return {"ok": True, "bpm": 120.0, "key": "Am", "intro_ms": 0, "confidence": 1.0,
-                "stems_cached": True, "tail_stems_landed": False}
-
-    server.analyzer_pool.request = stems_request
-    with tempfile.NamedTemporaryFile() as audio:
-        flat = await server.analyze(server.AnalyzeRequest(path=audio.name, complete=True))
-    server.analyzer_pool.request = worker_request
-    assert flat.get("stems_cached") is True and flat.get("tail_stems_landed") is False, flat
 
     # Model bookkeeping follows the facets named, not the env defaults.
     assert server.StdioWorker._wants_models({"facets": ["head", "tail"]}) is False
     assert server.StdioWorker._wants_models({"facets": ["clap"]}) is True
     assert server.StdioWorker._used_models({"facets": {"clap": {"status": "ok"}}}) is True
     assert server.StdioWorker._used_models({"facets": {"clap": {"status": "unavailable"}}}) is False
-    # A failed cache publication still used Demucs. Model loading failures
-    # answer unavailable and must not be mistaken for resident models.
-    assert server.StdioWorker._used_models({"facets": {"stems": {"status": "failed", "reason": "cache write failed"}}}) is True
-    assert server.StdioWorker._used_models({"facets": {"stems": {"status": "unavailable"}}}) is False
+    # A failed separation still used Demucs. Model loading failures answer
+    # unavailable and must not be mistaken for resident models.
+    assert server.StdioWorker._used_models({"facets": {"vocal": {"status": "failed", "reason": "x"}}}) is True
+    assert server.StdioWorker._used_models({"facets": {"vocal": {"status": "unavailable"}}}) is False
 
 
-async def test_stems_windows_and_pool_size_contract():
-    """#2253: a facet request's stems_windows reaches the worker verbatim (an
-    absent field is never invented), and /health reports the pool size the
-    controller's blend render takes the smaller of."""
-    worker_calls = []
-
-    async def worker_request(payload):
-        worker_calls.append(payload)
-        return {"ok": True, "facets": {"stems": {"status": "ok", "data": {"tail_stems": True}}}, "source": {}}
-
-    saved_request = server.analyzer_pool.request
-    server.analyzer_pool.request = worker_request
-    try:
-        with tempfile.NamedTemporaryFile() as audio:
-            await server.analyze(server.AnalyzeRequest(
-                path=audio.name, complete=True, facets=["stems"], stems_dir="/s/x",
-                stems_require_marker=True, stems_windows=["tail"],
-            ))
-            await server.analyze(server.AnalyzeRequest(path=audio.name, facets=["stems"], stems_dir="/s/x"))
-            # A flat request has no stems facet to scope: never forwarded.
-            await server.analyze(server.AnalyzeRequest(path=audio.name, stems_dir="/s/x", stems_windows=["tail"]))
-            # A malformed value is the worker's to judge (it separates both),
-            # never a 422 here.
-            await server.analyze(server.AnalyzeRequest(
-                path=audio.name, facets=["stems"], stems_dir="/s/x", stems_windows="tail",
-            ))
-    finally:
-        server.analyzer_pool.request = saved_request
-    assert worker_calls[0]["stems_windows"] == ["tail"], worker_calls
-    assert "stems_windows" not in worker_calls[1], worker_calls
-    assert "stems_windows" not in worker_calls[2], worker_calls
-    assert worker_calls[3]["stems_windows"] == "tail", worker_calls
-
+async def test_pool_size_contract():
+    """/health reports the pool size the controller's blend render takes the
+    smaller of (#2253)."""
     saved_pool = server.analyzer_pool
     # Members still booting: /health answers without reading their clocks,
     # and the pool size is the setting, not how many are up right now.
@@ -563,28 +521,74 @@ def test_whole_file_timeout_env_matches_the_worker():
             os.environ[name] = old
 
 
-async def test_source_size_contract():
-    """#2238: the library's file size reaches the worker with a stems_dir, on
-    flat and facet requests, and never without one."""
-    worker_calls = []
+async def test_half_bar_drop_contract():
+    """The request on a stored grid's line reaches the worker whole: a field the
+    model does not declare is dropped without a word, and the worker then
+    refuses every one of them."""
+    # The stub BaseModel above keeps any field, so the declarations are checked
+    # by name.
+    declared = server.AnalyzeRequest.__annotations__
+    assert {"half_bar_drop_line", "half_bar_drop_kicks"} <= set(declared), declared
+    sent = []
 
     async def worker_request(payload):
-        worker_calls.append(payload)
-        return {"ok": True, "facets": {}, "source": {}}
+        sent.append(payload)
+        return {"ok": True, "facets": {}}
 
     saved_request = server.analyzer_pool.request
     server.analyzer_pool.request = worker_request
+    url, line = "http://navi/stream", {"anchorS": 0.1, "periodS": 0.5, "lastK": 9}
     try:
-        with tempfile.NamedTemporaryFile() as audio:
-            await server.analyze(server.AnalyzeRequest(path=audio.name, stems_dir="/s/x", source_size=5_000_000))
-            await server.analyze(server.AnalyzeRequest(
-                path=audio.name, facets=["stems"], stems_dir="/s/x", source_size=5_000_000))
-            await server.analyze(server.AnalyzeRequest(path=audio.name, source_size=5_000_000))
+        await server.analyze(server.AnalyzeRequest(
+            url=url, facets=["half_bar_drop"], whole_beat_grid_opt_in=True, half_bar_drop_line=line, half_bar_drop_kicks=True))
     finally:
         server.analyzer_pool.request = saved_request
-    assert worker_calls[0]["source_size"] == 5_000_000, worker_calls
-    assert worker_calls[1]["source_size"] == 5_000_000, worker_calls
-    assert "source_size" not in worker_calls[2], worker_calls
+    assert sent == [{"id": "1", "url": url, "whole_beat_grid_opt_in": True, "facets": ["half_bar_drop"],
+                     "half_bar_drop_line": line, "half_bar_drop_kicks": True}], sent
+
+
+async def test_stored_grid_request_contract():
+    """The requests on a stored grid's line reach the worker whole: a field the
+    model does not declare is dropped without a word, and the worker then
+    refuses every one of them."""
+    # The stub BaseModel above keeps any field, so the declarations are checked
+    # by name.
+    declared = server.AnalyzeRequest.__annotations__
+    assert {"half_bar_drop_line", "half_bar_drop_kicks", "bar_structure_grid"} <= set(declared), declared
+    sent = []
+
+    async def worker_request(payload):
+        sent.append(payload)
+        return {"ok": True, "facets": {}}
+
+    saved_request = server.analyzer_pool.request
+    server.analyzer_pool.request = worker_request
+    url, line, grid = "http://navi/stream", {"anchorS": 0.1, "periodS": 0.5, "lastK": 9}, {"beats_per_bar": 4, "segments": []}
+    try:
+        await server.analyze(server.AnalyzeRequest(
+            url=url, facets=["half_bar_drop"], whole_beat_grid_opt_in=True, half_bar_drop_line=line, half_bar_drop_kicks=True))
+        await server.analyze(server.AnalyzeRequest(
+            url=url, facets=["bar_structure"], whole_beat_grid_opt_in=True, bar_structure_grid=grid))
+    finally:
+        server.analyzer_pool.request = saved_request
+    base = {"id": "1", "url": url, "whole_beat_grid_opt_in": True}
+    assert sent == [
+        {**base, "facets": ["half_bar_drop"], "half_bar_drop_line": line, "half_bar_drop_kicks": True},
+        {**base, "facets": ["bar_structure"], "bar_structure_grid": grid},
+    ], sent
+
+
+async def test_bar_structure_capability():
+    worker = server.StdioWorker("t", "python3", "x.py")
+    worker.ready = True
+    saved_workers = server.analyzer_pool.workers
+    server.analyzer_pool.workers = [worker]
+    try:
+        for meta, want in (({}, None), ({"bar_structure_capable": True}, True)):
+            worker.ready_meta = meta
+            assert (await server.health())["analyze_bar_structure_capable"] is want, meta
+    finally:
+        server.analyzer_pool.workers = saved_workers
 
 
 async def main():
@@ -601,8 +605,10 @@ async def main():
     await test_latched_capability_error_does_not_fan_out()
     await test_path_contract()
     await test_facet_contract()
-    await test_stems_windows_and_pool_size_contract()
-    await test_source_size_contract()
+    await test_pool_size_contract()
+    await test_half_bar_drop_contract()
+    await test_stored_grid_request_contract()
+    await test_bar_structure_capability()
 
 
 asyncio.run(main())

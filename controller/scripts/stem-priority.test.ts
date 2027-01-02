@@ -16,7 +16,7 @@
 //
 // Runs a REAL better-sqlite3 DB against a temp STATE_DIR, so STATE_DIR is set
 // before library-db is imported (dynamic import below), matching
-// scripts/stem-backfill.test.ts.
+// scripts/embedding-dim-migrate.test.ts.
 // Run: `npm test -- stem-priority`.
 
 import test, { after } from 'node:test';
@@ -226,50 +226,6 @@ await test('an absent like store simply drops the curation term', () => {
 await test('a track with no library row has no score to find', () => {
   assert.equal(db.stemPriorityIndex(['ghost'], signals).size, 0);
   assert.equal(db.stemPriorityIndex([], signals).size, 0);
-});
-
-// -------------------------------------------------------------------------
-// The scan order
-// -------------------------------------------------------------------------
-
-await test('needsStemsIds hands back the scope in descending priority', () => {
-  const ordered = db.needsStemsIds(undefined, signals);
-  assert.equal(ordered.length, rows.length, 'nothing has been stem-scanned yet');
-  const scores = db.stemPriorityIndex(ordered, signals);
-  for (let i = 1; i < ordered.length; i++) {
-    assert.ok(
-      scores.get(ordered[i - 1])! >= scores.get(ordered[i])!,
-      `${ordered[i - 1]} (${scores.get(ordered[i - 1])}) before ${ordered[i]} (${scores.get(ordered[i])})`,
-    );
-  }
-  assert.equal(ordered[0], 'heavy', 'the station\'s own heavy rotation goes first');
-  assert.equal(scores.get(ordered[ordered.length - 1]), 0, 'an unblendable track is last');
-});
-
-await test('a limited run takes the top of the ranking, not the top of the id order', () => {
-  // 'both' sorts first alphabetically and would have led under ORDER BY id.
-  const top = db.needsStemsIds(3, signals);
-  assert.equal(top.length, 3);
-  assert.deepEqual([...top].sort(), ['heavy', 'hot', 'op-heart']);
-});
-
-await test('the untouched tie class is redrawn per pass, never frozen', () => {
-  // The never-starve property. On a real library most tracks tie exactly
-  // (both grids, never aired, unliked) and the budget only ever reaches the
-  // first few — so a stable tiebreak means the same tail loses every night,
-  // forever. 60 identical rows, 5 slots: a frozen order repeats itself.
-  for (let i = 0; i < 60; i++) {
-    const id = `tie${String(i).padStart(2, '0')}`;
-    db.upsertTrackMeta(id, { title: `Tie ${i}`, artist: 'T', album: 'T', duration: 200 });
-    rawAnalysis.run(bars, outro(), id);
-  }
-  // Six tracks outscore the tie class outright, so a 12-slot draw reaches
-  // into it by six — a frozen tiebreak would return the same six forever.
-  const drawn = new Set<string>();
-  for (let i = 0; i < 8; i++) {
-    for (const id of db.needsStemsIds(12, signals)) if (id.startsWith('tie')) drawn.add(id);
-  }
-  assert.ok(drawn.size > 6, `eight draws only ever reached ${drawn.size} of the 60 tied tracks`);
 });
 
 // -------------------------------------------------------------------------

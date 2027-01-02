@@ -23,3 +23,11 @@ state
 # in this build context and `COPY controller/scripts` would carry it into the
 # image. .gitignore keeps it out of git only.
 controller/scripts/tts-bench/reports
+
+# The controller and AIO images `COPY controller/scripts`, and nothing in an
+# image runs the tests (about 10 MB of them). Keep `test-utils/` and `fixtures/`:
+# llm-bench, tts-bench and the leanings replays run in the container and load
+# them.
+controller/scripts/**/*.test.ts
+controller/scripts/**/*_test.py
+controller/scripts/**/test_*.py

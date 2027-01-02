@@ -18,6 +18,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { failingMusicServer, listen } from './test-utils/http.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { encodeWholeBeatGrid } from '../src/music/beat-grid-codec.js';
+import { beatThisModelSha256 } from '../src/schemas/beat-grid.js';
 
 const root = createTempDir(join(tmpdir(), 'subwave-beat-grid-backfill-route-'));
 process.env.STATE_DIR = root;
@@ -94,14 +96,11 @@ after(async () => {
   await removeTempDir(root);
 });
 
-// Stem mixes hold Stem Beats out for now (settings/stem-mixes.ts); its cue
-// preparation is still here, so the tests set its own switches.
 async function stemMixes(on: boolean) {
-  const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
-  await updateReplacedStems({ transitions: { stemsStyle: 'new-style', newStyleStemBlends: on, newStyleStemBeats: on } });
+    await settings.update({ transitions: { stemMixes: on } });
 }
 
-test('with Stem Beats on, a bulk scan walks the library instead of an empty selection', async () => {
+test('with stem mixes on, a bulk scan walks the library instead of an empty selection', async () => {
   await stemMixes(true);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));
@@ -111,7 +110,7 @@ test('with Stem Beats on, a bulk scan walks the library instead of an empty sele
   assert.equal(job.total, 2, 'both library tracks are in the scan');
 });
 
-test('with Stem Beats off, a bulk scan starts instead of a misleading 409', async () => {
+test('with stem mixes off, a bulk scan starts instead of a misleading 409', async () => {
   await stemMixes(false);
   const started = await post('/library/beat-grids/backfill', { limit: 0, refresh: false });
   assert.equal(started.status, 202, JSON.stringify(started.body));
@@ -131,4 +130,27 @@ test('the retagged refresh still refuses when nothing is due', async () => {
   const refused = await post('/library/beat-grids/backfill', { limit: 0, refresh: true, retaggedOnly: true, refreshCues: true });
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /No retagged tracks/);
+});
+
+test('the drop-only run takes a list of tracks, and nothing else beside it', async () => {
+  // Two grids that want their drop: downbeats split between beat 1 and beat 3.
+  const beatsMs = Array.from({ length: 256 }, (_, i) => i * 500);
+  const downbeatsMs = Array.from({ length: 64 }, (_, j) => (j * 4 + (j % 8 < 5 ? 0 : 2)) * 500);
+  for (const id of ['one', 'two']) {
+    db.requireDb().prepare('UPDATE tracks SET bpm = 120, file_size = 123 WHERE id = ?').run(id);
+    const { blob, encoding } = encodeWholeBeatGrid({
+      status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0', modelSha256: beatThisModelSha256.small0[0],
+      preprocessingVersion: 1, durationMs: 128_000, beatsMs, downbeatsMs, source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
+    });
+    db.requireDb().prepare(`INSERT INTO whole_track_beat_grids
+      (track_id, revision, grid_json, grid_blob, encoding_version, status, source_bytes) VALUES (?, ?, '{}', ?, ?, 'ready', 123)`)
+      .run(id, `rev-${id}`, blob, encoding);
+  }
+  const started = await post('/library/beat-grids/backfill', { halfBarDropsOnly: true, trackIds: ['one'] });
+  assert.equal(started.status, 202, JSON.stringify(started.body));
+  assert.equal(started.body.job.kind, 'half-bar-drops');
+  assert.equal((await counted()).total, 1, 'the listed track alone');
+  const refused = await post('/library/beat-grids/backfill', { halfBarDropsOnly: true, trackIds: ['one'], refresh: true });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /only a limit or a list of tracks/);
 });

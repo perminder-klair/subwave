@@ -1,5 +1,6 @@
 import { tool } from 'ai';
 import { z } from 'zod';
+import * as settings from '../../../../../settings.js';
 import * as library from '../../../../../music/library.js';
 import { definePickerTool } from '../defs.js';
 import { cacheSourcePool } from '../source-pool-cache.js';
@@ -12,7 +13,8 @@ export default definePickerTool({
       return rows;
     });
     return tool({
-      description: 'Songs with one of the station\'s mood tags: energetic, calm, reflective, celebratory, romantic, spiritual, focus, workout, driving, cooking, rainy, sunny, night, morning, evening, festival, cultural. That is the whole vocabulary: any other word matches nothing, so choose the closest. Optionally prefer an energy band. An empty result names the filter that emptied it; "no tracks tagged X" is a coverage gap, not an empty library.',
+      // The vocabulary is operator-editable, so it is read live.
+      description: `Songs with one of the station's mood tags: ${settings.moodVocab().join(', ')}. That is the whole vocabulary: any other word matches nothing, so choose the closest. Optionally prefer an energy band. An empty result names the filter that emptied it; "no tracks tagged X" is a coverage gap, not an empty library.`,
       inputSchema: z.object({
         mood: z.string(),
         // nullable (not optional): under AI SDK v7's `tool()` an optional field
@@ -27,7 +29,7 @@ export default definePickerTool({
         try {
           await library.load();
           const moodRows = moodPool(mood);
-          const out = collect(moodRows, 8, { preferredEnergy: energy ?? undefined });
+          const out = await collect(moodRows, 8, { preferredEnergy: energy ?? undefined });
           if (out.length) return out;
           if (moodRows.length === 0) {
             const covered = Object.keys(library.stats().byMood || {}).join(', ');

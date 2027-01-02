@@ -1,6 +1,6 @@
 # Stem-aware transitions — research & design
 
-*Research notes, July 2026. Status: **Options A and B implemented.** A =
+*Research notes, July 2026. The saved stem cache and this first blend have since been replaced by Stem mixes (#2661, `internals/broadcast.md`). Status then: **Options A and B implemented.** A =
 vocal-aware transitions (tail vocal ranges, sung-ending exit shaping,
 chop-over-voice veto, never-talk-over-a-singer link gating). B = pair-aware
 drain scheduling (`transitions.pairDrain`, the #749 fix), the stem cache

@@ -1295,7 +1295,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
           {(legEntries.length > 1 || (progress?.errors ?? 0) > 0) && (
             <div className="caption mono-num !tracking-[0.04em]">
               {legEntries.length > 1 && (
-                <>dual-LLM · {legEntries.map(([m, n]) => `${m} ${num(n)}`).join(' · ')}</>
+                <>tagged by · {legEntries.map(([m, n]) => `${m} ${num(n)}`).join(' · ')}</>
               )}
               {legEntries.length > 1 && (progress?.errors ?? 0) > 0 && ' · '}
               {(progress?.errors ?? 0) > 0 && (

@@ -15,7 +15,7 @@ const DAY_LABELS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const MINUTE = 60_000;
 
 /** Minutes since midnight on the wall clock in `tz` (the browser's when null). */
-function zonedMinuteOfDay(date: Date, tz: string | null): number {
+export function zonedMinuteOfDay(date: Date, tz: string | null): number {
   if (!tz) return date.getHours() * 60 + date.getMinutes();
   try {
     const parts = new Intl.DateTimeFormat('en-GB', {

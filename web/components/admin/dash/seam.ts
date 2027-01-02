@@ -165,26 +165,6 @@ export function tempoText(from: Pick<SeamItem, 'bpm'> | null, to: Pick<SeamItem,
   return a || b ? `${a ?? b} BPM` : '';
 }
 
-/** How far the on-air track is toward its exit, 0..1, on the station's clock,
- *  or null when it can't be placed. `now` is the station's now (asOf plus the
- *  time since the read landed). */
-export function onAirProgress(
-  current: { startedAt?: number; heardAt?: number; durationSec?: number } | null,
-  now: number,
-): number | null {
-  const from = current?.heardAt ?? current?.startedAt;
-  if (!from || !current?.durationSec || current.durationSec <= 0) return null;
-  return Math.min(1, Math.max(0, (now - from) / (current.durationSec * 1000)));
-}
-
-/** "1:42" until `at`, or null once it has passed or is not known. */
-export function countdownText(at: number | undefined, now: number): string | null {
-  if (!at) return null;
-  const left = Math.round((at - now) / 1000);
-  if (left <= 0) return null;
-  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-}
-
 /** Who decided the two sides of one join ("out: DJ · in: you"): the exit of
  *  the track before it and the entry of the track after. Empty when neither. */
 export function jointAskedBy(

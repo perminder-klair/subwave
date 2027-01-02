@@ -68,9 +68,32 @@ def build_g2p(lang, espeak, japanese, chinese):
     return espeak.EspeakG2P(language=lang)
 
 
+def load_kokoro(Kokoro, rt, model, voices):
+    """The model on a session whose threads sleep between tasks.
+
+    onnxruntime's intra-op threads spin while they wait for work by default,
+    one per core, and on a render that spinning was most of the CPU: 45 s of
+    CPU for an 8 s line on a 12-core box, 19 s with it off, the render faster
+    and its audio bit-identical (the thread count is unchanged). The providers
+    are chosen as kokoro-onnx 0.5.0's own constructor chooses them, which the
+    Dockerfile pins.
+    """
+    import importlib.util
+
+    providers = ["CPUExecutionProvider"]
+    if importlib.util.find_spec("onnxruntime-gpu"):
+        providers = rt.get_available_providers()
+    if os.getenv("ONNX_PROVIDER"):
+        providers = [os.getenv("ONNX_PROVIDER")]
+    options = rt.SessionOptions()
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return Kokoro.from_session(rt.InferenceSession(model, options, providers=providers), voices)
+
+
 def main():
     try:
         from kokoro_onnx import Kokoro
+        import onnxruntime as rt
         import soundfile as sf
         import misaki
         from misaki import espeak, ja, zh
@@ -81,7 +104,7 @@ def main():
     log(f"loading model: {MODEL}")
     log(f"loading voices: {VOICES}")
     try:
-        kokoro = Kokoro(MODEL, VOICES)
+        kokoro = load_kokoro(Kokoro, rt, MODEL, VOICES)
     except Exception as e:
         emit({"id": None, "ok": False, "fatal": True, "error": f"model load failed: {e}"})
         sys.exit(1)

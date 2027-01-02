@@ -57,7 +57,7 @@ function idViolation(id: unknown, offered: Iterable<string>): string | null {
 }
 
 // Mirrors pickerAgent (dj-agent/agents.ts) — its system, discovery schema,
-// per-provider discovery budget and native-path acceptance — over the
+// per-provider discovery budget, answer step and native-path acceptance — over the
 // synthetic tools, since the live agent's buildTools reads the real library.
 function agentScenario(name: string, messages: () => any[]) {
   return {
@@ -73,6 +73,7 @@ function agentScenario(name: string, messages: () => any[]) {
         timeoutMs: agentDeadlineMs(),
         kind: 'djAgentPick',
         providerDiscoveryBudget: true,
+        answerOnLastStep: pickerAgent.answerOnLastStep,
         validate: (object: any) => !!(object?.id && seen.has(object.id)),
       });
       return { object: result.object, toolCount: (result.toolCalls || []).length, seen };

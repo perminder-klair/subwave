@@ -57,6 +57,7 @@ export const Screws = memo(function Screws() {
 export function PowerKey({
   on,
   gate,
+  songId,
   disabled,
   compact,
   label,
@@ -64,6 +65,8 @@ export function PowerKey({
 }: {
   on: boolean;
   gate: boolean;
+  /** Names the song on the air: a new one rings for a press again. */
+  songId: string | null;
   disabled: boolean;
   /** The phone's key: bolder strokes for its smaller size, 0/1 legends. */
   compact?: boolean;
@@ -86,7 +89,7 @@ export function PowerKey({
     >
       {/* Under the drawing (both positioned, so DOM order stacks them), as
           the SVG circle was: the knob's side still covers its lower right. */}
-      {gate && <span className={styles.ring} aria-hidden="true" />}
+      {gate && <span key={songId} className={styles.ring} aria-hidden="true" />}
       <svg
         viewBox="-64 -64 128 128"
         className={cn('relative block overflow-visible', compact ? 'size-[62px]' : 'size-[128px]')}

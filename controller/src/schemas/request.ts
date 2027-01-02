@@ -48,4 +48,3 @@ export const listenerDedicationSchema = z.object({
   locale: z.enum(['en-US', 'en-IN', 'hi-IN']).default('en-IN'),
 });
 
-export type ListenerDedication = z.infer<typeof listenerDedicationSchema>;

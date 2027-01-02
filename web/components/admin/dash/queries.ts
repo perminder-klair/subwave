@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
+import type { DashLayout, ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -12,6 +12,7 @@ import {
   type QueueState,
   type RequestEntry,
 } from './types';
+import type { Schedule } from '../schedule/lib';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
 import type { QueueEditAnswer } from './queue-edit';
@@ -19,6 +20,7 @@ import type { QueueEditAnswer } from './queue-edit';
 export const dashKeys = {
   all: ['dash'] as const,
   status: () => ['dash', 'status'] as const,
+  layout: () => ['dash', 'layout'] as const,
   connections: () => ['dash', 'connections'] as const,
   stats: () => ['dash', 'stats'] as const,
   requests: () => ['dash', 'requests'] as const,
@@ -37,7 +39,7 @@ export const dashKeys = {
   queueStatus: () => ['dash', 'queue-status'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,
-  // for the auto-return clock (DashPanel).
+  // for the auto-return clock (BroadcastWidget).
   mode: (mode: StationMode) => ['dash', 'mode', mode] as const,
   navidrome: () => ['dash', 'banner', 'navidrome'] as const,
   musicStarved: () => ['dash', 'banner', 'music-starved'] as const,
@@ -76,6 +78,23 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
     degradedJson(fetchBooth(fetcher, signal)),
   ]);
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
+}
+
+export interface DashLayoutRead {
+  /** Null: this station never changed its Dash. */
+  layout: DashLayout | null;
+  /** False on a station from before layouts, which can't keep one. */
+  canSave: boolean;
+}
+
+export async function fetchDashLayout(fetcher: AdminFetch, signal: AbortSignal): Promise<DashLayoutRead> {
+  try {
+    const { layout } = await adminJson<{ layout: DashLayout | null }>(fetcher, '/dash/layout', undefined, signal);
+    return { layout, canSave: true };
+  } catch (error) {
+    if (error instanceof AdminResponseError && error.status === 404) return { layout: null, canSave: false };
+    throw error;
+  }
 }
 
 /** The seam read, or null on a station from before it (404), which then
@@ -189,9 +208,14 @@ export interface TakeoverShow {
   name: string;
 }
 
+/** GET /schedule: the pin in force, and the week it is pinned over. */
 export interface TakeoverData {
   shows: TakeoverShow[];
   override: ScheduleOverride | null;
+  /** The grid in station hours (schedule/lib.ts); null until it has been read. */
+  week: Schedule | null;
+  /** Who presents each show, by show id. */
+  hosts: Record<string, string>;
 }
 
 /**
@@ -220,7 +244,8 @@ export function writeTakeoverOverride(
   override: ScheduleOverride | null,
 ): void {
   client.setQueryData<TakeoverData>(dashKeys.takeover(), current => ({
-    shows: current?.shows ?? [],
+    shows: [], week: null, hosts: {},
+    ...current,
     override,
   }));
   client.setQueryData<ScheduleLiveData>(scheduleKeys.override(), { override });
@@ -243,14 +268,23 @@ export function writeTakeoverShows(
 
 export async function fetchTakeover(fetcher: AdminFetch, signal: AbortSignal): Promise<TakeoverData> {
   const body = await adminJson<{
-    shows?: TakeoverShow[];
+    shows?: (TakeoverShow & { personaId?: string })[];
+    personas?: { id: string; name: string }[];
+    schedule?: Schedule;
     override?: ScheduleOverride | null;
   }>(fetcher, '/schedule', undefined, signal);
+  const shows = Array.isArray(body.shows)
+    ? body.shows.filter(show => show && typeof show.id === 'string' && show.id)
+    : [];
+  const names = new Map((body.personas ?? []).map(p => [p.id, p.name]));
   return {
-    shows: Array.isArray(body.shows)
-      ? body.shows.filter(show => show && typeof show.id === 'string' && show.id)
-      : [],
+    shows,
     override: body.override ?? null,
+    week: body.schedule ?? null,
+    hosts: Object.fromEntries(shows.flatMap(show => {
+      const host = show.personaId && names.get(show.personaId);
+      return host ? [[show.id, host]] : [];
+    })),
   };
 }
 

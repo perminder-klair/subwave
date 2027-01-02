@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the PocketTTS language-model cache (pocket_tts_runtime.py, #2667).
 
-Pure stdlib, no torch and no model. CI has no Python runner, so run it by hand:
+Pure stdlib, no torch and no model. `npm test` runs it through
+analyzer-python.test.ts; on its own:
 
     python3 controller/scripts/pocket_tts_runtime_test.py    (exit 0 = pass)
 """

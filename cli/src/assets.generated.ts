@@ -241,8 +241,11 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    # bash over /dev/tcp, not \`node -e fetch(...)\`: starting a second Node for
+    # each check cost ~44 ms of CPU, most of the idle router's usage. Healthy
+    # is still a 2xx from /health inside the timeout.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4534 && printf 'GET /health HTTP/1.0\\\\r\\\\n\\\\r\\\\n' >&3 && head -n1 <&3 | grep -Eq '^HTTP/1\\\\.[01] 2[0-9][0-9] '"]
       interval: 15s
       timeout: 3s
       retries: 4
@@ -711,8 +714,11 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    # bash over /dev/tcp, not \`node -e fetch(...)\`: starting a second Node for
+    # each check cost ~44 ms of CPU, most of the idle router's usage. Healthy
+    # is still a 2xx from /health inside the timeout.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4534 && printf 'GET /health HTTP/1.0\\\\r\\\\n\\\\r\\\\n' >&3 && head -n1 <&3 | grep -Eq '^HTTP/1\\\\.[01] 2[0-9][0-9] '"]
       interval: 15s
       timeout: 3s
       retries: 4
@@ -1374,8 +1380,8 @@ SITE_URL=
 #
 # GPU in a DIFFERENT machine? Run the analyzer there and point the station at
 # it — no need to move the stack or copy state around. A same-path state mount
-# is optional but faster; it is required for remote
-# stem caching. Without one, analysis retries by URL after the path probe:
+# is optional but faster; it is required for Stem mixes.
+# Without one, analysis retries by URL after the path probe:
 #   docs/tts-heavy.md#running-the-analyzer-on-another-machine
 # ANALYZE_URL=http://192.168.1.101:8080   # overrides the in-compose analyzer
 #                                         # pair with ANALYZER_REPLICAS=0 above
@@ -1481,10 +1487,10 @@ SITE_URL=
 # DEMUCS_OVERLAP=0.25     # share of each Demucs chunk that overlaps the next
 #                         # (0-0.9; anything else warns and uses 0.25). 0.1
 #                         # measured ~14% faster on CPU with near-identical
-#                         # vocal ranges. It also changes the cached stems
-#                         # that stem-blend transitions play on air, not just
-#                         # analysis. Treat 0.1 as the floor: at the default
-#                         # window 0 is no faster and leaves a hard seam
+#                         # vocal ranges. It also changes the stems that
+#                         # stem mixes play on air, not just analysis.
+#                         # Treat 0.1 as the floor: at the default window 0 is
+#                         # no faster and leaves a hard seam
 #                         # between chunks. The saving comes in whole chunks
 #                         # (7.8 s each for htdemucs), so how much you get
 #                         # depends on ANALYZE_SECONDS
@@ -1608,4 +1614,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.39.0`; // x-release-please-version
+export const CLI_VERSION = `1.41.0`; // x-release-please-version

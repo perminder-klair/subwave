@@ -191,9 +191,8 @@ def demucs_model(have_diffq=None):
     don't ship diffq (non-commercial licence, sdist-only build), so a `_q` name
     would make demucs fatal() at load and switch vocal activity off for the run.
     Swap it for the default instead, with one line saying so: the station keeps
-    its vocal ranges and stems. Legacy stems are filed by source name and
-    both models write the same four instruments. Retained pick-time windows
-    include the resolved model in their lookup key.
+    its vocal ranges and stems. Retained pick-time windows include the resolved
+    model in their lookup key.
     Only when diffq is missing, though: a worker run outside the images with
     diffq installed keeps the model it asked for. `have_diffq` is the test seam;
     None probes with find_spec, which imports nothing."""
@@ -259,6 +258,8 @@ MP4_STAGE_MAX_BYTES = 128 * 1024 * 1024
 MP4_MAX_ATOMS = 1024
 # The answer for a truncated copy that stops short of its index.
 INDEX_PAST_CAP = "index-past-cap"
+# A body under this that opens like JSON or markup is an error page, not audio.
+NON_AUDIO_MAX_BYTES = 1024
 
 
 # --- Downbeat tracker (optional, opt-in) -----------------------------------
@@ -1509,7 +1510,7 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
 
     # Tail tempo + grid (absolute ms) — the truer anchor for bar-aligning the
     # exit than the leading window's tempo (outros drift/ritard). The grid's
-    # source is bar_grid's call, the same one the head window makes.
+    # source is the measure_bar_grid call, the same one the head window makes.
     bpm_t = None
     beats_ms = []
     bars_ms = []
@@ -1520,6 +1521,10 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
         t = float(np.atleast_1d(tempo)[0])
         bpm_t = round(t, 1) if 30 <= t <= 300 else None
         beat_frames = tracked_frames
+        if bpm_t is not None:
+            candidate = librosa_local_candidate(bpm_t, beat_frames, sr)
+            if candidate is not None:
+                bpm_t = candidate
     except Exception as e:  # noqa: BLE001 — tempo does not gate the learned grid
         log(f"outro tempo tracking failed: {e}")
     try:
@@ -1890,7 +1895,7 @@ class VocalActivityDetector:
             for i, name in enumerate(self.sources)
         }
 
-    def detect(self, stereo, sr, librosa, *, mix_floor, min_loud=0.0, stems=None):
+    def detect(self, stereo, sr, librosa, *, mix_floor, min_loud=0.0):
         """audio: float32 array shaped (channels, N) at DEMUCS_SR. Returns a list of
         {startMs,endMs} where the isolated vocal stem is active — possibly empty
         (an instrumental). Raises on failure; the caller degrades to None.
@@ -1901,13 +1906,10 @@ class VocalActivityDetector:
         absolute floor turns those into a clean []. 0.0 = off (the head window
         keeps its historical behaviour).
         `mix_floor` is the window's mix floor (HEAD_ or TAIL_VOCAL_MIX_FLOOR,
-        see their definition for why they differ), keyword-only and required.
-        `stems` (optional): a pre-computed separate() result for this window,
-        so a caller that also caches stems pays for one separation, not two."""
+        see their definition for why they differ), keyword-only and required."""
         import numpy as np
 
-        if stems is None:
-            stems = self.separate(stereo)
+        stems = self.separate(stereo)
         vocals = stems["vocals"].mean(axis=0)
         # Full-mix reference for the mix-anchored floor. separate() returns
         # stems only, so the mix comes from the input window (mono-safe).
@@ -2179,54 +2181,18 @@ def bind_grid_source(head, outro, source):
                 data[key]["source"] = source
 
 
-# Marker file at the stem cache root (controller music/stem-cache.ts). A stems
-# share that is not mounted on this machine still leaves its mount point, and
-# writing there fills the local disk with stems the controller never sees.
-STEMS_MARKER = ".subwave-stems"
-_stems_unmarked_logged = False
-
-
-def stems_root_marked(stems_dir):
-    """True when the stem cache root (the parent of the per-track stems_dir)
-    carries the marker."""
-    root = os.path.dirname(os.path.normpath(stems_dir))
-    return os.path.isfile(os.path.join(root, STEMS_MARKER))
-
-
-def stems_dir_to_write(stems_dir, require_marker):
-    """The stems_dir this request may write to, or None. With require_marker,
-    a cache root without the marker gets no writes (logged once per process),
-    and since stems_cached then stays unset, the controller does not stamp the
-    track as attempted."""
-    global _stems_unmarked_logged
-    if not stems_dir or not require_marker or stems_root_marked(stems_dir):
-        return stems_dir
-    if not _stems_unmarked_logged:
-        _stems_unmarked_logged = True
-        log(f"stem cache root {os.path.dirname(os.path.normpath(stems_dir))} has no {STEMS_MARKER} marker "
-            "(stems share not mounted here?): stems are not written until it is")
-    return None
-
-
 # The analyzer image runs as an unprivileged user with umask 022, so a plain
-# makedirs/open leaves what it shares with the controller at 755/644. Where the
-# controller is another user on that share (a remote analyzer, or NFS squashing
-# root to nobody), it then cannot delete inside stems/<id>/ when it evicts the
-# track. Shared folders get 777, the state bootstrap's rule for its folders
-# (docker/broadcast-entrypoint.sh), set explicitly so no umask can narrow them.
-# Shared files get 666 to match. That half is this module's choice, not the
-# bootstrap's, which sets 666 only on the two playlists: eviction needs just the
-# folder, and whoever can write the folder can already replace a file in it.
-# A refused chmod never stops a write, on a folder or a file: the entrypoint's
-# own rule (state_prepare_file's `chmod ... || true`), because the shares this is
-# for (ACL-only NFS, some NAS exports, FUSE) answer a mode change on SETATTR
-# with EPERM, ENOTSUP or ENOSYS. The item then keeps the mount's mode, and the
-# analyzer says so once per process, naming the path, so a cache that stays
-# 755 is explained in its own log. The warning keys on writability, never on
-# chmod's exit status (the entrypoint's state_writable_by_others): transitions/
-# is created root-owned 777, so it refuses this user on every render and is a
-# working config, which must neither warn nor spend the one line a real refusal needs.
-SHARED_DIR_MODE = 0o777
+# open leaves a file it shares with the controller at 644, and the controller
+# may be another user on that share (a remote analyzer, or NFS squashing root
+# to nobody). Shared files get 666, set explicitly so no umask can narrow it.
+# The controller makes the folders they go in (music/stem-beats-extraction.ts).
+# A refused chmod never stops a write: the entrypoint's own rule
+# (state_prepare_file's `chmod ... || true`), because the shares this is for
+# (ACL-only NFS, some NAS exports, FUSE) answer a mode change on SETATTR with
+# EPERM, ENOTSUP or ENOSYS. The file then keeps the mount's mode, and the
+# analyzer says so once per process, naming the path. The warning keys on
+# writability, never on chmod's exit status (the entrypoint's
+# state_writable_by_others): a file others can already write needs no warning.
 SHARED_FILE_MODE = 0o666
 _shared_chmod_logged = False
 
@@ -2250,25 +2216,14 @@ def _shared_chmod(path, mode, shown_as=None):
             "it keeps the mount's mode, and the write goes ahead (logged once)")
 
 
-def make_shared_dir(path):
-    """makedirs + an explicit 777 on the leaf. makedirs gives any missing
-    parent the umask's mode. For stems, stems_require_marker means the root
-    already exists, created 777 by the broadcast entrypoint or the controller's
-    marker setup, so only an older controller that sends no marker flag reaches
-    here with one missing."""
-    os.makedirs(path, exist_ok=True)
-    _shared_chmod(path, SHARED_DIR_MODE)
-
-
 @contextlib.contextmanager
 def shared_output(path):
     """Yields the temp path to write; on success sets 666 and renames it into
     place atomically (the chmod comes first, so the final name never appears
     at the umask's mode). On any failure, the write's or the rename's, the
-    temp file is removed, so a failed write costs the cache budget nothing,
-    and the error goes up to the caller, which degrades. A killed worker
-    cleans up nothing: its partial .tmp stays until the folder is evicted, or
-    until the clip sweep ages it out of transitions/.
+    temp file is removed and the error goes up to the caller, which degrades.
+    A killed worker cleans up nothing: its partial .tmp goes with the
+    extraction's folder.
 
     The temp name is unique and created O_EXCL, because these folders are open
     to everyone: a link planted at a predictable name would be written through
@@ -2284,161 +2239,6 @@ def shared_output(path):
         with contextlib.suppress(OSError):
             os.remove(tmp)
         raise
-
-
-def write_stems(stems, window, dest_dir):
-    """Persist a separate() result as 16-bit FLAC at DEMUCS_SR into dest_dir
-    as <window>-<stem>.flac (feature: stem-blend transitions — the cache that
-    makes transition renders a fast mix instead of a fresh separation).
-    tmp+rename per file so a crashed write never leaves a truncated stem for
-    the render op to trust. Raises on failure; callers degrade."""
-    import soundfile as sf
-
-    make_shared_dir(dest_dir)
-    for name, data in stems.items():
-        path = os.path.join(dest_dir, f"{window}-{name}.flac")
-        with shared_output(path) as tmp:
-            sf.write(tmp, data.T, DEMUCS_SR, subtype="PCM_16", format="FLAC")
-
-
-def write_tail_meta(dest_dir, tail_start_s, duration_s, file_size=None):
-    """Alignment sidecar for the cached tail stems. The tail window was cut at
-    DECODED duration - OUTRO_SECONDS; a reader must slice the bar
-    grid against that exact offset. Re-deriving it from the library's tagged
-    duration (an integer from Subsonic) disagrees by up to ~1s, which shifts
-    the borrowed drum loop off the downbeat — so the true offset rides with
-    the stems and a render without it is a clean cache miss.
-    It is also the tail window's provenance stamp (#2238, see source_stamp):
-    `duration_sec` and, when known, the source's `file_size`."""
-    path = os.path.join(dest_dir, TAIL_META)
-    with shared_output(path) as tmp, open(tmp, "w") as f:
-        json.dump({
-            "tail_start_sec": round(float(tail_start_s), 3),
-            "duration_sec": round(float(duration_s), 3),
-            "file_size": _positive_int(file_size),
-        }, f)
-
-
-# Stem provenance (#2238). A track's stem dir is keyed by its id, and the id
-# outlives a change of audio (a file replaced in place, a dir handed back by
-# the orphan purge), while the two windows are written at different times: a
-# head-only pass, a tail-only pick-time pass, a tail that cannot be proven this
-# time. Each window therefore records the recording it was cut from, in its
-# own meta file, written LAST, after all of the window's stems:
-#   head-meta.json  {"file_size", "duration_sec"}
-#   tail-meta.json  {"tail_start_sec", "duration_sec", "file_size"}
-# Before a window is rewritten its own meta goes first (a write that dies part
-# way leaves no stamp vouching for a mixed set, and a failed write drops the
-# window outright), and the other window goes with it when its stamp names a
-# different recording. The controller judges with the same rule
-# (music/stem-provenance.ts sameRecording), keep the two in step. A dir from
-# before the stamps has no head-meta.json and a tail-meta.json without
-# file_size: unknown, which matches, so an upgrade changes nothing.
-HEAD_META = "head-meta.json"
-TAIL_META = "tail-meta.json"
-WINDOW_META = {"head": HEAD_META, "tail": TAIL_META}
-# Two readings of one file's decoded duration (a header probe, the placed
-# tail's whole-file decode) agree well inside this; the orphan purge's
-# SAME_AUDIO_TOLERANCE_SEC is the same 2 s.
-STAMP_DURATION_TOLERANCE_SEC = 2.0
-
-
-def _positive_int(v):
-    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
-
-
-def _positive_float(v):
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
-
-
-def source_stamp(src_path, complete, duration_s, source_size=None):
-    """What a window records of the audio it was cut from: the source file's
-    size in bytes and its decoded duration.
-
-    `source_size` is the library's size for the file (the controller's
-    tracks.file_size, sent with stems_dir), and it is the stamp's size whenever
-    it is known: the raw stream's bytes are the file, so it holds for a capped
-    prefix and a tail cut from the stream, and it is the very figure the
-    controller checks a window against. Without it only a file proven whole
-    says either: a capped download's size is the cap's and its duration the
-    prefix's, so it stamps both unknown (None), which matches anything."""
-    row_size = _positive_int(source_size)
-    if complete is not True:
-        return {"file_size": row_size, "duration_sec": None}
-    size = row_size
-    if size is None:
-        try:
-            size = _positive_int(os.path.getsize(src_path)) if src_path else None
-        except OSError:
-            size = None
-    dur = _positive_float(duration_s)
-    return {"file_size": size, "duration_sec": round(dur, 3) if dur else None}
-
-
-def same_recording(a, b):
-    """Do two stamps name the same recording? Sizes decide when both are known
-    (byte-exact); else durations, within the tolerance; else nothing is known
-    and they match. Mirrors controller music/stem-provenance.ts sameRecording."""
-    sa, sb = _positive_int(a.get("file_size")), _positive_int(b.get("file_size"))
-    if sa is not None and sb is not None:
-        return sa == sb
-    da, db_ = _positive_float(a.get("duration_sec")), _positive_float(b.get("duration_sec"))
-    if da is not None and db_ is not None:
-        return abs(da - db_) <= STAMP_DURATION_TOLERANCE_SEC
-    return True
-
-
-def read_window_meta(dest_dir, window):
-    """A window's stamp: a dict, None when the file is absent, or "unreadable"."""
-    try:
-        with open(os.path.join(dest_dir, WINDOW_META[window])) as f:
-            meta = json.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return "unreadable"
-    return meta if isinstance(meta, dict) else "unreadable"
-
-
-def drop_window(dest_dir, window):
-    """Best-effort: remove a window's stems (any stem name: a non-default
-    DEMUCS_MODEL writes guitar and piano too) and its meta."""
-    prefix = f"{window}-"
-    try:
-        names = os.listdir(dest_dir)
-    except OSError:
-        return
-    for name in names:
-        if name == WINDOW_META[window] or (name.startswith(prefix) and name.endswith(".flac")):
-            with contextlib.suppress(OSError):
-                os.remove(os.path.join(dest_dir, name))
-
-
-def begin_window(dest_dir, window, stamp):
-    """Before `window` is rewritten: its own meta goes first (raises if it
-    cannot, so the write does not go ahead under an old stamp), and the other
-    window is dropped when its stamp is unreadable or names another recording.
-    A dir not made yet has nothing to clear."""
-    with contextlib.suppress(FileNotFoundError):
-        os.remove(os.path.join(dest_dir, WINDOW_META[window]))
-    other = "tail" if window == "head" else "head"
-    meta = read_window_meta(dest_dir, other)
-    if meta is None:
-        return
-    if meta == "unreadable" or not same_recording(stamp, meta):
-        log(f"stem cache: {other} stems in {os.path.basename(os.path.normpath(dest_dir))} "
-            f"were cut from another recording; dropped before the {window} rewrite")
-        drop_window(dest_dir, other)
-
-
-def write_head_meta(dest_dir, stamp):
-    """The head window's provenance stamp, written after its stems."""
-    path = os.path.join(dest_dir, HEAD_META)
-    with shared_output(path) as tmp, open(tmp, "w") as f:
-        json.dump({
-            "file_size": _positive_int(stamp.get("file_size")),
-            "duration_sec": _positive_float(stamp.get("duration_sec")),
-        }, f)
 
 
 def mp4_index_needs(path):
@@ -2511,6 +2311,32 @@ def declared_length(resp):
     return int(value) if value is not None and value.strip().isdigit() else None
 
 
+def subsonic_error_message(body):
+    """The message out of a Subsonic error body (JSON, or the XML attribute),
+    else a trimmed snippet. Twin of subsonicErrorMessage in
+    controller/src/music/analyzer.ts."""
+    text = body.decode("utf-8", "replace")
+    try:
+        message = json.loads(text)["subsonic-response"]["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        found = re.search(r'message="([^"]+)"', text)
+        message = found.group(1) if found else " ".join(text.split())
+    return redact_urls(str(message))[:200] or "empty response"
+
+
+def refuse_non_audio(content_type, head):
+    """Raise when a music source's 200 answer is an error page and not audio
+    (Navidrome's answer for a file missing on disk). Saved as audio it reaches
+    ffmpeg, which can only say "invalid data" (#2567). The same rule as
+    downloadCapped in controller/src/music/analyzer.ts: the content type, then
+    a tiny body that opens like JSON or markup, which real audio never does."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    if "json" in kind or "xml" in kind or kind.startswith("text/"):
+        raise ValueError(f"music source returned {kind}, not audio: {subsonic_error_message(head)}")
+    if len(head) < NON_AUDIO_MAX_BYTES and head[:1] in (b"{", b"<"):
+        raise ValueError(f"music source returned a {len(head)}-byte non-audio response: {subsonic_error_message(head)}")
+
+
 def fetch_audio(url, *, whole=False):
     """Download (capped) to a temp file. Returns (path, complete) — `complete`
     is False when the byte cap truncated the download, which vetoes outro
@@ -2529,6 +2355,8 @@ def fetch_audio(url, *, whole=False):
                     chunk = resp.read(65536)
                     if not chunk:
                         break
+                    if read == 0:
+                        refuse_non_audio(resp.headers.get("Content-Type"), chunk)
                     out.write(chunk)
                     read += len(chunk)
                     if not whole and read >= limit:
@@ -2843,100 +2671,40 @@ def _path_loader(librosa, path):
     return load
 
 
-def demucs_head(detector, load, librosa, stems_dir=None, stems_require_marker=False, *, cache_errors=None,
-                stamp=None, device=None):
-    """Demucs over the head window: vocal ranges (+ head stems when
-    `stems_dir`). Returns (vocal_ranges | None, stems_cached | None).
-    Best-effort exactly like the code it was lifted from: a failure logs and
-    leaves vocal_ranges None; a stem write failure reports stems_cached False.
-    With `stems_require_marker` the marker is re-checked right before the
-    write (the share can drop out during a long separation): no marker, no
-    write and stems_cached stays None, so the track is not stamped.
-    Facet callers may collect cache_errors without losing successful vocals
-    or changing the flat caller's best-effort return values.
-    `stamp` (source_stamp) is the recording's provenance: a tail cut from
-    another recording is dropped before the head is written, and head-meta.json
-    goes in after the stems. A failed write drops the head window, so no mix of
-    two writes is left behind."""
+def demucs_head(detector, load, librosa):
+    """Demucs over the head window: the vocal ranges, or None. Best-effort: a
+    failure logs and leaves them None."""
     import numpy as np
 
-    vocal_ranges = None
-    stems_cached = None
     try:
         ys, _srs = load(sr=DEMUCS_SR, mono=False, duration=ANALYZE_SECONDS)
-        if ys is not None and np.size(ys) > 0:
-            head_stems = detector.separate(ys, device=device) if device else detector.separate(ys)
-            vocal_ranges = detector.detect(
-                ys, DEMUCS_SR, librosa, mix_floor=HEAD_VOCAL_MIX_FLOOR, stems=head_stems
-            )
-            stems_dir = stems_dir_to_write(stems_dir, stems_require_marker)
-            if stems_dir:
-                stamp = stamp or source_stamp(None, None, None)
-                try:
-                    begin_window(stems_dir, "head", stamp)
-                    write_stems(head_stems, "head", stems_dir)
-                    if stems_dir_to_write(stems_dir, stems_require_marker):
-                        write_head_meta(stems_dir, stamp)
-                    stems_cached = True
-                except Exception as e:  # noqa: BLE001 — cache is best-effort
-                    log(f"stem cache write (head) failed: {e}")
-                    drop_window(stems_dir, "head")
-                    stems_cached = False
-                    if cache_errors is not None:
-                        cache_errors.append(e)
+        if ys is None or np.size(ys) == 0:
+            return None
+        return detector.detect(ys, DEMUCS_SR, librosa, mix_floor=HEAD_VOCAL_MIX_FLOOR)
     except Exception as e:  # noqa: BLE001 — vocal activity is best-effort
         log(f"vocal activity failed: {e}")
-        vocal_ranges = None
-    return vocal_ranges, stems_cached
+        return None
 
 
-def demucs_tail(detector, load, librosa, duration_s, outro, stems_dir=None, stems_require_marker=False, *, cache_errors=None,
-                window=None, file_size=None, report=None, device=None):
+def demucs_tail(detector, load, librosa, duration_s, outro, *, window=None):
     """Demucs over the outro window: writes ABSOLUTE `outro["vocalRanges"]`
-    ([] = analysed instrumental tail) and the tail stems + tail-meta when
-    `stems_dir`. Only call with an outro computed from a proven tail.
-    TAIL_VOCAL_MIN_LOUD (see its definition) guards against separation bleed
-    on a fading outro. Returns True when the tail vocals were measured.
-    With `stems_require_marker` the marker is re-checked before the tail stems
-    and again before the tail meta, as in demucs_head. cache_errors collects
-    publication failures separately from the successful vocal measurement.
+    ([] = analysed instrumental tail). Only call with an outro computed from a
+    proven tail. TAIL_VOCAL_MIN_LOUD (see its definition) guards against
+    separation bleed on a fading outro. Returns True when the tail vocals were
+    measured.
     `window` = (offset_s, length_s) of a tail placed from the edges; absent,
     the window is the file's last OUTRO_SECONDS. `duration_s` is the decoded
-    file length either way (the tail meta records it).
-    Provenance (#2238, see source_stamp): the old tail-meta.json goes before
-    the new tail stems, a head cut from another recording is dropped, and the
-    new meta (with `file_size`, when the source is proven whole) goes in last.
-    A failed write drops the tail window. With `stems_dir`, `report` (a dict)
-    gets "tail_stems_landed": whether the tail stems and their meta landed."""
+    file length."""
     import numpy as np
 
-    if report is not None and stems_dir:
-        report["tail_stems_landed"] = False
     try:
         tail_offset, tail_len = window if window else (max(0.0, duration_s - OUTRO_SECONDS), OUTRO_SECONDS)
         y_tail, _srt = load(sr=DEMUCS_SR, mono=False, offset=tail_offset, duration=tail_len)
         if y_tail is None or np.size(y_tail) == 0:
             return False
-        tail_stems = detector.separate(y_tail, device=device) if device else detector.separate(y_tail)
         tail_vocals = detector.detect(
-            y_tail, DEMUCS_SR, librosa, mix_floor=TAIL_VOCAL_MIX_FLOOR,
-            min_loud=TAIL_VOCAL_MIN_LOUD, stems=tail_stems
+            y_tail, DEMUCS_SR, librosa, mix_floor=TAIL_VOCAL_MIX_FLOOR, min_loud=TAIL_VOCAL_MIN_LOUD
         )
-        stems_dir = stems_dir_to_write(stems_dir, stems_require_marker)
-        if stems_dir:
-            target = stems_dir
-            try:
-                begin_window(target, "tail", {"file_size": file_size, "duration_sec": duration_s})
-                write_stems(tail_stems, "tail", target)
-                if stems_dir_to_write(target, stems_require_marker):
-                    write_tail_meta(target, tail_offset, duration_s, file_size=file_size)
-                    if report is not None:
-                        report["tail_stems_landed"] = True
-            except Exception as e:  # noqa: BLE001 — cache is best-effort
-                log(f"stem cache write (tail) failed: {e}")
-                drop_window(target, "tail")
-                if cache_errors is not None:
-                    cache_errors.append(e)
         shift_ms = tail_offset * 1000.0
         outro["vocalRanges"] = [
             {
@@ -2949,6 +2717,266 @@ def demucs_tail(detector, load, librosa, duration_s, outro, stems_dir=None, stem
     except Exception as e:  # noqa: BLE001 — tail vocals are best-effort
         log(f"tail vocal activity failed: {e}")
         return False
+
+
+def _span_tempo(times):
+    """Estimate pulse from overlapping eight-beat spans, in seconds.
+
+    Longer spans average out frame rounding. A dropped beat stretches the
+    spans that cross it, so exclude those spans instead of filling in beats.
+    """
+    import numpy as np
+
+    times = np.asarray(times, dtype=float)
+    if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
+        return None
+    spans = times[8:] - times[:-8]
+    centre = np.median(spans)
+    consistent = spans[np.abs(spans - centre) <= centre * .025]
+    if consistent.size < .8 * spans.size:
+        return None
+    return 480.0 / float(consistent.mean())
+
+
+def librosa_local_candidate(raw, frames, sr, hop_length=512, *, diagnostics=None):
+    """Fit the local pulse without changing its octave. None means insufficient evidence."""
+    import numpy as np
+
+    def reject(reason):
+        if diagnostics is not None:
+            diagnostics["rejection"] = reason
+        return None
+
+    if raw is None or not np.isfinite(raw) or not 30 <= raw <= 300 or sr <= 0:
+        return reject("invalid-pulse")
+    times = np.asarray(frames, dtype=np.float64) * hop_length / sr
+    if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
+        return reject("too-few-beats" if times.size < 12 else "invalid-timestamps")
+    # Check individual intervals too. Alternating short and long gaps can
+    # produce a perfectly regular eight-beat span.
+    intervals = np.diff(times)
+    period = float(np.median(intervals))
+    if period <= 0 or np.mean(np.abs(intervals / period - 1) <= .08) < .85:
+        return reject("irregular-intervals")
+    fitted = _span_tempo(times)
+    if fitted is None or abs(fitted / raw - 1) > .05:
+        return reject("unstable-spans" if fitted is None else "pulse-fit-mismatch")
+    return round(fitted, 1)
+
+
+def supporting_edge_tempo(raw, frames, sr, hop_length=512):
+    """Weaker interval evidence for octave checks only. Never a standalone BPM."""
+    import numpy as np
+
+    if raw is None or not 30 <= raw <= 300 or sr <= 0 or len(frames) < 10:
+        return None
+    times = np.asarray(frames, dtype=np.float64) * hop_length / sr
+    intervals = np.diff(times)
+    if not np.all(np.isfinite(times)) or np.any(intervals <= 0):
+        return None
+    kept = intervals[np.abs(intervals / np.median(intervals) - 1) <= .08]
+    if len(kept) < .70 * len(intervals):
+        return None
+    fit = _span_tempo(times)
+    bpm = fit if fit is not None else 60 / float(np.mean(kept))
+    return round(bpm, 1) if 30 <= bpm <= 300 and abs(bpm / raw - 1) <= .05 else None
+
+
+def librosa_track_candidate(beats, duration_s):
+    """Summarise supported 30-second sections, weighted by their actual duration."""
+    import numpy as np
+
+    beats = np.asarray(beats, dtype=np.float64)
+    sections = []
+    for start in np.arange(0.0, duration_s, 30.0):
+        end = min(start + 30.0, duration_s)
+        bpm = _span_tempo(beats[(beats >= start) & (beats < end)])
+        if bpm is not None and 30 <= bpm <= 300:
+            sections.append((float(start), float(end), round(bpm, 2)))
+    if not sections or duration_s <= 0:
+        return {"bpm": None, "median": None, "support": 0.0, "sections": sections}
+    median = float(np.median([x[2] for x in sections]))
+    def support(bpm):
+        return sum(end - start for start, end, value in sections if abs(value / bpm - 1) <= .04)
+    best = max(sections, key=lambda x: (support(x[2]), -abs(x[2] - median)))[2]
+    fraction = support(best) / duration_s
+    supporting = round(best, 1) if .40 <= fraction < .60 and support(best) > 30 else None
+    return {"bpm": round(best, 1) if fraction >= .60 else None, "supporting": supporting,
+            "median": round(median, 1), "support": round(fraction, 4), "sections": sections}
+
+
+def representative_bpm(librosa, path, complete, duration_s):
+    """Use only an available complete recording. Bound the whole-file beat
+    tracker on long programmes and keep the opening on any decode failure."""
+    if complete is not True or not 30 <= duration_s <= 900:
+        return None
+    try:
+        audio, sr = load_audio(librosa, path, sr=ANALYZE_SR, mono=True, duration=901)
+        seconds = len(audio) / sr
+        if seconds > 900 or abs(seconds - duration_s) > 1:
+            return None
+        _, frames = librosa.beat.beat_track(y=audio, sr=sr)
+        return librosa_track_candidate(librosa.frames_to_time(frames, sr=sr), seconds)["bpm"]
+    except Exception as exc:
+        log(f"track tempo unavailable ({type(exc).__name__})")
+        return None
+
+
+def pulse_track(librosa, samples, sr):
+    """Measure alternating accents on the same onset envelope used by librosa."""
+    import numpy as np
+    envelope = librosa.onset.onset_strength(y=samples, sr=sr, aggregate=np.median)
+    tempo, frames = librosa.beat.beat_track(onset_envelope=envelope, sr=sr)
+    # Compare adjacent beats in pairs. Require consistent emphasis, not one loud hit.
+    peaks = np.maximum.reduce([envelope[np.clip(frames + i, 0, len(envelope) - 1)]
+                               for i in (-1, 0, 1)])
+    pairs = peaks[:len(peaks) // 2 * 2].reshape(-1, 2)
+    accent = 0.0
+    if len(pairs) >= 12:
+        contrast = (pairs[:, 0] - pairs[:, 1]) / np.maximum(pairs.sum(axis=1), 1e-8)
+        accent = round(abs(float(np.median(contrast))), 3)
+    return tempo, frames, accent
+
+
+def contextual_edge(local, beats, start, end, track):
+    """Check the same window in the continuous pass before changing pulse."""
+    bpm = track["bpm"]
+    if not local or not bpm or bpm > 185 or track["support"] < .9 or len(track["sections"]) < 3:
+        return local
+    window = beats[(beats >= start) & (beats < end)]
+    if window.size < 12 or window[-1] - window[0] < .65 * (end - start):
+        return local
+    rate = _span_tempo(window)
+    if not rate or abs(rate / bpm - 1) > .04:
+        return local
+    observed = local["candidate"] or local["supporting"]
+    if not observed:
+        return local
+    # Short clips can lock onto a different subdivision. Preserve unrelated
+    # tempos and local drift, including a deliberate change at either end.
+    ratios = (2, .5, 3 / 2, 2 / 3, 4 / 3, 3 / 4)
+    if local["candidate"] is None:
+        ratios += (1,)
+    if any(abs(observed / rate / ratio - 1) <= .03 for ratio in ratios):
+        return {**local, "candidate": round(rate, 1), "supporting": None}
+    return local
+
+
+def legacy_head_bpm(librosa, y, sr):
+    """Original catalogue tempo on the opening window, when available."""
+    import numpy as np
+    try:
+        tempo, _ = librosa.beat.beat_track(y=y[:int(ANALYZE_SECONDS * sr)], sr=sr)
+        tempo = float(np.atleast_1d(tempo)[0])
+        return round(tempo, 1) if np.isfinite(tempo) and 30 <= tempo <= 300 else None
+    except Exception as exc:
+        log(f"legacy opening tempo unavailable ({type(exc).__name__})")
+        return None
+
+
+def compare_librosa_tempos(librosa, req):
+    """Read-only comparison. Decode once, use production window sizes, never load Beat This."""
+    import numpy as np
+
+    if req.get("path"):
+        source = FileSource.from_request(path=req["path"], complete=req.get("complete"))
+    else:
+        path, complete = fetch_audio(req["url"], whole=True)
+        source = FileSource(path, complete=complete, owned=True, kind="complete-download")
+    try:
+        source.open(librosa)
+        if source.complete is not True or source.duration_s <= 0:
+            return {"librosa_tempos": {"reason": "source-not-complete"}}
+        if source.duration_s > 900:
+            legacy = None
+            if req.get("include_legacy_fallback") is True:
+                try:
+                    opening, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=ANALYZE_SECONDS)
+                    legacy = legacy_head_bpm(librosa, opening, sr)
+                except Exception as exc:
+                    log(f"legacy opening decode unavailable ({type(exc).__name__})")
+            return {"librosa_tempos": {"reason": "recording-too-long",
+                                      **({"legacy_head": legacy} if legacy is not None else {})}}
+        digest = hashlib.sha256()
+        with open(source.src_path, "rb") as audio_file:
+            for chunk in iter(lambda: audio_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=901)
+        duration = len(y) / sr
+        if duration <= 0 or duration > 900:
+            legacy = legacy_head_bpm(librosa, y, sr) if duration > 900 and req.get("include_legacy_fallback") is True else None
+            return {"librosa_tempos": {"reason": "recording-too-long" if duration > 900 else "empty-decode",
+                                      **({"legacy_head": legacy} if legacy is not None else {})}}
+        # A complete response may have an inaccurate MP3 header duration.
+        # Use the actual decoded samples for BPM. Tail placement is checked
+        # separately against this duration below.
+        duration_reconciled = abs(duration - source.duration_s) > 1
+        def local(samples):
+            if len(samples) < sr:
+                return {"raw": None, "candidate": None}
+            tempo, frames, accent = pulse_track(librosa, samples, sr)
+            raw = round(float(np.atleast_1d(tempo)[0]), 1)
+            diagnostics = {}
+            candidate = librosa_local_candidate(raw, frames, sr, diagnostics=diagnostics)
+            return {**diagnostics, "accent": accent, "raw": raw if 30 <= raw <= 300 else None,
+                    "candidate": candidate,
+                    "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
+        head = local(y[:int(ANALYZE_SECONDS * sr)])
+        placement = parse_tail_window(req.get("tail_window"))
+        stale_tail = bool(placement and abs(placement["duration_ms"] / 1000 - duration) > 1)
+        # A stale placement invalidates the Tail window alone. Keep the
+        # independently decoded Head and Track, and never substitute an
+        # unplaced ending for the previously measured musical end.
+        end = 0 if stale_tail else min(duration, placement["end_ms"] / 1000) if placement else duration
+        tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
+        pulse_evidence = None
+        exit_evidence = None
+        if req.get("include_pulse_evidence") is True and sr == 22050:
+            from bpm_pulse import pulse_track_with_bands, pack_bands
+            tempo, frames, accent, bands = pulse_track_with_bands(librosa, y, sr)
+            pulse_evidence = pack_bands(bands, sr)
+            if tail and OUTRO_SECONDS == 20:
+                try:
+                    from bpm_pulse import exit_pulse
+                    stop = round(end * sr)
+                    exit_evidence = exit_pulse(y[max(0, stop - 40 * sr):stop], sr)
+                except Exception as exc:
+                    print(f"Optional exit pulse unavailable: {exc}", file=sys.stderr)
+        else:
+            tempo, frames, accent = pulse_track(librosa, y, sr)
+        beats = librosa.frames_to_time(frames, sr=sr)
+        track = librosa_track_candidate(beats, duration)
+        if duration < 30:
+            track["bpm"] = None
+        legacy_head = legacy_head_bpm(librosa, y, sr) if req.get("include_legacy_fallback") is True and not track["bpm"] else None
+        head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
+        tail = contextual_edge(tail, beats, end - OUTRO_SECONDS, end, track)
+        for edge in (head, tail):
+            if edge and edge.get("candidate") is not None:
+                edge.pop("rejection", None)
+        track["accent"] = accent
+        # Asked is always answered, null when it could not be measured: a missing
+        # answer tells the controller this image predates the check.
+        hybrid_sections = None
+        if req.get("hybrid_sections") is not None:
+            try:
+                from hybrid_sections import section_scores
+                hybrid_sections = section_scores(librosa, y, sr, req["hybrid_sections"], digest.hexdigest())
+            except Exception as exc:
+                log(f"Optional Hybrid sections unavailable ({type(exc).__name__})")
+        return {"librosa_tempos": {
+            **({"hybrid_sections": hybrid_sections} if req.get("hybrid_sections") is not None else {}),
+            **({"legacy_head": legacy_head} if legacy_head is not None else {}),
+            **({"exit_pulse": exit_evidence} if exit_evidence else {}),
+            **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),
+            "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),
+            "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail, "duration_reconciled": duration_reconciled,
+            "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
+                        "tailStart": max(0.0, end - OUTRO_SECONDS), "tailEnd": end},
+            "vanilla_full": float(np.atleast_1d(tempo)[0]), "track": track,
+        }}
+    finally:
+        source.close()
 
 
 def facet_head(y, sr, librosa):
@@ -2964,9 +2992,11 @@ def facet_head(y, sr, librosa):
     bpm = None
     beat_frames = []
     try:
-        tempo, tracked_frames = librosa.beat.beat_track(y=y, sr=sr)
+        tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
         bpm = float(np.atleast_1d(tempo)[0])
-        beat_frames = tracked_frames
+        raw = round(bpm, 1)
+        candidate = librosa_local_candidate(raw, beat_frames, sr)
+        bpm = candidate if candidate is not None else raw
     except Exception as e:  # noqa: BLE001 — tempo/grid are garnish, never a gate
         log(f"main beat tracking failed: {e}")
 
@@ -3853,21 +3883,14 @@ _RESULT_ORDER = (
     "lead_silence_ms", "tail_silence_ms", "tail_start_ms",
     "loudness_lufs", "peak_db",
     "sections", "pace_curve", "beats", "bars", "key_ranges",
-    "outro", "vocal_ranges", "audio_embedding", "stems_cached", "tail_stems_landed",
+    "outro", "vocal_ranges", "audio_embedding",
 )
 
 
 def analyze(
     librosa, url=None, path=None, embed=None, vocal=None, complete=None,
-    stems_dir=None, embedding_only=False, stems_require_marker=False,
-    tail_window=None, stream_url=None, source_size=None,
+    embedding_only=False, tail_window=None, stream_url=None, skip_track_bpm=False,
 ):
-    import numpy as np
-
-    # Asked to check the cache root and it has no marker: no stem writes, and
-    # no stems_cached field, so the controller does not stamp the track as
-    # attempted. The separation itself is then only run if vocal asked for it.
-    stems_dir = stems_dir_to_write(stems_dir, stems_require_marker)
 
     # A controller-provided path is pre-fetched onto the shared volume and
     # owned by the caller; only files fetch_audio downloads here are ours to
@@ -3882,7 +3905,6 @@ def analyze(
     audio_embedding = None
     vocal_ranges = None
     outro = None
-    tail_report = {}
     placement = placed_src = tail_span = None
     try:
         if owned:
@@ -3935,6 +3957,7 @@ def analyze(
             librosa, path, sr=ANALYZE_SR, mono=False, duration=ANALYZE_SECONDS
         )
         y = librosa.to_mono(y_src)
+        track_bpm = None if skip_track_bpm else representative_bpm(librosa, path, complete, duration_s)
         # Outro (tail) features — only meaningful off a complete file; a
         # byte-capped download's "tail" is mid-song. Best-effort like the rest.
         # With an UNKNOWN completeness (old caller) the original path's
@@ -3970,37 +3993,21 @@ def analyze(
         # successful run with no detected vocals emits [] — the distinct "empty"
         # value tells the controller this track WAS analysed (an instrumental),
         # so the backfill scope doesn't keep re-targeting it.
-        # A stems_dir request implies separation even when vocal detection
-        # wasn't asked for — the stem cache and vocal ranges share one
-        # apply_model pass per window. Explicit vocal=False still wins.
-        detector = None if vocal is False else get_vocal_detector(force=vocal is True or bool(stems_dir))
-        stems_cached = None
+        detector = None if vocal is False else get_vocal_detector(force=vocal is True)
         load = _path_loader(librosa, path)
-        # Provenance of the stems this request writes (#2238): the source as
-        # downloaded or handed over, never the fast-decode WAV.
-        stamp = source_stamp(src_path, complete, duration_s, source_size) if stems_dir else None
         if detector is not None:
-            vocal_ranges, stems_cached = demucs_head(
-                detector, load, librosa, stems_dir, stems_require_marker, stamp=stamp
-            )
+            vocal_ranges = demucs_head(detector, load, librosa)
         # Tail vocal activity (feature: vocal-aware transitions) — the outro
         # window gets its own Demucs pass so transitions know whether the
         # ENDING is sung. Gated on the same detector AND a computed outro:
         # outro non-None already proves the file is complete and long enough
         # for a distinct tail (see demucs_tail).
         if detector is not None and outro is not None and "startMs" in outro:
-            stem_size = stamp["file_size"] if stamp else None
             if tail_span:
                 demucs_tail(detector, lambda **kw: placed_src.load_tail(librosa, **kw), librosa,
-                            placement["duration_ms"] / 1000.0, outro, stems_dir, stems_require_marker,
-                            window=tail_span, file_size=stem_size, report=tail_report)
+                            placement["duration_ms"] / 1000.0, outro, window=tail_span)
             else:
-                demucs_tail(detector, load, librosa, duration_s, outro, stems_dir, stems_require_marker,
-                            file_size=stem_size, report=tail_report)
-            # The share went away during the pass: report no stems_cached so
-            # the controller does not stamp a track whose stems are incomplete.
-            if stems_dir and stems_dir_to_write(stems_dir, stems_require_marker) is None:
-                stems_cached = None
+                demucs_tail(detector, load, librosa, duration_s, outro)
     except BaseException:
         _remove_owned_download(owned, src_path)
         raise
@@ -4021,6 +4028,8 @@ def analyze(
             raise RuntimeError("decoded empty audio")
 
         result = facet_head(y, sr, librosa)
+        if track_bpm is not None:
+            result["track_bpm"] = track_bpm
         if result.get("grid_provenance") or (outro and outro.get("gridProvenance")):
             bind_grid_source(result, outro, source_fingerprint(src_path, complete))
     finally:
@@ -4063,17 +4072,6 @@ def analyze(
     # how every downstream consumer knows to behave as today.
     if audio_embedding is not None:
         result["audio_embedding"] = audio_embedding
-    # Stem-cache outcome (only when a stems_dir was requested): True = head
-    # stems written (tail rides along when the outro was computable).
-    if stems_cached is not None:
-        result["stems_cached"] = stems_cached
-        # Whether the tail stems landed, only when the tail was proven (it was
-        # separated): False tells the controller the set is head-only although
-        # it could have had a tail, so it may retry (stem-stamp-policy.ts). A
-        # key of its own: an older analyzer never sends it, so a controller
-        # reading it never mistakes "no tail to cut" for a miss.
-        if "tail_stems_landed" in tail_report:
-            result["tail_stems_landed"] = tail_report["tail_stems_landed"]
     ordered = {k: result[k] for k in _RESULT_ORDER if k in result}
     ordered.update((k, v) for k, v in result.items() if k not in ordered)
     return ordered
@@ -4086,7 +4084,7 @@ def analyze(
 # A request without `facets` keeps analyze()'s flat response, byte for byte.
 # ---------------------------------------------------------------------------
 
-FACET_NAMES = ("head", "loudness", "tail", "clap", "vocal", "stems", "edges")
+FACET_NAMES = ("head", "loudness", "tail", "clap", "vocal", "edges")
 
 
 class FacetRequestError(ValueError):
@@ -4282,22 +4280,8 @@ def _failed(e):
     return {"status": "failed", "reason": error_text(e)[:500]}
 
 
-STEM_WINDOWS = ("head", "tail")
-
-
-def parse_stems_windows(raw):
-    """The windows a `stems` facet request asks to separate (`stems_windows`):
-    a non-empty list drawn from head and tail. Anything else, absent included,
-    is None, which separates both windows as before. Lenient on purpose: a
-    malformed value costs the old behaviour (a head separation the cache may
-    not need), never a refused request."""
-    if not isinstance(raw, list) or not raw or not all(w in STEM_WINDOWS for w in raw):
-        return None
-    return [w for w in STEM_WINDOWS if w in raw]
-
-
-def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=False, stems_require_marker=False,
-                   whole_input=None, tail_window=None, stems_windows=None, source_size=None, stems_device=None):
+def analyze_facets(librosa, source, facets, want_tail_vocals=False, whole_input=None, tail_window=None,
+                   skip_track_bpm=False):
     """Compute exactly `facets` from an opened source. Each facet answers on
     its own: ok + data, unmeasurable + reason (this file can't give it at this
     version), unavailable + reason (this engine can't: no CLAP / no Demucs), or
@@ -4305,16 +4289,11 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     `data` are analyze()'s flat names, so the controller maps them the same way.
 
     Asking for a facet means asking for its model: clap force-loads CLAP and
-    vocal/stems force-load Demucs, whatever the env defaults say; facets not
+    vocal force-loads Demucs, whatever the env defaults say; facets not
     asked for never load a model. `want_tail_vocals` asks a tail measured
-    without the vocal or stems facets to carry the outro's vocal ranges too
+    without the vocal facet to carry the outro's vocal ranges too
     (one Demucs pass over the tail window only), as the flat response does
     when Demucs is loaded; it loads Demucs only when the tail was measured.
-
-    With `stems_require_marker` a stems root without the marker (a share not
-    mounted here) gets no stem writes, and `stems` answers unavailable rather
-    than ok/failed, so the controller leaves the track unstamped; the marker
-    is re-checked before each write, as in analyze().
 
     `whole_input` (a URL or a complete local path, see whole_file_input) is
     what the whole-file facets read: `edges` always, and `loudness`, which is
@@ -4326,25 +4305,14 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     edges) places the tail window, and the Demucs tail with it, so it ends at
     the music instead of the file; edges measured in this same request place
     it too. A placed tail answers `tail_window: "edges"` and takes its
-    trailing-silence fields from the edges.
-
-    `stems_windows` (parse_stems_windows; None = both) names the windows the
-    `stems` facet separates. Pick-time stems asks for the tail alone when the
-    head is already cached (#2253), which saves a Demucs pass over the head.
-    The `vocal` facet still needs the head, so asked for with it the head is
-    separated (its stems written only when asked for). A tail-only answer is
-    ok once the tail stems are written, and carries no `stems_cached` (that
-    key is the head's)."""
+    trailing-silence fields from the edges."""
     out = {}
     wanted = set(facets)
     # A copy that stops short of its container's index gives no window at all.
-    # The stream still answers the whole-file facets, a placed tail and the
-    # tail's own stems.
+    # The stream still answers the whole-file facets and a placed tail.
     unopenable = getattr(source, "unopenable", None)
     if unopenable:
         dead = {"head", "clap", "vocal"} | (set() if whole_input else {"loudness"})
-        if stems_windows is None or "head" in stems_windows:
-            dead.add("stems")
         for name in wanted & dead:
             out[name] = _unmeasurable(unopenable)
         wanted -= dead
@@ -4372,7 +4340,7 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     outro = None
     tail_reason = None
     tail_span = None  # (offset_s, length_s) of a placed window
-    if wanted & {"tail", "vocal", "stems"}:
+    if wanted & {"tail", "vocal"}:
         try:
             window = source.tail(librosa, placement) if placement else source.tail(librosa)
             if isinstance(window, str):
@@ -4395,88 +4363,32 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
                 out["tail"] = _failed(e)
 
     vocal_ranges = None
-    if wanted & {"vocal", "stems"}:
+    if "vocal" in wanted:
         detector = get_vocal_detector(force=True)
         if detector is None:
-            why = _vocal_error or "Demucs not installed (WITH_DEMUCS=0)"
-            for f in ("vocal", "stems"):
-                if f in wanted:
-                    out[f] = _unavailable(why)
+            out["vocal"] = _unavailable(_vocal_error or "Demucs not installed (WITH_DEMUCS=0)")
         else:
             load = lambda **kw: source.load(librosa, **kw)  # noqa: E731
             tail_load = (lambda **kw: source.load_tail(librosa, **kw)) if tail_span else load  # noqa: E731
             tail_dur = placement["duration_ms"] / 1000.0 if tail_span else source.duration_s
-            stem_target = stems_dir if "stems" in wanted else None
-            share_ok = stems_dir_to_write(stem_target, stems_require_marker) is not None
-            if not share_ok:
-                stem_target = None
-            windows = STEM_WINDOWS if stems_windows is None else stems_windows
-            skip_head_stems = "head" not in windows
-            cache_errors = []
-            stems_cached = None
-            # Provenance of the stems written here (#2238, source_stamp).
-            stamp = source_stamp(getattr(source, "src_path", None), getattr(source, "complete", None),
-                                 getattr(source, "duration_s", None), source_size)
-            tail_report = {}
-            if "vocal" in wanted or not skip_head_stems:
-                vocal_ranges, stems_cached = demucs_head(
-                    detector, load, librosa, None if skip_head_stems else stem_target,
-                    stems_require_marker, cache_errors=cache_errors, stamp=stamp, device=stems_device,
-                )
+            vocal_ranges = demucs_head(detector, load, librosa)
             tail_vocals = False
-            if outro is not None and "startMs" in outro and ("tail" in windows or "vocal" in wanted):
-                tail_vocals = demucs_tail(
-                    detector, tail_load, librosa, tail_dur, outro,
-                    stem_target if "tail" in windows else None, stems_require_marker,
-                    cache_errors=cache_errors, window=tail_span,
-                    file_size=stamp["file_size"], report=tail_report, device=stems_device,
-                )
-            if stem_target and stems_dir_to_write(stem_target, stems_require_marker) is None:
-                share_ok = False
-            if "vocal" in wanted:
-                if vocal_ranges is None:
-                    out["vocal"] = _failed("vocal activity failed (see analyzer log)")
-                else:
-                    data = {"vocal_ranges": vocal_ranges}
-                    if tail_vocals:
-                        data["tail_vocal_ranges"] = outro["vocalRanges"]
-                        # Which window they describe: the controller merges
-                        # them only into an outro on the same one.
-                        if tail_span:
-                            data["tail_window"] = "edges"
-                    out["vocal"] = _ok(data)
-            if "stems" in wanted:
-                if not stems_dir:
-                    out["stems"] = _unmeasurable("no-stems-dir")
-                elif not share_ok:
-                    out["stems"] = _unavailable(
-                        f"stems root has no {STEMS_MARKER} marker (share not mounted here?)"
-                    )
-                elif cache_errors:
-                    out["stems"] = _failed(cache_errors[0])
-                elif skip_head_stems:
-                    # Tail alone: ok only once its stems are on the share.
-                    if outro is None or "startMs" not in outro:
-                        out["stems"] = _unmeasurable(tail_reason or "tail-not-measured")
-                    elif not tail_report.get("tail_stems_landed"):
-                        out["stems"] = _failed("tail separation failed (see analyzer log)")
-                    else:
-                        out["stems"] = _ok({"tail_stems": True, "tail_stems_landed": True})
-                elif stems_cached is None:
-                    out["stems"] = _failed("separation failed (see analyzer log)")
-                else:
-                    # tail_stems_landed only when the tail was proven and asked
-                    # for: False = it could have landed and did not, which the
-                    # controller retries (stem-stamp-policy.ts); absent = no
-                    # tail to cut (an unproven tail), nothing to retry.
-                    # tail_stems keeps its old meaning (the tail separated).
-                    data = {"stems_cached": stems_cached, "tail_stems": tail_vocals}
-                    if "tail_stems_landed" in tail_report:
-                        data["tail_stems_landed"] = tail_report["tail_stems_landed"]
-                    out["stems"] = _ok(data)
+            if outro is not None and "startMs" in outro:
+                tail_vocals = demucs_tail(detector, tail_load, librosa, tail_dur, outro, window=tail_span)
+            if vocal_ranges is None:
+                out["vocal"] = _failed("vocal activity failed (see analyzer log)")
+            else:
+                data = {"vocal_ranges": vocal_ranges}
+                if tail_vocals:
+                    data["tail_vocal_ranges"] = outro["vocalRanges"]
+                    # Which window they describe: the controller merges
+                    # them only into an outro on the same one.
+                    if tail_span:
+                        data["tail_window"] = "edges"
+                out["vocal"] = _ok(data)
 
     if "tail" in wanted and want_tail_vocals and outro is not None and "startMs" in outro \
-            and not (wanted & {"vocal", "stems"}):
+            and "vocal" not in wanted:
         detector = get_vocal_detector(force=True)
         if detector is not None:
             if tail_span:
@@ -4505,6 +4417,10 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     if "head" in wanted and "head" not in out:
         try:
             head = facet_head(y, sr, librosa)
+            if isinstance(source, FileSource) and not skip_track_bpm:
+                track_bpm = representative_bpm(librosa, source.path, source.complete, source.duration_s)
+                if track_bpm is not None:
+                    head["track_bpm"] = track_bpm
             # Same preference as analyze(): a measured first vocal range is a
             # truer intro than the energy heuristic.
             if vocal_ranges:
@@ -4537,6 +4453,517 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
         bind_grid_source(head, outro, source_fingerprint(
             getattr(source, "src_path", None), getattr(source, "complete", None)))
     return {name: out[name] for name in FACET_NAMES if name in out}
+
+
+# The half-bar drop. Beat This! often cannot tell beat 1 from beat 3 in the
+# body of a 4/4 track: its downbeats land on two phases two beats apart, so
+# the controller's fit of a whole-track grid (src/music/grid-fit.ts) cannot
+# tell which half is the bar line from the timestamps alone. What tells it is
+# where the track's biggest low-end change (the drop) lands: one or two beats
+# after the model's majority bar line says the bar line is the other half.
+# That is a measurement on the audio, so it is made here, on the grid line the
+# controller fitted (the main segment's anchor, period and last beat index),
+# and only for a grid the controller found in that case: the case and the
+# choice (grid-fit.ts placeHalfBar, a jump of at least 15 dB) stay the
+# controller's, decided in one place. In blind listening tests the drop rule
+# placed the bar line right on 23 of 24 half-bar tracks, then 14 of 15 on a
+# fresh set; the model's majority alone was right on 20 of 24.
+#
+# The detector (drop_beat): a 4th-order Butterworth low-pass, the RMS per beat
+# in dB, the jump between the medians of the HALF_BAR_DROP_WINDOW_BEATS beats
+# after and before each beat at least HALF_BAR_DROP_EDGE_S from both ends of
+# the track, the biggest one refined to the steepest one-beat rise within
+# HALF_BAR_DROP_REFINE_BEATS of it. Filtered in HALF_BAR_DROP_BLOCK_S blocks
+# with HALF_BAR_DROP_MARGIN_S of context each side (the filter's transient is
+# a few ms), so a long mix never holds a whole-track float64 copy.
+HALF_BAR_DROP_LOWPASS_HZ = 150.0
+HALF_BAR_DROP_WINDOW_BEATS = 16
+HALF_BAR_DROP_EDGE_S = 45.0
+HALF_BAR_DROP_REFINE_BEATS = 8
+HALF_BAR_DROP_BLOCK_S = 60.0
+HALF_BAR_DROP_MARGIN_S = 2.0
+# A grid line longer than this many beats is not a song (8 hours at 200 BPM).
+HALF_BAR_DROP_MAX_BEATS = 100_000
+
+
+def beat_low_db(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """The level in dB of `y` low-passed at HALF_BAR_DROP_LOWPASS_HZ (4th-order
+    Butterworth, zero-phase) over each beat window [t_i, t_i+1), the last one
+    a median period long. An empty window (past the audio) reads -120 dB.
+    Filtered in blocks of about `block_s` seconds with HALF_BAR_DROP_MARGIN_S
+    of context each side. Pure: numpy + scipy."""
+    import numpy as np
+    import scipy.signal as ss
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    out = np.full(n, -120.0)
+    if n == 0:
+        return out
+    period = float(np.median(np.diff(t))) if n > 1 else 0.0
+    ends = np.append(t[1:], t[-1] + period)
+    a_idx = np.clip(np.round(t * sr).astype(np.int64), 0, len(y))
+    z_idx = np.clip(np.round(ends * sr).astype(np.int64), 0, len(y))
+    sos = ss.butter(4, HALF_BAR_DROP_LOWPASS_HZ, "lowpass", fs=sr, output="sos")
+    margin = int(HALF_BAR_DROP_MARGIN_S * sr)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and z_idx[j] - a_idx[i] <= block_s * sr:
+            j += 1
+        lo = max(0, int(a_idx[i]) - margin)
+        hi = min(len(y), int(z_idx[j - 1]) + margin)
+        seg = np.asarray(y[lo:hi], dtype=np.float64)
+        if len(seg) > 3 * (2 * len(sos) + 1):
+            x = ss.sosfiltfilt(sos, seg)
+            cs = np.concatenate([[0.0], np.cumsum(x * x)])
+            for q in range(i, j):
+                a, z = int(a_idx[q]) - lo, int(z_idx[q]) - lo
+                if z > a:
+                    out[q] = 10.0 * np.log10((cs[z] - cs[a]) / (z - a) + 1e-12)
+        i = j
+    return out
+
+
+def drop_beat(y, sr, beat_times):
+    """The beat where the track's biggest low-end change lands: (beat index,
+    jump in dB), or (None, None) when no beat has HALF_BAR_DROP_WINDOW_BEATS
+    beats each side and sits more than HALF_BAR_DROP_EDGE_S from both ends.
+    jump(i) = median(dB[i:i+W]) - median(dB[i-W:i]) over beat_low_db; the
+    best i is refined, within HALF_BAR_DROP_REFINE_BEATS, to the beat
+    maximising dB[i] - dB[i-1] (the earliest on a tie). Pure: numpy + scipy."""
+    import numpy as np
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    w = HALF_BAR_DROP_WINDOW_BEATS
+    if n < 2 * w:
+        return None, None
+    dur = len(y) / sr
+    db = beat_low_db(y, sr, t)
+    best, best_jump = None, None
+    for i in range(w, n - w + 1):
+        if t[i] <= HALF_BAR_DROP_EDGE_S or t[i] >= dur - HALF_BAR_DROP_EDGE_S:
+            continue
+        jump = float(np.median(db[i:i + w]) - np.median(db[i - w:i]))
+        if best_jump is None or jump > best_jump:
+            best, best_jump = i, jump
+    if best is None:
+        return None, None
+    lo = max(1, best - HALF_BAR_DROP_REFINE_BEATS)
+    hi = min(n - 1, best + HALF_BAR_DROP_REFINE_BEATS)
+    refined = max(range(lo, hi + 1), key=lambda i: (db[i] - db[i - 1], -i))
+    return int(refined), best_jump
+
+
+def half_bar_drop_line(line):
+    """The grid line of a half_bar_drop request as (anchor_s, period_s,
+    last_k), or raises ValueError: the main segment the controller fitted. Its
+    anchor may sit a hair before 0 (a least-squares line through a beat at
+    0 ms); beat_low_db clips a window to the audio."""
+    if not isinstance(line, dict):
+        raise ValueError("half_bar_drop needs the fitted grid line")
+    anchor, period, last_k = line.get("anchorS"), line.get("periodS"), line.get("lastK")
+    if (not isinstance(anchor, (int, float)) or isinstance(anchor, bool) or not math.isfinite(anchor)
+            or not isinstance(period, (int, float)) or isinstance(period, bool) or not math.isfinite(period)
+            or period <= 0 or type(last_k) is not int or not 0 <= last_k < HALF_BAR_DROP_MAX_BEATS):
+        raise ValueError("half_bar_drop needs a finite anchorS, periodS > 0 and an integer lastK")
+    return float(anchor), float(period), last_k
+
+
+def half_bar_drop(audio, sr, anchor_s, period_s, last_k, kicks=False):
+    """The drop over a fitted grid line (anchor_s + period_s * k, k = 0 ..
+    last_k): {"beatMs": the drop beat's time in ms or None, "jumpDb": the jump
+    in dB, 2 places, or None}. None, None when the line is too short or too
+    close to the ends for a drop; the controller then keeps the bars held.
+    With `kicks`, also "kicks": which of the line's beats carry a kick
+    (beat_kicks), one "1" or "0" per beat."""
+    import numpy as np
+
+    beats = anchor_s + period_s * np.arange(int(last_k) + 1)
+    drop_k, jump = drop_beat(audio, sr, beats)
+    out = {
+        "beatMs": None if drop_k is None else round(float(beats[drop_k]) * 1000),
+        "jumpDb": None if jump is None else round(float(jump), 2),
+    }
+    if kicks:
+        out["kicks"] = "".join("1" if k else "0" for k in beat_kicks(audio, sr, beats))
+    return out
+
+
+# The kicks on a grid line (bars from the kicks). Where the bar line is held
+# only for its downbeat phase (the half-bar case without a clear drop, or
+# downbeats that agree on no phase), the beat the kick comes back on after a
+# break tells beat 1 apart: the controller regroups these per-beat kicks into
+# bars of every phase and scores them (src/music/bar-phase-policy.ts). The
+# measure is the one those rules were calibrated on: per beat, the largest
+# rise of the < KICK_LOWPASS_HZ envelope (4th-order Butterworth low-pass,
+# causal; |x| averaged over KICK_ENVELOPE_S) within KICK_WINDOW_S either side
+# of the beat; a beat carries a kick when that rise reaches KICK_HIT_SHARE of
+# the line's KICK_REF_PERCENTILE-th percentile rise, so the test reads the
+# same on any master. Filtered in HALF_BAR_DROP_BLOCK_S blocks with
+# HALF_BAR_DROP_MARGIN_S of audio before each (the causal filter's start-up).
+KICK_LOWPASS_HZ = 150.0
+KICK_ENVELOPE_S = 0.002
+KICK_WINDOW_S = 0.05
+KICK_HIT_SHARE = 0.3
+KICK_REF_PERCENTILE = 90
+
+
+def beat_kick_rises(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Per beat, the largest rise of the low-passed envelope within
+    KICK_WINDOW_S of it (0.0 when the window runs past the audio). Pure:
+    numpy + scipy."""
+    import numpy as np
+    import scipy.signal as ss
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    out = np.zeros(n)
+    if n == 0:
+        return out
+    sos = ss.butter(4, KICK_LOWPASS_HZ, "lowpass", fs=sr, output="sos")
+    margin = int(HALF_BAR_DROP_MARGIN_S * sr)
+    w = int(KICK_WINDOW_S * sr)
+    n2 = max(1, int(round(KICK_ENVELOPE_S * sr)))
+    centres = [int(v * sr) for v in t]
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and centres[j] - centres[i] <= block_s * sr:
+            j += 1
+        lo = max(0, centres[i] - w - margin)
+        hi = min(len(y), centres[j - 1] + w + margin)
+        if hi > lo:
+            x = ss.sosfilt(sos, np.asarray(y[lo:hi], dtype=np.float64))
+            np.abs(x, out=x)
+            env = ss.oaconvolve(x, np.ones(n2) / n2, mode="same")
+            rise = np.diff(env, prepend=env[0])
+            np.maximum(rise, 0, out=rise)
+            for q in range(i, j):
+                c = centres[q]
+                if c + w < len(y):
+                    out[q] = float(rise[max(0, c - w) - lo:c + w - lo].max())
+        i = j
+    return out
+
+
+def beat_kicks(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Which beats carry a kick (header): a list of booleans, one per beat."""
+    import numpy as np
+
+    rises = beat_kick_rises(y, sr, beat_times, block_s)
+    if len(rises) == 0:
+        return []
+    ref = float(np.percentile(rises, KICK_REF_PERCENTILE))
+    return [bool(h > 0 and h >= KICK_HIT_SHARE * ref) for h in rises]
+
+
+# The per-bar structure: what a listener hears bar by bar, measured on the bar
+# lines the controller trusts (its fit of the whole-track grid, sent in the
+# request as `bar_structure_grid`; this worker never reads the library). The
+# controller's rules (src/music/structure-policy.ts) find the first and last
+# hard kick and the full sections from these arrays. Per bar, levels in dB
+# against the track's own loud bars (the STRUCTURE_REF_PERCENTILE of the bar
+# values), so the thresholds read the same on any master:
+#   kick    the < 100 Hz zero-phase low-passed RMS envelope (30 ms window): its
+#           peak in [beat - 20 ms, beat + 60 ms], the median over the bar's beats;
+#   kicks   beats whose < 150 Hz envelope rise within 50 ms of the grid beat
+#           reaches STRUCTURE_KICK_HIT_SHARE of the track's loud hits;
+#   beatKicks  which of those beats, as a mask (beat j of the bar = bit j);
+#   bass    40-120 Hz mean power between the kicks (beat fraction 0.35-0.85);
+#   mid     250 Hz-4 kHz mean power;  high  > 4 kHz mean power;
+#   level   the whole band's mean power;
+#   melody  how tonal the mids are: the bar's mean, over 4096-sample Hann
+#           frames (hop 2048) centred in it, of -10*log10(spectral flatness) of
+#           the 250 Hz-4 kHz magnitude spectrum. 0 dB = noise-like (or
+#           silence), higher = clearer pitched lines; an absolute figure.
+# Levels are the 0.5 dB step AT OR BELOW the measurement (floor, never round to
+# nearest: a kick at -4.2 dB rounded to -4.0 would pass the -4 dB hard-kick
+# test; on 98 tracks nearest rounding moved the first hard kick on 18), floored
+# at STRUCTURE_FLOOR_DB. Bars run from each grid segment's downbeat phase, a bar
+# the decoded audio does not hold whole is left out, and `runs` ([startMs,
+# barUs, count]) map them to seconds. Audio over STRUCTURE_MAX_SECONDS (DJ
+# sets, live recordings: no transition material) is `too-long`.
+STRUCTURE_VERSION = 1
+STRUCTURE_MAX_SECONDS = 1800.0
+STRUCTURE_FLOOR_DB = -99.0
+STRUCTURE_REF_PERCENTILE = 90
+STRUCTURE_KICK_HIT_SHARE = 0.3
+STRUCTURE_FRAME = 4096
+# The rules read bars of four beats (8-bar phrases, a kick on 3 of the 4
+# beats). A grid of 2 beats a bar is measured in four-beat bars from its own
+# downbeat (the controller holds such bars and sends none today). Any other
+# meter (3, 5, 6, 7) has no four-beat bar to measure: odd-meter.
+STRUCTURE_BEATS_PER_BAR = 4
+STRUCTURE_METERS = (2, 4)
+# A segment whose tempo is off the track's main tempo by more than this is a
+# misreading (a double-time stretch, a chance segment in a breakdown), not a
+# place to count bars: the same band as
+# fitted-grid-policy.ts STEADY_TEMPO_BAND.
+STRUCTURE_TEMPO_BAND = 0.04
+STRUCTURE_HOP = 2048
+
+
+def structure_capable():
+    """numpy + scipy for the filters, ffmpeg for the decode. Never raises:
+    find_spec does on a half-imported module, and this is read for the ready
+    line."""
+    try:
+        return shutil.which("ffmpeg") is not None and all(
+            importlib.util.find_spec(m) is not None for m in ("numpy", "scipy"))
+    except (ImportError, ValueError):
+        return False
+
+
+def _finite_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def parse_structure_grid(raw):
+    """The request's `bar_structure_grid` ({beats_per_bar, decoded_ms, segments:
+    [{anchorMs, periodUs, beats, downbeatMs}]}, the fitted grid's own shape),
+    in seconds; None when malformed."""
+    if not isinstance(raw, dict):
+        return None
+    bpb = raw.get("beats_per_bar")
+    if not isinstance(bpb, int) or isinstance(bpb, bool) or not 2 <= bpb <= 7:
+        return None
+    segs_in = raw.get("segments")
+    if not isinstance(segs_in, list) or not segs_in:
+        return None
+    segs = []
+    for s in segs_in:
+        if not isinstance(s, dict):
+            return None
+        a, p, n, d = s.get("anchorMs"), s.get("periodUs"), s.get("beats"), s.get("downbeatMs")
+        if not (_finite_number(a) and _finite_number(p) and _finite_number(n)) or p <= 0 or n < 2:
+            return None
+        if d is not None and not _finite_number(d):
+            return None
+        segs.append({"anchor_s": a / 1000.0, "period_s": p / 1e6, "beats": int(n),
+                     "downbeat_s": None if d is None else d / 1000.0})
+    dec = raw.get("decoded_ms")
+    return {"beats_per_bar": bpb, "segments": segs, "decoded_s": dec / 1000.0 if _finite_number(dec) and dec > 0 else None}
+
+
+def structure_measure_grid(grid):
+    """The grid the structure is measured on: four-beat bars, and only the
+    segments whose tempo agrees with the track's main tempo (the period
+    covering the most TIME: a double-time misreading holds twice the beats in
+    the same span, so a beat count would elect it) to within
+    STRUCTURE_TEMPO_BAND. None for a meter other than STRUCTURE_METERS."""
+    if grid["beats_per_bar"] not in STRUCTURE_METERS:
+        return None
+    by_period = {}
+    for s in grid["segments"]:
+        by_period[s["period_s"]] = by_period.get(s["period_s"], 0.0) + s["beats"] * s["period_s"]
+    main = max(by_period.items(), key=lambda kv: kv[1])[0]
+    segs = [s for s in grid["segments"] if abs(s["period_s"] - main) <= STRUCTURE_TEMPO_BAND * main]
+    return {**grid, "beats_per_bar": STRUCTURE_BEATS_PER_BAR, "segments": segs}
+
+
+def structure_bars(grid, duration_s):
+    """[(start_s, period_s)] of every bar on the grid the audio holds whole:
+    each segment's downbeat phase, one bar every beats_per_bar beats across the
+    segment (half a beat either side), sorted; a bar that
+    starts inside the previous one (two segments overlapping) is dropped."""
+    bpb = grid["beats_per_bar"]
+    out = []
+    for s in grid["segments"]:
+        if s["downbeat_s"] is None:
+            continue
+        per = s["period_s"]
+        bar = per * bpb
+        lo = s["anchor_s"] - per / 2
+        hi = s["anchor_s"] + (s["beats"] - 1) * per + per / 2
+        j = math.ceil((lo - s["downbeat_s"]) / bar - 1e-9)
+        while True:
+            t = s["downbeat_s"] + j * bar
+            if t > hi:
+                break
+            if t >= 0 and t + bar <= duration_s + 1e-9:
+                out.append((t, per))
+            j += 1
+    out.sort()
+    kept = []
+    for t, per in out:
+        if kept and t < kept[-1][0] + kept[-1][1] * bpb - per / 2:
+            continue
+        kept.append((t, per))
+    return kept
+
+
+def _structure_runs(bars, bpb):
+    runs = []
+    for t, per in bars:
+        bar_us = int(round(per * bpb * 1e6))
+        if runs and runs[-1][1] == bar_us and abs(runs[-1][0] / 1000.0 + runs[-1][2] * bar_us / 1e6 - t) < 0.002:
+            runs[-1][2] += 1
+        else:
+            runs.append([int(round(t * 1000)), bar_us, 1])
+    return runs
+
+
+def _half_db(v):
+    return max(STRUCTURE_FLOOR_DB, math.floor(float(v) * 2 + 1e-9) / 2)
+
+
+def _structure_block(ss, np, seg, sr, a, bars, bpb):
+    """The per-bar sums of one block of bars, from `seg` = the samples from
+    index `a` (the block's bars plus STRUCTURE_MARGIN_S either side). Returns
+    (hits rows, bass, mid, high, level, kick) for `bars`, unreferenced."""
+    beat_idx = [[int((t + j * per) * sr) - a for j in range(bpb)] for t, per in bars]
+    spans = [(int(t * sr) - a, int((t + bpb * per) * sr) - a) for t, per in bars]
+
+    def butter(kind, f):
+        return ss.butter(4, f, kind, fs=sr, output="sos")
+
+    # Kick hits: the rise of the < 150 Hz envelope (2 ms mean of |x|) near
+    # each grid beat.
+    lo = ss.sosfilt(butter("lowpass", 150), seg)
+    np.abs(lo, out=lo)
+    n2 = max(1, int(round(0.002 * sr)))
+    env = ss.oaconvolve(lo, np.ones(n2) / n2, mode="same")
+    del lo
+    rise = np.diff(env, prepend=env[0])
+    del env
+    np.maximum(rise, 0, out=rise)
+    w = int(0.05 * sr)
+    hits = [[float(rise[max(0, c - w):c + w].max()) if c + w < len(rise) else 0.0 for c in row] for row in beat_idx]
+    del rise
+
+    # Bass between the kicks, per beat, then the bar's mean.
+    ba = ss.sosfilt(butter("bandpass", [40, 120]), seg)
+    ba *= ba
+    bass = []
+    for (t, per), (i0, _) in zip(bars, spans):
+        vals = []
+        for j in range(bpb):
+            s0, s1 = int((t + (j + 0.35) * per) * sr) - a, int((t + (j + 0.85) * per) * sr) - a
+            vals.append(float(ba[s0:s1].mean()) if s1 > s0 else 0.0)
+        bass.append(float(np.mean(vals)))
+    del ba
+
+    def bar_power(x):
+        x *= x
+        return [float(x[i0:i1].mean()) for i0, i1 in spans]
+
+    mid = bar_power(ss.sosfilt(butter("bandpass", [250, 4000]), seg))
+    high = bar_power(ss.sosfilt(butter("highpass", 4000), seg))
+    level = bar_power(seg.astype(np.float64))
+
+    # Kick level: < 100 Hz zero-phase low-pass, 30 ms RMS
+    # envelope, its peak in [beat - 20 ms, beat + 60 ms], the bar's median.
+    lo = ss.sosfiltfilt(butter("lowpass", 100), seg)
+    lo *= lo
+    n30 = int(0.03 * sr)
+    env = ss.oaconvolve(lo, np.ones(n30) / n30, mode="same")
+    del lo
+    np.maximum(env, 0, out=env)
+    np.sqrt(env, out=env)
+    w = int(0.06 * sr)
+    kick = [float(np.median([env[max(0, c - w // 3):c + w].max() if c + w < len(env) else 0.0 for c in row]))
+            for row in beat_idx]
+    return hits, bass, mid, high, level, kick
+
+
+# The filters run over blocks of about STRUCTURE_BLOCK_S of bars with
+# STRUCTURE_MARGIN_S of audio either side, never over the whole track at once:
+# a 30-minute file then needs the decode plus a few blocks' worth of float64,
+# not several float64 copies of the whole file (~1.7 GB measured). The margin
+# holds every filter's start-up and the zero-phase pass's edge: at 2 s the
+# 40-120 Hz band has rung down by far more than the 0.5 dB rounding, so each
+# bar reads as it does on the whole-track filter.
+STRUCTURE_BLOCK_S = 60.0
+STRUCTURE_MARGIN_S = 2.0
+
+
+def measure_structure(y, sr, grid):
+    """The `structure` data of mono samples `y` at `sr` on `grid`
+    (parse_structure_grid), or None when the audio holds no bar of it. Pure:
+    numpy + scipy only."""
+    import numpy as np
+    import scipy.signal as ss
+
+    y = np.asarray(y, dtype=np.float32)
+    duration_s = len(y) / sr
+    bars = structure_bars(grid, duration_s)
+    if not bars:
+        return None
+    bpb = grid["beats_per_bar"]
+    nb = len(bars)
+    hits, bass, mid, high, level, kick = [], [], [], [], [], []
+    i = 0
+    while i < nb:
+        g0 = bars[i][0]
+        j = i + 1
+        while j < nb and bars[j][0] + bars[j][1] * bpb - g0 <= STRUCTURE_BLOCK_S:
+            j += 1
+        g1 = bars[j - 1][0] + bars[j - 1][1] * bpb
+        a = max(0, int((g0 - STRUCTURE_MARGIN_S) * sr))
+        z = min(len(y), int((g1 + STRUCTURE_MARGIN_S) * sr) + 1)
+        parts = _structure_block(ss, np, y[a:z], sr, a, bars[i:j], bpb)
+        for acc, part in zip((hits, bass, mid, high, level, kick), parts):
+            acc.extend(part)
+        i = j
+    hits = np.asarray(hits, dtype=np.float64)
+
+    # Melody: -10*log10(spectral flatness) of the 250 Hz-4 kHz magnitudes.
+    n = STRUCTURE_FRAME
+    hann = np.hanning(n).astype(np.float32)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    band = (freqs >= 250) & (freqs <= 4000)
+    starts = np.arange(0, max(0, len(y) - n + 1), STRUCTURE_HOP)
+    tonal = np.zeros(len(starts))
+    for k in range(0, len(starts), 256):
+        idx = starts[k:k + 256]
+        frames = np.stack([y[s:s + n] for s in idx]) * hann
+        mag = np.abs(np.fft.rfft(frames, axis=1))[:, band].astype(np.float64) + 1e-10
+        flat = np.exp(np.mean(np.log(mag), axis=1)) / np.mean(mag, axis=1)
+        tonal[k:k + len(idx)] = -10.0 * np.log10(np.clip(flat, 1e-12, 1.0))
+    centres = (starts + n / 2) / sr
+    melody = np.zeros(nb)
+    for i, (t, per) in enumerate(bars):
+        a, z = np.searchsorted(centres, [t, t + bpb * per])
+        melody[i] = float(tonal[a:z].mean()) if z > a else 0.0
+
+    def pct(x):
+        return float(np.percentile(x, STRUCTURE_REF_PERCENTILE)) if len(x) else 0.0
+
+    def power_db(x):
+        ref = max(pct(x), 1e-12)
+        return [_half_db(10 * math.log10(max(v, 1e-12) / ref)) for v in x]
+
+    ref_hit = pct(hits.ravel())
+    beat_kicks = [int(sum(1 << j for j, h in enumerate(row) if h > 0 and h >= STRUCTURE_KICK_HIT_SHARE * ref_hit))
+                  for row in hits]
+    kicks = [bin(m).count("1") for m in beat_kicks]
+    ref_kick = max(pct(kick), 1e-9)
+    return {
+        "structure_version": STRUCTURE_VERSION,
+        "runs": _structure_runs(bars, bpb),
+        "kick": [_half_db(20 * math.log10(max(v, 1e-9) / ref_kick)) for v in kick],
+        "kicks": kicks,
+        "beatKicks": beat_kicks,
+        "bass": power_db(bass),
+        "mid": power_db(mid),
+        "high": power_db(high),
+        "level": power_db(level),
+        "melody": [max(0.0, round(float(v) * 2) / 2) for v in melody],
+        "decoded_ms": int(round(duration_s * 1000)),
+    }
+
+
+def bar_structure_refusal(raw_grid):
+    """Why no bar can be measured on the request's grid, read before the
+    recording is even fetched: no-grid, too-long or odd-meter, or None."""
+    grid = parse_structure_grid(raw_grid)
+    if grid is None:
+        return "no-grid"
+    if grid["decoded_s"] is not None and grid["decoded_s"] > STRUCTURE_MAX_SECONDS:
+        return "too-long"
+    return "odd-meter" if structure_measure_grid(grid) is None else None
 
 
 def track_whole_grid(cpu_tracker, audio, librosa, device):
@@ -4574,6 +5001,47 @@ def whole_grid_model_refusal(tracker):
     return "A supported Beat This model is unavailable"
 
 
+# How close to the end a decode error may sit and still be ignored.
+GRID_TRAILING_ERROR_S = 1.0
+
+
+def decode_for_grid(path, sr):
+    """The whole recording as mono f32le PCM, for a beat grid.
+
+    Strict first: ffmpeg skips a frame it cannot decode, and every beat after
+    the gap would then sit early against what airs. But -xerror also stops on
+    bytes that hold no music, such as a lyrics tag after an MP3's last frame or
+    an ID3v1 tag on a FLAC, and files like that play normally (#2567). So a
+    decode that stopped is run again without it, and kept only when the first
+    error lay in the last GRID_TRAILING_ERROR_S. Real damage that late can still
+    shift the last beats by the audio it lost; no beat before it moves."""
+    deadline = time.monotonic() + WHOLE_FILE_TIMEOUT_S
+
+    def run(*flags):
+        return subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", *flags, "-i", path, "-map", "0:a:0",
+             "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1"],
+            capture_output=True, timeout=max(1.0, deadline - time.monotonic()),
+        )
+
+    strict = run("-xerror")
+    if strict.returncode == 0:
+        return strict.stdout
+    reason = ffmpeg_failure_reason(strict.stderr.decode("utf-8", "replace"))
+    failure = f"ffmpeg could not decode the recording (exit {strict.returncode}): {reason}"
+    # Nothing decoded, or ffmpeg was killed: a second run has nothing to add.
+    if strict.returncode < 0 or not strict.stdout:
+        raise RuntimeError(failure)
+    good_s = len(strict.stdout) / 4 / sr
+    del strict  # about 320 MB an hour of audio, so never held beside the second decode
+    lenient = run()
+    if lenient.returncode != 0:
+        raise RuntimeError(failure)
+    if len(lenient.stdout) / 4 / sr - good_s > GRID_TRAILING_ERROR_S:
+        raise RuntimeError(f"the recording is damaged {good_s:.0f}s in: {reason}")
+    return lenient.stdout
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
@@ -4582,6 +5050,10 @@ def whole_beat_grid_facet(librosa, req, name):
     device = req.get("beat_grid_device", "cpu")
     if device not in ("auto", "cpu", "gpu"):
         return _failed("beat_grid_device must be auto, cpu or gpu")
+    if name == "bar_structure":
+        refusal = bar_structure_refusal(req.get("bar_structure_grid"))
+        if refusal:
+            return _unmeasurable(refusal)
     owned = False
     path = None
     started = time.monotonic()
@@ -4608,6 +5080,17 @@ def whole_beat_grid_facet(librosa, req, name):
                 return _failed("Stem Beats requires a recording of at most 20 minutes")
             tracker = None
             model = None
+        if name == "half_bar_drop":
+            # A drop for a grid already measured: the stored beats stay as they
+            # are and Beat This never runs; only the audio is read again.
+            line = req.get("half_bar_drop_line")
+            if not isinstance(line, dict) or line.get("source") != source:
+                return _failed("the half-bar drop requires a source-matched grid line")
+            line = half_bar_drop_line(line)
+            tracker = None
+            model = None
+        if name == "bar_structure" and req["bar_structure_grid"].get("source") != source:
+            return _failed("the bar structure requires a source-matched grid")
         if name == "beat_grid":
             tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
             # Only a current register entry measures (beat_this_grid.MODEL_REGISTER):
@@ -4619,12 +5102,7 @@ def whole_beat_grid_facet(librosa, req, name):
         import numpy as np
 
         decode_started = time.monotonic()
-        pcm = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
-             "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"],
-            capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S,
-        ).stdout
-        audio = np.frombuffer(pcm, dtype="<f4")
+        audio = np.frombuffer(decode_for_grid(path, BT_SR), dtype="<f4")
         duration_s = len(audio) / BT_SR
         duration_ms = round(duration_s * 1000)
         if duration_ms <= 0 or not np.all(np.isfinite(audio)):
@@ -4634,10 +5112,22 @@ def whole_beat_grid_facet(librosa, req, name):
         if name == "stem_beats_cues":
             from stem_beats_cues import cues_from_whole_grid
 
-            cues = cues_from_whole_grid(grid, source, audio, BT_SR)
+            cues = cues_from_whole_grid(grid, source, audio, BT_SR, with_evidence=True)
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
+        if name == "half_bar_drop":
+            drop = half_bar_drop(audio, BT_SR, *line, kicks=req.get("half_bar_drop_kicks") is True)
+            if not owned and source != source_fingerprint(path, True):
+                return _failed("recording changed during the drop measurement")
+            return _ok({"half_bar_drop": drop})
+        if name == "bar_structure":
+            if duration_s > STRUCTURE_MAX_SECONDS:
+                return _unmeasurable("too-long")
+            bars = measure_structure(audio, BT_SR, structure_measure_grid(parse_structure_grid(req["bar_structure_grid"])))
+            if not owned and source != source_fingerprint(path, True):
+                return _failed("recording changed during the bar structure measurement")
+            return _unmeasurable("no-bars") if bars is None else _ok({"bar_structure": bars})
 
         grid_started = time.monotonic()
         beats, downbeats, measured_device, fallback_reason = track_whole_grid(tracker, audio, librosa, device)
@@ -4803,13 +5293,13 @@ def analyze_facet_request(librosa, req):
     failures fail the request; window failures stay inside their facets."""
     requested = req.get("facets")
     stems_device = req.get("stems_device")
-    if stems_device is not None and (stems_device != "cpu" or requested not in (["stems"], ["stem_beats_window"])):
-        raise FacetRequestError("CPU stem extraction is only supported on stem-only requests")
+    if stems_device is not None and (stems_device != "cpu" or requested != ["stem_beats_window"]):
+        raise FacetRequestError("CPU stem extraction is only supported on stem window requests")
     if requested == ["stem_beats_audition"]:
         return {"facets": {"stem_beats_audition": stem_beats_audition_facet(req)}}
     if requested == ["stem_beats_window"]:
         return {"facets": {"stem_beats_window": stem_beats_window_facet(librosa, req)}}
-    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]):
+    if requested in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["half_bar_drop"], ["bar_structure"]):
         name = requested[0]
         return {"facets": {name: whole_beat_grid_facet(librosa, req, name)}}
     facets = parse_facets(requested)
@@ -4832,14 +5322,11 @@ def analyze_facet_request(librosa, req):
     try:
         source.open(librosa)
         result = analyze_facets(
-            librosa, source, facets, stems_dir=req.get("stems_dir"),
+            librosa, source, facets,
             want_tail_vocals=req.get("tail_vocals") is True,
-            stems_require_marker=req.get("stems_require_marker") is True,
             whole_input=whole_input,
             tail_window=req.get("tail_window"),
-            stems_windows=parse_stems_windows(req.get("stems_windows")),
-            stems_device=stems_device,
-            source_size=req.get("source_size"),
+            skip_track_bpm=req.get("skip_track_bpm") is True,
         )
         return {"facets": result, "source": source.describe()}
     finally:
@@ -4964,6 +5451,9 @@ def main():
         # (tail v3). Older workers never emit the key; the controller re-plans
         # a placed tail stored without a curve only on `=== true`.
         "tail_loudness_curve_capable": tail_loudness_curve_capable(),
+        # The `bar_structure` request. Older workers never emit the key; the
+        # controller asks only on `=== true`.
+        "bar_structure_capable": structure_capable(),
     }
     # Which tracker draws the bar grid, present only when one is configured
     # AND loaded, so a default worker's ready line is byte-identical. Nothing
@@ -5018,6 +5508,16 @@ def main():
         try:
             import librosa
 
+            if req.get("score_librosa_pulse") is True:
+                from bpm_pulse import score_pulse
+                emit({"id": rid, "ok": True, "pulse_score": score_pulse(
+                    req.get("pulse_evidence"), req.get("pulse_context") or {})})
+                continue
+
+            if req.get("compare_librosa_tempos") is True:
+                emit({"id": rid, "ok": True, **compare_librosa_tempos(librosa, req)})
+                continue
+
             # No unconditional clock stamp here: this is the general request
             # path and a lean bpm/key pass must NOT keep CLAP/Demucs pinned
             # (#1204). The heavy clock is stamped inside get_embedder /
@@ -5036,11 +5536,10 @@ def main():
                     result = analyze(
                         librosa, url=url, path=path,
                         embed=req.get("embed"), vocal=req.get("vocal"),
-                        complete=req.get("complete"), stems_dir=req.get("stems_dir"),
+                        complete=req.get("complete"),
                         embedding_only=req.get("embedding_only") is True,
-                        stems_require_marker=req.get("stems_require_marker") is True,
                         tail_window=req.get("tail_window"), stream_url=req.get("stream_url"),
-                        source_size=req.get("source_size"),
+                        skip_track_bpm=req.get("skip_track_bpm") is True,
                     )
                     # If a getter stamped the clock, this request DID use a model —
                     # re-stamp so the countdown starts from the end of the work, not

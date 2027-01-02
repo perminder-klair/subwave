@@ -38,6 +38,11 @@ export function steeredShow<T extends Record<string, any>>(show: T | null | unde
     energies: [],
     vocals: '',
     filtersStrict: false,
+    // The steered playlist is the operator's own choice, so DJ Hot Mix (the
+    // tempo window and the seam planner, music/hot-mix-policy.ts) stands aside
+    // like the music filters above. Requests still follow the show on air
+    // (util/requests-open.ts reads resolveActiveShow).
+    hotMix: null,
   };
 }
 

@@ -24,8 +24,7 @@ export const DEMO_MODES: { id: DemoMode; name: string; what: string; listen: str
   },
 ];
 
-/** The ways worth showing. Stem mixes leave Stem Beats out for now (controller
- *  settings/stem-mixes.ts), so it is offered only where the station uses it. */
+/** The ways worth showing: Stem Beats only where the station uses it. */
 export const demoWays = (status: Partial<Record<DemoMode, 'on' | 'off'>>) =>
   DEMO_MODES.filter(m => m.id !== 'stem-beats' || status['stem-beats'] === 'on');
 

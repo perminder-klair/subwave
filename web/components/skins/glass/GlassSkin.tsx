@@ -438,12 +438,15 @@ export default function GlassSkin(_props: SkinProps) {
           styles.chrome, dive && styles.away,
         )}
       >
-        {glass ? (
+        {/* The glass badge's words never stop, and while they run the engine draws
+            every frame. So it is glass only while the station plays here, when the
+            lens is moving too; at rest it is this pill, the same size. */}
+        {glass && playing ? (
           <GlassBadge className="shrink-0 bg-[var(--accent)] text-[var(--on-accent)]">
-            {offline ? 'Off' : 'Live'}
+            Live
           </GlassBadge>
         ) : (
-          <span className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--on-accent)]">
+          <span className="inline-flex h-[22px] w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-xs leading-none font-semibold tracking-[-0.01em] text-[var(--on-accent)]">
             {offline ? 'Off' : 'Live'}
           </span>
         )}

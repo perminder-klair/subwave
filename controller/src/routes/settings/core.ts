@@ -537,5 +537,7 @@ router.post('/settings/navidrome/test', requireAdmin, async (req, res) => {
   if (!url || !user || !pass) {
     return res.json({ ok: false, error: 'url, user, and pass are required' });
   }
-  res.json(await subsonic.pingWith({ url, user, pass, client: 'sub-wave-admin' }));
+  const target = { url, user, pass, client: 'sub-wave-admin' };
+  const ping = await subsonic.pingWith(target);
+  res.json(ping.ok ? { ...ping, ...(await subsonic.libraryWith(target)) } : ping);
 });

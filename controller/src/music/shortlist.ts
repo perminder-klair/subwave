@@ -7,6 +7,9 @@ import { PICKER_TOOL_TIMEOUT_MS } from '../llm/internal/tools/picker/defs.js';
 import { buildPickerTools, type PickerScope } from '../llm/tools.js';
 import { SHORTLIST_PASSES_BOUNDS, SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import * as library from './library.js';
+import { chooseOnHotMix, type HotMixFacts } from './hot-mix-facts.js';
+import { chooseSyncedFirst } from './hot-mix-policy.js';
+import { preferPhraseReady } from './phrase-ready-policy.js';
 import { mixCompat, type Analysis } from './mix.js';
 import { artistCreditsOverlap, artistRootKey, creditInRoots, filterPickerCandidates } from './recency.js';
 import { type YearRange, hasEraBound } from './show-filter.js';
@@ -48,6 +51,7 @@ export type ShortlistPlanningContext = {
   // the expected predecessor's measured analysis. Orders the finished
   // shortlist (orderByTransitionFit); absent, the plan's order stands.
   transitionTarget?: Analysis | null;
+  programmeTarget?: boolean;
   // queue.neighbourArtistRoots(artistVarietyWindow): the acts just played or
   // already queued. Absent (a prepared episode, the Discovery Bench), the
   // list is offered without spacing.
@@ -355,7 +359,13 @@ export async function executeShortlistPlan(
 // Native entry point: build the same source-owned registry the agent used,
 // plan only from sources it actually exposed, then reuse the shared filtered
 // accumulator for execution. No LLM calls, choice, or queue writes occur here.
-export async function buildShortlist(context: ShortlistPlanningContext, offers: CandidateOffers = shortlistOffers): Promise<ShortlistResult> {
+// `limits` is for a caller with someone waiting on the answer: a shorter
+// deadline per source, and a signal that ends the run with what it has found.
+export async function buildShortlist(
+  context: ShortlistPlanningContext,
+  offers: CandidateOffers = shortlistOffers,
+  limits: { sourceTimeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<ShortlistResult> {
   const { tools, seen } = buildPickerTools(context.scope);
   const plan = planShortlistSources(context, new Set(Object.keys(tools)));
   const topUps: ShortlistSourceCall[] = ['starredSongs', 'randomSongs']
@@ -367,12 +377,32 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     avoidArtist: shortlistAvoidArtist(context),
     recentArtistRoots: context.scope.episodeSource ? undefined : context.recentArtistRoots,
     offers,
+    ...limits,
   });
-  if (!context.transitionTarget) return result;
-  return {
-    ...result,
-    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.bpmKeyFor(candidate), offers),
+  const bars = context.scope.phraseReadyBars ?? null;
+  const hotMix = !!context.scope.tempoWindow;
+  const target = context.transitionTarget;
+  if (!target && bars == null && !hotMix) return result;
+  const order = (facts: HotMixFacts | null) => {
+    // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
+    const fit = target ? orderByTransitionFit(result.candidates, target, (candidate) => {
+      const analysis = library.bpmKeyFor(candidate, context.programmeTarget ? 'track' : 'head');
+      return hotMix ? { ...analysis, bpm: facts!.tempoOf(candidate) } : analysis;
+    }, offers) : result.candidates;
+    // Then, with the show's phrase-ready preference, the tracks a phrase mix
+    // can place first, each tier in fit order (music/phrase-ready-policy.ts).
+    const ordered = bars == null ? fit : preferPhraseReady(fit, facts!.tierOf);
+    // A source that ran before any matchable track was found may have offered
+    // tracks with unsure bars: they go once there is another to offer.
+    const keep = (list: typeof ordered) => list;
+    return hotMix ? chooseSyncedFirst(ordered, facts!.syncedOf, keep, keep) : ordered;
   };
+  // An order, not a filter: one whose facts were still changing is kept. The
+  // head of the list is what the order is for, so that is what is checked.
+  const candidates = hotMix || bars != null
+    ? await chooseOnHotMix(result.candidates, { tempo: hotMix, bars }, order, list => list.slice(0, 8), list => list)
+    : order(null);
+  return { ...result, candidates };
 }
 
 // How many sources journeyCompanions runs: what the Shortlist's default plan

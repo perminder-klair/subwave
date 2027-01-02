@@ -73,7 +73,7 @@ test('a grounded skill must observe usable data before it may return dialogue', 
   const result = await runCohostedCapability({
     capability, host, guests, context: {}, situation: 'The current moment.', segmentState: {}, forced: true,
     runAgent: async (args: any) => {
-      await args.tools.skill_case_discussion.execute({ query: 'historical murder case' });
+      await args.buildTools().tools.skill_case_discussion.execute({ query: 'historical murder case' });
       return { object: full, steps: 1, toolCalls: [] };
     },
   });
@@ -89,7 +89,7 @@ test('unavailable or failed grounded data stands down before any dialogue can ai
     const result = await runCohostedCapability({
       capability, host, guests, context: {}, situation: 'The current moment.', segmentState: {}, forced: true,
       runAgent: async (args: any) => {
-        await args.tools.skill_case_discussion.execute({});
+        await args.buildTools().tools.skill_case_discussion.execute({});
         return { object: full, steps: 1, toolCalls: [] };
       },
     });

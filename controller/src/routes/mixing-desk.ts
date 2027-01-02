@@ -1,6 +1,5 @@
 import { claimStemCacheGate } from '../music/stem-cache-gate.js';
 import { Router } from 'express';
-import { createReadStream } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
@@ -18,13 +17,12 @@ import { detailedTrackPeaks, MAX_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
-import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
+import { cachedStemBeatsCues, cachedWholeBeatGrid, cachedWholeBeatGridEvidence } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { newStyleTempoMatchEnabled, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
+import { regularStemBlendsEnabled, stemBeatsEnabled, stemMixesOn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
-import * as mix from '../music/mix.js';
-import { planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
+import { blendOutro, planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
 
 const RATE = 8_000;
 const BIN_SAMPLES = 800;
@@ -97,19 +95,19 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
 }
 
 // A track's own edges, as the desk header and the queue rows both judge them:
-// whether its head and its tail hold a grid a stem window can use. New Style
-// reads the whole-track grid, Legacy the analysis bars. Also hands back what
-// it read, for a caller that goes on to judge a pair.
+// whether its head and its tail hold a grid a stem window can use. Stem mixes
+// read the whole-track grid; with them off it is the analysis bars. Also hands
+// back what it read, for a caller that goes on to judge a pair.
 function trackEdgeReadiness(id: string) {
   const grid = cachedWholeBeatGrid(id);
   const track = libraryDb.getTrack(id);
-  const outro = track ? library.get(id)?.outro ?? track.outro : null;
-  const newStyle = regularStemWorkingMode();
-  const headGrid = newStyle ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
-  const tailGrid = newStyle
+  const outro = track ? blendOutro(track.outro, library.get(id)?.outro) : null;
+  const stemMixes = stemMixesOn();
+  const headGrid = stemMixes ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
+  const tailGrid = stemMixes
     ? !!grid && !!outro && medianGridBpm(grid.beatsMs, outro.startMs, 'tail') != null
     : !!outro?.bars?.length;
-  return { grid, track, outro, newStyle, headGrid, tailGrid };
+  return { grid, track, outro, headGrid, tailGrid };
 }
 
 // Whether a track's prepared Stem Beats cues on one side hold a usable cue:
@@ -136,7 +134,7 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
   const incomingCue = cueReadiness(nextId, 'incoming');
   const outgoingCue = cueReadiness(currentId, 'outgoing');
   const {
-    grid: currentGrid, track: currentTrack, outro, newStyle,
+    grid: currentGrid, track: currentTrack, outro,
     headGrid: currentHeadGrid, tailGrid: currentTailGrid,
   } = trackEdgeReadiness(currentId);
   if (!nextId || !currentTrack) return {
@@ -149,11 +147,8 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
   let regularSuitable = false;
   if (regularStemBlendsEnabled() && incomingTrack
       && settings.getEffectivePersona()?.djMode) {
-    regularSuitable = newStyle
-      ? !!(currentGrid && incomingGrid && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid,
-        null, newStyleTempoMatchEnabled()))
-      : !!(outro?.bars?.length && incomingTrack.bars?.length
-        && mix.bpmCompat(outro.bpm ?? currentTrack.bpm, incomingTrack.bpm) >= 0.7);
+    regularSuitable = !!(currentGrid && incomingGrid
+      && planRegularStemBlend({ ...currentTrack, outro }, incomingTrack, currentGrid, incomingGrid));
   }
   let beatsSuitable = false;
   if (stemBeatsEnabled()
@@ -457,16 +452,21 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
   const pairTiming = transitionTimingFor(id, listenerDelayMs);
   const { beatsPlayback, preview, regular, ...transitionInfo } = pairTiming ?? {};
   const transition = pairTiming ? transitionInfo : null;
-  const timing = beatsPlayback?.timing;
+  // Drawn as rendered: a render that handed over early says when (stem-beats.ts).
+  const planned = beatsPlayback?.timing;
+  const timing = planned && beatsPlayback.handoverSec !== undefined
+    ? { ...planned, handoverFrame: Math.round(beatsPlayback.handoverSec * planned.sampleRate) } : planned;
   const incomingAtSec = timing ? timing.incomingEntryFrame / timing.sampleRate
-    : regular ? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
+    : regular ? regular.handover?.lineEndsSec ?? 0 : pairTiming ? Math.max(0, pairTiming.clipSec - pairTiming.leadSec) : 0;
   const stemTransition = pairTiming ? {
     ...transitionInfo,
     durationSec: pairTiming.clipSec,
     incomingAtSec,
-    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate : pairTiming.clipSec,
+    outgoingUntilSec: timing ? timing.outgoingEndFrame / timing.sampleRate
+      : regular?.handover?.arrivesSec ?? pairTiming.clipSec,
     ...(pairTiming.clipAiredAt ? { incomingAiredAt: new Date(Date.parse(pairTiming.clipAiredAt) + incomingAtSec * 1000).toISOString() } : {}),
-    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb } : {}),
+    ...(beatsPlayback ? { timing, mixStyle: beatsPlayback.style, brightness: beatsPlayback.brightness, gainsDb: beatsPlayback.gainsDb,
+      ...(beatsPlayback.vocalSwapSec === undefined ? {} : { vocalSwapSec: beatsPlayback.vocalSwapSec }) } : {}),
     ...(regular ? { regular, gainsDb: regular.gainsDb } : {}),
     ...(preview ? { sources: {
       outgoing: { startSec: preview.outgoing.startSample / preview.outgoing.sampleRate,
@@ -528,21 +528,6 @@ router.get('/now-playing/queue-status', requireAdmin, (_req, res) => {
   res.set('Cache-Control', 'no-store').json(safe);
 });
 
-router.get('/now-playing/stem-beats-preview', requireAdmin, async (req, res) => {
-  const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
-  const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
-  const role = req.query.role;
-  const stem = typeof req.query.stem === 'string' ? req.query.stem : '';
-  if (!outgoingId || !incomingId || (role !== 'outgoing' && role !== 'incoming')
-      || !['drums', 'bass', 'other', 'vocals'].includes(stem)) {
-    return res.status(400).json({ error: 'Choose a track pair, stem, and transition side.' });
-  }
-  const file = await extractedStemPreviewFile(outgoingId, incomingId, role, stem as PreviewStem, 'stem-beats');
-  if (!file) return res.status(404).json({ error: 'This Stem Beats preview is no longer available.' });
-  res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'audio/flac' });
-  await pipeline(createReadStream(file), res).catch(() => { if (!res.destroyed) res.destroy(); });
-});
-
 router.get('/now-playing/stem-beats-preview-peaks', requireAdmin, async (req, res) => {
   const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
   const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
@@ -561,27 +546,6 @@ router.get('/now-playing/stem-beats-preview-peaks', requireAdmin, async (req, re
     if (!controller.signal.aborted) res.set('Cache-Control', 'no-store').json(peaks);
   } catch {
     if (!controller.signal.aborted) res.status(503).json({ error: 'Could not prepare the stem waveform.' });
-  }
-});
-
-router.get('/now-playing/stem-blend-preview', requireAdmin, async (req, res) => {
-  const outgoingId = typeof req.query.outgoingId === 'string' ? req.query.outgoingId : '';
-  const incomingId = typeof req.query.incomingId === 'string' ? req.query.incomingId : '';
-  const role = req.query.role;
-  const stem = typeof req.query.stem === 'string' ? req.query.stem : '';
-  if (!outgoingId || !incomingId || (role !== 'outgoing' && role !== 'incoming')
-      || !['drums', 'bass', 'other', 'vocals'].includes(stem)) {
-    return res.status(400).json({ error: 'Choose a track pair, stem, and transition side.' });
-  }
-  const release = claimStemCacheGate();
-  if (!release) return res.status(503).json({ error: 'Stem cache cleanup is running.' });
-  try {
-    const file = await stemBlendPreviewFile(outgoingId, incomingId, role, stem as PreviewStem);
-    if (!file) return res.status(404).json({ error: 'The source stem is no longer available for this blend.' });
-    res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'audio/flac' });
-    await pipeline(createReadStream(file), res).catch(() => { if (!res.destroyed) res.destroy(); });
-  } finally {
-    release();
   }
 });
 
@@ -610,6 +574,24 @@ router.get('/now-playing/stem-blend-preview-peaks', requireAdmin, async (req, re
   } finally {
     release();
   }
+});
+
+// Grid preparation can finish after the waveform has been loaded. This small
+// read lets the desk follow the saved revision without decoding audio again. A
+// known revision is answered `unchanged` only after the full read, so a grid the
+// mixer has stopped accepting leaves the desk too.
+router.get('/now-playing/beat-grid', requireAdmin, (req, res) => {
+  const id = typeof req.query.id === 'string' ? req.query.id : '';
+  if (!id || !visibleTrack(id)) return res.status(404).json({ error: 'Track is not on the desk.' });
+  res.set('Cache-Control', 'no-store');
+  const evidence = cachedWholeBeatGridEvidence(id);
+  const revision = evidence?.revision ?? null;
+  if (revision && req.query.revision === revision) return res.json({ revision, unchanged: true });
+  return res.json({
+    revision,
+    beatsMs: evidence?.grid.beatsMs ?? [],
+    downbeatsMs: evidence?.grid.downbeatsMs ?? [],
+  });
 });
 
 router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {

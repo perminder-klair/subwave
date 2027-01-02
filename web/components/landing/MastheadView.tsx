@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import DocIndex from '@/components/docs/DocIndex';
+import type { BarIndexItem } from './BarIndex';
 import Chapters from './Chapters';
 import CommunityMenu from './CommunityMenu';
 import Wordmark from './Wordmark';
 import { UNFOLDED, stepFold } from './headerFold';
-import { useOnAir } from './onAir';
 import styles from './landing.module.css';
 
 const LINKS = [
@@ -16,29 +17,16 @@ const LINKS = [
   { href: '/setup', label: 'Setup' },
 ] as const;
 
-// The chip at the end of the bar: what is on air on this station, and the way
-// in to it from any page. Before the first read, and when the station is off
-// air or unreachable, it is a plain Listen button. On a phone it draws in to
-// its play key while the bar is naming a section (the stylesheet's `.chip`).
-function OnAirChip() {
-  const onAir = useOnAir();
+// The button at the end of the bar: the way in to every station on the air, from
+// any page. It opens the directory's receiver (/stations), which plays them in
+// place, and not one station's own player. On a phone it
+// draws in to its play key while the bar is naming a section (the stylesheet's
+// `.chip`).
+function ListenChip({ current }: { current?: 'page' }) {
   return (
-    <Link
-      href="/listen"
-      className={styles.chip}
-      aria-label={onAir ? `On air now: ${onAir.title}${onAir.artist ? ` by ${onAir.artist}` : ''}. Listen` : 'Listen'}
-    >
+    <Link href="/stations" className={styles.chip} aria-current={current}>
       <span className={styles.dot} aria-hidden="true" />
-      <span className={styles.chipText}>
-        {onAir ? (
-          <>
-            {onAir.title}
-            {onAir.artist ? <span className={styles.chipArtist}> · {onAir.artist}</span> : null}
-          </>
-        ) : (
-          'Listen'
-        )}
-      </span>
+      Listen
       <span aria-hidden="true">▶</span>
     </Link>
   );
@@ -79,26 +67,31 @@ function useHeaderScroll() {
 }
 
 // The site header, shared by every public page: the nameplate, the sections,
-// and the on-air chip. The nameplate and the chip are always on screen; only
+// and the Listen button. The nameplate and the button are always on screen; only
 // the sections fold. Server pages render it through Masthead.tsx, which decides
 // `cloud` from the runtime SITE_URL; a client caller (app/error.tsx) imports
 // this directly and gets no Cloud link, since SITE_URL never reaches the
 // browser bundle. `dock` is the landing page's: it has chapters to name, and
-// they take the sections' place while the page is being read.
+// they take the sections' place while the page is being read. `pages` is the
+// manual's and the setup guide's, for the same place on a screen with no sidebar.
 export default function MastheadView({
   cloud = false,
   dock = false,
+  pages,
 }: {
   cloud?: boolean;
   dock?: boolean;
+  pages?: readonly BarIndexItem[];
 }) {
   const pathname = usePathname() ?? '';
   const current = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`) ? 'page' : undefined;
   const { scrolled, folded } = useHeaderScroll();
+  const [header, setHeader] = useState<HTMLElement | null>(null);
 
   return (
     <header
+      ref={setHeader}
       className={styles.header}
       data-scrolled={scrolled ? 'true' : undefined}
       data-folded={folded ? 'true' : undefined}
@@ -115,7 +108,7 @@ export default function MastheadView({
             {l.label}
           </Link>
         ))}
-        <CommunityMenu triggerClassName={styles.navLink} />
+        <CommunityMenu triggerClassName={styles.navLink} phoneHost={header} />
         <Link href="/news" className={styles.navLink} aria-current={current('/news')}>
           News
         </Link>
@@ -135,7 +128,8 @@ export default function MastheadView({
       </nav>
 
       {dock && <Chapters folded={folded} />}
-      <OnAirChip />
+      {pages && <DocIndex pages={pages} folded={folded} />}
+      <ListenChip current={current('/stations')} />
 
       <span className={styles.edge} aria-hidden="true">
         <span className={styles.gauge} />

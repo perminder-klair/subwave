@@ -3,14 +3,20 @@
 // still happen in the renderer/mixer, not in this display.
 export const STEM_NAMES = ['vocals', 'drums', 'bass', 'other'] as const;
 export type StemName = typeof STEM_NAMES[number];
-export type StemLanes = Record<StemName, { outgoing: number[]; incoming: number[] }>;
+/** A Stem Blend that hands over between two lines, in clip seconds (stem-blend.ts `StemHandover`). */
+export type StemHandover = {
+  beats: number; lineEndsSec: number; voiceInSec: number; arrivesSec: number; outgoingRate: number;
+  outgoingFrom: [number, number][]; incomingFrom: [number, number][];
+};
 export type StemTransition = {
-  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number; bassSwapSec?: number };
+  regular?: { id: string; gainsDb: [number, number]; style: 'drums-late' | 'rhythm-late' | 'vocals-late'; outgoingStartSec: number; incomingStartSec: number; stretch?: [number, number][]; vocalSwapSec?: number; bassSwapSec?: number; handover?: StemHandover };
   version?: 1 | 2; transitionId?: string;
   kind: 'stem-blend' | 'stem-beats'; durationSec: number; incomingAtSec: number;
   clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number; outgoingUntilSec: number; outgoingId?: string; incomingId?: string;
   mixStyle?: 'long-blend' | 'short-exchange' | 'bass-swap' | 'drums-first';
   brightness?: boolean;
+  /** Stem Beats: the clip second one singer hands over to the other (a Stem Blend keeps its own under `regular`). */
+  vocalSwapSec?: number;
   vocalSpacing?: { startSec: number; endSec: number };
   gainsDb?: [number, number]; outgoingGainDb?: number; incomingGainDb?: number;
   timing?: {
@@ -34,7 +40,8 @@ export const MIX_STYLE = {
 };
 
 export const waveformKeys = {
-  events: (id: string | undefined) => ['now-playing', 'visual-events', id] as const,
+  grid: (id: string) => ['now-playing', 'beat-grid', id] as const,
+  events: (id: string | undefined, leadMs: number) => ['now-playing', 'visual-events', id, leadMs] as const,
   stems: (transition: StemTransition) => ['now-playing', 'stem-detail', transition.outgoingId, transition.incomingId,
     transition.kind, transition.regular, transition.timing, transition.sources, transition.durationSec] as const,
 };
@@ -48,6 +55,7 @@ export function stemStyle(transition: StemTransition): string {
     const style = transition.mixStyle && MIX_STYLE[transition.mixStyle].label;
     return style ? `Stem Beats · ${style}${transition.brightness ? ' + brightness' : ''}` : 'Stem Beats';
   }
+  if (transition.regular?.handover) return `${transition.regular.handover.beats}-beat handover`;
   switch (transition.regular?.style) {
     case 'drums-late': return 'Drums late';
     case 'rhythm-late': return 'Rhythm late';
@@ -59,7 +67,11 @@ export function stemStyle(transition: StemTransition): string {
 export function stemStages(transition: StemTransition) {
   const timing = transition.timing;
   const stages = [{at:0,label:'Outgoing lead'}, {at:transition.incomingAtSec,label:'Incoming opening enters'}];
-  if (transition.regular) {
+  const handover = transition.regular?.handover;
+  if (handover) {
+    stages[1] = {at:handover.lineEndsSec,label:'Last line ends'};
+    stages.push({at:handover.arrivesSec,label:'Next singer and bass'});
+  } else if (transition.regular) {
     const delay = transition.regular.style === 'vocals-late' ? .75 : .5;
     const swap = transition.regular.vocalSwapSec;
     if (swap != null) stages.push({at:swap,label:'Singers swap'});
@@ -73,6 +85,7 @@ export function stemStages(transition: StemTransition) {
       label:'Incoming drum loop'});
     stages.push({at:timing.handoverFrame / sr, label:transition.mixStyle === 'bass-swap' ? 'Bass handover'
       : ['drums-first','short-exchange'].includes(transition.mixStyle ?? '') ? 'Bass and melody handover' : 'Rhythm handover'});
+    if (transition.vocalSwapSec != null) stages.push({at:transition.vocalSwapSec,label:'Singers swap'});
     stages.push({at:timing.outgoingEndFrame / sr,label:'Incoming track alone'});
     if (timing.incomingRate !== 1) stages.push({at:timing.releaseStartFrame / sr,label:'Returning to original tempo'},
       {at:timing.releaseEndFrame / sr,label:'Original tempo restored'});
@@ -91,6 +104,10 @@ export function stemHandoverMarkers(transition: StemTransition) {
     else if (transition.mixStyle === 'short-exchange' || transition.mixStyle === 'drums-first')
       markers.push({ at: arrival, label: 'Bass and melody exchange' });
     else markers.push({ at: arrival, label: 'Rhythm handover' });
+    if (transition.vocalSwapSec != null) markers.push({ at: transition.vocalSwapSec, label: 'Singers swap' });
+  } else if (transition.regular?.handover) {
+    const { lineEndsSec, arrivesSec } = transition.regular.handover;
+    markers.push({ at: lineEndsSec, label: 'Last line ends' }, { at: arrivesSec, label: 'Next singer and bass' });
   } else if (transition.regular) {
     const style = transition.regular.style;
     const swap = transition.regular.vocalSwapSec;
@@ -106,10 +123,16 @@ export function stemHandoverMarkers(transition: StemTransition) {
     .sort((a, b) => a.at - b.at);
 }
 
-export function stemPhase(transition: StemTransition, seconds: number | null): string {
-  if (seconds == null) return 'Prepared · waiting for timing';
-  if (seconds < 0) return `Prepared · starts in ${Math.ceil(-seconds)}s`;
-  return stemStages(transition).reduce((label, stage) => seconds >= stage.at ? stage.label : label, 'Outgoing lead');
+/** Every named moment of the change once, in the order it happens. A stage at
+ *  the same moment as an exchange is that exchange, under its shorter name. */
+export function stemMoments(transition: StemTransition): { at: number; label: string; handover: boolean }[] {
+  const handovers = stemHandoverMarkers(transition);
+  return [
+    ...stemStages(transition)
+      .filter(stage => stage.label !== 'Outgoing lead' && !handovers.some(marker => Math.abs(marker.at - stage.at) < .01))
+      .map(stage => ({ ...stage, handover: false })),
+    ...handovers.map(marker => ({ ...marker, handover: true })),
+  ].sort((a, b) => a.at - b.at);
 }
 
 /** Seconds between the beats of a mix whose songs were locked together. */
@@ -130,13 +153,27 @@ export function stemBeatPeriod(transition: StemTransition): number | null {
   return period > 0 ? period : null;
 }
 
+/** The faders of a handover, as stem_handover.py `render` sets them. */
+function handoverVolumes(handover: StemHandover, stem: StemName, seconds: number, clamp: (value: number) => number) {
+  const { lineEndsSec, voiceInSec, arrivesSec } = handover;
+  const along = clamp((seconds-lineEndsSec)/(arrivesSec-lineEndsSec));
+  if (stem === 'vocals') return { outgoing: clamp((lineEndsSec+.3-seconds)/.3), incoming: clamp((seconds-voiceInSec)/.05) };
+  if (stem === 'bass') {
+    const turn = clamp((seconds-arrivesSec+.01)/.14+1)*Math.PI/2;
+    return { outgoing: Math.cos(turn)*clamp(1.15-.45*along), incoming: Math.sin(turn) };
+  }
+  return { outgoing: Math.cos(clamp((along-.35)/.65)*Math.PI/2), incoming: Math.sin(along*Math.PI/2) };
+}
+
 /** Predict the renderer's stem faders, then apply the saved station gains. */
 export function stemVolumes(transition: StemTransition, stem: StemName, seconds: number) {
   const clamp = (value: number) => Math.max(0,Math.min(1,value));
   let outgoing = 0, incoming = 0;
   if (seconds >= 0 && seconds < transition.durationSec) {
     const timing = transition.timing;
-    if (transition.regular) {
+    if (transition.regular?.handover) {
+      ({ outgoing, incoming } = handoverVolumes(transition.regular.handover, stem, seconds, clamp));
+    } else if (transition.regular) {
       const position = clamp(seconds/transition.durationSec);
       const style = transition.regular.style;
       const swap = stem === 'vocals' ? transition.regular.vocalSwapSec : undefined;
@@ -172,6 +209,9 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
         || (transition.mixStyle === 'bass-swap' && stem === 'bass')) {
         outgoing *= 1-exchange;
         incoming = seconds < transition.incomingAtSec ? 0 : exchange;
+      }
+      if (stem === 'vocals' && transition.vocalSwapSec != null) {
+        outgoing *= clamp((transition.vocalSwapSec-seconds)/.3); incoming *= clamp((seconds-transition.vocalSwapSec)/.1);
       }
     } else {
       // Regular Stem Blend carries outgoing DRUMS under incoming bass/melody/
@@ -217,6 +257,17 @@ function unstretched(stretch: [number, number][] | undefined, seconds: number): 
   return from[0]+seconds-from[1];
 }
 
+/** Where a handover reads one side's music: each stretch from where the
+ *  renderer took it, some of it more than once. The next singer is never
+ *  borrowed, so that lane counts back from the bar line they arrive on. */
+function handoverSource(handover: StemHandover, side: 'outgoing' | 'incoming', seconds: number, stem: StemName): number | null {
+  const pieces = side === 'outgoing' ? handover.outgoingFrom : handover.incomingFrom;
+  const piece = side === 'incoming' && stem === 'vocals' ? pieces.at(-1) : pieces.filter(([at]) => at <= seconds).at(-1);
+  if (!piece) return null;
+  const source = piece[1]+(seconds-piece[0])*(side === 'outgoing' ? handover.outgoingRate : 1);
+  return source >= 0 ? source : null;
+}
+
 /** Source sample corresponding to a position in the rendered clip, loops included. */
 export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' | 'incoming', seconds: number, stem: StemName = 'drums'): number | null {
   if (seconds < 0 || seconds >= transition.durationSec) return null;
@@ -224,6 +275,7 @@ export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' |
   if (side === 'incoming' && transition.timing && seconds < transition.incomingAtSec) return null;
   const timing = transition.timing;
   const region = transition.sources?.[side];
+  if (transition.regular?.handover) return handoverSource(transition.regular.handover, side, seconds, stem);
   if (transition.regular) {
     if (side === 'incoming') return transition.regular.incomingStartSec+seconds;
     return transition.regular.outgoingStartSec+unstretched(transition.regular.stretch, seconds);
@@ -257,38 +309,4 @@ export function stemSourceSeconds(transition: StemTransition, side: 'outgoing' |
     }
   }
   return source/timing.sampleRate;
-}
-
-export function stemPeaks(buffer: Pick<AudioBuffer,'numberOfChannels'|'getChannelData'|'sampleRate'|'length'>,
-  transition: StemTransition, side: 'outgoing' | 'incoming', bins = 240, stem: StemName = 'drums'): number[] {
-  const channels = Array.from({length:buffer.numberOfChannels}, (_,i) => buffer.getChannelData(i));
-  const region = transition.sources?.[side];
-  return Array.from({length:bins}, (_,bin) => {
-    let peak = 0;
-    // Bound drawing work and sample through loop edges instead of stretching
-    // the entire cached region to fit the clip. No audio is retained in cache.
-    for (let sample=0;sample<128;sample++) {
-      const source = stemSourceSeconds(transition,side,(bin+(sample+.5)/128)/bins*transition.durationSec,stem);
-      if (source == null) continue;
-      const index = Math.floor((source-(region?.startSec ?? 0))*buffer.sampleRate);
-      if (index < 0 || index >= buffer.length) continue;
-      for (const channel of channels) peak = Math.max(peak,Math.abs(channel[index] ?? 0)/(region?.storageGain ?? 1));
-    }
-    return peak;
-  });
-}
-
-/** Sample cached 100 ms source envelopes without transferring or decoding FLAC in the browser. */
-export function stemEnvelopePeaks(envelope: { peaks: number[]; startSec: number; storageGain: number },
-  transition: StemTransition, side: 'outgoing' | 'incoming', bins = 240, stem: StemName = 'drums'): number[] {
-  return Array.from({length:bins}, (_,bin) => {
-    let peak = 0;
-    for (let sample=0;sample<128;sample++) {
-      const source = stemSourceSeconds(transition,side,(bin+(sample+.5)/128)/bins*transition.durationSec,stem);
-      if (source == null) continue;
-      const index = Math.floor((source-envelope.startSec)*10);
-      if (index >= 0 && index < envelope.peaks.length) peak = Math.max(peak,envelope.peaks[index] ?? 0);
-    }
-    return peak/Math.max(0.000001,envelope.storageGain);
-  });
 }

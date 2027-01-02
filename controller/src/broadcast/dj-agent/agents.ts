@@ -43,8 +43,10 @@ export interface PickerExtras {
 export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   kind: 'djAgentPick',
   // Function form: resolved per run so the transition coaching follows the
-  // on-air persona's djMode and the say length its scriptLength.
-  schema: () => agenticDiscoverySchema(),
+  // on-air persona's djMode, the say length its scriptLength, and the effects
+  // choice the pick's own show (showAt): none for a DJ Hot Mix show, as its
+  // system prompt says (settings.pickEffectsActive).
+  schema: (args?: PickerRunArgs) => agenticDiscoverySchema(settings.resolvePickShow(args?.showAt ?? new Date())),
   // Advisory floor only — on the done-tool path the cap is DERIVED per provider
   // (gatedMaxStepsFor in provider/capabilities.ts), so this reaches the model
   // only as the Math.max floor on the native leg.
@@ -52,6 +54,11 @@ export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   // Opt in to the per-provider discovery budget; it never applies implicitly,
   // since a caller's pinned step cap can be load-bearing.
   providerDiscoveryBudget: true,
+  // The native pass's last step answers (#2795). A pick that searched there
+  // ended with no object, and the done-tool rescue committed with that fourth
+  // round in view at nearly twice the tokens. Closing it trades the fourth
+  // round for an answer from three, measured in #2795.
+  answerOnLastStep: true,
   timeoutMs: agentDeadline,
   // Discovery deliberately has no Musical Leanings. They are applied exactly
   // once by the constrained final selector after this tool loop has surfaced
@@ -76,6 +83,10 @@ export const requestAgent = defineAgent<RequestRunArgs, PickerExtras>({
   schema: () => requestSchema(),
   maxSteps: 2,
   providerDiscoveryBudget: true,
+  // Kept open on purpose (#2795): a search on the last step still reaches the
+  // done-tool rescue, and for a named song that search can be the one that
+  // finds it. Closing it is a measured decision, not yet taken.
+  answerOnLastStep: false,
   timeoutMs: agentDeadline,
   buildSystem: ({ persona }) => requestSystem(persona),
   // resolveReferences adds the web-backed reference resolver (request path only;

@@ -386,25 +386,24 @@ class StdioWorker:
         facets = payload.get("facets")
         if isinstance(facets, list):
             # A facet request loads exactly the models its facets name.
-            return any(f in ("clap", "vocal", "stems") for f in facets)
+            return any(f in ("clap", "vocal") for f in facets)
         return bool(
-            payload.get("embed") or payload.get("vocal") or payload.get("stems_dir")
+            payload.get("embed") or payload.get("vocal")
             or EMBED_DEFAULT or VOCAL_DEFAULT
         )
 
     @staticmethod
     def _used_models(msg: dict[str, Any]) -> bool:
         """Whether a response proves model use (flat or facet shape)."""
-        if any(k in msg for k in ("audio_embedding", "vocal_ranges", "stems_cached")):
+        if any(k in msg for k in ("audio_embedding", "vocal_ranges")):
             return True
         facets = msg.get("facets")
         if isinstance(facets, dict):
             return any(
-                # Failed model facets reached a loaded model too, including
-                # a stems cache publication error after successful separation.
+                # Failed model facets reached a loaded model too.
                 # Missing/failed model loads answer unavailable instead.
                 isinstance(facets.get(f), dict) and facets[f].get("status") in ("ok", "failed")
-                for f in ("clap", "vocal", "stems")
+                for f in ("clap", "vocal")
             )
         return False
 
@@ -744,6 +743,8 @@ async def health():
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
             "tail_loudness_curve_capable", "tail_loudness_curve"
         ),
+        # The `bar_structure` request (scipy and ffmpeg). None on older workers.
+        "analyze_bar_structure_capable": analyzer_pool.capability("bar_structure_capable", "bar_structure"),
         # How many whole-file requests this host runs at once (its own lane).
         "analyze_whole_file_concurrency": WHOLE_FILE_CONCURRENCY,
         # How many analysis workers this pool holds (ANALYZE_CONCURRENCY). The
@@ -778,6 +779,14 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
+    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
+    compare_librosa_tempos: bool = False
+    include_pulse_evidence: bool = False
+    include_legacy_fallback: bool = False
+    hybrid_sections: dict[str, Any] | None = None
+    score_librosa_pulse: bool = False
+    pulse_evidence: str | None = Field(default=None, max_length=700000)
+    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -787,20 +796,14 @@ class AnalyzeRequest(BaseModel):
     # truncated file's "tail" is mid-song audio); None = unknown, the worker's
     # decode-length check guards.
     complete: bool | None = None
-    # Stem-cache target dir (stem-blend transitions). When set, the worker
-    # persists the Demucs stems it already computes as FLAC into this dir —
-    # implies the separation pass even when `vocal` wasn't requested.
-    stems_dir: str | None = None
     stem_cache_gate: str | None = None
-    # Write stems only when the stems root (stems_dir's parent) carries the
-    # .subwave-stems marker, so an unmounted share on this machine is not
-    # written to as if it were the cache.
-    stems_require_marker: bool | None = None
     # CLAP backfill for a track whose baseline analysis is already current.
     # Skips every non-embedding feature in the worker.
     embedding_only: bool = False
+    # The Library obtains its authoritative Track BPM from the tempo comparison.
+    skip_track_bpm: bool = False
     # Per-facet request: compute ONLY these facets (head, loudness, tail,
-    # clap, vocal, stems, edges) and answer {"facets": {...}, "source": {...}}.
+    # clap, vocal, edges) and answer {"facets": {...}, "source": {...}}.
     # Absent = the flat response above, unchanged. embed / vocal /
     # embedding_only are ignored when this is set: the facets say it all.
     facets: list[str] | None = None
@@ -809,11 +812,17 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    # The fitted grid line of a `half_bar_drop` request, whether it wants the
+    # kicks on it, and the fitted grid of a `bar_structure` request. Passed
+    # through as is; the worker validates them.
+    half_bar_drop_line: dict[str, Any] | None = None
+    half_bar_drop_kicks: bool = False
+    bar_structure_grid: dict[str, Any] | None = None
     stem_beats_grid: dict[str, Any] | None = None
     stem_beats_window: dict[str, Any] | None = None
     # Render or audition from already extracted stem windows.
     stem_beats_audition: dict[str, Any] | None = None
-    # Facet requests only: a tail measured without the vocal/stems facets also
+    # Facet requests only: a tail measured without the vocal facet also
     # carries the outro's vocal ranges (Demucs on the tail window only).
     tail_vocals: bool = False
     # Facet requests only: the music server's stream URL the whole-file facets
@@ -824,17 +833,7 @@ class AnalyzeRequest(BaseModel):
     # the stored edges), so the tail window ends there instead of at the end
     # of the file. Passed through as is; the worker validates it.
     tail_window: dict[str, Any] | None = None
-    # Facet requests only: which windows the `stems` facet separates ("head",
-    # "tail"). Absent = both. Pick-time stems asks for the tail alone when the
-    # head is cached (#2253); a worker that predates the field separates both.
-    # Untyped here: the worker's parse_stems_windows judges it, and a malformed
-    # value separates both windows there rather than a 422 refusing the request.
-    stems_windows: Any = None
     stems_device: Literal["cpu"] | None = None
-    # With stems_dir: the library's size for the file, which the worker stamps
-    # on the stem windows it writes (#2238). Untyped like stems_windows: the
-    # worker judges it, and a bad value stamps unknown rather than a 422.
-    source_size: Any = None
 
 
 @app.post("/analyze")
@@ -861,22 +860,30 @@ async def analyze(req: AnalyzeRequest):
         payload = {"id": "1"}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
+    if req.compare_librosa_tempos:
+        payload["compare_librosa_tempos"] = True
+        if req.include_pulse_evidence:
+            payload["include_pulse_evidence"] = True
+        if req.include_legacy_fallback:
+            payload["include_legacy_fallback"] = True
+        if req.hybrid_sections is not None:
+            payload["hybrid_sections"] = req.hybrid_sections
+    if req.score_librosa_pulse:
+        payload["score_librosa_pulse"] = True
+        payload["pulse_evidence"] = req.pulse_evidence
+        payload["pulse_context"] = req.pulse_context
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
         payload["vocal"] = req.vocal
     if req.complete is not None:
         payload["complete"] = req.complete
-    if req.stems_dir is not None:
-        payload["stems_dir"] = req.stems_dir
     if req.stem_cache_gate is not None:
         payload["stem_cache_gate"] = req.stem_cache_gate
-    if req.stems_require_marker is not None:
-        payload["stems_require_marker"] = req.stems_require_marker
-    if req.stems_dir is not None and req.source_size is not None:
-        payload["source_size"] = req.source_size
     if req.embedding_only:
         payload["embedding_only"] = True
+    if req.skip_track_bpm:
+        payload["skip_track_bpm"] = True
     # A placed tail window (flat and facet requests alike) and the stream URL
     # the worker reads it from when the staged copy cannot prove it reaches it.
     if req.tail_window is not None:
@@ -895,7 +902,13 @@ async def analyze(req: AnalyzeRequest):
             payload["stem_beats_grid"] = req.stem_beats_grid
         if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
             payload["stem_beats_audition"] = req.stem_beats_audition
-        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
+        if facets == ["half_bar_drop"]:
+            payload["half_bar_drop_line"] = req.half_bar_drop_line
+            payload["half_bar_drop_kicks"] = req.half_bar_drop_kicks
+        if facets == ["bar_structure"]:
+            payload["bar_structure_grid"] = req.bar_structure_grid
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"], ["half_bar_drop"],
+                      ["bar_structure"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True
@@ -903,8 +916,6 @@ async def analyze(req: AnalyzeRequest):
             payload["stream_url"] = req.stream_url
         if req.stems_device is not None:
             payload["stems_device"] = req.stems_device
-        if req.stems_windows is not None:
-            payload["stems_windows"] = req.stems_windows
     if facets and all(f in WHOLE_FILE_FACETS for f in facets):
         msg = await run_whole_file_once(payload)
     else:
@@ -924,10 +935,9 @@ async def analyze(req: AnalyzeRequest):
     # the client maps omissions to null.
     for k in (
         "loudness_lufs", "peak_db", "sections", "vocal_ranges",
-        "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
-        "tail_stems_landed",
+        "pace_curve", "beats", "bars", "key_ranges", "outro",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_score",
     ):
         if k in msg:
             out[k] = msg[k]

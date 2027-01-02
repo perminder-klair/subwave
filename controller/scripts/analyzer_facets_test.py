@@ -24,10 +24,6 @@
 
 import os
 import sys
-import tempfile
-import types
-from pathlib import Path
-from unittest.mock import patch
 
 try:
     import numpy as np
@@ -262,10 +258,9 @@ def t_missing_models_answer_unavailable_with_the_reason():
     src = FakeSource(tail="capped-download")
     with Patched(get_embedder=lambda force=False: None, get_vocal_detector=lambda force=False: None,
                  _embed_error="CLAP load failed: offline", _vocal_error=None):
-        out = aw.analyze_facets(FakeLibrosa, src, ["clap", "vocal", "stems"])
+        out = aw.analyze_facets(FakeLibrosa, src, ["clap", "vocal"])
     assert out["clap"] == {"status": "unavailable", "reason": "CLAP load failed: offline"}, out
     assert out["vocal"]["status"] == "unavailable" and "WITH_DEMUCS" in out["vocal"]["reason"], out
-    assert out["stems"]["status"] == "unavailable", out
 
 
 def t_head_only_never_loads_a_model():
@@ -305,94 +300,42 @@ def t_file_source_tail_gates():
     assert src.tail(FakeLibrosa) == "unknown-completeness"
 
 
-def t_vocal_and_stems_share_one_separation_and_shift_tail_ranges():
+def t_vocal_separates_each_window_once_and_shifts_tail_ranges():
     calls = []
 
     class Detector:
-        def separate(self, y):
-            calls.append("separate")
-            return {"vocals": y}
-
-        def detect(self, y, sr, librosa, *, mix_floor, min_loud=None, stems=None):
+        def detect(self, y, sr, librosa, *, mix_floor, min_loud=None):
+            calls.append(mix_floor)
             return [{"startMs": 1000, "endMs": 3000}]
 
-    written = []
     y = np.concatenate([tone(12.0), silence(8.0)])
-    with Patched(get_vocal_detector=lambda force=False: Detector(), measure_loudness=fixed_loudness,
-                 write_stems=lambda stems, window, d: written.append(window),
-                 write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append("meta"), log=lambda *_a: None):
-        out = aw.analyze_facets(FakeLibrosa, FakeSource(tail=(y, SR, 180.0)), ["vocal", "stems"], stems_dir="/x")
-    assert calls == ["separate", "separate"], calls  # head + tail, shared by both facets
-    assert written == ["head", "tail", "meta"], written
-    assert out["vocal"]["data"]["vocal_ranges"] == [{"startMs": 1000, "endMs": 3000}], out
-    # Tail ranges are ABSOLUTE: shifted by the tail window's offset (200 - 20 s).
-    assert out["vocal"]["data"]["tail_vocal_ranges"] == [{"startMs": 181000, "endMs": 183000}], out
-    assert out["stems"] == {"status": "ok", "data": {"stems_cached": True, "tail_stems": True, "tail_stems_landed": True}}, out
-
-
-def t_stems_windows_tail_alone_skips_the_head_separation():
-    """#2253: pick-time stems with the head cached asks for the tail alone.
-    One Demucs pass, over the tail window, and only tail stems written."""
-    calls = []
-
-    class Detector:
-        def separate(self, y):
-            calls.append("separate")
-            return {"vocals": y}
-
-        def detect(self, y, sr, librosa, *, mix_floor, min_loud=None, stems=None):
-            return [{"startMs": 1000, "endMs": 3000}]
-
-    written = []
-    y = np.concatenate([tone(12.0), silence(8.0)])
-    src = FakeSource(tail=(y, SR, 180.0))
-    with Patched(get_vocal_detector=lambda force=False: Detector(),
-                 write_stems=lambda stems, window, d: written.append(window),
-                 write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append("meta"), log=lambda *_a: None):
-        out = aw.analyze_facets(FakeLibrosa, src, ["stems"], stems_dir="/x", stems_windows=["tail"])
-    assert calls == ["separate"], calls
-    assert written == ["tail", "meta"], written
-    assert [d for (_sr, off, d) in src.loads] == [aw.OUTRO_SECONDS], src.loads  # the tail window only
-    assert out == {"stems": {"status": "ok", "data": {"tail_stems": True, "tail_stems_landed": True}}}, out
-
-    # The vocal facet still needs the head: separated, but its stems not written.
-    calls.clear()
-    written.clear()
-    with Patched(get_vocal_detector=lambda force=False: Detector(),
-                 write_stems=lambda stems, window, d: written.append(window),
-                 write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append("meta"), log=lambda *_a: None):
-        out = aw.analyze_facets(FakeLibrosa, FakeSource(tail=(y, SR, 180.0)), ["vocal", "stems"],
-                                stems_dir="/x", stems_windows=["tail"])
-    assert calls == ["separate", "separate"], calls
-    assert written == ["tail", "meta"], written
-    assert out["vocal"]["status"] == "ok" and out["stems"]["status"] == "ok", out
-
-    # No outro to align to: nothing to separate, and not reported ok.
-    calls.clear()
     with Patched(get_vocal_detector=lambda force=False: Detector(), log=lambda *_a: None):
-        out = aw.analyze_facets(FakeLibrosa, FakeSource(tail="capped-download"), ["stems"],
-                                stems_dir="/x", stems_windows=["tail"])
-    assert calls == [], calls
-    assert out["stems"] == {"status": "unmeasurable", "reason": "capped-download"}, out
+        out = aw.analyze_facets(FakeLibrosa, FakeSource(tail=(y, SR, 180.0)), ["vocal"])
+    assert calls == [aw.HEAD_VOCAL_MIX_FLOOR, aw.TAIL_VOCAL_MIX_FLOOR], calls  # one pass a window
+    # Tail ranges are ABSOLUTE: shifted by the tail window's offset (200 - 20 s).
+    assert out == {"vocal": {"status": "ok", "data": {
+        "vocal_ranges": [{"startMs": 1000, "endMs": 3000}],
+        "tail_vocal_ranges": [{"startMs": 181000, "endMs": 183000}],
+    }}}, out
 
 
-def t_parse_stems_windows_is_lenient():
-    assert aw.parse_stems_windows(["tail"]) == ["tail"]
-    assert aw.parse_stems_windows(["tail", "head"]) == ["head", "tail"]
-    # Anything else separates both, as an older controller's request does.
-    for raw in (None, [], "tail", ["bogus"], ["tail", 3], {"tail": True}):
-        assert aw.parse_stems_windows(raw) is None, raw
+def t_stems_is_no_longer_a_facet():
+    # An older controller may still plan it (#2661): the request is refused by
+    # name, never answered as if stems had been saved.
+    try:
+        aw.parse_facets(["head", "stems"])
+    except aw.FacetRequestError as err:
+        assert "stems" in str(err), err
+    else:
+        raise AssertionError("the stems facet was accepted")
 
 
 def t_tail_only_request_can_carry_tail_vocals():
     calls = []
 
     class Detector:
-        def separate(self, y):
-            calls.append("separate")
-            return {"vocals": y}
-
-        def detect(self, y, sr, librosa, *, mix_floor, min_loud=None, stems=None):
+        def detect(self, y, sr, librosa, *, mix_floor, min_loud=None):
+            calls.append(mix_floor)
             return [{"startMs": 1000, "endMs": 3000}]
 
     y = np.concatenate([tone(12.0), silence(8.0)])
@@ -402,7 +345,7 @@ def t_tail_only_request_can_carry_tail_vocals():
     assert "vocalRanges" not in plain["tail"]["data"]["outro"], plain
     with Patched(get_vocal_detector=lambda force=False: Detector(), log=lambda *_a: None):
         out = aw.analyze_facets(FakeLibrosa, FakeSource(tail=(y, SR, 180.0)), ["tail"], want_tail_vocals=True)
-    assert calls == ["separate"], calls  # the tail window only
+    assert calls == [aw.TAIL_VOCAL_MIX_FLOOR], calls  # the tail window only
     # Absolute ranges, shifted by the tail window's offset (200 - 20 s), as the flat response.
     assert out["tail"]["data"]["outro"]["vocalRanges"] == [{"startMs": 181000, "endMs": 183000}], out
 
@@ -450,154 +393,13 @@ def t_tail_dependency_failure_returns_only_requested_facets():
         def detect(self, *_args, **_kwargs):
             return []
 
-    for requested in (["vocal"], ["stems"], ["vocal", "stems"], ["vocal", "tail"]):
+    for requested in (["vocal"], ["vocal", "tail"]):
         with Patched(get_vocal_detector=lambda force=False: Detector(), log=lambda *_a: None):
             out = aw.analyze_facets(FakeLibrosa, Source(), requested)
         assert set(out) == set(requested), out
-        if "vocal" in requested:
-            assert out["vocal"] == {"status": "ok", "data": {"vocal_ranges": []}}, out
+        assert out["vocal"] == {"status": "ok", "data": {"vocal_ranges": []}}, out
         if "tail" in requested:
             assert out["tail"] == {"status": "failed", "reason": "tail decoder failed"}, out
-
-
-def _cache_publication(stage, flat=False):
-    # Replace only the codec; write_stems/write_tail_meta still publish through
-    # real files and os.replace. A directory at the final name makes rename
-    # fail deterministically, even for root, without relying on chmod.
-    soundfile = types.ModuleType("soundfile")
-    soundfile.write = lambda path, *_a, **_kw: Path(path).write_bytes(b"encoded stem")
-
-    class Detector:
-        def separate(self, y):
-            return {name: y for name in ("drums", "bass", "other", "vocals")}
-
-        def detect(self, *_args, **_kwargs):
-            return [{"startMs": 1000, "endMs": 3000}]
-
-    class Source(FakeSource):
-        def load(self, librosa, sr, mono, offset=0.0, duration=None):
-            return np.ones((2, 1024), dtype=np.float32), sr
-
-    class Librosa(FakeLibrosa):
-        @staticmethod
-        def get_duration(path):
-            return 200.0
-
-    with tempfile.TemporaryDirectory(prefix="subwave-facet-publication-") as root:
-        dest = Path(root) / "track-1"
-        dest.mkdir()
-        (Path(root) / aw.STEMS_MARKER).write_text("{}\n")
-        if stage is not None:
-            name = "tail-meta.json" if stage == "tail-meta" else f"{stage}-drums.flac"
-            (dest / name).mkdir()
-        src = Source(tail="capped-download")
-        with patch.dict(sys.modules, {"soundfile": soundfile}), Patched(
-            get_vocal_detector=lambda force=False: Detector(), get_embedder=lambda force=False: None,
-            facet_tail=lambda *_a: {"startMs": 190000, "ending": "cold"},
-            ensure_fast_decode=lambda path, **_kw: (path, None),
-            load_audio=lambda librosa, path, **kw: src.load(librosa, **kw),
-            analyze_outro=lambda *_a: {"startMs": 190000, "ending": "cold"},
-            facet_head=lambda *_a: {"bpm": 120.0, "key": "Am", "intro_ms": 0, "confidence": 1.0},
-            measure_loudness=fixed_loudness, log=lambda *_a: None,
-        ):
-            if flat:
-                out = aw.analyze(Librosa, path="unused.flac", complete=True, vocal=True,
-                                 stems_dir=str(dest), stems_require_marker=True)
-            else:
-                src._tail = (np.ones(10), SR, 180.0)
-                out = aw.analyze_facets(Librosa, src, ["vocal", "stems"],
-                                        stems_dir=str(dest), stems_require_marker=True)
-        return out, sorted(p.name for p in dest.iterdir() if p.is_file())
-
-
-def t_stem_publication_error_preserves_vocals(stage):
-    out, files = _cache_publication(stage)
-    assert out["stems"]["status"] == "failed", out
-    assert out["stems"]["reason"], out
-    assert set(out) == {"vocal", "stems"}, out
-    assert out["vocal"] == {"status": "ok", "data": {
-        "vocal_ranges": [{"startMs": 1000, "endMs": 3000}],
-        "tail_vocal_ranges": [{"startMs": 181000, "endMs": 183000}],
-    }}, out
-    if stage == "tail-meta":
-        # #2238: a tail whose meta cannot be published is dropped, never left
-        # beside an older tail-meta.json (or none) to be read as a set.
-        assert "tail-meta.json" not in files, files
-        assert not any(f.startswith("tail-") for f in files), files
-
-
-def t_stem_publication_success():
-    out, files = _cache_publication(None)
-    assert out["stems"] == {"status": "ok", "data": {"stems_cached": True, "tail_stems": True, "tail_stems_landed": True}}, out
-    assert all(f"{window}-{name}.flac" in files for window in ("head", "tail")
-               for name in ("drums", "bass", "other", "vocals")), files
-    assert "tail-meta.json" in files, files
-
-
-def t_flat_publication_errors_keep_best_effort_outcomes():
-    for stage in ("head", "tail", "tail-meta"):
-        out, _files = _cache_publication(stage, flat=True)
-        assert out["stems_cached"] is (stage != "head"), out
-        assert out["vocal_ranges"] == [{"startMs": 1000, "endMs": 3000}], out
-        assert out["outro"]["vocalRanges"] == [{"startMs": 181000, "endMs": 183000}], out
-
-
-def _stems_marker_run(mark, lose_after=None):
-    """vocal + stems with stems_require_marker against a real temp root.
-    lose_after: separation call count after which the marker disappears
-    (the share is unmounted mid-pass)."""
-    with tempfile.TemporaryDirectory(prefix="subwave-facet-stems-") as root:
-        marker = os.path.join(root, aw.STEMS_MARKER)
-        if mark:
-            with open(marker, "w") as f:
-                f.write("{}\n")
-        calls = []
-
-        class Detector:
-            def separate(self, y):
-                calls.append("separate")
-                if lose_after is not None and len(calls) == lose_after and os.path.exists(marker):
-                    os.remove(marker)
-                return {"vocals": y}
-
-            def detect(self, y, sr, librosa, *, mix_floor, min_loud=None, stems=None):
-                return [{"startMs": 1000, "endMs": 3000}]
-
-        written = []
-        y = np.concatenate([tone(12.0), silence(8.0)])
-        with Patched(get_vocal_detector=lambda force=False: Detector(), measure_loudness=fixed_loudness,
-                     write_stems=lambda stems, window, d: written.append(window),
-                     write_head_meta=lambda *_a: None, write_tail_meta=lambda d, off, dur, **_kw: written.append("meta"), log=lambda *_a: None):
-            out = aw.analyze_facets(FakeLibrosa, FakeSource(tail=(y, SR, 180.0)), ["vocal", "stems"],
-                                    stems_dir=os.path.join(root, "track-1"), stems_require_marker=True)
-        return out, written, calls
-
-
-def t_stems_facet_marked_root_writes():
-    out, written, _calls = _stems_marker_run(mark=True)
-    assert written == ["head", "tail", "meta"], written
-    assert out["stems"] == {"status": "ok", "data": {"stems_cached": True, "tail_stems": True, "tail_stems_landed": True}}, out
-
-
-def t_stems_facet_unmarked_root_is_unavailable_and_writes_nothing():
-    out, written, calls = _stems_marker_run(mark=False)
-    assert written == [], written
-    assert out["stems"]["status"] == "unavailable" and aw.STEMS_MARKER in out["stems"]["reason"], out
-    # Vocal activity does not need the share: it still answers.
-    assert calls == ["separate", "separate"], calls
-    assert out["vocal"]["status"] == "ok", out
-
-
-def t_stems_facet_mount_lost_mid_pass_is_unavailable():
-    # Marker gone after the head separation: the head stems are already on
-    # the share, nothing more is written, and stems is not reported ok.
-    out, written, _calls = _stems_marker_run(mark=True, lose_after=1)
-    assert written == [], written
-    assert out["stems"]["status"] == "unavailable", out
-    out, written, _calls = _stems_marker_run(mark=True, lose_after=2)
-    assert written == ["head"], written
-    assert out["stems"]["status"] == "unavailable", out
-    assert out["vocal"]["status"] == "ok", out
 
 
 def t_unopenable_prefix_is_unmeasurable_not_failed():
@@ -609,10 +411,10 @@ def t_unopenable_prefix_is_unmeasurable_not_failed():
     with Patched(get_embedder=no_decode, get_vocal_detector=no_decode, log=lambda *_a: None,
                  measure_loudness=fixed_loudness,
                  whole_file_facets=lambda _src, wanted: {f: {"status": "ok", "data": {}} for f in wanted}):
-        out = aw.analyze_facets(FakeLibrosa, src, ["head", "loudness", "clap", "vocal", "stems", "tail"],
+        out = aw.analyze_facets(FakeLibrosa, src, ["head", "loudness", "clap", "vocal", "tail"],
                                 whole_input="http://example.test/stream")
-        assert {f: out[f] for f in ("head", "clap", "vocal", "stems")} == dict.fromkeys(
-            ("head", "clap", "vocal", "stems"), dead), out
+        assert {f: out[f] for f in ("head", "clap", "vocal")} == dict.fromkeys(
+            ("head", "clap", "vocal"), dead), out
         assert out["loudness"]["status"] == "ok" and out["tail"]["status"] == "ok", out
         assert src.loads == [], src.loads
         # Without a stream URL the window's loudness is as dead as the head.
@@ -648,18 +450,8 @@ test("an MP4 prefix without its index is unmeasurable, not failed", t_unopenable
 test("an exception with no message is named", t_a_silent_exception_is_named)
 test("a head decode failure keeps independent tail/CLAP facets", t_head_decode_failure_keeps_independent_facets)
 test("a tail dependency failure returns only requested facets", t_tail_dependency_failure_returns_only_requested_facets)
-for stage in ("head", "tail", "tail-meta"):
-    test(f"{stage} publication errors fail stems and preserve vocals",
-         lambda stage=stage: t_stem_publication_error_preserves_vocals(stage))
-test("successful stem publication keeps the cache outcome", t_stem_publication_success)
-test("flat stem publication errors keep best-effort outcomes", t_flat_publication_errors_keep_best_effort_outcomes)
-test("vocal + stems share one separation; tail ranges are absolute", t_vocal_and_stems_share_one_separation_and_shift_tail_ranges)
-test("stems facet, marked root: stems written", t_stems_facet_marked_root_writes)
-test("stems_windows: the tail alone skips the head separation (#2253)", t_stems_windows_tail_alone_skips_the_head_separation)
-test("stems_windows: a malformed value separates both", t_parse_stems_windows_is_lenient)
-test("stems facet, unmarked root: unavailable, nothing written, vocal still ok",
-     t_stems_facet_unmarked_root_is_unavailable_and_writes_nothing)
-test("stems facet, share lost mid-pass: unavailable, no further writes", t_stems_facet_mount_lost_mid_pass_is_unavailable)
+test("vocal separates each window once; tail ranges are absolute", t_vocal_separates_each_window_once_and_shifts_tail_ranges)
+test("stems is no longer a facet (#2661)", t_stems_is_no_longer_a_facet)
 
 if failures:
     print(f"✗ analyzer_facets_test.py: {failures} failure(s)")

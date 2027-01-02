@@ -53,6 +53,45 @@ export const SHOW_MIN_TRACK_LENGTH_MAX = 3600;
 export const SHOW_ENERGY = ['low', 'medium', 'high'] as const;
 export const SHOW_VOCALS = ['instrumental', 'vocal'] as const;
 
+// DJ Hot Mix (music/hot-mix-policy.ts owns what the switch does): the show's
+// seams are beat-matched by the controller's planner (music/hot-mix-seam.ts)
+// on a mixer that built its tempo stretch, and the safe transition airs where
+// they cannot be. The step is the widest tempo gap, in %, the planner syncs
+// by moving the incoming track alone; up to twice it the gap is split between
+// the two tracks, past that the seam takes the safe transition. The default
+// is the gap a DJ closes by syncing the incoming track alone. The same step
+// bounds the picks: each track the DJ picks for the show sits at most this far
+// (octave-safe) from its anchor, the curve's tempo where it airs, or the track
+// before it when the show has no curve.
+export const HOT_MIX_STEP_PCT_DEFAULT = 3;
+export const HOT_MIX_STEP_PCT_MIN = 1;
+export const HOT_MIX_STEP_PCT_MAX = 20;
+// The curve: a few (position % of the show's running time, BPM) points.
+export const HOT_MIX_CURVE_POINTS_MAX = 8;
+export const HOT_MIX_BPM_MIN = 40;
+export const HOT_MIX_BPM_MAX = 220;
+export type HotMixCurvePoint = { at: number; bpm: number };
+// `closeRequests` is the block's own toggle, on by default: a listener's ask is
+// a tempo jump or an unmixable pair by nature, so a mixed show starts closed
+// and the operator may open it (util/requests-open.ts).
+// `phraseBars` is how many bars two tracks overlap at a beat mix. `phraseMix`
+// places that overlap on the tracks' measured hard kicks instead of searching
+// for a window (music/phrase-mix-policy.ts), and `preferPhraseReady`
+// (meaningful only with it) offers the DJ the tracks it can place first
+// (music/phrase-ready-policy.ts). A show that turns Hot Mix on gets the whole
+// feature: both are on, and an absent key reads as on. A transition whose
+// tracks have no usable structure is searched for instead.
+// `stemMixes` lets a stem mix join a pair the show can't beat-match, instead of
+// its safe transition (broadcast/regular-stem-mode.ts stemMixesAllowedIn). Off
+// by default and stored only when on, so an earlier block keeps its bytes.
+export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
+export const HOT_MIX_PHRASE_BARS_DEFAULT = 16;
+export type HotMixConfig = {
+  enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
+  phraseBars: number; phraseMix: boolean; preferPhraseReady: boolean;
+  stemMixes?: true;
+};
+
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
 // Era and pre-filled from the title (music/album-kind.ts). Declared here, not
 // there, because a show can leave out whole kinds (`excludedAlbumKinds`) and
@@ -569,6 +608,49 @@ export function repairShowTags(raw: unknown): string[] | undefined {
     if (out.length >= TAGS_PER_SHOW_LIMIT) break;
   }
   return out;
+}
+
+// A number field the editor may send as a numeric string (<input type=number>).
+const numberLike = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
+
+function orderCurve(points: HotMixCurvePoint[]): HotMixCurvePoint[] {
+  const byAt = new Map<number, number>();
+  for (const p of points) byAt.set(p.at, p.bpm);
+  return [...byAt.entries()].sort((a, b) => a[0] - b[0]).map(([at, bpm]) => ({ at, bpm }));
+}
+
+const isPhraseBars = (v: number): boolean => (HOT_MIX_PHRASE_BARS as readonly number[]).includes(v);
+
+/** The Hot Mix block, repaired: anything malformed reads as off and an
+ *  out-of-bounds or unreadable step or phrase length as the default. Also how the planner
+ *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
+ *  disagree about what a saved show means. */
+export function repairHotMix(raw: unknown): HotMixConfig {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof HotMixConfig]?: unknown };
+  const step = Number(numberLike(rec.maxStepPct));
+  const phraseBars = Number(numberLike(rec.phraseBars));
+  // A curve point out of bounds is dropped, never fatal.
+  const points: HotMixCurvePoint[] = [];
+  if (Array.isArray(rec.curve)) {
+    for (const p of rec.curve) {
+      const at = Number(numberLike((p as { at?: unknown })?.at));
+      const bpm = Number(numberLike((p as { bpm?: unknown })?.bpm));
+      if (!Number.isFinite(at) || at < 0 || at > 100) continue;
+      if (!Number.isFinite(bpm) || bpm < HOT_MIX_BPM_MIN || bpm > HOT_MIX_BPM_MAX) continue;
+      points.push({ at, bpm });
+    }
+  }
+  return {
+    enabled: rec.enabled === true,
+    maxStepPct: rec.maxStepPct != null && Number.isFinite(step) && step >= HOT_MIX_STEP_PCT_MIN && step <= HOT_MIX_STEP_PCT_MAX
+      ? step : HOT_MIX_STEP_PCT_DEFAULT,
+    curve: orderCurve(points).slice(0, HOT_MIX_CURVE_POINTS_MAX),
+    closeRequests: rec.closeRequests !== false,
+    phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
+    phraseMix: rec.phraseMix !== false,
+    preferPhraseReady: rec.preferPhraseReady !== false,
+    ...(rec.stemMixes === true ? { stemMixes: true as const } : {}),
+  };
 }
 
 /**

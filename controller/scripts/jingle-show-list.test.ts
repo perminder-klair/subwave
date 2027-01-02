@@ -257,8 +257,12 @@ test('every music start offers the track on air to the jingle sync', async () =>
   const seen: unknown[] = [];
   const real = queue._onMusicStartedForJingles;
   const realRunner = queue.runArmedBoundaryHandoff;
+  const realPickCycle = queue.runPickCycle;
   queue._onMusicStartedForJingles = (track => { seen.push(track); return Promise.resolve(false); }) as typeof real;
   queue.runArmedBoundaryHandoff = (async () => {}) as typeof realRunner;
+  // The start also begins a pick cycle, which outlives this test and rolls the
+  // session to the incoming show in the middle of the next one.
+  queue.runPickCycle = (() => {}) as typeof realPickCycle;
   try {
     queue.onTrackStarted({ title: FINAL.title, artist: FINAL.artist, subsonic_id: FINAL.id, timestamp: Math.floor(Date.now() / 1000) } as never);
     assert.equal(seen.length, 1);
@@ -266,6 +270,7 @@ test('every music start offers the track on air to the jingle sync', async () =>
   } finally {
     queue._onMusicStartedForJingles = real;
     queue.runArmedBoundaryHandoff = realRunner;
+    queue.runPickCycle = realPickCycle;
   }
 });
 

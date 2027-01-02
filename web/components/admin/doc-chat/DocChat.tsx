@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Check, LoaderCircle, Square, X } from 'lucide-react
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Components } from 'streamdown';
 import { useStickToBottomContext } from 'use-stick-to-bottom';
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { cn } from '../../../lib/cn';
 import { DOCTOR_CHAT_TEXT_MAX, type DoctorChatMessage, type DoctorChatPart } from '../../../lib/schemas.generated';
 import { Conversation, ConversationContent } from '../../ai-elements/conversation';
@@ -149,7 +149,7 @@ export default function DocChat({ page, large, autoFocus = false, className }: {
   className?: string;
 }) {
   const { messages, loading, error, send, running, chatId } = useDocChatState();
-  const { nowPlaying } = useStationFeed();
+  const { nowPlaying } = useAdminStationFeed();
   const buddy = useStationBuddy();
   const acting = docActing(messages.at(-1) ?? null, buddy);
   const empty = messages.length === 0 && !loading;

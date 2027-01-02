@@ -26,6 +26,8 @@ How did you verify this works? e.g.
 - `docker compose up -d --build controller` and watched logs
 - played the stream for ~5 min, confirmed no doubling on crossfades
 - N/A — docs/config only
+
+If AI wrote most of this, say which tool, and what you checked yourself.
 -->
 
 ## Notes for reviewers

@@ -206,6 +206,8 @@ const SONGS = [
   { title: 'Song B', artist: 'Artist B' },
 ];
 const RESULTS = { results: [{ moods: ['calm'], energy: 'low' }, { moods: ['energetic'], energy: 'high' }] };
+// What tagBatch returns for them: each answer names the leg that gave it (#2929).
+const tagged = (model: string) => RESULTS.results.map(r => ({ ...r, answeredBy: `openrouter:${model}` }));
 
 // Runs fn with globalThis.fetch (debugFetch, the openrouter transport's inner
 // fetch, delegates to it) answering every chat completion. `mandatory` makes the
@@ -238,7 +240,7 @@ async function openRouterStation(model: string, reasoning: boolean) {
 test('the tagger batch call succeeds on a model that cannot switch reasoning off', async () => {
   await openRouterStation('openrouter/free', false);
   const { bodies, out } = await onTheWire(true, () => tagBatch(SONGS));
-  assert.deepEqual(out, RESULTS.results);
+  assert.deepEqual(out, tagged('openrouter/free'));
   // One rejected request, one retry at the floor; no per-track salvage and no
   // recovery attempt behind it.
   assert.equal(bodies.length, 2);
@@ -249,7 +251,7 @@ test('the tagger batch call succeeds on a model that cannot switch reasoning off
 test('a model that accepts reasoning off gets one request with enabled:false, as before', async () => {
   await openRouterStation('z-ai/glm-4.6', false);
   const { bodies, out } = await onTheWire(false, () => tagBatch(SONGS));
-  assert.deepEqual(out, RESULTS.results);
+  assert.deepEqual(out, tagged('z-ai/glm-4.6'));
   assert.equal(bodies.length, 1);
   assert.deepEqual(bodies[0].reasoning, { enabled: false });
 });
@@ -257,7 +259,7 @@ test('a model that accepts reasoning off gets one request with enabled:false, as
 test('reasoning on sends no reasoning block, so the rejection cannot happen', async () => {
   await openRouterStation('openrouter/free', true);
   const { bodies, out } = await onTheWire(true, () => tagBatch(SONGS));
-  assert.deepEqual(out, RESULTS.results);
+  assert.deepEqual(out, tagged('openrouter/free'));
   assert.equal(bodies.length, 1);
   assert.equal(bodies[0].reasoning, undefined);
 });
@@ -271,7 +273,7 @@ test('with reasoning on, the reasoning-disabled recovery instance is retried at 
   // its text recovery on the no-think instance, which the model rejects.
   const { bodies, out } = await onTheWire(true, () => tagBatch(SONGS),
     (body) => (body.reasoning === undefined ? 'not json' : JSON.stringify(RESULTS)));
-  assert.deepEqual(out, RESULTS.results);
+  assert.deepEqual(out, tagged('openrouter/free'));
   assert.equal(bodies.length, 3);
   assert.equal(bodies[0].reasoning, undefined);
   assert.deepEqual(bodies[1].reasoning, { enabled: false });

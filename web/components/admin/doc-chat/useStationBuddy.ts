@@ -1,6 +1,6 @@
 'use client';
 
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { useTalking } from '../../../hooks/useTalking';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { stationBuddy, type StationBuddy } from '../doctor-mood';
@@ -12,7 +12,7 @@ import { useDocChatState } from './DocChatProvider';
 export function useStationBuddy(): StationBuddy {
   const { adminFetch } = useAdminAuth();
   const { signals } = useDocChatState();
-  const { session, streamOnline } = useStationFeed();
+  const { session, streamOnline } = useAdminStationFeed();
   const talking = useTalking(session.messages, 0);
   const summary = useDoctorSummaryQuery(adminFetch, true);
   return stationBuddy({ ...signals, streamOnline, talking, summary: summary.data ?? null });

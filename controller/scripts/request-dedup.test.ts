@@ -14,6 +14,7 @@
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { queue } from '../src/broadcast/queue.js';
+import { repeatFinder } from '../src/music/request-match.js';
 
 // Neutralise the real side effects of push(): persist() debounces a JSON write
 // and drainToLiquidsoap() renders TTS + writes the handoff file Liquidsoap
@@ -27,6 +28,7 @@ const originalDrain = queue.drainToLiquidsoap;
 function reset() {
   queue.upcoming = [];
   queue.current = null;
+  queue._recentPlays = [];
 }
 
 const trackX = { id: 'song-X', title: 'Track X', artist: 'Artist X' };
@@ -99,6 +101,64 @@ await test('dedupAck distinguishes on-air from already-queued', async () => {
   const queued = queue.dedupAck('song-Y');
   assert.match(onAir, /spinning right now/i, 'on-air track should read as playing now');
   assert.match(queued, /already queued|on the way/i, 'queued track should read as on the way');
+});
+
+// The same song under another id: a second source, or a second album, holds its
+// own copy, tagged its own way.
+const oneSource = { id: 'a-1', title: 'Harbour', artist: 'Kite Avenue' };
+const otherSource = { id: 'b-9', title: 'Harbour (feat. Kite Avenue & Rosa Lind)', artist: 'KITE AVENUE' };
+const agoMin = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+
+await test('repeatFinder: one song however its copies are tagged, and never a different one', () => {
+  const same: Array<[string, string, string, string]> = [
+    ['Harbour', 'Kite Avenue', 'Harbour (feat. Rosa Lind)', 'Kite Avenue'],
+    ['Lantern', 'Milo & dox', 'LANTERN', 'MILO, Dox'],
+    ['Lantern', 'Milo', 'Lantern', 'Milo & dox'],
+    ['Harbour', 'Kite Avenue', 'Harbour (Remastered 2011)', 'Kite Avenue'],
+    ['Harbour (Remastered 2011)', 'Kite Avenue', 'Harbour', 'Kite Avenue'],
+    ['Harbour', 'The Kites', 'Harbour', 'Kites'],
+  ];
+  const different: Array<[string, string, string, string]> = [
+    ['Harbour', 'Kite Avenue', 'Harbour', 'Rosa Lind'],
+    ['Harbour', 'Kite Avenue', 'Harbour Lights', 'Kite Avenue'],
+    ['Harbour', 'Kite Avenue', 'Harbour (Live)', 'Kite Avenue'],
+    ['Harbour', 'Kite Avenue', 'Harbour (Night Remix)', 'Kite Avenue'],
+    ['Harbour', 'Various Artists', 'Harbour', 'Various Artists'],
+    ['Harbour', 'Unknown Artist', 'Harbour', '[Unknown Artist]'],
+    ['Harbour', '', 'Harbour', ''],
+  ];
+  const hit = ([t1, a1, t2, a2]: string[]) => !!repeatFinder([{ title: t1, artist: a1 }])({ title: t2, artist: a2 });
+  for (const row of same) assert.equal(hit(row), true, row.join(' | '));
+  for (const row of different) assert.equal(hit(row), false, row.join(' | '));
+});
+
+await test("a request for another source's copy of a queued or playing song is deduped", async () => {
+  await queue.push({ track: oneSource, aiPicked: true });
+  assert.equal(await queue.push({ track: otherSource, requestedBy: 'bob' }), -1, 'queued');
+  assert.equal(queue.upcoming.length, 1);
+  assert.match(queue.dedupAck(otherSource), /already queued/i);
+  reset();
+  queue.current = { track: oneSource } as any;
+  assert.equal(await queue.push({ track: otherSource, requestedBy: 'bob' }), -1, 'on air');
+  assert.match(queue.dedupAck(otherSource), /spinning right now/i);
+  assert.match(queue.cooldownAck(otherSource, 'Harbour'), /spinning right now/i);
+});
+
+await test('an operator press and an AI pick are judged by id alone, as before', async () => {
+  await queue.push({ track: oneSource, aiPicked: true });
+  assert.equal(await queue.push({ track: otherSource, requestedBy: 'studio', operator: true }), 2);
+  reset();
+  await queue.push({ track: oneSource, aiPicked: true });
+  assert.equal(await queue.push({ track: otherSource, aiPicked: true }), 2);
+});
+
+await test('requestRepeats reads the queue and the plays inside its window', () => {
+  queue._recentPlays = [{ id: oneSource.id, title: oneSource.title, artist: oneSource.artist, endedAt: agoMin(54) }];
+  assert.equal(queue.requestRepeats(2)(otherSource), 'cooldown');
+  assert.equal(queue.requestRepeats(0.5)(otherSource), null, 'outside the window');
+  assert.equal(queue.requestRepeats(0)(otherSource), null, 'cooldown off');
+  queue.upcoming = [{ track: oneSource }] as any;
+  assert.equal(queue.requestRepeats(0)(otherSource), 'already-queued');
 });
 
 after(() => {

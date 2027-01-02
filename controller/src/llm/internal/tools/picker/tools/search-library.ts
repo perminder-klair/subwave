@@ -38,9 +38,10 @@ export default definePickerTool({
     // already dropped blocked rows, so a blocked ask reads as not found and
     // never as held, and what a clean show holds back goes the same way here:
     // told "held", the model tells the listener it just played. `held` counts
-    // exact hits that are not free to air: collect
-    // relaxes soft recency rather than starve, so a lone hit on cooldown or in
-    // the queue comes back, and only the recency set can say so. It stays
+    // exact hits that are not free to air: `keepRecent` brings a hit on cooldown
+    // or in the queue back when there is no fresh copy, and only the recency set
+    // can say so. Without it a tool that ran beside this one, and showed a fresh
+    // track first, dropped the hit and the ask was lost. It stays
     // offered, because the agent's cooldown and queue.push then refuse it by
     // name, as Direct refuses a named recording rather than swapping it. A
     // failed look-up costs nothing but itself: the model's own search still runs.
@@ -59,7 +60,7 @@ export default definePickerTool({
       // A parallel call in this round may have shown one already. That is the
       // model holding it, not the track being filtered.
       const unseen = exact.filter((song) => !seen.has(song.id));
-      const pinned = collect(unseen, ASK_CAP, { order: 'source' });
+      const pinned = await collect(unseen, ASK_CAP, { order: 'source', keepRecent: true });
       return { pinned, held: pinned.length ? pinned.filter((song) => scope.recentIds.has(song.id)).length : unseen.length };
     };
 
@@ -117,7 +118,7 @@ export default definePickerTool({
             if (artist && !abortSignal?.aborted) songs = (await subsonic.searchPage(artist.name, { songCount: PAGE, signal: abortSignal })).songs;
           }
           if (abortSignal?.aborted) return toolDeadlineResult('searchLibrary');
-          const out = [...pinned, ...collect(songs)];
+          const out = [...pinned, ...await collect(songs)];
           if (out.length > 0) {
             const answer = heldNote ? { tracks: out, note: heldNote } : out;
             // One exact recording the listener asked to play ends the request
@@ -148,7 +149,7 @@ export default definePickerTool({
             await library.load();
             const vec = await embeddings.embedQueryText(query.trim(), library.embeddingIndexTextMode(), { abortSignal });
             if (vec) {
-              const sem = collect(library.tracksByVector(vec, candidateLimit(20), { excludeIds: knnExclude }));
+              const sem = await collect(library.tracksByVector(vec, candidateLimit(20), { excludeIds: knnExclude }));
               const note = filteredNote ?? (scope.requestText ? NOT_LITERAL_NOTE : null);
               if (sem.length > 0) return note ? { tracks: sem, note, via: 'vibe' } : { tracks: sem, via: 'vibe' };
             }

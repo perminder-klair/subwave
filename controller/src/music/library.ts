@@ -20,6 +20,7 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { hotMixPickFactsFor, type HotMixPickFacts } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -125,7 +126,7 @@ export function get(songId: string): any {
     promptHash: t.promptHash,
     model: t.model,
     taggedAt: t.taggedAt,
-    bpm: t.bpm,
+    bpm: t.bpm, headBpm: t.headBpm, tailBpm: t.tailBpm,
     musicalKey: t.musicalKey,
     introMs: t.introMs,
     // queue.applyLoudnessGain's library-lookup fallback; absent = unity gain.
@@ -198,22 +199,57 @@ export function realBpm(v: any): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
+export function playbackBpm(track: any, side: 'track' | 'head' | 'tail'): number | null {
+  const tempos = loaded && track?.id ? db.getQueueTempos(track.id) : null;
+  const edge = side === 'head' ? tempos?.head_bpm : side === 'tail' ? tempos?.tail : null;
+  const bpm = edge ?? tempos?.bpm ?? null;
+  // A stored tempo that playback hides (no suitable beat) stays hidden: the
+  // track object may be carrying that same value.
+  if (bpm != null || realBpm(tempos?.stored_bpm) != null) return bpm;
+  // The file's own BPM tag, for a row with no tempo at all.
+  return realBpm(track?.bpm);
+}
+
 // {bpm, key} for a track: the analyzer's DB numbers first, then whatever the
 // track object carries. Single source of truth for the pick/transition paths —
 // a per-caller "carries analysis?" guard lets Navidrome's bpm 0 skip the DB
 // lookup and mask the analysed value (#862). Boundary keys fall back to the
 // dominant key.
-export function bpmKeyFor(track: any): { bpm: number | null; key: string | null; keyStart: string | null; keyEnd: string | null } {
+export function bpmKeyFor(track: any, side: 'track' | 'head' | 'tail' = 'track'): { bpm: number | null; key: string | null; keyStart: string | null; keyEnd: string | null } {
   const rec = track?.id ? get(track.id) : null;
   const key = rec?.musicalKey ?? track?.musicalKey ?? null;
   const durSec = rec?.durationSec ?? (Number(track?.duration) || 0);
   const durMs = typeof durSec === 'number' && durSec > 0 ? durSec * 1000 : null;
   return {
-    bpm: realBpm(rec?.bpm) ?? realBpm(track?.bpm),
+    bpm: playbackBpm(track, side),
     key,
     keyStart: openingKeyFrom(rec?.keyRanges, key),
     keyEnd: endingKeyFrom(rec?.keyRanges, durMs, key),
   };
+}
+
+// The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
+// mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
+// Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
+// quick head estimate, a held grid or a file tag. Null for a track with no
+// library row, no id, or no trusted grid.
+export function mixTempoFor(track: any): number | null {
+  return mixPickFactsFor(track).bpm;
+}
+
+// The same with whether the seam planner can match the track's bars, from one
+// read (hot-mix-grid.ts HotMixPickFacts).
+export function mixPickFactsFor(track: any): HotMixPickFacts {
+  if (!loaded || !track?.id) return { bpm: null, synced: false };
+  return hotMixPickFactsFor(track.id);
+}
+
+// TRACK's analysis (bpmKeyFor, on whichever side was asked) as a pick may read
+// it: in a Hot Mix pick (`hotMix` true) the tempo is mixTempoFor's, so no
+// ranking, prompt or filter of that pick reads a tempo the window calls
+// unknown; otherwise the analysis itself, untouched.
+export function pickAnalysis<A extends { bpm: number | null }>(track: any, analysis: A, hotMix: boolean): A {
+  return hotMix ? { ...analysis, bpm: mixTempoFor(track) } : analysis;
 }
 
 // The records for a page of ids, in the order asked, less what a pick may not
@@ -285,6 +321,13 @@ export async function* candidateFilterTrackBatches() {
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
 }
 
+// Every track's names and length, a page at a time. Held rows are left out, as
+// from candidateFilterTracks; a never-play track is in the library all the same.
+export async function* trackNameBatches() {
+  if (!loaded) return;
+  for await (const batch of db.trackNameBatches()) yield rejectHeld(batch);
+}
+
 export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {
   if (!language || !loaded) return [];
   return blocklist.rejectBlocked(db.songsByLanguage(language));
@@ -308,6 +351,17 @@ export function slimById(songId: string): any {
 // below. null (a Subsonic-only track) reads as "no evidence".
 export function getAlbumFacts(songId: string) {
   return loaded ? db.getAlbumFacts(songId) : null;
+}
+
+// Capture both edges once for the seam display without loading beat arrays.
+export function queueTempoStamp(id: string) {
+  const rec = loaded ? db.getQueueTempos(id) : null;
+  if (!rec) return undefined;
+  const headBpm = realBpm(rec.head_bpm);
+  const tailBpm = realBpm(rec.tail);
+  if (!headBpm && !tailBpm && rec.bpm == null && rec.musical_key == null) return undefined;
+  return { bpm: rec.bpm, musicalKey: rec.musical_key,
+    ...(headBpm && { headBpm }), ...(tailBpm && { tailBpm }) };
 }
 
 // Lean metadata for /now-playing and picker history, avoiding the heavy

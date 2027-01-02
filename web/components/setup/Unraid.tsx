@@ -465,13 +465,23 @@ export default function Unraid() {
             <strong>Nginx Proxy Manager</strong>: open the proxy host &rarr;{' '}
             <strong>Advanced</strong> tab and add a location block for the
             stream. The rest of the site keeps NPM&apos;s normal proxying from
-            the main tab.
+            the main tab. NPM sets its forwarding headers only inside its own
+            locations, so this one sets them itself. Without{' '}
+            <code className="bs-code-inline">Host</code> and{' '}
+            <code className="bs-code-inline">X-Forwarded-Proto</code>, SUB/WAVE
+            can&apos;t turn Icecast&apos;s Safari redirect into an{' '}
+            <code className="bs-code-inline">https://</code> link to your
+            hostname, and Safari stalls on &ldquo;Acquiring&rdquo;.
           </p>
           <CodeBlock lang="nginx">{`location /stream.mp3 {
     proxy_pass http://YOUR-UNRAID-IP:7700;
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;   # the stream never ends, don't time it out
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }`}</CodeBlock>
           <p>The same one knob in the other proxies:</p>
           <ul className="bs-list">

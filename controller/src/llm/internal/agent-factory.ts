@@ -13,8 +13,10 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   kind: string;
   // A function form is resolved at each run, so the schema can follow live
   // state (the picker swaps its transition-field coaching off when the on-air
-  // persona isn't in DJ mode) instead of being frozen at module load.
-  schema?: any | (() => any);
+  // persona isn't in DJ mode) instead of being frozen at module load. It is
+  // handed the run's arguments (the picker's look-ahead show clock); read
+  // outside a run (`schema` below) it gets none.
+  schema?: any | ((args?: TArgs) => any);
   buildSystem: (args: TArgs) => string;
   // Called once per failover leg, so a backup rerun starts from fresh tools
   // and its own extras (the leg that answers is the one whose extras return).
@@ -23,10 +25,12 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // failover leg: called before each leg builds its tools, it returns the args
   // to build them from (the state behind a view that records this leg's
   // writes) and an undo, run before the next leg builds, that reverts only
-  // this leg's writes and drops any it makes later. The segment director needs
-  // it: the web search and track-dig skills stamp the subject they looked up,
-  // and a stamped subject reads to the backup as "already covered", while a
-  // segment that aired meanwhile keeps what it wrote (skills/segment-state-journal.ts).
+  // this leg's writes and drops any it makes later, along with anything else
+  // the args collect from the tools (the segment runs' grounding). The segment
+  // director needs it: the web search and track-dig skills stamp the subject
+  // they looked up, and a stamped subject reads to the backup as "already
+  // covered", while a segment that aired meanwhile keeps what it wrote
+  // (skills/segment-state-journal.ts).
   legToolState?: (args: TArgs) => { args: TArgs; undo: () => void };
   maxSteps?: number;
   // A function form is resolved at each run, so the deadline can follow a
@@ -46,6 +50,9 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // historical step — see DjAgentOptions.providerDiscoveryBudget in
   // strategy/agent.ts for why this is opt-in per agent.
   providerDiscoveryBudget?: boolean;
+  // Whether the native pass's last step may not call a tool (#2795) — see
+  // DjAgentOptions.answerOnLastStep. Opt-in, so every agent states it.
+  answerOnLastStep?: boolean;
 }
 
 export interface AgentRunResult<TExtras = any> {
@@ -63,6 +70,7 @@ export interface DjAgentInstance<TArgs = Record<string, any>, TExtras = any> {
   readonly temperature: number | undefined;
   readonly maxOutputTokens: number | undefined;
   readonly providerDiscoveryBudget: boolean;
+  readonly answerOnLastStep: boolean;
   // `timeLeftMs`: the caller's own ceiling for the call (djAgent's option of
   // that name); the listener request route passes it.
   run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal; timeLeftMs?: () => number }): Promise<AgentRunResult<TExtras>>;
@@ -74,8 +82,8 @@ function resolveTimeout(t: number | (() => number) | undefined): number | undefi
 
 // Zod schemas are plain objects, so a function here can only be a dynamic
 // schema factory — same convention as timeoutMs.
-function resolveSchema(s: any | (() => any) | undefined): any {
-  return typeof s === 'function' ? s() : s;
+function resolveSchema<TArgs>(s: any | ((args?: TArgs) => any) | undefined, args?: TArgs): any {
+  return typeof s === 'function' ? s(args) : s;
 }
 
 export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
@@ -96,6 +104,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
     temperature: def.temperature,
     maxOutputTokens: def.maxOutputTokens,
     providerDiscoveryBudget: def.providerDiscoveryBudget === true,
+    answerOnLastStep: def.answerOnLastStep === true,
     async run({ messages, telemetry, abortSignal, timeLeftMs, ...rest }) {
       const toolArgs = rest as TArgs;
       const system = timePhase(`${def.kind}.buildSystem`, () => def.buildSystem(toolArgs));
@@ -118,7 +127,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         system,
         messages,
         ...(buildTools ? { buildTools } : {}),
-        schema: resolveSchema(def.schema),
+        schema: resolveSchema(def.schema, toolArgs),
         maxSteps: def.maxSteps,
         timeoutMs: resolveTimeout(def.timeoutMs),
         temperature: def.temperature,
@@ -128,6 +137,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         ...(abortSignal ? { abortSignal } : {}),
         ...(timeLeftMs ? { timeLeftMs } : {}),
         providerDiscoveryBudget: def.providerDiscoveryBudget === true,
+        answerOnLastStep: def.answerOnLastStep === true,
         ...(def.settledWithoutTools ? { settledWithoutTools: def.settledWithoutTools } : {}),
         ...(def.validateObject
           ? { validate: (object: any, extras: unknown) => def.validateObject!(object, extras as TExtras) }

@@ -23,6 +23,7 @@ import {
   type RouterConfig,
   type SourceEntry,
 } from '../config.js';
+import { envInt } from '../env.js';
 import { observeSource } from './activity.js';
 import { createComposite } from './composite.js';
 import { prefixedCodec, rawCodec } from './ids.js';
@@ -32,7 +33,7 @@ import type { Capabilities, HostSource } from './types.js';
 import { wrapPlugin } from './wrap.js';
 
 const CONSTRUCT_TIMEOUT_MS = 15_000;
-const PLUGIN_FETCH_TIMEOUT_MS = Number(process.env.ROUTER_PLUGIN_FETCH_TIMEOUT_MS || 20_000);
+const PLUGIN_FETCH_TIMEOUT_MS = envInt('ROUTER_PLUGIN_FETCH_TIMEOUT_MS', 20_000);
 
 export interface ActiveEntry {
   plugin: string;

@@ -12,21 +12,13 @@
 // skips dot names), and only a quarantine that has aged past QUARANTINE_GRACE_MS
 // is deleted. The quarantine is also the recovery path: an id that walks back
 // into the library gets its directory moved back, so a purge that fired on a
-// bad assumption (a half-finished Navidrome scan, say) loses no stems and the
-// track's blends work again at once. It does not save the Demucs run. An id is
-// only an orphan once its row is gone, so it comes back as a new row with no
-// analysis: the first pass analyses it, stems ride along with that analysis
-// for an existing dir (analyze.ts allocateStems) and rewrite it, and with the
-// stem cache off the vocal facet still separates unless the lyrics decide it.
+// bad assumption (a half-finished Navidrome scan, say) loses no stems.
 //
 // A returning id is not proof of returning audio. Navidrome derives the id from
 // the path, so a different recording put back at the same path comes back
 // under the same id, and the new row has no stored size for the replaced-file
-// check to compare (#2224). If that row is analysed while the cache is at its
-// budget, it gets no stems of its own, its slot stays free, and a release would
-// hand it the old recording's stems: a blend renders its seam from those files,
-// so the old audio airs, and the stems_at stamp keeps the backfill away for
-// good. So a release also needs sameAudio below, and fails closed.
+// check to compare (#2224). A release would file the old recording's stems under
+// the new one's id. So a release also needs sameAudio below, and fails closed.
 //
 // Deletions are additionally gated on `confirm`: an unconfirmed pass plans,
 // counts and reports — the dry run an operator reads before the first real
@@ -42,11 +34,11 @@ export const ORPHANED_AT = '.orphaned-at';
  *  existing walk that filters dot-entries keeps ignoring it. */
 export const NAME_SIDECAR = '.track-meta.json';
 
-// What the analyzer writes into a track's dir (write_stems, write_tail_meta,
-// write_head_meta): <window>-<stem>.flac, tail-meta.json and head-meta.json
+// What the analyzer wrote into a track's dir before #2821 stopped saving
+// stems: <window>-<stem>.flac, tail-meta.json and head-meta.json
 // (the windows' provenance stamps, #2238), each through a .tmp a crash can
 // leave behind. The stem is the model's own source name, not a fixed four: a
-// non-default DEMUCS_MODEL writes guitar and piano too.
+// non-default DEMUCS_MODEL wrote guitar and piano too.
 const STEM_FILE = /^(?:(?:head|tail)-[a-z0-9_]+\.flac|(?:head|tail)-meta\.json)(?:\.tmp)?$/;
 
 /**
@@ -87,14 +79,14 @@ export function exceedsAutoCeiling(quarantine: number, kept: number): boolean {
 }
 export const QUARANTINE_GRACE_MS = 7 * 24 * 3600_000;
 
-/** The stems' own record of the audio they were cut from (write_tail_meta). */
+/** The stems' own record of the audio they were cut from. */
 export const TAIL_META = 'tail-meta.json';
 
 /**
  * How far apart two readings of one file's duration can be. The stems carry
  * the DECODED duration (tail-meta.json's `duration_sec`), the library row the
  * Subsonic one, an integer that the analyzer measured disagreeing by up to ~1 s
- * (analyze_worker.py write_tail_meta).
+ * (analyze_worker.py, before #2821).
  */
 export const SAME_AUDIO_TOLERANCE_SEC = 2;
 

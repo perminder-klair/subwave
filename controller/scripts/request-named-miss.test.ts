@@ -218,6 +218,34 @@ test('a track the listener named is matched', async () => {
   assert.equal(queue.upcoming[0]?.track.id, 'hotel');
 });
 
+test('the direct lane queues a song under a joint credit, and refuses it by name when it is already queued', async context => {
+  const joint = { id: 'joint', title: 'Misunderstood', artist: 'Tegi Pannu & SOE', album: 'Single', duration: 200 };
+  const namesake = { id: 'namesake', title: 'Misunderstood', artist: 'Kenny K-Shot', album: 'Single', duration: 200 };
+  let library = [namesake, joint];
+  (context as TestContext).mock.method(globalThis, 'fetch', (async (input: any, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.origin === base) return realFetch(input, init);
+    if (url.hostname !== 'named-miss-library.invalid') throw new Error('offline');
+    const hit = url.pathname.includes('search3') && /misunderstood/i.test(url.searchParams.get('query') || '') && url.searchParams.get('songOffset') !== '25';
+    return Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', searchResult3: hit ? { song: library } : {} } });
+  }) as never);
+  await settings.update({ llm: { requestMatching: 'direct' } } as never);
+  // A reading of search terms alone looks the title up without the artist, so
+  // only the label is at stake: the song they named is no alternative.
+  const termsOnly = { ...named(null, null), search_terms: ['Misunderstood', 'Tegi Pannu'] };
+  for (const [read, songs] of [[named('Misunderstood', 'Tegi Pannu'), [namesake, joint]], [termsOnly, [joint]]] as const) {
+    reading = read;
+    library = [...songs];
+    queue.upcoming = [];
+    const state = await submit('Misunderstood by Tegi Pannu');
+    assert.equal(state.outcome, 'matched');
+    assert.equal(queue.upcoming[0]?.track.id, 'joint');
+  }
+  const again = await submit('Misunderstood by Tegi Pannu');
+  assert.equal(again.outcome, 'already-queued');
+  assert.equal(queue.upcoming.length, 1);
+});
+
 test('admitsNamedMiss: only a null id, after a lookup in the listener\'s words, with nothing they named', () => {
   const text = 'play PJ Harvey please';
   const calls = [vibe('PJ Harvey', [proby])];
@@ -251,6 +279,16 @@ test('standInForNamedAsk: by the run\'s lines, or by its lookups when no line de
   // An open ask keeps its stand-in either way.
   assert.equal(standInForNamedAsk({ ...ask('play some PJ Harvey', mera, [vibe('PJ Harvey', [mera])]), standIn: true }), false);
   assert.equal(standInForNamedAsk({ ...ask('more like this please', mera, [vibe('more like this', [mera])]), standIn: false }), false);
+});
+
+test('admitsNamedMiss: a title and artist are met only by that recording, never by a name that looks like theirs', () => {
+  const text = 'Standard by Sahib';
+  const neighbour = { id: 'n', title: 'Sahibaan', artist: 'Kanishk Seth & Devashri Manohar' };
+  const calls = [{ name: 'searchLibrary', args: { query: 'Sahib' }, result: { tracks: [neighbour], note: 'held' } }];
+  const base = { id: null, toolCalls: calls, requestText: text, lookups: requestLookups(calls, text) };
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour] }), true);
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour, { id: 'o', title: 'Picha Ni Chad De', artist: 'Sahib' }] }), true);
+  assert.equal(admitsNamedMiss({ ...base, candidates: [neighbour, { id: 's', title: 'Standard', artist: 'Sahib' }] }), false, 'a forgotten id');
 });
 
 test('admitsNamedMiss: an open ask with a forgotten id keeps the re-pick', () => {

@@ -63,7 +63,9 @@ const ABS_GATE_TENTHS = -700;
 //                 ANALYZE_WHOLE_FILE=0),
 //                 or the figure predates the curve);
 //   no-curve      the pass ran and had no curve to give (the stored
-//                 unavailable marker), or the stored value does not parse;
+//                 unavailable marker), the stored value does not parse, or
+//                 every point of it is silence: a row of zeros reads as bars,
+//                 and a player would swap its stand-in for a flat line;
 //   too-short     the file is shorter than one 3 s window: measured, and
 //                 nothing to plot.
 export type PeaksUnavailable = 'not-measured' | 'no-curve' | 'too-short';
@@ -225,6 +227,9 @@ export function peaksFromFine(
   return { peaks, durationMs, scale: FINE_PEAKS_SCALE, frameMs, ...rangeFields(range, start, end) };
 }
 
+/** Points, and none above the gate. Silence in part of a track is the track's. */
+const isSilent = ({ lufs }: LoudnessSeries) => lufs.length > 0 && lufs.every(x => x <= ABS_GATE_TENTHS);
+
 /** The answer for one library row's stored curve (`loudness_curve_json`). */
 export function trackPeaks(
   src: { curveJson: string | null; decodedDurationMs: number | null },
@@ -233,7 +238,7 @@ export function trackPeaks(
 ): TrackPeaksAnswer {
   if (!src.curveJson) return { peaks: null, reason: 'not-measured' };
   const curve = parseWholeLoudnessCurve(src.curveJson);
-  if (!curve) return { peaks: null, reason: 'no-curve' };
+  if (!curve || isSilent(curve.whole)) return { peaks: null, reason: 'no-curve' };
   return peaksFromSeries(curve.whole, bars, src.decodedDurationMs, range) ?? { peaks: null, reason: 'too-short' };
 }
 
@@ -252,7 +257,7 @@ export function detailedTrackPeaks(
     const whole = parseWholeLoudnessCurve(src.curveJson)?.whole;
     const points = whole?.lufs.length ? curvePointsIn(whole, range, src.decodedDurationMs) : 0;
     const fine = bars > points ? readFineLevels(readFine()) : null;
-    const answer = fine && peaksFromFine(fine, bars, src.decodedDurationMs, range);
+    const answer = fine?.levels.some(q => q > 0) && peaksFromFine(fine, bars, src.decodedDurationMs, range);
     if (answer) return answer;
   }
   return trackPeaks(src, bars, range);

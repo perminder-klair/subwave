@@ -113,6 +113,8 @@
   background: var(--bg);
   transform: scaleX(0);
   transform-origin: 0 50%;
+  /* Or each frame of the scroll repaints the page behind it. */
+  will-change: transform;
 }
 .parts button[aria-pressed='false'] span {
   opacity: 0.4;

@@ -303,13 +303,13 @@ router.post('/playlists/similar', requireAdmin, validateBody(playlistSimilarSche
       ...library.tracksLikeThis(trackId, 24),
     ];
     if (!found.length) found.push(...await subsonic.getSimilarSongs(trackId, { count: 24 }).catch((): any[] => []));
-    const score = afterId ? mixScorer(library.bpmKeyFor({ id: afterId })) : null;
+    const score = afterId ? mixScorer(library.bpmKeyFor({ id: afterId }, 'tail')) : null;
     const tracks: Array<ReturnType<typeof deckRow> & { seam: { fit: number; why: string } | null }> = [];
     for (const s of blocklist.rejectBlocked(found)) {
       if (!s?.id || skip.has(s.id)) continue;
       skip.add(s.id);
       const row = deckRow(s);
-      const key = library.bpmKeyFor({ id: s.id });
+      const key = library.bpmKeyFor({ id: s.id }, 'head');
       const fit = score?.(key.bpm, key.keyStart ?? key.key) ?? null;
       tracks.push({ ...row, seam: fit ? { fit: fit.fit, why: whyOf(fit) } : null });
       if (tracks.length >= SIMILAR_LIMIT) break;

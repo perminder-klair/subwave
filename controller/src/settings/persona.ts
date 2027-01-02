@@ -19,6 +19,8 @@ import {
   takeoverShowId,
 } from './vocab.js';
 import { steerActiveAt, type Steer } from '../schemas/steer.js';
+import { repairHotMix } from '../schemas/show.js';
+import { hotMixOf } from '../music/hot-mix-policy.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
@@ -53,6 +55,18 @@ export function effectiveFrequency(persona: unknown = getEffectivePersona()) {
 // directly.
 export function effectsActive(persona: unknown = getEffectivePersona()): boolean {
   return !!(persona as { djMode?: unknown } | null | undefined)?.djMode;
+}
+
+// The transition-effects choice for ONE pick: its guidance, its `transition`
+// field and the flags its enqueue keeps. DJ mode on (effectsActive), and the
+// show the pick airs in (`show`: resolvePickShow at the pick's own showAt) is
+// not a DJ Hot Mix show. A Hot Mix seam owns every seam of its show: the beat
+// mix and the safe transition strip each gesture (queue planHotMixSeam /
+// stampSafeOut, drop reason 'hot-mix'), so asking there spends tokens on a
+// choice that never airs and fills the History with its drops. Every pick site
+// asks this one question, so the prompt, the schema and the enqueue agree.
+export function pickEffectsActive(show: unknown, persona: unknown = getEffectivePersona()): boolean {
+  return effectsActive(persona) && hotMixOf(show as object | null) == null;
 }
 
 // True only when the effective persona's linkStyle is explicitly 'announce'.
@@ -314,6 +328,10 @@ function resolveShowShape(show, s) {
     // them here is the #779 no-op again.
     allowedJingles: Array.isArray(show.allowedJingles) ? show.allowedJingles.filter((v: unknown) => typeof v === 'string') : [],
     allowedBeds: Array.isArray(show.allowedBeds) ? show.allowedBeds.filter((v: unknown) => typeof v === 'string') : [],
+    // DJ Hot Mix: read off the RESOLVED show by music/hot-mix-policy.ts (the
+    // planner at the pair drain, the drain's hold), so a missing line here is
+    // the #779 no-op again. Carried only when the show has the block.
+    ...(show.hotMix != null ? { hotMix: repairHotMix(show.hotMix) } : {}),
     // Empty string means "fall back to the station-wide default". The route
     // layer is responsible for resolving an empty/stale id against the live
     // theme registry; we just surface what the show declares.

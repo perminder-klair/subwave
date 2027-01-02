@@ -934,7 +934,7 @@ export function ShowEditor({
                 control={control}
                 name={path('excludedAlbumKinds')}
                 label="album kinds left out"
-                description="Tracks from albums of these kinds never play during this show, like an excluded playlist. Each album's kind is set in Library → Era (pre-filled from its title). A track cut out of a DJ mix starts and ends mid-blend, so leave out DJ Mix for most shows."
+                description="Tracks from albums of these kinds never play during this show, like an excluded playlist. Each album's kind is set in Library → Tidy up → Era (pre-filled from its title). A track cut out of a DJ mix starts and ends mid-blend, so leave out DJ Mix for most shows."
                 multiple
                 options={ALBUM_KIND_OPTIONS}
               />
@@ -995,7 +995,7 @@ export function ShowEditor({
               {scopedRuleCount} blocklist rule{scopedRuleCount === 1 ? '' : 's'} also appl
               {scopedRuleCount === 1 ? 'ies' : 'y'} to this show — managed on{' '}
               <a href="/admin/library?tab=blocked" className="underline">
-                Library → Blocked
+                Library → Tidy up → Blocked
               </a>
               .
             </span>

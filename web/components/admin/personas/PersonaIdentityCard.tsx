@@ -12,6 +12,7 @@ import { Label } from '../../ui/label';
 import { TextField, TextareaField } from '@/lib/form-fields';
 import { AiFill } from '../AiFill';
 import { PersonaAvatarPicker } from './PersonaAvatarPicker';
+import { CorrectionLanguageNotice } from './CorrectionLanguageNotice';
 
 interface PersonaIdentityCardProps {
   persona: Persona;
@@ -118,6 +119,14 @@ export function PersonaIdentityCard({
               comes from the voice, so set one that speaks it under Voice: a Piper{' '}
               <code>it_IT-*.onnx</code> in <code>state/voices/</code>, or a cloud voice.
             </Hint>
+            {!isNew && (
+              <CorrectionLanguageNotice
+                control={control}
+                personaId={persona.id}
+                language={persona.language}
+                adminFetch={adminFetch}
+              />
+            )}
           </div>
 
           <div>
@@ -179,7 +188,7 @@ export function PersonaIdentityCard({
               A private, soft tie-breaker for every picker. It never changes the voice,
               overrides show rules or goes on air. Write only what this presenter favours:
               anything it says to avoid is ignored, so keep exclusions in a show&apos;s filters
-              or a Library → Blocked rule.
+              or a Library → Tidy up → Blocked rule.
             </Hint>
             <Hint className="mt-1.5">
               With Agentic Tools, this adds a second LLM review to each pick: about 4 seconds

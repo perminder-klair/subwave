@@ -57,7 +57,7 @@ import DocChatPanel from './doc-chat/DocChatPanel';
 import PageTransition from './PageTransition';
 import { pageTurn, STILL_TURN } from './page-turn';
 import { AdminLoading } from './AdminLoading';
-import { useStationFeed } from '../../hooks/useStationFeed';
+import { AdminStationFeedProvider, useAdminStationFeed } from './AdminStationFeed';
 import { useTalking } from '../../hooks/useTalking';
 import AdminSignIn from './AdminSignIn';
 import NavidromeBanner from './NavidromeBanner';
@@ -327,43 +327,45 @@ export default function AdminShell({ children, defaultOpen = true, hosted = fals
 
   return (
     <AdminQueryProvider key={auth}>
-      <DocChatProvider adminFetch={adminFetch} pathname={pathname} signals={{ navidromeOk, musicStarved }}>
-      <div className="admin-root paper admin-booth">
-        <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
-          <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
-          <SidebarInset className="min-w-0 bg-transparent">
-            <TopBar
-              pathname={pathname}
-              adminFetch={adminFetch}
-              navidromeOk={navidromeOk}
-              musicStarved={musicStarved}
-            />
-            <NavidromeBanner adminFetch={adminFetch} onStatus={setNavidromeOk} />
-            <MusicStarvedBanner
-              adminFetch={adminFetch}
-              suppressed={!navidromeOk}
-              onStatus={setMusicStarved}
-            />
-            <div
-              className={
-                fullBleed
-                  ? 'flex w-full min-w-0 flex-1 flex-col'
-                  : 'mx-auto w-full max-w-[1440px] min-w-0 px-6 py-6'
-              }
-            >
-              <PageTransition
+      <AdminStationFeedProvider>
+        <DocChatProvider adminFetch={adminFetch} pathname={pathname} signals={{ navidromeOk, musicStarved }}>
+        <div className="admin-root paper admin-booth">
+          <SidebarProvider className="admin-shell" defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
+            <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
+            <SidebarInset className="min-w-0 bg-transparent">
+              <TopBar
                 pathname={pathname}
-                className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
+                adminFetch={adminFetch}
+                navidromeOk={navidromeOk}
+                musicStarved={musicStarved}
+              />
+              <NavidromeBanner adminFetch={adminFetch} onStatus={setNavidromeOk} />
+              <MusicStarvedBanner
+                adminFetch={adminFetch}
+                suppressed={!navidromeOk}
+                onStatus={setMusicStarved}
+              />
+              <div
+                className={
+                  fullBleed
+                    ? 'flex w-full min-w-0 flex-1 flex-col'
+                    : 'mx-auto w-full max-w-[1440px] min-w-0 px-6 py-6'
+                }
               >
-                {children}
-              </PageTransition>
-            </div>
-          </SidebarInset>
-        </SidebarProvider>
-        <AdminCommandMenu />
-        <DocChatPanel pathname={pathname} />
-      </div>
-      </DocChatProvider>
+                <PageTransition
+                  pathname={pathname}
+                  className={fullBleed ? 'flex min-h-full flex-1 flex-col' : undefined}
+                >
+                  {children}
+                </PageTransition>
+              </div>
+            </SidebarInset>
+          </SidebarProvider>
+          <AdminCommandMenu />
+          <DocChatPanel pathname={pathname} />
+        </div>
+        </DocChatProvider>
+      </AdminStationFeedProvider>
     </AdminQueryProvider>
   );
 }
@@ -702,7 +704,7 @@ function TopBar({
   musicStarved: boolean;
 }) {
   const { section, page } = resolveCrumb(pathname);
-  const { nowPlaying, listeners, timezone, locale, streamOnline, session, activeShow } = useStationFeed();
+  const { nowPlaying, listeners, timezone, locale, streamOnline, session, activeShow } = useAdminStationFeed();
   // DJ Doc's badge reads the station live (an operator surface, so no listener
   // buffer on the talking window) plus the last check's headline.
   const talking = useTalking(session.messages, 0);

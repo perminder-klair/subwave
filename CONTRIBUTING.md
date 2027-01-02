@@ -30,9 +30,9 @@ cd web && npm install && npm run dev             # web UI on :7700
 Compose files live at the repo root, not under `docker/` — the full set, and what
 each deployment shape is for, is in [`CLAUDE.md`](CLAUDE.md).
 
-These four packages expose `npm run lint`, and CI runs all four on every PR.
-`controller/`, `web/` and `router/` also expose `npm test`; `npm test --
-<substring>` filters to matching paths.
+These five packages expose `npm run lint`, and CI runs all five on every PR.
+`controller/`, `web/`, `router/` and `cli/` also expose `npm test`; in the first
+three, `npm test -- <substring>` filters to matching paths.
 
 - `controller/` — `eslint . && tsc --noEmit`. Tests are `node:test` files under
   `controller/scripts/`, discovered as `*.test.ts`.
@@ -41,8 +41,9 @@ These four packages expose `npm run lint`, and CI runs all four on every PR.
   `*.test.mjs`.
 - `router/` — `tsc --noEmit`. Tests are `router/scripts/*.test.ts`.
 - `mcp-subwave/` — `tsc --noEmit` only. No tests.
+- `cli/` — `tsc --noEmit`. Tests are `cli/scripts/*.test.ts`.
 
-**CI does not run these test suites** (apart from two ffmpeg tests), so run them
+**CI does not run these test suites** (apart from `cli/`'s and two ffmpeg tests), so run them
 yourself before pushing: a green lint says nothing about them. There is no formatter; match the style of the
 surrounding code.
 
@@ -59,10 +60,27 @@ Open an issue with:
 - Branch off `develop` (the integration branch) and target it in your PR — keep PRs focused on one change.
 - Explain the *why*, not just the *what*, in the description.
 - If you touch the queue/playback path, `radio.liq`, the crossfade, ducking, or
-  the LLM layer, read the relevant note in `CLAUDE.md` first — those areas have
+  the LLM layer, read that folder's `CLAUDE.md` first (the root one lists them) — those areas have
   non-obvious constraints that are easy to regress.
 - Don't commit secrets. `.env` files are gitignored; update the `.env.example`
   files instead when you add config.
+
+## AI-assisted pull requests
+
+Using AI to write code is fine here. You are still the author, so:
+
+- **Say so.** If AI wrote most of the change, add a line to the description
+  naming the tool.
+- **Understand it.** Read the whole diff before you open the PR, and be ready to
+  explain why it works. Answer review questions yourself rather than pasting
+  them into a tool and posting the reply.
+- **Run it.** If the change affects what a station does, try it on a running one
+  and say what you saw under "How tested". Passing tests are not enough. If you
+  don't have the hardware or the service it needs, say what you couldn't test.
+- **Keep to three open PRs at a time.** Review is the slow part, so wait for some
+  to be merged or closed before opening more.
+
+PRs that skip these may be closed without a full review.
 
 ## Commit messages
 

@@ -2,7 +2,7 @@
 // the rest are the consumer-facing shapes rows.ts maps it to.
 
 import type { LoudnessCurve } from '../loudness-curve.js';
-import type { BeatGridProvenance } from '../../schemas/beat-grid.js';
+import type { BeatGridProvenance, BeatGridSource } from '../../schemas/beat-grid.js';
 
 export type EnergyValue = 'low' | 'medium' | 'high' | null;
 export type TagSource = 'llm' | 'propagated' | 'uncertain-llm' | 'legacy-v1' | 'manual';
@@ -61,6 +61,8 @@ export interface TrackRecord {
   taggedMeasured: boolean | null;
   // Acoustic analysis; null means no signal and consumers fall back to their
   // unanalysed behaviour.
+  tailBpm?: number | null;
+  headBpm?: number | null;
   bpm: number | null;
   musicalKey: string | null;   // Camelot code, e.g. '8A'
   introMs: number | null;
@@ -110,6 +112,7 @@ export interface TrackRecord {
 
 // The measured ending the crossfade seam lands on. Timestamps are absolute ms.
 export interface TrackOutro {
+  blendRetag?: { from: BeatGridSource; to: BeatGridSource };
   startMs: number;           // where the wind-down starts
   ending: 'fade' | 'cold';   // fades to silence vs ends at level
   lufs: number | null;       // integrated tail loudness (BS.1770)
@@ -199,6 +202,8 @@ export interface TrackRow {
   tagged_at: string | null;
   tagged_measured: number | null;
   bpm: number | null;
+  tail_bpm?: number | null;
+  head_bpm?: number | null;
   musical_key: string | null;
   intro_ms: number | null;
   analysis_confidence: number | null;

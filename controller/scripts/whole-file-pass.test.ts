@@ -53,6 +53,10 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const r = JSON.parse(body);
+      if (r.compare_librosa_tempos || r.score_librosa_pulse) {
+        res.end(JSON.stringify({ ok: false, error: 'BPM comparison unsupported' }));
+        return;
+      }
       requests.push(r);
       inflight += 1;
       maxInflight = Math.max(maxInflight, inflight);

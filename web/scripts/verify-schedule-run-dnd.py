@@ -8,12 +8,17 @@ The script drives Chromium, Firefox, and WebKit against an isolated web dev
 server (default http://127.0.0.1:7793). Controller requests are intercepted in
 the browser and served from fixtures, so the script cannot write station state.
 
-It covers two details that are easy to miss in a visual drag-and-drop check:
+It covers three details that are easy to miss in a visual drag-and-drop check:
 
 * Repeated occurrences of the same show keep the dragged card's DOM identity,
   focus, and subsequent keyboard action after the occurrence changes order.
 * A real emulated touch stream can reorder a run. The touch case uses Chromium
   CDP because Playwright exposes touch taps, but not a portable touch-drag API.
+* The board scrolls inside itself, so a run held at its edge scrolls the hours
+  underneath, and must land on the hour the pointer is over by then.
+
+The clock is frozen: the board opens on the hour on air, and the mouse cases
+aim at midnight, so they run just after it.
 
 Failures are intentionally ordinary FAIL lines and produce exit status 1. This
 keeps known gaps visible rather than turning them into expected failures.
@@ -25,6 +30,7 @@ import base64
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from typing import Any
 
 from playwright.sync_api import Browser, BrowserType, Page, Playwright, sync_playwright
@@ -43,7 +49,7 @@ BROWSERS = {
 SCENARIOS = {
     value.strip().lower()
     for value in os.environ.get(
-        "SUBWAVE_VERIFY_SCENARIOS", "repeated,keyboard,existing,touch"
+        "SUBWAVE_VERIFY_SCENARIOS", "repeated,keyboard,existing,scrolled,touch"
     ).split(",")
     if value.strip()
 }
@@ -137,7 +143,9 @@ def open_schedule(
     page: Page,
     week: dict[str, list[str | None]],
     ready_title: str,
+    hour: int = 0,
 ) -> None:
+    page.clock.set_fixed_time(datetime(2026, 10, 14, hour, 30, tzinfo=timezone.utc))
     install_fixture(page, week)
     page.goto(f"{WEB}/admin/shows/schedule", wait_until="networkidle")
     page.locator(f'button[title^="{ready_title}"]').wait_for()
@@ -346,6 +354,58 @@ def exercise_existing_paths(browser_name: str, browser: Browser) -> None:
         page.close()
 
 
+def exercise_scrolled_board(browser_name: str, browser: Browser) -> None:
+    week = empty_week()
+    week["1"][20:22] = ["alpha"] * 2
+    page = browser.new_page(viewport={"width": 1440, "height": 760})
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        open_schedule(page, week, "Alpha · 20 – 22", hour=20)
+        source = page.locator('button[title^="Alpha · 20 – 22"]')
+        source.scroll_into_view_if_needed()
+        source.hover()
+        board = source.evaluate_handle("el => el.closest('[data-radix-scroll-area-viewport]')")
+        opened = board.evaluate("el => el.scrollTop")
+        check(f"{browser_name}: the board opens scrolled to the hour on air", opened > 0, f"scrollTop={opened}")
+        box = source.locator("xpath=..").locator("[data-schedule-drag-handle]").bounding_box()
+        view = board.bounding_box()
+        if not box or not view:
+            raise RuntimeError("could not resolve scrolled drag coordinates")
+        x, y0 = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        y1 = view["y"] + 70
+        page.mouse.move(x, y0)
+        page.mouse.down()
+        for step in range(1, 13):
+            page.mouse.move(x, y0 + (y1 - y0) * step / 12)
+            page.wait_for_timeout(20)
+        page.wait_for_timeout(500)
+        # Off the edge again, so the hours are still when the run is let go.
+        page.mouse.move(x, view["y"] + view["height"] / 2)
+        page.wait_for_timeout(400)
+        hour = page.evaluate(
+            """([el, y]) => { const hours = document.querySelector('[data-schedule-run]').parentElement.parentElement;
+              const px = parseFloat(getComputedStyle(hours).getPropertyValue('--hour-px'));
+              return Math.floor((y - hours.getBoundingClientRect().top) / px); }""",
+            [board, view["y"] + view["height"] / 2],
+        )
+        moved = board.evaluate("el => el.scrollTop")
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        titles = card_titles(page)
+        check(
+            f"{browser_name}: a run dragged past the board's edge scrolls it and lands under the pointer",
+            moved < opened and has_ranges(titles, [f"Alpha · {hour:02d} – {hour + 2:02d}"]),
+            f"scrollTop {opened}->{moved}; pointer hour {hour}; "
+            + "; ".join(title.split(" — ")[0] for title in titles),
+        )
+        check(f"{browser_name}: scrolled path has no page errors", not errors, "; ".join(errors))
+    except Exception as exc:
+        check(f"{browser_name}: scrolled scenario completed", False, repr(exc))
+    finally:
+        page.close()
+
+
 def exercise_browser(browser_name: str, browser_type: BrowserType) -> None:
     try:
         browser = browser_type.launch()
@@ -359,6 +419,8 @@ def exercise_browser(browser_name: str, browser_type: BrowserType) -> None:
             exercise_keyboard_control(browser_name, browser)
         if "existing" in SCENARIOS:
             exercise_existing_paths(browser_name, browser)
+        if "scrolled" in SCENARIOS:
+            exercise_scrolled_board(browser_name, browser)
     finally:
         browser.close()
 
@@ -416,7 +478,7 @@ def exercise_touch(playwright: Playwright) -> None:
         check(
             "Chromium mobile: a quick card tap still loads the order desk",
             page.get_by_text(
-                "Monday 00:00 → 01:00 is currently Alpha", exact=False,
+                "Monday 00:00 → 01:00 is Alpha now", exact=False,
             ).count() > 0,
         )
 

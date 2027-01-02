@@ -17,6 +17,7 @@
 .dial {
   --dial: 132px;
 }
+/* Two lines are always kept, so a caption that comes or wraps moves nothing. */
 .line {
   min-height: 2.6em;
   width: 100%;

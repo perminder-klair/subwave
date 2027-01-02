@@ -18,6 +18,16 @@ import { standInToken } from '../stand-in-policy.js';
 import { introMsOf } from './runs.js';
 import { previewedShowHandover } from '../../context.js';
 import type { PromptHandover } from '../host-name-guard.js';
+import { PHRASE_READY_TIER_LABELS, phraseReadyBarsOf, type PhraseReadyTier } from '../../music/phrase-ready-policy.js';
+import { phraseReadyTierOf } from '../../music/phrase-ready.js';
+
+// The chosen track's phrase-ready tier, on a pick whose show has the Hot Mix
+// preference on (music/phrase-ready-policy.ts), else null: the before/after
+// telemetry of that switch. Judged on the same show the pick was chosen for.
+function chosenPhraseReadyTier(song: { id?: unknown } | null | undefined, showAt: Date | null): PhraseReadyTier | null {
+  const bars = phraseReadyBarsOf(settings.resolvePickShow(showAt ?? new Date()));
+  return bars == null || !song?.id ? null : phraseReadyTierOf(song, bars);
+}
 
 export interface GeneratedHostLink {
   link: string | null;
@@ -181,6 +191,7 @@ export async function enqueuePick(
   if (dissolve) track.dissolve = true;
   if (chop) track.chop = true;
   if (loop) track.loop = true;
+  const phraseReadyTier = byOperator ? null : chosenPhraseReadyTier(song, showAt);
   const pos = await queue.push({
     track,
     requestedBy: null,
@@ -202,6 +213,7 @@ export async function enqueuePick(
     steer: steerKey,
     // The operator asked for this line by hand (a steer's introduction).
     introByOperator: !!introLink && introByOperator,
+    ...(phraseReadyTier != null ? { phraseReadyTier } : {}),
   });
   if (pos === -2) {
     // Never-play blocklist refused the pick (library-db candidates can slip
@@ -210,7 +222,11 @@ export async function enqueuePick(
     return -1;
   }
   if (pos === -1) return -1;
-  queue.log('ai-pick', `${song.title} — ${song.artist}`, { reason, source });
+  queue.log('ai-pick', `${song.title} — ${song.artist}`, phraseReadyTier != null ? { reason, source, phraseReadyTier } : { reason, source });
+  if (phraseReadyTier != null) {
+    queue.log('picker', `Hot Mix phrase-ready preference: picked a tier ${phraseReadyTier} track (${PHRASE_READY_TIER_LABELS[phraseReadyTier]})`);
+    logEvent('pick.phraseReady', { id: song.id, tier: phraseReadyTier });
+  }
   recordPick({ song, reason, source });
   return pos;
 }

@@ -67,9 +67,25 @@ export function setStationTimezone(tz: string) {
   }
 }
 
+// The process's own zone. ICU resolves it once and keeps it until
+// process.env.TZ is assigned, when Node resets it, so the answer is kept for as
+// long as TZ reads the same. Building a formatter to ask costs ~30 µs, and on a
+// station left on Auto every zonedParts call asked: it was the largest single
+// cost of a listener's poll, and a twelve-hour minute-by-minute scan asked 720
+// times (takeover-window.ts).
+let hostZone: { tz: string | undefined; zone: string | undefined } | null = null;
+
+function hostTimezone(): string | undefined {
+  const tz = process.env.TZ;
+  if (!hostZone || hostZone.tz !== tz) {
+    hostZone = { tz, zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  }
+  return hostZone.zone;
+}
+
 // The effective zone: configured, else whatever the process resolved to.
 export function getStationTimezone() {
-  return stationZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  return stationZone || hostTimezone() || 'UTC';
 }
 
 // Sunday-first, matching Date.getDay() — the schedule grid is stored that way.

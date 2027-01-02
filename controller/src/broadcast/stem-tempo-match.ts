@@ -1,11 +1,10 @@
-// Tempo matching for the New Style Stem Blend (`transitions.newStyleTempoMatch`,
-// off by default). Without it the blend lines up beat one and then plays both
-// tracks at their own tempo for eight bars, so a gap its 3% gate allows grows
-// beat by beat: 0.25% is already a flam by the last bar, 3% almost a whole
-// beat. With it the OUTGOING stems are stretched onto the incoming tempo,
-// offline, by the renderer Stem Beats already uses (stem_beats_audition.py
-// `_stretch`, Rubber Band). The incoming track is never touched, so the clip
-// hands back to it sample for sample as before.
+// Tempo matching for the Stem Blend. Lining up beat one and then playing both
+// tracks at their own tempo for eight bars lets any gap grow beat by beat:
+// 0.25% is already a flam by the last bar, 3% almost a whole beat. So the
+// OUTGOING stems are stretched onto the incoming tempo, offline, by the
+// renderer Stem Beats already uses (stem_beats_audition.py `_stretch`, Rubber
+// Band). The incoming track is never touched, so the clip hands back to it
+// sample for sample as before.
 //
 // Everything is read off a straight line fitted through the window's beats,
 // never off single grid beats: Beat This places a beat on a 20 ms frame, so a
@@ -14,17 +13,17 @@
 import { CLIP_SEAM_CROSS_SEC } from './stem-seam.js';
 
 // How far apart two tempos may be for one to be stretched onto the other, as a
-// share of the outgoing one (half and double time folded). Unstretched blends
-// keep the 3% of music/mix.ts. Chosen by ear and by the kicks: 23 real pairs
-// were rendered at 2 to 7%, the kicks held as well at the wide end as at the
-// narrow one, and in a blind test of seven, up to 6.7%, all sounded good.
+// share of the outgoing one (half and double time folded). Chosen by ear and by
+// the kicks: 23 real pairs were rendered at 2 to 7%, the kicks held as well at
+// the wide end as at the narrow one, and in a blind test of seven, up to 6.7%,
+// all sounded good.
 export const TEMPO_MATCH_MAX_SHARE = 0.06;
 
 // How far a beat may sit off the line. 10 ms is the grid's own rounding; the
 // rest is 15-20 ms, where two kicks start to be heard as two (#2636). A window
 // that strays further is not one steady tempo (a live drummer, a tempo change,
 // a misread beat), and one stretch cannot lock it.
-export const BEAT_LINE_MAX_OFF_MS = 30;
+const BEAT_LINE_MAX_OFF_MS = 30;
 
 // The clip opens over the outgoing track's own last 0.3 s (stem-seam.ts), so
 // it plays that audio untouched, then a short splice into the stretched stems.

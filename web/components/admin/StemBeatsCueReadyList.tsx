@@ -197,8 +197,8 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
         </Button>}>
     <div className="grid min-w-0 gap-3" aria-label="Songs for Stem Beats">
       <p className="max-w-[72ch] text-sm leading-relaxed text-muted">
-        Stem Beats works best with dance music, so only those songs are listed. The station listens to each one for places
-        where another song can join on the beat, called mix points. Tick songs and press Check to look for them.
+        The station listens to a song for places where another can join on the beat, called mix points. It does this for any
+        song in the queue. Dance songs are listed here so you can check them ahead of time: tick some and press Check.
       </p>
     <div role="group" aria-label="Show songs that are" className="flex flex-wrap gap-1.5">
       {CUE_FILTERS.map(({ id, label }) => <Pill key={id} tone={cueFilter === id ? 'solid' : undefined} pressed={cueFilter === id}

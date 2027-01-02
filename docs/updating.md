@@ -20,7 +20,7 @@ Two minutes, once, and rollback stops being a research project.
 show schedule, the library tag database (`library.db` — a consistent online
 copy, not a raw file grab), the never-play list (`blocklist.json`: blocked
 tracks, albums, artists and rules), the station's own playlists
-(`playlists.json`), your jingles, SFX, custom voices, themes,
+(`playlists.json`), your dashboard layout, jingles, SFX, custom voices, themes,
 skills and persona avatars.
 
 Two things it deliberately does **not** contain:
