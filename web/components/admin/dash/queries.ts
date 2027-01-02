@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
-import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { DashLayout, ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
+import { AdminResponseError, adminJson, useAdminMutation, type AdminFetch } from '../../../lib/admin-query';
+import type { GeneratedShowPlan, ShowGenerationConfig, DashLayout, ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -12,6 +12,8 @@ import {
   type QueueState,
   type RequestEntry,
 } from './types';
+import { showKeys } from '../shows/keys';
+import { settingsKeys } from '../settings/queries';
 import type { Schedule } from '../schedule/lib';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
@@ -60,22 +62,21 @@ async function degradedJson<T>(request: Promise<T>): Promise<T | null> {
   }
 }
 
-/** The booth feed with the lines the operator stopped in it. A controller from
- *  before that read answers 404, and its public feed has everything. */
-async function fetchBooth(fetcher: AdminFetch, signal: AbortSignal): Promise<{ messages?: SessionTurn[] } | null> {
-  try {
-    return await adminJson<{ messages?: SessionTurn[] }>(fetcher, '/dj/session', undefined, signal);
-  } catch (error) {
-    if (!(error instanceof AdminResponseError) || error.status !== 404) throw error;
-    return adminJson<{ messages?: SessionTurn[] }>(fetcher, '/session', undefined, signal);
-  }
-}
-
 export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal): Promise<DashStatus> {
   const [nowPlaying, state, session] = await Promise.all([
     degradedJson(adminJson<Partial<DashStatus>>(fetcher, '/now-playing', undefined, signal)),
     degradedJson(adminJson<QueueState>(fetcher, '/state', undefined, signal)),
-    degradedJson(fetchBooth(fetcher, signal)),
+    // The booth feed with the lines the operator stopped in it. A controller from
+    // before that read answers 404, and its public feed has everything. Read
+    // here, not in a helper: the query audit owns this function's reads.
+    degradedJson((async () => {
+      try {
+        return await adminJson<{ messages?: SessionTurn[] }>(fetcher, '/dj/session', undefined, signal);
+      } catch (error) {
+        if (!(error instanceof AdminResponseError) || error.status !== 404) throw error;
+        return adminJson<{ messages?: SessionTurn[] }>(fetcher, '/session', undefined, signal);
+      }
+    })()),
   ]);
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
 }
@@ -206,9 +207,10 @@ export async function runDashAction(
 export interface TakeoverShow {
   id: string;
   name: string;
+  generation?: Pick<ShowGenerationConfig, 'mode' | 'template'>;
 }
 
-/** GET /schedule: the pin in force, and the week it is pinned over. */
+/** GET /shows/takeover: the pin in force, and the week it is pinned over. */
 export interface TakeoverData {
   shows: TakeoverShow[];
   override: ScheduleOverride | null;
@@ -254,11 +256,12 @@ export function writeTakeoverOverride(
 /** Patch the Dashboard picker when Shows returns its authoritative roster. */
 export function writeTakeoverShows(
   client: QueryClient,
-  rawShows: Array<{ id?: string; name?: string }>,
+  rawShows: Array<{ id?: string; name?: string; generation?: TakeoverShow['generation'] }>,
 ): void {
   const shows = rawShows.flatMap(show => (
     typeof show?.id === 'string' && show.id
-      ? [{ id: show.id, name: typeof show.name === 'string' ? show.name : '' }]
+      ? [{ id: show.id, name: typeof show.name === 'string' ? show.name : '',
+        ...(show.generation ? { generation: { mode: show.generation.mode, template: show.generation.template } } : {}) }]
       : []
   ));
   client.setQueryData<TakeoverData>(dashKeys.takeover(), current => (
@@ -272,7 +275,7 @@ export async function fetchTakeover(fetcher: AdminFetch, signal: AbortSignal): P
     personas?: { id: string; name: string }[];
     schedule?: Schedule;
     override?: ScheduleOverride | null;
-  }>(fetcher, '/schedule', undefined, signal);
+  }>(fetcher, '/shows/takeover', undefined, signal);
   const shows = Array.isArray(body.shows)
     ? body.shows.filter(show => show && typeof show.id === 'string' && show.id)
     : [];
@@ -286,6 +289,44 @@ export async function fetchTakeover(fetcher: AdminFetch, signal: AbortSignal): P
       return host ? [[show.id, host]] : [];
     })),
   };
+}
+
+export interface TakeoverPreviewRequest {
+  showId: null;
+  template: ShowGenerationConfig['template'];
+  until: 'fixed' | 'schedule-change';
+  minutes?: number;
+  expectedEndsAt?: number;
+}
+export interface TakeoverPreview {
+  token: string; expiresAt: number; plan: GeneratedShowPlan;
+  host: { id: string; name: string }; guests: Array<{ id: string; name: string }>;
+}
+export function usePrepareTakeoverMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<TakeoverPreview, { request: TakeoverPreviewRequest; signal: AbortSignal }>({
+    adminFetch, toastOnError: false,
+    request: ({ request, signal }, fetcher) => adminJson(fetcher, '/schedule/takeover/prepare', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request),
+    }, signal),
+  });
+}
+export function useActivateTakeoverMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<{ override: ScheduleOverride; shows: TakeoverShow[] }, string>({
+    adminFetch, toastOnError: false,
+    request: (token, fetcher) => adminJson(fetcher, '/schedule/takeover/activate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }),
+    }),
+    onDone: async (data, _token, client) => {
+      writeTakeoverShows(client, data.shows);
+      writeTakeoverOverride(client, data.override);
+      writeSteer(client, null);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: dashKeys.takeover() }),
+        client.invalidateQueries({ queryKey: settingsKeys.detail(), exact: true }),
+        client.invalidateQueries({ queryKey: showKeys.generated(), exact: true }),
+      ]);
+    },
+  });
 }
 
 export interface SteerTrack {

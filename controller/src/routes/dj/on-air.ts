@@ -17,6 +17,7 @@ import * as dj from '../../llm/dj.js';
 import { withHoldBypass } from '../../llm/sdk.js';
 import { runStationId, runHourlyCheck, runLink, runBanter, runProgrammeIntro, runProgrammeFeature, runProgrammeOutro, refreshAutoPlaylist } from '../../broadcast/scheduler.js';
 import { runCapability } from '../../skills/_agent.js';
+import { loadedCapabilities } from '../../skills/loader.js';
 import * as sfxLib from '../../broadcast/sfx.js';
 import { VERBATIM_META } from '../../broadcast/prompt-memory.js';
 import { DROP_MAX_BYTES, DropRefused, dropBoothText, dropCapability, importDrop, newDropId, PLACED_DIR } from '../../broadcast/voice-drop.js';
@@ -331,16 +332,26 @@ router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
   }
 });
 
+// Hold through generation and delivery, including when a client retries a slow request.
+const manualSkillRuns = new Set<string>();
 // Run a named skill on demand (operator override).
 router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
   const name = req.body?.name;
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'name is required' });
   }
+  const cap = loadedCapabilities().find(c => c.kind === name || c.skill === name);
+  const key = cap?.kind || name;
+  if (manualSkillRuns.has(key)) return res.status(409).json({ error: 'This skill is already running; wait for it to finish.' });
   // Placed (placed-line.ts): the skill writes without the clock reading or
   // the track on air now, and one with nothing to say without them stands down.
-  const placement = placementFor(req.body, res, 'skill');
+  // A show-notebook skill commits each turn only as the mixer starts it, so
+  // its words can't wait before a queued track.
+  const placement = placementFor(req.body, res, 'skill', {
+    notPlaceable: () => (cap?.notebook ? 'a show-notebook skill can\'t be placed: its memory commits only as each turn airs' : null),
+  });
   if (placement === undefined) return;
+  manualSkillRuns.add(key);
   try {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.
@@ -371,6 +382,8 @@ router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
     if (placement && answerPlacementRefusal(res, placement)) return;
     queue.log('error', `/dj/skill ${name} failed: ${err.message}`);
     res.status(500).json({ error: err.message });
+  } finally {
+    manualSkillRuns.delete(key);
   }
 });
 

@@ -35,6 +35,7 @@ import { lifetimeTokenCount } from '../llm/log.js';
 import { requireAdminUi } from '../middleware/auth.js';
 import { forwardedByProxy, listenerAuthDecision, stationAuthDecision } from '../util/listener-auth.js';
 import { publicGuestIds, publicPersonaShape, soulsArePublic } from '../util/public-persona.js';
+import { announcedCast } from '../util/public-show.js';
 import { resolveThemeProvenance } from '../util/theme-provenance.js';
 import {
   parseSimilarLimit,
@@ -460,20 +461,24 @@ router.get('/schedule', async (req, res) => {
     const withSouls = soulsArePublic(s);
     const roster = s.personas || [];
     const personas = roster.map((p: any) => publicPersonaShape(p, withSouls, avatarUrlFor(p.id)));
-    const shows = (s.shows || []).map((show: any) => ({
-      id: show.id,
-      name: show.name,
-      topic: show.topic,
-      // The listener blurb (#2358). '' = unset: clients show `topic` instead.
-      description: show.description || '',
-      // `mood` is the lead entry for older clients, derived and never stored (#929).
-      moods: Array.isArray(show.moods) ? show.moods : [],
-      mood: Array.isArray(show.moods) && show.moods.length ? show.moods[0] : '',
-      personaId: show.personaId,
-      // Resolved against the live roster, so a persona deleted after the show
-      // was saved vanishes.
-      guestPersonaIds: publicGuestIds(show.guestPersonaIds, roster),
-    }));
+    const shows = (s.shows || []).map((show: any) => {
+      const cast = announcedCast(show);
+      return {
+        id: show.id,
+        name: show.name,
+        topic: show.topic,
+        // The listener blurb (#2358). '' = unset: clients show `topic` instead.
+        description: show.description || '',
+        // `mood` is the lead entry for older clients, derived and never stored (#929).
+        moods: Array.isArray(show.moods) ? show.moods : [],
+        mood: Array.isArray(show.moods) && show.moods.length ? show.moods[0] : '',
+        // '' when the host is drawn per episode: never the stored placeholder.
+        personaId: cast.personaId,
+        // Resolved against the live roster, so a persona deleted after the show
+        // was saved vanishes.
+        guestPersonaIds: publicGuestIds(cast.guestPersonaIds, roster),
+      };
+    });
     res.json({
       personas,
       shows,

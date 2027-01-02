@@ -1,4 +1,5 @@
 import * as library from './library.js';
+import * as blocklist from './blocklist.js';
 import * as settings from '../settings.js';
 import * as subsonic from './subsonic.js';
 import { applyStrictLocks, hasEraBound, type VocalMode } from './show-filter.js';
@@ -6,12 +7,13 @@ import { excludesExplicit, withoutExplicit } from './explicit-policy.js';
 import type { VocalEvidence } from './lyric-vocal.js';
 import { applyKnownTrackCeiling } from './track-duration.js';
 import { applyTrackFloor } from './track-floor.js';
-import { judgedOnPlaylist, judgeFilterCoverage, playlistCoverageRows, standDownWarnings } from './filter-coverage-policy.js';
 import { resolveExcludedPlaylistIds, resolveShowPlaylistPool } from './show-playlist.js';
+import { artistRootKey } from './recency.js';
+import { judgedOnPlaylist, judgeFilterCoverage, playlistCoverageRows, standDownWarnings } from './filter-coverage-policy.js';
 
-export type Candidate = { id?: string; title?: string | null; artist?: string | null; year?: number | null; originalYear?: number | null; isCompilation?: boolean | null; yearUntrusted?: boolean | null; genres?: string[] | null; genre?: string | null; moods?: string[] | null; audioMoods?: string[] | null; energy?: string | null; duration?: number | null; durationSec?: number | null; explicitStatus?: string | null } & VocalEvidence;
+export type Candidate = { id?: string; title?: string | null; artist?: string | null; album?: string | null; albumId?: string | null; artistId?: string | null; lastfmTags?: string[] | null; year?: number | null; originalYear?: number | null; isCompilation?: boolean | null; yearUntrusted?: boolean | null; genres?: string[] | null; genre?: string | null; moods?: string[] | null; audioMoods?: string[] | null; energy?: string | null; duration?: number | null; durationSec?: number | null; explicitStatus?: string | null } & VocalEvidence;
 type Locks = { genres: string[]; eras: Array<{ fromYear?: number | null; toYear?: number | null }>; moods: string[]; energies: string[]; vocals: VocalMode | null };
-export interface ShowCandidateDiagnostic { strict: boolean; library: { indexed: number; matchingFilters: number; afterExclusions: number; effective: number }; playlist: null | { total: number; matchingFilters: number; afterExclusions: number; effective: number }; warnings: string[] }
+export interface ShowCandidateDiagnostic { strict: boolean; artists: number; library: { indexed: number; matchingFilters: number; afterExclusions: number; effective: number }; playlist: null | { total: number; matchingFilters: number; afterExclusions: number; effective: number }; warnings: string[] }
 
 function hasMusicFilter(show: any): boolean { return !!(show?.genres?.length || show?.moods?.length || show?.energies?.length || show?.vocals || hasEraBound(show?.eras)); }
 function filtered(rows: Candidate[], locks: Locks): Candidate[] { return applyStrictLocks(rows, locks, { starve: true }); }
@@ -40,15 +42,19 @@ export function buildShowCandidateDiagnostic({ show, libraryRows, playlistRows, 
   const playlistStrict = !!(show?.playlistStrict && playlistRows);
   return {
     strict,
+    artists: new Set((playlistStrict ? playlistEffective ?? [] : libraryEffective).map(row => artistRootKey(row.artist ?? '')).filter(Boolean)).size,
     library: { indexed: libraryRows.length, matchingFilters: libraryFiltered.length, afterExclusions: exclude(libraryFiltered, excludedIds).length, effective: playlistStrict ? (playlistEffective?.length ?? 0) : libraryEffective.length },
     playlist: playlistRows == null ? null : { total: playlistRows.length, matchingFilters: playlistFiltered!.length, afterExclusions: exclude(playlistFiltered!, excludedIds).length, effective: playlistEffective!.length },
     warnings,
   };
 }
 
-export async function diagnoseShowCandidates(show: any): Promise<ShowCandidateDiagnostic> {
+export async function diagnoseShowCandidates(show: any, opts: { at?: number; showId?: string | null } = {}): Promise<ShowCandidateDiagnostic> {
   await library.load();
-  const libraryRows = library.candidateFilterTracks();
+  if (blocklist.listRules().some(rule => rule.field === 'playlist')) await blocklist.refreshPlaylistMembers();
+  const at = opts.at ?? Date.now();
+  const showId = opts.showId === undefined ? show?.id ?? null : opts.showId;
+  const libraryRows = blocklist.rejectBlockedAt(library.candidateFilterTracks(), { at, showId });
   const warnings: string[] = [];
   const genres: string[] = [];
   for (const requested of show?.genres ?? []) {
@@ -56,11 +62,18 @@ export async function diagnoseShowCandidates(show: any): Promise<ShowCandidateDi
     catch { warnings.push(`Could not resolve genre “${requested}”; it is not counted as an active lock.`); }
   }
   const eras = hasEraBound(show?.eras) ? show.eras : [];
-  const [playlistPool, excludedIds] = await Promise.all([resolveShowPlaylistPool(show), resolveExcludedPlaylistIds(show)]);
-  // The same decision the pick paths make, so this count is what they play. One
-  // per show: the library and playlist lines are both counted under it.
+  const [rawPlaylistPool, excludedIds] = await Promise.all([
+    resolveShowPlaylistPool(show, { includeBlocked: true }),
+    resolveExcludedPlaylistIds(show, { includeBlocked: true }),
+  ]);
+  const unblockedPlaylistTracks = rawPlaylistPool
+    ? blocklist.rejectBlockedAt(rawPlaylistPool.tracks, { at, showId }) : [];
+  const playlistPool = rawPlaylistPool && unblockedPlaylistTracks.length
+    ? { ...rawPlaylistPool, tracks: unblockedPlaylistTracks } : null;
   const playlistTracks = playlistPool?.tracks;
   const onPlaylist = judgedOnPlaylist(show, playlistTracks);
+  // The same decision the pick paths make, so this count is what they play. One
+  // per show: the library and playlist lines are both counted under it.
   const { coverage, enforced } = judgeFilterCoverage(show, onPlaylist ? playlistCoverageRows(playlistTracks, libraryRows) : libraryRows, { genres, eras });
   warnings.push(...standDownWarnings(show, coverage, onPlaylist));
   const locks: Locks = { genres, eras, moods: enforced.moods, energies: enforced.energies, vocals: enforced.vocals || null };
@@ -81,5 +94,5 @@ export async function diagnoseShowCandidates(show: any): Promise<ShowCandidateDi
       ? `${tagged} library track${tagged === 1 ? ' is' : 's are'} tagged explicit and held back from the counts below. Untagged tracks still count.`
       : 'No library track is tagged explicit yet, so most tracks will pass. Tags are only read when you run Reconcile with Navidrome on the Library page: it does not run by itself.');
   }
-  return buildShowCandidateDiagnostic({ show, libraryRows, playlistRows: playlistTracks ?? null, excludedIds, locks, minTrackSec, maxTrackSec, warnings });
+  return buildShowCandidateDiagnostic({ show, libraryRows, playlistRows: playlistPool?.tracks ?? null, excludedIds, locks, minTrackSec, maxTrackSec, warnings });
 }

@@ -33,6 +33,7 @@ import { saveSecrets, SECRET_ENV_KEYS } from '../../setup/secrets.js';
 import { forgetDiscogsRefusal } from '../../music/discogs.js';
 import { forgetLastfmRefusal } from '../../music/lastfm.js';
 import { stripSecretControlChars } from '../../schemas/settings.js';
+import { takeoverShowId } from '../../schemas/schedule.js';
 import { taggerView } from '../../broadcast/tagger.js';
 import { wholeFileDecision } from '../../music/whole-file-switch.js';
 import { scheduledTagView } from '../../broadcast/tag-schedule.js';
@@ -42,6 +43,7 @@ import { firecrawlKeySource, keenableKeySource, searchKeyRefusedBy } from '../..
 import { planLlmSwap, LlmSwapError } from '../../settings/llm-swap.js';
 import { llmSwapFit } from '../../settings/llm-swap-fit.js';
 import { recentCalls } from '../../llm/log.js';
+import { prepareUpcomingGeneratedShows } from '../../broadcast/show-preparation.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
@@ -152,6 +154,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         activeDjPromptId: s.activeDjPromptId,
         djHouseRules: s.djHouseRules,
         personas: s.personas,
+        subShows: s.subShows,
         activePersonaId: s.activePersonaId,
         shows: s.shows,
         schedule: s.schedule,
@@ -280,16 +283,36 @@ router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) 
     return res.status(400).json({ error: 'start or clear a steer with POST or DELETE /steer' });
   }
   try {
+    const artistSpacing = settings.get().llm.artistVarietyWindow;
     // A hosted station's LLM route and voice engine belong to its box agent
     // (setup/hosted.ts): those keys are dropped, the rest of the save applies.
     const { patch: body, dropped } = stripManagedSettings(req.body || {}, {
       defaultEngine: (settings.get() as any)?.tts?.defaultEngine,
     });
+    const previous = settings.get();
+    const validate = (before: any, next: any) => {
+      const target = takeoverShowId(next.scheduleOverride);
+      const show = next.shows?.find((item: any) => item.id === target);
+      if (show?.generation?.mode !== 'generated') return;
+      const oldShow = before.shows?.find((item: any) => item.id === target);
+      if (JSON.stringify(before.scheduleOverride) !== JSON.stringify(next.scheduleOverride)
+        || JSON.stringify(oldShow) !== JSON.stringify(show)) {
+        throw new Error('Prepare a Sub/Show template before starting its takeover.');
+      }
+    };
     // A takeover saved here ends a running steer, as one pinned through
     // /schedule/override does (broadcast/takeover-steer.ts).
     const result = 'scheduleOverride' in body
-      ? (await updateEndingSteer(body)).result
-      : await settings.update(body);
+      ? (await updateEndingSteer(body, { validate })).result
+      : await settings.update(body, { validate });
+    const preparationInputs = (s: any) => JSON.stringify([
+      s.schedule, s.scheduleOverride, s.shows, s.personas, s.subShows,
+      s.timezone, s.locale, s.moods, s.llm.artistVarietyWindow,
+    ]);
+    if (artistSpacing !== settings.get().llm.artistVarietyWindow || preparationInputs(previous) !== preparationInputs(settings.get())) {
+      void prepareUpcomingGeneratedShows()
+        .catch(err => queue.log('error', `[shows] generated show preparation failed after Sub/Shows settings change: ${err.message}`));
+    }
     // context.ts reads the live settings cache, so the update already applies;
     // the route only owns the operator-facing log.
     if ('weather' in (req.body || {})) {

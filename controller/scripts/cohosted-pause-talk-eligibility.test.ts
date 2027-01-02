@@ -154,3 +154,16 @@ test('the same co-hosted capability run by itself takes the break', async t => {
   assert.deepEqual(asked, [true], 'a skill run keeps its default opt-in');
   assert.equal(queue._pendingVoice?.pauseTalk, true, 'a co-hosted skill segment takes the break');
 });
+
+// Its schedule changed between writing and air: the run stands down with a
+// reason, and keeps its cooldown, because nothing went out. It used to be booked
+// as aired.
+test('a co-hosted skill whose exchange was withdrawn stands down instead of failing or counting as aired', async t => {
+  stubModel(t);
+  const ctx = await startEpisode();
+  t.mock.method(queue, 'deliverExchange', async () => ({ accepted: false, reason: 'withdrawn' }));
+  const run = await runCapability(SKILL, ctx);
+  assert.equal(run.aired, false);
+  assert.equal(run.text, null);
+  assert.match(run.reason!, /changed before air/);
+});

@@ -1,13 +1,15 @@
 // The station mode (subwave-pro#25, shape in schemas/station-mode.ts): the one
 // place the controller decides whether the AI may act on air by itself.
 //
-// `aiOnAir()` is that decision. Two gates decide by it and nothing else should:
+// `aiOnAir()` is that decision. Three gates decide by it and nothing else should:
 //   * queue.pickGateClosed(), the one gate every empty-slot pick path asks, so
 //     no auto-pick, no deadline pick, and no pick cycle (which carries the
 //     link cadence, the session roll and the show handoff);
 //   * voice-policy.autoVoiceAllowed(), the one gate for autonomous talk: the
 //     talk tick's rows, the segment director, skills on their cron, programme
-//     beats, links and request intros.
+//     beats, links and request intros;
+//   * show-generation-policy.automaticGenerationAllowed(), the one gate for
+//     writing a Sub/Show's episode unasked.
 // The queue also reads it to report the auto-pick and auto-link switches as
 // they act on air (queue.effectiveAutoPick), which decides nothing.
 // Manual operator actions never ask either (the existing rule), and jingles,

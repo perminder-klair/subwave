@@ -101,6 +101,9 @@
     --ink: #161412;
     --muted: #6d675e; /* ~5.6:1 on the cream — raised from #7a736a (~4.6:1) */
     --accent: oklch(0.62 0.22 25); /* ~ #d94b2a hot vermilion */
+    /* Keep the station accent, with stronger contrast for small action labels. */
+    --accent-fill: color-mix(in oklab, var(--accent) 88%, black);
+    --accent-text: color-mix(in oklab, var(--accent) 72%, var(--ink));
     --soft-border: rgba(0, 0, 0, 0.08);
     --separator-soft: rgba(0, 0, 0, 0.08);
     --separator-strong: rgba(0, 0, 0, 0.1);
@@ -2397,6 +2400,9 @@ html.lite .sw-ripple-circle {
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
     --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
+    --color-muted: var(--muted);
+    --color-vermilion: var(--accent-text);
+    --muted-2: color-mix(in oklab, var(--muted) 75%, var(--bg));
     /* Form controls: a clean fill with a softened outline that firms up under the
        pointer. The theme's own --field is a grey step off --bg, which on a card
        reads as a disabled control; the listener skins keep it, and so do the

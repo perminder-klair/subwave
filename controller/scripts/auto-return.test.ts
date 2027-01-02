@@ -310,6 +310,7 @@ test('every on-air write route carries the reset, and no read does', () => {
     'POST /dj/speech/stop',
     'POST /jingles/:filename/play',
     'POST /schedule/override',
+    'POST /schedule/takeover/activate',
     'POST /sfx/:name/play',
     'POST /steer',
   ]);

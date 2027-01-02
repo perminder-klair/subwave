@@ -162,6 +162,7 @@ import {
   normalizeSchedule,
   normalizeScheduleOverride,
   normalizeShows,
+  normalizeSubShowsSettings,
   normalizeSteer,
   normalizeWebhooks,
 } from './settings/normalize.js';
@@ -282,6 +283,7 @@ export {
   spokenContext,
   spokenOnAirLocation,
   spokenProperNounDirective,
+  subShowSkillAllowlist,
 } from './settings/persona.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
@@ -452,6 +454,7 @@ export async function load() {
   djPrompt = djPrompts.find(p => p.id === activeDjPromptId)?.text ?? '';
 
   const shows = normalizeShows(stored.shows, personaIds);
+  const subShows = normalizeSubShowsSettings(stored.subShows, personaIds);
   const schedule = normalizeSchedule(
     stored.schedule,
     shows.map(s => s.id),
@@ -860,6 +863,7 @@ export async function load() {
           : DEFAULTS.requests.onePendingPerIp,
     },
     personas,
+    subShows,
     activePersonaId,
     shows,
     schedule,
@@ -1324,13 +1328,16 @@ export async function load() {
       },
     },
     skills: {
-      enabled: Object.fromEntries(
-        Object.entries(stored.skills?.enabled || {})
-          .filter(([, v]) => typeof v === 'boolean')
-          // Same rename applied to the operator's enable toggle map so an
-          // existing `random-facts: false` carries forward as `curiosity: false`.
-          .map(([k, v]) => [SKILL_RENAMES[k] || k, v]),
-      ),
+      enabled: {
+        ...DEFAULTS.skills.enabled,
+        ...Object.fromEntries(
+          Object.entries(stored.skills?.enabled || {})
+            .filter(([, v]) => typeof v === 'boolean')
+            // Same rename applied to the operator's enable toggle map so an
+            // existing `random-facts: false` carries forward as `curiosity: false`.
+            .map(([k, v]) => [SKILL_RENAMES[k] || k, v]),
+        ),
+      },
     },
     audio: {
       embeddings: typeof stored.audio?.embeddings === 'boolean' ? stored.audio.embeddings : DEFAULTS.audio.embeddings,
@@ -1821,7 +1828,7 @@ export async function prepareUpdate(
   const moodNames = (next.moods || []).map((m: any) => m.name);
   // The mood family needs only the vocabulary; `showIds: null` says this branch
   // is not in a position to check roster membership — shows are validated below.
-  const moodCtx = { moodNames, showIds: null };
+  const moodCtx = { moodNames, showIds: null, personaIds: null };
   if ('moodSchedule' in patch) {
     next.moodSchedule = parseSettingsPatchKey('moodSchedule', patch.moodSchedule, moodCtx);
   }
@@ -1954,6 +1961,23 @@ export async function prepareUpdate(
   }
   if ('personas' in patch) {
     next.personas = validatePersonasStrict(patch.personas);
+    next.subShows = normalizeSubShowsSettings(
+      next.subShows,
+      next.personas.map((persona: { id: string }) => persona.id),
+    );
+  }
+  if ('subShows' in patch) {
+    const subShowsPatch = parseSettingsPatchKey<Partial<ReturnType<typeof normalizeSubShowsSettings>>>('subShows', patch.subShows, {
+      ...moodCtx,
+      personaIds: (next.personas || []).map((persona: { id: string }) => persona.id),
+    });
+    const rawSubShowsPatch = patch.subShows as Record<string, unknown>;
+    next.subShows = {
+      ...next.subShows,
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleHostPersonaIds') ? { eligibleHostPersonaIds: subShowsPatch.eligibleHostPersonaIds } : {}),
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleGuestPersonaIds') ? { eligibleGuestPersonaIds: subShowsPatch.eligibleGuestPersonaIds } : {}),
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleSkillNames') ? { eligibleSkillNames: subShowsPatch.eligibleSkillNames } : {}),
+    };
   }
   if ('shows' in patch) {
     // Snapshot the theme registry once so the validator can stay sync.
@@ -2972,9 +2996,84 @@ export async function prepareUpdate(
   return { saved: next, requiresRestart: restart, ...(notes.length ? { notes } : {}) };
 }
 
-export async function update(patch, { alexaCeilingFallback = false }: { alexaCeilingFallback?: boolean } = {}) {
+// Saves run one at a time, each against the settings the previous one published,
+// so two overlapping patches can't drop each other's fields.
+let settingsWrites: Promise<unknown> = Promise.resolve();
+interface UpdateOptions {
+  /** A backup restore's alone: see prepareUpdate. */
+  alexaCeilingFallback?: boolean;
+  /** Refuse the save by throwing, once the patch is applied but before any write. */
+  validate?: (previous: any, next: any) => void;
+  /** Runs after the files are written and before the new settings are readable.
+   *  A throw rolls the files back and fails the save. It must never call
+   *  update(): that save would wait for this one. */
+  beforePublish?: () => Promise<void>;
+}
+export function update(patch, options: UpdateOptions = {}) {
+  const operation = settingsWrites.catch(() => {}).then(() => updateNow(patch, options));
+  settingsWrites = operation;
+  return operation;
+}
+
+async function updateNow(patch, { alexaCeilingFallback = false, validate, beforePublish }: UpdateOptions) {
   const cur = await load();
   const { saved: next, requiresRestart: restart, notes } = await prepareUpdate(patch, { alexaCeilingFallback });
+  validate?.(cur, next);
+
+  const savedAt = new Date();
+  // shows + schedule are persisted to their own file (schedule.json); strip
+  // them from the settings.json payload so legacy installs migrate forward
+  // on the first write. The in-memory `cache` keeps the full shape so
+  // resolveActiveShow / getEffectivePersona / the integrity sweep all
+  // continue to work against one merged view.
+  const { shows: _shows, schedule: _schedule, scheduleOverride: _override, ...settingsPersist } = next;
+  // Atomic replace — a crash mid-write must not take the operator's whole
+  // config (or show schedule) with it. Owner-only: settings.json carries every
+  // inline credential getRedacted() masks, in a state dir other accounts can
+  // list. schedule.json holds none and keeps whatever mode it has.
+  const previousFile = async (path: string) => {
+    try { return await readFile(path); } catch (err: any) { if (err.code === 'ENOENT') return null; throw err; }
+  };
+  const oldSettings = await previousFile(SETTINGS_PATH);
+  const oldSchedule = await previousFile(SCHEDULE_PATH);
+  let mixerWriteStarted = false;
+  try {
+    await writeFileAtomic(SETTINGS_PATH, JSON.stringify(settingsPersist, null, 2), { mode: 0o600 });
+    await writeFileAtomic(
+      SCHEDULE_PATH,
+      JSON.stringify(
+        { shows: next.shows, schedule: next.schedule, override: next.scheduleOverride ?? null },
+        null,
+        2,
+      ),
+    );
+    mixerWriteStarted = true;
+    await writeLiquidsoapSettings(next);
+    await beforePublish?.();
+  } catch (error) {
+    if (mixerWriteStarted) {
+      try { await writeLiquidsoapSettings(cur); }
+      catch (restoreError) { console.error('[settings] could not restore mixer settings:', restoreError); }
+    }
+    for (const [path, contents] of [[SETTINGS_PATH, oldSettings], [SCHEDULE_PATH, oldSchedule]] as const) {
+      try {
+        if (contents === null) await unlink(path).catch((err: any) => { if (err.code !== 'ENOENT') throw err; });
+        else await writeFileAtomic(path, contents, path === SETTINGS_PATH ? { mode: 0o600 } : {});
+      } catch (restoreError) { console.error('[settings] could not restore previous file:', path, restoreError); }
+    }
+    throw error;
+  }
+  // Applied-on-save, same pattern as the liquidsoap_*.txt files above —
+  // minus the restart: the next zonedParts() call picks it up.
+  setStationTimezone(next.timezone);
+  // Applied-on-save too, and unlike the zone this one DOES also need the mixer
+  // restart the flag above raises — the counter reset is only the controller's
+  // half (#1619).
+  setJingleRotateOwner(jingleRotateOwner(next), next.jinglePlacement);
+  setCache(next);
+  // Every save writes the whole llm block, the derived trackSelection with it,
+  // so the Candidate Pool migration is now on disk as an ordinary choice.
+  candidatePoolMigrated = false;
   {
     const personaIds = next.personas.map(p => p.id);
     // Garbage-collect avatar files for personas that no longer exist. Best
@@ -2997,38 +3096,6 @@ export async function update(patch, { alexaCeilingFallback = false }: { alexaCei
     }
   }
 
-  const savedAt = new Date();
-  setCache(next);
-  // Applied-on-save, same pattern as the liquidsoap_*.txt files below —
-  // minus the restart: the next zonedParts() call picks it up.
-  setStationTimezone(next.timezone);
-  // Applied-on-save too, and unlike the zone this one DOES also need the mixer
-  // restart the flag above raises — the counter reset is only the controller's
-  // half (#1619).
-  setJingleRotateOwner(jingleRotateOwner(next), next.jinglePlacement);
-  // shows + schedule are persisted to their own file (schedule.json); strip
-  // them from the settings.json payload so legacy installs migrate forward
-  // on the first write. The in-memory `cache` keeps the full shape so
-  // resolveActiveShow / getEffectivePersona / the integrity sweep all
-  // continue to work against one merged view.
-  const { shows: _shows, schedule: _schedule, scheduleOverride: _override, ...settingsPersist } = next;
-  // Atomic replace — a crash mid-write must not take the operator's whole
-  // config (or show schedule) with it. Owner-only: settings.json carries every
-  // inline credential getRedacted() masks, in a state dir other accounts can
-  // list. schedule.json holds none and keeps whatever mode it has.
-  await writeFileAtomic(SETTINGS_PATH, JSON.stringify(settingsPersist, null, 2), { mode: 0o600 });
-  // Every save writes the whole llm block, the derived trackSelection with it,
-  // so the Candidate Pool migration is now on disk as an ordinary choice.
-  candidatePoolMigrated = false;
-  await writeFileAtomic(
-    SCHEDULE_PATH,
-    JSON.stringify(
-      { shows: next.shows, schedule: next.schedule, override: next.scheduleOverride ?? null },
-      null,
-      2,
-    ),
-  );
-  await writeLiquidsoapSettings(next);
   // Scheduled tagging (#2282): a save that turns the schedule on or moves its
   // time stamps the moment, so a time already past today waits for tomorrow
   // instead of starting within minutes. The schedule keeps it in its own

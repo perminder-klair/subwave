@@ -23,6 +23,7 @@ const defaultOwnershipRegistry = [
     reads: [
       { callee: 'adminJson', method: 'GET', path: '/now-playing', signal: 'signal' },
       { callee: 'adminJson', method: 'GET', path: '/state', signal: 'signal' },
+      { callee: 'adminJson', method: 'GET', path: '/dj/session', signal: 'signal' },
       { callee: 'adminJson', method: 'GET', path: '/session', signal: 'signal' },
     ],
     consumers: [{ file: 'dash/DashContext.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
@@ -59,7 +60,7 @@ const defaultOwnershipRegistry = [
   },
   {
     file: 'dash/queries.ts', function: 'fetchTakeover',
-    reads: [{ callee: 'adminJson', method: 'GET', path: '/schedule', signal: 'signal' }],
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/shows/takeover', signal: 'signal' }],
     consumers: [
       { file: 'dash/TakeoverCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
       { file: 'dash/DashGrid.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
