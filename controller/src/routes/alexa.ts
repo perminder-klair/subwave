@@ -28,8 +28,6 @@ import { type AlexaRequestCandidate } from '../alexa/request-preview.js';
 import {
   verifiedCandidateFor,
   verifiedRequestText,
-  type AlexaCurrentShow,
-  type AlexaTrackDetails,
 } from '../alexa/listener-features.js';
 import {
   type ListenerRequestStatus,
@@ -68,6 +66,16 @@ import {
 } from '../alexa/handler-kit.js';
 import { playResponse, stopResponse, playbackEventHandler } from '../alexa/playback.js';
 import { testAlexaConnection, type AlexaConnectionTestDraft } from '../alexa/connection-test.js';
+import {
+  nowPlayingResponse,
+  upcomingResponse,
+  previousResponse,
+  queuePreviewResponse,
+  recentTracksResponse,
+  trackDetailsResponse,
+  currentShowResponse,
+  stationStatusResponse,
+} from '../alexa/info-intents.js';
 
 const router = express.Router();
 // Alexa expects the full skill response within about eight seconds. Keep room
@@ -256,93 +264,6 @@ function clarificationResponse(
   return response.getResponse();
 }
 
-async function nowPlayingResponse(input: any, runtime: AlexaRuntime) {
-  const track = runtime.nowPlaying
-    ? await runtime.nowPlaying()
-    : await defaultRuntime().nowPlaying!();
-  const copy = messages(inputLocale(input));
-  return requestSpeech(
-    input,
-    track ? copy.current(trackSpeech(track)) : copy.noCurrent,
-  );
-}
-
-async function upcomingResponse(input: any, runtime: AlexaRuntime) {
-  const tracks = runtime.upcoming
-    ? await runtime.upcoming()
-    : await defaultRuntime().upcoming!();
-  const next = tracks.find(track => track.title.trim() && track.artist.trim());
-  const copy = messages(inputLocale(input));
-  return requestSpeech(
-    input,
-    next ? copy.next(trackSpeech(next)) : copy.noNext,
-  );
-}
-
-async function previousResponse(input: any, runtime: AlexaRuntime) {
-  const track = runtime.previous
-    ? await runtime.previous()
-    : await defaultRuntime().previous!();
-  const copy = messages(inputLocale(input));
-  return requestSpeech(
-    input,
-    track ? copy.previous(trackSpeech(track)) : copy.noPrevious,
-  );
-}
-
-async function queuePreviewResponse(input: any, runtime: AlexaRuntime) {
-  const tracks = runtime.upcoming
-    ? await runtime.upcoming()
-    : await defaultRuntime().upcoming!();
-  const copy = messages(inputLocale(input));
-  const selected = tracks.filter(track => track.title.trim() && track.artist.trim()).slice(0, 3);
-  return requestSpeech(
-    input,
-    selected.length ? copy.nextMany(selected.map(trackSpeech).join(', ')) : copy.noNext,
-  );
-}
-
-type AlexaDetailType = 'album' | 'artist' | 'year' | 'genre' | 'language' | 'all';
-
-function detailType(input: any): AlexaDetailType {
-  const value = String(input.requestEnvelope?.request?.intent?.slots?.detailType?.value || '')
-    .trim().toLocaleLowerCase();
-  if (value === 'album' || value === 'artist' || value === 'year' || value === 'genre' || value === 'language') {
-    return value;
-  }
-  return 'all';
-}
-
-function detailLabels(locale: string | null | undefined): { unavailable: string; all: string; labels: Record<AlexaDetailType, string> } {
-  if (inputLocale({ requestEnvelope: { request: { locale } } }) === 'hi-IN') {
-    return {
-      unavailable: 'उपलब्ध नहीं',
-      all: 'सारी जानकारी',
-      labels: { album: 'album', artist: 'artist', year: 'year', genre: 'genre', language: 'language', all: 'सारी जानकारी' },
-    };
-  }
-  return {
-    unavailable: 'unavailable',
-    all: 'all details',
-    labels: { album: 'album', artist: 'artist', year: 'year', genre: 'genre', language: 'language', all: 'all details' },
-  };
-}
-
-function detailFields(details: AlexaTrackDetails, requested: AlexaDetailType, locale: string | null | undefined): string {
-  const labels = detailLabels(locale);
-  const values: Record<Exclude<AlexaDetailType, 'all'>, string | null> = {
-    album: details.album,
-    artist: details.artist,
-    year: details.year == null ? null : String(details.year),
-    genre: details.genre,
-    language: details.language,
-  };
-  const keys: Array<Exclude<AlexaDetailType, 'all'>> = requested === 'all'
-    ? ['album', 'artist', 'year', 'genre', 'language']
-    : [requested];
-  return keys.map(key => `${labels.labels[key]} ${values[key] ? `"${escapeXmlCharacters(values[key] as string)}"` : labels.unavailable}`).join(', ');
-}
-
 async function listenerFeatureRequestResponse(
   input: any,
   runtime: AlexaRuntime,
@@ -388,59 +309,6 @@ async function listenerFeatureRequestResponse(
       ? copy.moreLikeThis(trackSpeech(featureTrack(candidate)))
       : copy.anotherByArtist(escapeXmlCharacters(candidate.artist)),
   );
-}
-
-async function recentTracksResponse(input: any, runtime: AlexaRuntime) {
-  const copy = messages(inputLocale(input));
-  try {
-    const tracks = await listenerFeatures(runtime).recentTracks();
-    return requestSpeech(input, tracks.length
-      ? copy.recent(tracks.map(track => trackSpeech(featureTrack(track))).join(', '))
-      : copy.recentEmpty);
-  } catch {
-    return requestSpeech(input, copy.recentEmpty);
-  }
-}
-
-async function trackDetailsResponse(input: any, runtime: AlexaRuntime) {
-  const copy = messages(inputLocale(input));
-  let result;
-  try {
-    result = await listenerFeatures(runtime).trackDetails();
-  } catch {
-    return requestSpeech(input, copy.featureFailed);
-  }
-  if (result.kind === 'no-current') return requestSpeech(input, copy.noCurrent);
-  if (result.kind === 'no-match') return requestSpeech(input, copy.featureNoMatch);
-  const requested = detailType(input);
-  const labels = detailLabels(inputLocale(input));
-  const details = result.value;
-  return requestSpeech(
-    input,
-    copy.details(
-      escapeXmlCharacters(details.title),
-      labels.labels[requested],
-      detailFields(details, requested, inputLocale(input)),
-    ),
-  );
-}
-
-async function currentShowResponse(input: any, runtime: AlexaRuntime) {
-  const copy = messages(inputLocale(input));
-  let show: AlexaCurrentShow | null = null;
-  try {
-    show = await listenerFeatures(runtime).currentShow();
-  } catch {
-    // A show lookup is informational; use the same grounded no-show response
-    // when schedule state is unavailable instead of inventing a programme.
-  }
-  if (!show?.name) {
-    return requestSpeech(input, copy.noShow(show?.dj ? escapeXmlCharacters(show.dj) : null));
-  }
-  const dj = dynamicSpeech(show.dj, 'the DJ');
-  const guests = (Array.isArray(show.guests) ? show.guests : [])
-    .map(guest => escapeXmlCharacters(guest)).join(', ');
-  return requestSpeech(input, copy.currentShow(escapeXmlCharacters(show.name), dj, guests));
 }
 
 function dedicationDialogResponse(input: any, copy: ReturnType<typeof messages>) {
@@ -891,11 +759,6 @@ async function replaceRequestResponse(input: any, runtime: AlexaRuntime) {
     input,
     result.accepted ? copy.replaceAccepted : dynamicSpeech(result.message || result.error, copy.requestFailed),
   );
-}
-
-async function stationStatusResponse(input: any, runtime: AlexaRuntime) {
-  const copy = messages(inputLocale(input));
-  return requestSpeech(input, runtime.isStreamOnline() ? copy.stationOnline : copy.stationOffline);
 }
 
 async function yesResponse(input: any, runtime: AlexaRuntime) {
