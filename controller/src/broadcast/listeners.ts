@@ -322,7 +322,7 @@ export async function probeListenerCount(): Promise<number | null> {
 let streamIdle = false;
 
 export function setStreamIdle(v: boolean) {
-  streamIdle = v;
+  changePause(() => { streamIdle = v; });
 }
 
 // The operator has the station off air (Stop stream). Set by queue.ts
@@ -333,7 +333,7 @@ export function setStreamIdle(v: boolean) {
 let streamOffAir = false;
 
 export function setStreamOffAir(v: boolean) {
-  streamOffAir = v;
+  changePause(() => { streamOffAir = v; });
 }
 
 export function isStreamOffAir(): boolean {
@@ -344,6 +344,30 @@ export function isStreamOffAir(): boolean {
 // put together, as radio.liq's programme_paused() is in the mixer.
 export function programmePaused(): boolean {
   return streamIdle || streamOffAir;
+}
+
+// Told when programmePaused() changes, never when only one of its two halves
+// does: an idle pause that ends while the station is off air resumes nothing.
+type PauseListener = (paused: boolean) => void;
+const pauseListeners: PauseListener[] = [];
+
+export function onProgrammePausedChange(listener: PauseListener): void {
+  pauseListeners.push(listener);
+}
+
+function changePause(apply: () => void) {
+  const before = programmePaused();
+  apply();
+  const paused = programmePaused();
+  if (paused === before) return;
+  for (const listener of pauseListeners) {
+    // The setters run inside the idle tick and the track watcher.
+    try {
+      listener(paused);
+    } catch (err) {
+      console.error('[listeners] pause listener failed:', (err as Error)?.message ?? err);
+    }
+  }
 }
 
 // True when autonomous DJ LLM work is allowed. Fails OPEN on an unknown count

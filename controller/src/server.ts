@@ -15,6 +15,7 @@ import { queue } from './broadcast/queue.js';
 import * as session from './broadcast/session.js';
 import * as remoteTts from './audio/remoteTts.js';
 import * as kokoro from './audio/kokoro.js';
+import { startKokoroPauseRelease } from './audio/kokoro-pause-release.js';
 import { hostedMaxBitrate, isHosted } from './setup/hosted.js';
 import * as chatterbox from './audio/chatterbox.js';
 import * as pocketTts from './audio/pocketTts.js';
@@ -27,7 +28,7 @@ import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
 import { autoPlaylistReady, skipTrack, streamState } from './broadcast/liquidsoap-control.js';
 import * as geminiTts from './audio/gemini.js';
 import * as geminiLibrary from './audio/gemini-library.js';
-import { startListenerMonitor } from './broadcast/listeners.js';
+import { onProgrammePausedChange, startListenerMonitor } from './broadcast/listeners.js';
 import { startStreamIdleMonitor } from './broadcast/stream-idle.js';
 import { startAudienceMonitor } from './broadcast/audience.js';
 import * as likes from './broadcast/likes.js';
@@ -454,6 +455,12 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   void library.load()
     .then(() => { queue.backfillLibraryMix(); })
     .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
+  // Before anything below can adopt a pause the mixer is already in.
+  startKokoroPauseRelease({
+    onPausedChange: onProgrammePausedChange,
+    releaseIfQuiet: kokoro.releaseIfQuiet,
+    warm: kokoro.warm,
+  });
   // A controller-only restart while the station is off air: the mixer still is.
   // Before the idle monitor, whose live boot drops a stale pause stamp. Only a
   // mixer that says so is off air: an unreachable or booting one comes up on air.
