@@ -5,6 +5,10 @@
 // COMMUNITY_CATALOG_URL overrides the FETCH url; this is only the human link.
 export const COMMUNITY_REPO_URL = 'https://github.com/getsubwave/community';
 
+// The reference player an operator forks to build their own, and its guide.
+export const WEB_PLAYER_REPO_URL = 'https://github.com/getsubwave/web-player';
+export const WEB_PLAYER_GUIDE_URL = 'https://getsubwave.github.io/web-player/';
+
 // Opens a GitHub Issue Form; a workflow in the community repo turns the issue
 // into a one-file PR and the catalog rebuilds on merge. `params` keys must match
 // the form field ids for GitHub to prefill them.
