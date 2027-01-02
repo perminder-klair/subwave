@@ -1,10 +1,10 @@
 // How much of a woken station's stale idle silence this listener may skip (#2072).
 //
-// While the idle gate holds the programme, every mount serves near-silence
-// (~-86 dB dither, so Ogg-FLAC keeps flushing pages; liquidsoap/radio.liq's
-// idle_gate), so the burst-on-connect of a listener who tunes in to a CBR mount
-// is stream.bufferSeconds of silence, and the programme they woke reaches them
-// only after it. This player tunes only MP3 or Opus; /stream.flac's burst holds
+// While the idle gate holds the programme, every mount serves silence (digital
+// zeros, and ~-86 dB noise on /stream.flac alone so Ogg-FLAC keeps flushing
+// pages; liquidsoap/radio.liq's idle_gate), so the burst-on-connect of a
+// listener who tunes in to a CBR mount is stream.bufferSeconds of silence, and
+// the programme they woke reaches them only after it. This player tunes only MP3 or Opus; /stream.flac's burst holds
 // far more idle time (~139 s), which only direct clients hear. The web
 // player drops most of that silence on tune-in. It keeps SKIP_CUSHION_SECONDS
 // of it, because the silence is also the listener's stall cushion. Sonos,

@@ -3285,7 +3285,7 @@ radio = source(bus_tracks.{audio = radio})
 # IDLE GATE — silence the programme while nobody is listening. The controller
 # flips idle_mode over telnet (idle_on/idle_off): the switch selects
 # idle_silence and the chain above stops being pulled, frozen mid-track. Mounts
-# STAY UP serving near-silence (contrast stream_off, which tears them down), so
+# STAY UP serving silence (contrast stream_off, which tears them down), so
 # playback resumes where it froze. Not persisted — a mixer restart comes back
 # live and the controller re-asserts idle if the room is still empty.
 #
@@ -3297,29 +3297,62 @@ radio = source(bus_tracks.{audio = radio})
 # music_meta, dj_queue and the starve guard all read healthy (2.4.6, patched
 # and stock; scripts/liquidsoap-off-air.py).
 #
-# ~-86 dB (1-2 LSB at 16-bit) instead of blank(): %ogg(%flac) collapses pure
-# digital zeros to SUBFRAME_CONSTANT frames (measured 1.6 kbps, 0 mid-stream
-# Ogg pages in 5 s), so libogg buffers ~47 s before flushing a page and
-# Icecast's 10 s source-timeout disconnects /stream.flac in a ~51 s loop
-# (returning 404 to listeners trying to wake the station). Low-level dither
-# encodes at ~144 kbps (~18 KB/s loopback-only while idle, ~3 Ogg pages/s or
-# ~350 ms/page), keeping /stream.flac connected while staying inaudible and
-# free of blank.skip's #660 CPU spin. Every other mount is CBR and codes it at
-# its usual size.
-#
-# Known limit, unlike #2138's Opus fix: FLAC's <burst-size> is sized for
-# ~900 kbps of music (22 s x 900 x 125 = 2,475,000 B), and at ~142 kbps that
-# many bytes holds ~139 s of idle dither. A client tuning /stream.flac after
-# an idle longer than that hears ~139 s of near-silence before the programme
-# its connection woke (the web player never tunes FLAC, so idleSkip cannot
-# shed it). Dither loud enough to close the gap would be audible: each 6 dB
-# adds only ~88 kbps.
-idle_silence = amplify(id="idle_silence", override=null, 0.00005, noise())
+# The silence is digital zeros, and only /stream.flac gets the faint noise it
+# needs (FLAC IDLE DITHER, below). MP3, Opus and AAC are CBR and code zeros at
+# their full bitrate, so a new listener's burst still holds only the pause
+# (measured on 2.4.6 after 60 s and 300 s pauses, every mount on: MP3 192.0,
+# Opus 96-97, AAC 192-193 kbps, each connection up throughout, and the music
+# back 25 s into the stream as with the old dither), and the hourly archive
+# records zeros. The noise used to be served to every mount: coding it cost
+# the MP3 encoder 2 points of a core while idle (4.18 -> 2.07, FLAC off, paired
+# runs), and off air the keepalive pulled it through the limiter (1.75 -> 1.35).
+idle_silence = blank(id="idle_silence")
 radio = switch(
   id="idle_gate",
   track_sensitive=false,
   [({programme_paused()}, idle_silence), ({true}, radio)]
 )
+
+# FLAC IDLE DITHER — ~-86 dB noise (1-2 LSB at 16-bit) under /stream.flac
+# while the programme is paused, never digital zeros: %ogg(%flac) collapses
+# zeros to SUBFRAME_CONSTANT frames (measured 1.6 kbps, 0 mid-stream Ogg pages
+# in 5 s), so libogg buffers ~47 s before flushing a page and Icecast's 10 s
+# source-timeout disconnects /stream.flac in a ~51 s loop (returning 404 to
+# listeners trying to wake the station, #2444). The noise codes at ~141 kbps
+# (~3 Ogg pages a second), keeping the mount connected while staying inaudible
+# and free of blank.skip's #660 CPU spin.
+#
+# Built only in the FLAC branch of make_stream_outputs, so no other mount and
+# nothing with FLAC off pays for it. A switch in front of the FLAC encoder:
+# while playing it passes the chain through untouched (the encoder gets it bit
+# for bit, and noise() is not pulled), and while paused it serves the noise in
+# place of the chain's zeros. Never a muxer adding the noise to the chain: a
+# muxer walks the whole chain a second time every frame, which cost 0.85
+# points of a core while playing with FLAC on (paired runs, 2.4.6). No
+# metadata replay: switching back to the chain mid-track would replay its last
+# title and start a new Ogg section on resume, where VLC 3 stops (the
+# flac_titles comment, below). The predicate is the idle_mode ref itself, a
+# native getter, not a closure the interpreter runs every frame (-0.01 and
+# -0.16 against +0.06 and +0.15 with {programme_paused()}, playing, both start
+# orders). Idle alone is the whole of programme_paused() here: off air the
+# FLAC output does not exist.
+#
+# Known limit, unlike #2138's Opus fix: FLAC's <burst-size> is sized for
+# ~900 kbps of music (22 s x 900 x 125 = 2,475,000 B), and at ~141 kbps that
+# many bytes holds ~139 s of idle noise. A client tuning /stream.flac after an
+# idle longer than that hears ~139 s of near-silence before the programme its
+# connection woke (the web player never tunes FLAC, so idleSkip cannot shed
+# it). Noise loud enough to close the gap would be audible: each 6 dB adds only
+# ~88 kbps.
+def flac_idle_dither(s) =
+  dither = amplify(id="flac_idle_dither", override=null, 0.00005, noise())
+  switch(
+    id="flac_idle_gate",
+    track_sensitive=false,
+    replay_metadata=false,
+    [(idle_mode, dither), ({true}, s)]
+  )
+end
 
 # blank.skip was REMOVED here (#660): with no music in the chain it busy-loops
 # at ~100% CPU and starves Icecast, measured in ANY position. The emergency
@@ -3798,7 +3831,9 @@ def make_stream_outputs() =
   # and 16-bit is universally decodable.
   flac_shutdown =
     if flac_enabled() then
-      flac_source = if flac_titles() then (radio : source) else source.drop.metadata(radio) end
+      # The faint noise Ogg-FLAC needs while paused (FLAC IDLE DITHER, above).
+      flac_radio = flac_idle_dither(radio)
+      flac_source = if flac_titles() then (flac_radio : source) else source.drop.metadata(flac_radio) end
       flac_out = output.icecast(
         %ogg(
           %flac(
