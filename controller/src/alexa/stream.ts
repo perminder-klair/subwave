@@ -2,6 +2,7 @@ import {
   ALEXA_STREAM_MOUNTS,
   type AlexaStreamMount,
 } from '../schemas/settings.js';
+import { advertisedMounts } from '../setup/hosted.js';
 
 type StreamSettings = {
   opusEnabled?: boolean;
@@ -36,13 +37,20 @@ function normalizeAlexaStreamMount(value: unknown): AlexaStreamMount {
     : '/stream.mp3';
 }
 
+// Whether the mixer runs this mount: the saved flags through a hosted station's
+// bitrate ceiling (setup/hosted.ts advertisedMounts), which switches a mount off
+// when none of its bitrates fits under it, as /now-playing and the tune-in
+// files say. Self-hosted, the saved flags. Every Alexa check reads this one,
+// settings.load() and the save-time check included, so a saved mount the
+// ceiling switched off reads as MP3 and an unrelated save still passes.
 export function isAlexaStreamMountEnabled(
   mount: AlexaStreamMount,
   stream: StreamSettings | undefined,
 ): boolean {
   if (mount === '/stream.mp3') return true;
-  if (mount === '/stream.opus') return stream?.opusEnabled === true;
-  return stream?.aacEnabled === true;
+  const running = advertisedMounts(stream);
+  if (mount === '/stream.opus') return running.opusEnabled;
+  return running.aacEnabled;
 }
 
 export function effectiveAlexaStreamMount(
