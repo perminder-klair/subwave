@@ -3,7 +3,9 @@
 // chatterbox_worker.py, pocket_tts_worker.py) because each loads its model
 // once and then renders line after line. Lifecycle: lazy spawn on the first
 // line, a fresh spawn on the next line after a crash or a failed boot (never
-// on its own, and never an idle stop), requests keyed by the caller's id.
+// on its own), requests keyed by the caller's id. It has no idle stop of its
+// own; an engine that wants one asks for it (releaseIfQuiet: Kokoro's, while
+// the programme is paused).
 //
 // The worker prints {"ready": true, ...} once its model is loaded, or
 // {"fatal": true, "error": "..."} when it cannot load it. Each request is
@@ -136,6 +138,7 @@ export class JsonLinesWorker {
     const { name } = this.owner.spec;
     if (msg.ready) {
       this.ready = true;
+      this.owner.touch();
       if (this.readyTimer) clearTimeout(this.readyTimer);
       this.owner.spec.onReady?.(msg);
       this.readyResolve?.();
@@ -150,6 +153,7 @@ export class JsonLinesWorker {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.requests.delete(msg.id);
+    this.owner.touch();
     if (msg.ok) pending.resolve(msg);
     else pending.reject(new Error(msg.error || `${name} request failed`));
   }
@@ -210,6 +214,7 @@ export class ResidentWorker {
   readonly spec: WorkerSpec;
   worker: JsonLinesWorker | null = null;
   readyTimeoutMs: number;
+  private lastUsedAt = 0;   // performance.now(), so a clock step never reads as quiet
 
   constructor(spec: WorkerSpec) {
     this.spec = spec;
@@ -220,6 +225,7 @@ export class ResidentWorker {
   // Lines that arrive during a boot wait on that boot; a failed boot has
   // already cleared itself (failReady), so the next line spawns afresh.
   async ensureWorker(): Promise<JsonLinesWorker> {
+    this.touch();
     if (this.worker && this.worker.ready) return this.worker;
     if (!this.worker) {
       const fresh = new JsonLinesWorker(this);
@@ -248,6 +254,21 @@ export class ResidentWorker {
       clearTimeout(timer);
     }
     return w;
+  }
+
+  touch(): void {
+    this.lastUsedAt = performance.now();
+  }
+
+  // Stop a worker that has been ready with nothing to do for `quietMs`, and say
+  // whether one was stopped. Never one with a line in it, and never one still
+  // booting, which a line may be waiting on. The next line spawns afresh.
+  releaseIfQuiet(quietMs: number): boolean {
+    const w = this.worker;
+    if (!w?.ready || w.requests.size > 0) return false;
+    if (performance.now() - this.lastUsedAt < quietMs) return false;
+    this.stop();
+    return true;
   }
 
   // Reap the resident worker. Best-effort, and safe with none.

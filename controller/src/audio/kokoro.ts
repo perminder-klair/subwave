@@ -2,6 +2,7 @@
 // kokoro_worker.py loads the ONNX model once (2-5s) and stays resident, one
 // JSON request per line. The lifecycle (lazy spawn on first speak(),
 // auto-restart on crash, request map keyed by id) is json-lines-worker.ts.
+// While the programme is paused the worker is let go (kokoro-pause-release.ts).
 //
 // Or, with KOKORO_URL set, render on a shared Kokoro server instead
 // (tts-light): same engine, same voices/language/speed, but no local child and
@@ -53,6 +54,19 @@ const local = new ResidentWorker({
 // (npm start / dev); Docker tears down the whole process group. Best-effort.
 export function stop(): void {
   local.stop();
+}
+
+// Stop the local worker if it has had nothing to do for `quietMs`, giving back
+// the ~590-700 MB it holds. True when one was stopped.
+export function releaseIfQuiet(quietMs: number): boolean {
+  return local.releaseIfQuiet(quietMs);
+}
+
+// Load the local model ahead of the next line. Total: a boot that fails here
+// costs that line the load it would have paid anyway.
+export async function warm(): Promise<void> {
+  if (config.kokoro.url) return;
+  await local.ensureWorker().catch(() => {});
 }
 
 // --- shared server (KOKORO_URL) ---------------------------------------------
