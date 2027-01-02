@@ -26,6 +26,7 @@ export const MIX_DROP_REASONS = [
   'bed',             // an instrumental bed replaced the seam it was chosen for
   'pause-talk',      // a pause-and-talk break replaced the seam it was chosen for
   'jingle-seam',     // a jingle aired between the two tracks; the mixer stood down
+  'hot-mix',         // a DJ Hot Mix seam (beat-matched or safe) owns the seam
 ] as const;
 
 export type MixDropReason = (typeof MIX_DROP_REASONS)[number];
@@ -44,6 +45,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'bed': 'Bed took the seam',
   'pause-talk': 'Pause-and-talk break',
   'jingle-seam': 'Jingle in between',
+  'hot-mix': 'Hot Mix seam',
 };
 
 // ---------------------------------------------------------------------------
@@ -76,8 +78,6 @@ export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as cons
 export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
 export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
 export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
-export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
-export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
 
 /** The operator's ask on one track, one per side (POST /dj/seam/ask).
  *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
@@ -99,7 +99,6 @@ export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
  *  another than the one the entry ask was pressed behind (a move, a remove or
  *  a Play next put it there). */
 export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
-export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
 
 /** An operator ask that lapsed (#2518): which side, what was asked, and why.
  *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
@@ -118,7 +117,6 @@ export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
 
 /** Who decides one side of a track's seams: the AI DJ or an operator. */
 export const SEAM_ASKERS = ['dj', 'operator'] as const;
-export type SeamAsker = (typeof SEAM_ASKERS)[number];
 export const seamAskedBySchema = z.object({
   entry: z.enum(SEAM_ASKERS).optional(),
   exit: z.enum(SEAM_ASKERS).optional(),
@@ -486,7 +484,6 @@ export const seamReadSchema = z.object({
   fade: fadeStateSchema.optional(),
 });
 
-export type SeamDrop = z.infer<typeof seamDropSchema>;
 export type SeamItem = z.infer<typeof seamItemSchema>;
 export type SeamMarkers = z.infer<typeof seamMarkersSchema>;
 export type SeamRead = z.infer<typeof seamReadSchema>;

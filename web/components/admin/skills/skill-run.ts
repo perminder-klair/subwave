@@ -2,7 +2,7 @@
 // of that answer, shared by the Skills page's Run now and the Dash's skill pads,
 // because two copies had already drifted: the Dash called a held line silent.
 //
-// The route answers 200 in three shapes (routes/dj.ts, skills/_agent.ts
+// The route answers 200 in three shapes (routes/dj/on-air.ts, skills/_agent.ts
 // runCapability):
 // - queued and deferred: the line is written and waits for the next break (a
 //   Run now on a pause-and-talk show). `aired` is false here too, so this is

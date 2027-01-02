@@ -20,6 +20,7 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { hotMixPickFactsFor, type HotMixPickFacts } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -227,6 +228,30 @@ export function bpmKeyFor(track: any, side: 'track' | 'head' | 'tail' = 'track')
   };
 }
 
+// The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
+// mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
+// Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
+// quick head estimate, a held grid or a file tag. Null for a track with no
+// library row, no id, or no trusted grid.
+export function mixTempoFor(track: any): number | null {
+  return mixPickFactsFor(track).bpm;
+}
+
+// The same with whether the seam planner can match the track's bars, from one
+// read (hot-mix-grid.ts HotMixPickFacts).
+export function mixPickFactsFor(track: any): HotMixPickFacts {
+  if (!loaded || !track?.id) return { bpm: null, synced: false };
+  return hotMixPickFactsFor(track.id);
+}
+
+// TRACK's analysis (bpmKeyFor, on whichever side was asked) as a pick may read
+// it: in a Hot Mix pick (`hotMix` true) the tempo is mixTempoFor's, so no
+// ranking, prompt or filter of that pick reads a tempo the window calls
+// unknown; otherwise the analysis itself, untouched.
+export function pickAnalysis<A extends { bpm: number | null }>(track: any, analysis: A, hotMix: boolean): A {
+  return hotMix ? { ...analysis, bpm: mixTempoFor(track) } : analysis;
+}
+
 // The records for a page of ids, in the order asked, less what a pick may not
 // be offered (servable): the Library's Mixes list suggests what to air next,
 // so the never-play list and a walk's hold bind it as they bind a pick.
@@ -294,6 +319,13 @@ export function trackTitles() {
 export async function* candidateFilterTrackBatches() {
   if (!loaded) return;
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
+}
+
+// Every track's names and length, a page at a time. Held rows are left out, as
+// from candidateFilterTracks; a never-play track is in the library all the same.
+export async function* trackNameBatches() {
+  if (!loaded) return;
+  for await (const batch of db.trackNameBatches()) yield rejectHeld(batch);
 }
 
 export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {

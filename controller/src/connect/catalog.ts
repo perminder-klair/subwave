@@ -189,7 +189,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +
           'anything else. `cueInMs`/`cueOutMs` give the span of the file this play ' +
           'airs (null: the file\'s own start or end), so the listener\'s clock is file ' +
-          'time less `cueInMs`. A track the pass has not read answers `peaks: null` ' +
+          'time less `cueInMs`. A track the pass has not read, or measured as silence ' +
+          'from end to end (`no-curve`), answers `peaks: null` ' +
           'with a `reason` (`not-measured`, `no-curve`, `too-short`): keep your ' +
           'stand-in. 404 only when the track is not in the library. The answer holds ' +
           'for the whole play: it carries an ETag, so fetch it once per track, not on ' +
@@ -851,6 +852,48 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       },
       {
         method: 'GET',
+        path: '/dj/next-tracks',
+        summary: 'What could play next',
+        description:
+          'The best few tracks to follow the end of the queue, from the DJ\'s own ' +
+          'shortlist and guards: never-play, recent plays, the show\'s filters and ' +
+          'playlists, artist spacing and the album cooldown all apply, for the show ' +
+          'on air when the track would start. It makes no model call and changes ' +
+          'nothing; queue one with POST /dj/queue-track. `after` is the track they ' +
+          'follow, the last in the queue or the one on air (`from`), and `airsAt` ' +
+          'when a track queued now would start, null when a length ahead of it is ' +
+          'unknown. `status` is "ready", "nothing" (no track passed, the music server ' +
+          'did not answer in time, or the library has not read its tracks yet) or ' +
+          '"empty" (nothing on air or queued to follow). Rows are Library rows, best first, ' +
+          'one per artist before any second. `reasons` are facts, never a model\'s ' +
+          'words: `mix` (tempo and key), `source` (how it was found) and `airing` ' +
+          '(when it last played); `why` joins the first two. `fit` is the ' +
+          '/library/mixes fit, 5 best, and null when either track is not analysed. ' +
+          'One answer is kept for each track they follow, so asking again gives the ' +
+          'same rows, less any queued, played or blocked since.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'limit', description: 'Rows to answer (1–12, default 3)', example: 3 },
+        ],
+        responseExample: {
+          status: 'ready',
+          after: { id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', from: 'queue' },
+          airsAt: '2026-12-30T21:14:05.000Z',
+          show: { id: 's_night', name: 'Night Drive' },
+          rows: [{
+            id: 'd4e5f6', title: 'Tape Loop', artist: 'Morcheeba', album: 'Big Calm', year: 1998, duration: 263,
+            bpm: 124, musicalKey: '9A', blockedBy: null, likeCount: 2, likedByOperator: false, fit: 4,
+            reasons: [
+              { kind: 'mix', text: '+2 BPM · 8A to 9A' },
+              { kind: 'source', text: 'Sounds like the last track' },
+              { kind: 'airing', text: 'Last played 40 days ago' },
+            ],
+            why: '+2 BPM · 8A to 9A · Sounds like the last track',
+          }],
+        },
+      },
+      {
+        method: 'GET',
         path: '/dj/recent',
         summary: 'Recently added tracks',
         description:
@@ -1077,6 +1120,47 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         },
       },
       {
+        method: 'POST',
+        path: '/library/match',
+        summary: 'Find a list of tracks in the library',
+        description:
+          'Which library track each of up to 500 tracks is, by title, artist and ' +
+          'length, in the order sent. It only reads. `sure` is the same title, the ' +
+          'same artists in any order and lengths within 2 seconds: "Original Mix", ' +
+          'a remaster or a file type in the title makes no difference, and any ' +
+          'other word (a remix, live, instrumental) or a featured artist only one ' +
+          'side names does. A title many albums share ("Intro") also needs its ' +
+          'album. `copies` counts the library\'s copies of it. `likely` holds up to three ' +
+          'candidates, best first, to be confirmed by a person: `reason` is ' +
+          '`length`, `no-length`, `version`, `title`, `artist`, `album` or ' +
+          '`explicit`, and `why` says it in words. `missing` is a track the ' +
+          'library does not hold, or has not read yet: `library` is how many tracks it has read. Tracks ' +
+          'are Library rows, a never-play track with its `blockedBy`. Only `title` ' +
+          'is required, and nothing sent is stored.',
+        auth: 'admin',
+        bodyExample: {
+          tracks: [
+            { title: 'Open Eye Signal (Original Mix)', artist: 'Jon Hopkins', album: 'Immunity', durationSec: 468 },
+            { title: 'Glue', artist: 'Bicep', durationSec: 362 },
+            { title: 'Not On This Station', artist: 'Nobody' },
+          ],
+        },
+        responseExample: {
+          library: 1413,
+          tracks: [
+            { match: 'sure', track: { id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity', duration: 468, blockedBy: null }, copies: 1 },
+            {
+              match: 'likely',
+              candidates: [{
+                track: { id: 'd4e5f6', title: 'Glue', artist: 'Bicep', album: 'Bicep', duration: 269, blockedBy: null },
+                reason: 'length', why: "Yours is 6:02, the station's is 4:29",
+              }],
+            },
+            { match: 'missing' },
+          ],
+        },
+      },
+      {
         method: 'GET',
         path: '/library/mixes',
         summary: 'What mixes after a track',
@@ -1151,7 +1235,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'They come from the whole-file loudness measurement the analyzer ' +
           'stores; nothing is decoded for this call. A track that measurement ' +
           'has not read answers `{ id, peaks: null, reason }` with reason ' +
-          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 400 for a ' +
+          '`not-measured`, `no-curve` (also a track that is silence from end to ' +
+          'end) or `too-short` (under 3 seconds). 400 for a ' +
           'range that is not whole milliseconds, ends before it starts, or ' +
           'starts past the end; 404 for an id the library does not hold.',
         auth: 'admin',

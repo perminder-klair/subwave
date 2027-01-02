@@ -40,14 +40,14 @@ import { searchKeyProblem } from './web-search.js';
 import { searchKeyRequired } from './search-key-policy.js';
 import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
-import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { groundingWatch, requiresGrounding, standDownReason } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
-import { journaledState } from './segment-state-journal.js';
+import { segmentLeg, type SegmentLegArgs } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -208,15 +208,6 @@ const segmentState: SegmentState = {
   lastAnySegment: 0,
 };
 
-// Each failover leg's tools write the shared segment state through their own
-// journaled view, so a backup rerun of the director finds none of a timed-out
-// primary's lookups stamped or feed items burned, and a segment that aired
-// meanwhile keeps what it wrote (segment-state-journal.ts).
-function segmentStateLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
-  const leg = journaledState(args.segmentState as SegmentState);
-  return { args: { ...args, segmentState: leg.view }, undo: leg.undo };
-}
-
 // Whether the weather is news this tick: the sky or its outlook changed since
 // the last aired weather segment. Both gates below ask this, and the weather
 // tool asks the same helper through services.weatherNews (weather-policy.ts).
@@ -237,6 +228,8 @@ function weatherRun() {
       const seen = weatherMention(data);
       if (seen) mention = seen;
     },
+    // A failed failover leg's reading must not be recorded as what aired (#2920).
+    reset: () => { mention = null; },
     aired: (ctx) => recordWeatherAired(segmentState, ctx?.weather?.condition, mention),
   };
 }
@@ -249,6 +242,7 @@ function weatherRun() {
 // agent path's counterpart of what djText remembers for a free-text writer.
 function runSources(...briefs: unknown[]) {
   const texts: string[] = [];
+  let briefCount = 0;
   const add = (value: unknown) => {
     if (value == null) return;
     if (typeof value === 'string') { if (value) texts.push(value); return; }
@@ -258,7 +252,15 @@ function runSources(...briefs: unknown[]) {
     } catch { /* an unserialisable result names nothing */ }
   };
   for (const brief of briefs) add(brief);
-  return { texts, add, onData: (_kind: string, data: unknown) => add(data) };
+  briefCount = texts.length;
+  return {
+    texts,
+    add,
+    brief: (value: unknown) => { add(value); briefCount = texts.length; },
+    onData: (_kind: string, data: unknown) => add(data),
+    // Keep the brief both models were given; drop the failed leg's results (#2920).
+    reset: () => { texts.length = briefCount; },
+  };
 }
 
 // Minimum gap between ANY two segments, by station frequency. Infinity for
@@ -415,9 +417,13 @@ function segmentDeadline(): number {
   return settings.get().llm?.agentTimeoutMs ?? 45000;
 }
 
+// What a segment agent runs on. The per-leg fields are named, so a run that
+// leaves `grounding` out is a type error, not a leg that is never reset (#2895).
+type SegmentAgentArgs = SegmentLegArgs & Record<string, any>;
+
 // The autonomous segment director. Schema, prompt and tool builder bundled
 // here; agenticTick only feeds the dynamic per-tick state.
-export const directorAgent = defineAgent({
+export const directorAgent = defineAgent<SegmentAgentArgs>({
   kind: 'djAgentSegment',
   schema: () => segmentSchema(),
   // Discovery (step 0) + exactly one committed done-tool attempt (step 1), same
@@ -442,7 +448,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
-  legToolState: segmentStateLeg,
+  legToolState: segmentLeg,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -714,9 +720,11 @@ export async function agenticTick(ctx) {
 
   const weather = weatherRun();
   const sources = runSources();
+  const grounding = groundingWatch(ctx);
   const onData = (kind: string, data: unknown) => {
     weather.onData(kind, data);
     sources.onData(kind, data);
+    grounding.onResult(kind, data);
   };
   tickBusy = true;
   try {
@@ -728,17 +736,17 @@ export async function agenticTick(ctx) {
     let silentReason: string | undefined;
     let skippedBeforeLlm: string | undefined;
     if (settings.get().llm?.segmentRuntime === 'direct') {
-      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onAir, onBrief: sources.add }));
+      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onAir, onBrief: sources.brief }));
     } else {
       // Brief the agent with aired curiosity so a pool-exhausted fallback
       // doesn't repeat itself (#577).
       const recentCuriosity = caps.some(c => c.kind === 'curiosity') ? recentAiredCuriosity() : undefined;
       const situation = buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity, onAir });
-      sources.add(situation);
+      sources.brief(situation);
       const { object } = await directorAgent.run({
         messages: [{ role: 'user', content: situation }],
         persona: speaker, caps, freq, sfxCatalog,
-        ctx, segmentState, onData,
+        ctx, segmentState, onData, grounding, sources, weather,
       });
       // `air: false` is the explicit silence signal; a missing segment despite
       // air=true degrades to silence rather than erroring.
@@ -755,7 +763,7 @@ export async function agenticTick(ctx) {
           const result = await runCohostedCapability({
             capability: selected, host, guests, context: ctx,
             situation: buildCohostedSituation(ctx, selected, { onAir }),
-            segmentState, forced: false, onData: weather.onData,
+            segmentState, forced: false, onData: weather.onData, weather,
           });
           exchange = result.aired ? { kind: selected.kind, lines: result.lines || [], castNames: [host, ...guests].map(p => p.name) } : null;
           if (result.aired) lastUnavailable.delete(selected.kind);
@@ -799,6 +807,16 @@ export async function agenticTick(ctx) {
     const cap = caps.find(c => c.kind === seg.kind);
     if (!cap) {
       queue.log('error', `Segment agent returned unoffered kind "${seg.kind}" — dropping`);
+      return;
+    }
+
+    // Enforced here and not only in the prompt: a small model handed an empty
+    // search writes the line anyway, from memory (#2757). Backs off like the
+    // direct path's unusable fetch.
+    const ungrounded = grounding.standDown(cap);
+    if (ungrounded) {
+      lastUnavailable.set(cap.kind, Date.now());
+      queue.log('scheduler', `[segment] ${cap.kind} → unavailable → line dropped — ${ungrounded}`);
       return;
     }
 
@@ -913,7 +931,7 @@ ${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the
 // from" check would exist only in the prompt. Optional: it must not be
 // load-bearing for a run that doesn't pass one.
 function defineForcedAgent(mayAbstain: boolean) {
-  return defineAgent({
+  return defineAgent<SegmentAgentArgs>({
     kind: 'djAgentSegment',
     schema: () => forcedSchema({ mayAbstain }),
     // djAgent's default cap (8) leaves seven tool rounds open, so the last
@@ -922,7 +940,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     answerOnLastStep: true,
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
-    legToolState: segmentStateLeg,
+    legToolState: segmentLeg,
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({
@@ -934,7 +952,7 @@ function defineForcedAgent(mayAbstain: boolean) {
 export const forcedDirectorAgent = defineForcedAgent(false);
 // Grounded variant: same run, plus the option to stand down when the skill's own
 // data tool came back with nothing usable (#1412).
-const groundedDirectorAgent = defineForcedAgent(true);
+export const groundedDirectorAgent = defineForcedAgent(true);
 
 // The outcome of a forced run. A held segment is `queued: true`, `aired: false`
 // until its boundary; a grounded stand-down is false for both. This lets an
@@ -1013,7 +1031,7 @@ export async function runCapability(
     const situation = buildCohostedSituation(ctx, cap, { forced: true, brief, onAir });
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx, situation, segmentState, forced: true,
-      onData: weather.onData,
+      onData: weather.onData, weather,
     });
     if (!result.aired || !result.lines) {
       // The same backoff as a solo forced run that wrote a stand-in, below.
@@ -1088,24 +1106,19 @@ export async function runCapability(
     // Agent mode: the agent calls the tool itself, so the check runs on what
     // the tool reported (onData). Enforced in code, not only in the prompt — a
     // model handed nothing and speaking anyway is the whole bug.
-    //
-    // Judged across ALL of the tool's calls: the agent may search twice, and one
-    // empty result after a good one is no reason to discard the good one. A
-    // single usable result clears the run; the reason kept is the last failure.
-    let usableSeen = false;
-    let blocked: string | null = null;
+    const grounding = groundingWatch(ctx);
     ({ object } = await (mayAbstain ? groundedDirectorAgent : forcedDirectorAgent).run({
       messages: [{ role: 'user', content: situation }],
       persona: speaker, cap, sfxCatalog,
-      ctx, segmentState,
+      ctx, segmentState, grounding, sources, weather,
       onData: (kind: string, data: unknown) => {
         weather.onData(kind, data);
         sources.add(data);
-        const why = standDownReason(cap, data as never);
-        if (why) blocked = why; else usableSeen = true;
+        grounding.onResult(kind, data);
       },
     }));
-    if (!usableSeen && blocked) return standDown(blocked);
+    const ungrounded = grounding.standDown(cap);
+    if (ungrounded) return standDown(ungrounded);
   }
 
   // An explicit decline, reachable only when the schema offered `air` at all.

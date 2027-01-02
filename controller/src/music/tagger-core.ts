@@ -137,6 +137,10 @@ export interface TagResult {
   // True when the model named moods and none were in the vocabulary, so an
   // empty `moods` was a miss rather than its "can't tell" answer (#2283).
   offVocab?: boolean;
+  // The label of the LLM leg that gave this answer, as djObject reports it:
+  // the backup's when an unpinned call failed over (#2929). tagOne and
+  // tagBatch always set it; recordTagAnswer stores the answer under it.
+  answeredBy?: string;
 }
 
 export function sanitizeTag(parsed: { moods?: unknown; energy?: unknown }): TagResult {
@@ -182,6 +186,7 @@ export async function tagOne(song: TaggableSong, opts: TagOpts = {}): Promise<Ta
   const { sound, discogs, lastfm } = formatEvidence(song);
   const evidence = [sound, discogs, lastfm].filter(Boolean).join('\n');
 
+  let answeredBy: string | undefined;
   const parsed = await djObject({
     system: taggerSystem(),
     prompt: evidence ? `${userPrompt}\n${evidence}` : userPrompt,
@@ -189,8 +194,9 @@ export async function tagOne(song: TaggableSong, opts: TagOpts = {}): Promise<Ta
     temperature: 0.2,
     kind: 'tag-library',
     leg: opts.leg,
+    onAnsweredBy: (label: string) => { answeredBy = label; },
   });
-  return sanitizeTag(parsed);
+  return { ...sanitizeTag(parsed), answeredBy };
 }
 
 export async function tagBatch(songs: TaggableSong[], opts: TagOpts = {}): Promise<TagResult[]> {
@@ -199,6 +205,7 @@ export async function tagBatch(songs: TaggableSong[], opts: TagOpts = {}): Promi
   const userPrompt =
     `Tag these ${songs.length} tracks. Return one entry per track in the same order.\n\n${lines}`;
 
+  let answeredBy: string | undefined;
   const parsed = await djObject({
     system: taggerBatchSystem(),
     prompt: userPrompt,
@@ -206,10 +213,11 @@ export async function tagBatch(songs: TaggableSong[], opts: TagOpts = {}): Promi
     temperature: 0.2,
     kind: 'tag-library-batch',
     leg: opts.leg,
+    onAnsweredBy: (label: string) => { answeredBy = label; },
   });
   const results = Array.isArray(parsed.results) ? parsed.results : [];
   if (results.length !== songs.length) {
     throw new Error(`batch length mismatch: expected ${songs.length}, got ${results.length}`);
   }
-  return results.map(r => sanitizeTag(r));
+  return results.map(r => ({ ...sanitizeTag(r), answeredBy }));
 }

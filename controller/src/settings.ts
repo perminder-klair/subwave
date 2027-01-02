@@ -113,7 +113,7 @@ import { storedStemMixes } from './settings/stem-mixes.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
 import { FISH_AUDIO_ID_MAX } from './schemas/onboarding.js';
-import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
+import { alexaMountCutByCeiling, effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
 // beside the engine that enforces it (web/lib/geminiLimits.ts mirrors it for the
@@ -193,24 +193,17 @@ import {
 // Re-exported so every existing `from './settings.js'` import keeps working.
 export {
   DEFAULT_DJ_PROMPT_TEMPLATE,
-  DIAL_NEUTRAL,
-  DJ_SOULS,
   EMBEDDING_PROVIDERS,
-  FESTIVAL_DEFAULTS,
   FREQUENCIES,
   KOKORO_LANGS,
   KOKORO_VOICES,
   KOKORO_VOICE_LANGUAGES,
   LINK_STYLES,
   LLM_PROVIDERS,
-  LOUDNESS_SOURCES,
   MAX_OUTPUT_TOKENS_MAX,
   MAX_OUTPUT_TOKENS_MIN,
-  MOODS_LIMIT,
   MOOD_DEFAULTS,
   MOOD_PERIODS,
-  OVERRIDE_MAX_MINUTES,
-  OVERRIDE_MIN_MINUTES,
   PERIOD_MOOD_DEFAULTS,
   PERSONA_LIMIT,
   POCKET_TTS_VOICES,
@@ -219,7 +212,6 @@ export {
   POCKET_TTS_VOICE_LANGUAGES,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
-  SEED_PERSONAS,
   SHOWS_LIMIT,
   SHOW_ENERGY,
   SHOW_FILTER_VALUES_MAX,
@@ -227,9 +219,6 @@ export {
   SHOW_TOPIC_MAX,
   SOUL_MAX,
   TTS_CLOUD_PROVIDERS,
-  TTS_CORRECTIONS_LIMIT,
-  TTS_ENGINES,
-  TTS_GAIN_CLAMP_DB,
   TTS_SPEED_DEFAULT,
   WEATHER_CONDITIONS,
   WEATHER_MOOD_DEFAULTS,
@@ -237,7 +226,6 @@ export {
   clampEffectiveTtsSpeed,
   clampTtsGain,
   clampTtsSpeed,
-  composeTtsControlSpeeds,
   coerceShowVocals,
   normalizeTtsCorrections,
   personaToneDirectives,
@@ -259,9 +247,7 @@ export {
 } from './settings/store.js';
 export {
   assertNoOrphanMoods,
-  validateDjPromptsStrict,
   validatePersonasStrict,
-  validateShowsStrict,
 } from './settings/validate.js';
 export {
   agentLanguageReminder,
@@ -285,6 +271,7 @@ export {
   onAirRosterClause,
   personaLanguages,
   personaMusicLeanings,
+  pickEffectsActive,
   pickOnAirSpeaker,
   renderDjPrompt,
   resolveActiveShow,
@@ -296,12 +283,9 @@ export {
   spokenOnAirLocation,
   spokenProperNounDirective,
 } from './settings/persona.js';
-export { writeLiquidsoapSettings } from './settings/liquidsoap.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
   EraWindow,
-  NormalizedShow,
-  ScheduleOverride,
 } from './settings/vocab.js';
 
 // Where uploaded persona avatars live. One file per persona, basename =
@@ -569,6 +553,10 @@ export async function load() {
         typeof stored.stream?.flacEnabled === 'boolean'
           ? stored.stream.flacEnabled
           : DEFAULTS.stream.flacEnabled,
+      flacTitles:
+        typeof stored.stream?.flacTitles === 'boolean'
+          ? stored.stream.flacTitles
+          : DEFAULTS.stream.flacTitles,
       aacEnabled:
         typeof stored.stream?.aacEnabled === 'boolean'
           ? stored.stream.aacEnabled
@@ -1202,6 +1190,8 @@ export async function load() {
         const fb = stored.llm?.fallback || {};
         return {
           enabled: typeof fb.enabled === 'boolean' ? fb.enabled : DEFAULTS.llm.fallback.enabled,
+          shareTagging:
+            typeof fb.shareTagging === 'boolean' ? fb.shareTagging : DEFAULTS.llm.fallback.shareTagging,
           provider: LLM_PROVIDERS.includes(fb.provider)
             ? fb.provider
             : DEFAULTS.llm.fallback.provider,
@@ -1553,11 +1543,19 @@ export async function load() {
 // Lenient normalizer — used by load(). Drops invalid entries silently rather
 // than failing the whole boot.
 
-/** Validate and compose a patch without persisting it or publishing its effective settings. */
-export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySet<string> } = {}) {
+/** Validate and compose a patch without persisting it or publishing its effective settings.
+ *  `alexaCeilingFallback` is a backup restore's alone (routes/backup.ts): an
+ *  Alexa mount the restored flags turn on but this station's bitrate ceiling
+ *  switches off falls back to MP3, with a line in `notes`, rather than refusing
+ *  the whole backup. Every other save refuses it. */
+export async function prepareUpdate(
+  patch,
+  { themeIds, alexaCeilingFallback = false }: { themeIds?: ReadonlySet<string>; alexaCeilingFallback?: boolean } = {},
+) {
   const cur = await load();
   const next = JSON.parse(JSON.stringify(cur));
   let restart = false;
+  const notes: string[] = [];
 
   // On the shared schema (#1348) — see settings/patch-registry.ts. The schema
   // says what the value may BE; whether applying it costs a mixer restart stays
@@ -1697,6 +1695,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
+      'flacTitles',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
@@ -2423,6 +2422,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (fb.enabled !== undefined) {
         next.llm.fallback.enabled = !!fb.enabled;
       }
+      if (fb.shareTagging !== undefined) {
+        next.llm.fallback.shareTagging = !!fb.shareTagging;
+      }
       applyLlmLegPatch(next.llm.fallback, fb, 'llm.fallback');
       // Fallback inline key shares the same per-provider map (keys live at
       // next.llm.keys, not under the fallback) — routed by the fallback's
@@ -2846,8 +2848,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       throw new Error('set a station password before turning on a privacy lock');
     }
   }
+  // Judged on the merged state, so a restore is judged against the stream it
+  // leaves, whichever of the two blocks its backup carries.
   if (next.alexa.enabled && !isAlexaStreamMountEnabled(next.alexa.streamMount, next.stream)) {
-    throw new Error('enable the selected Alexa stream mount before using it');
+    if (!alexaCeilingFallback || !alexaMountCutByCeiling(next.alexa.streamMount, next.stream)) {
+      throw new Error('enable the selected Alexa stream mount before using it');
+    }
+    notes.push(`alexa.streamMount "${next.alexa.streamMount}" is switched off by this station's bitrate ceiling, so Alexa plays /stream.mp3`);
+    next.alexa.streamMount = '/stream.mp3';
   }
   if ('requests' in patch) {
     // The schema decides "usable or absent" per field; the fallback to the
@@ -2969,12 +2977,12 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
 
   }
 
-  return { saved: next, requiresRestart: restart };
+  return { saved: next, requiresRestart: restart, ...(notes.length ? { notes } : {}) };
 }
 
-export async function update(patch) {
+export async function update(patch, { alexaCeilingFallback = false }: { alexaCeilingFallback?: boolean } = {}) {
   const cur = await load();
-  const { saved: next, requiresRestart: restart } = await prepareUpdate(patch);
+  const { saved: next, requiresRestart: restart, notes } = await prepareUpdate(patch, { alexaCeilingFallback });
   {
     const personaIds = next.personas.map(p => p.id);
     // Garbage-collect avatar files for personas that no longer exist. Best
@@ -3040,7 +3048,7 @@ export async function update(patch) {
       console.warn(`[settings] could not note the tagging schedule change: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { saved: next, requiresRestart: restart };
+  return { saved: next, requiresRestart: restart, ...(notes ? { notes } : {}) };
 }
 
 // Called from server.js startup so the files exist before Liquidsoap reads

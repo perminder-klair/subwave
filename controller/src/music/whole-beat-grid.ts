@@ -1,13 +1,26 @@
 // Verify the complete recording before reusing a grid during preparation and
 // before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
+import { stemBeatsCuesSchema, parseStemBeatsEvidence, type StemBeatsEvidence } from './stem-beats-evidence.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { statSync } from 'node:fs';
 import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
-import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { analyzeFacets, tailWindowFor, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
+import {
+  barStructureSchema, beatGridSourceSchema, halfBarDropSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid,
+} from '../schemas/beat-grid.js';
+import {
+  analyzeFacets, barStructureAvailable, tailWindowFor, requestBarStructure, requestHalfBarDrop, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice,
+} from './analyzer.js';
+import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
+import { fitStoredGrid, type StoredGridRow } from './fitted-grid.js';
+import { kickEvidenceDue } from './fitted-grid-policy.js';
+import { barStructureDue, percussionPhaseDue, storeBarStructure, type BarStructureOutcome, type TrustedBarLine } from './bar-structure.js';
+import { gridSideOf } from './grid-side.js';
+import { writePercussionPhase } from './library-db/bar-structure.js';
+import { measureStoredPhase, type PhaseMeasure } from './percussion-phase-measure.js';
+import { storedPhaseJson } from './percussion-phase-policy.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
 import {
@@ -18,13 +31,14 @@ import {
   prioritizeAnalyzerJob,
   releaseAnalyzerJob,
 } from './analyzer-job-slot.js';
-import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
+import { decodeWholeBeatGrid, encodeWholeBeatGrid, parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
+import { barStructuresReady, getDb, getDbNonce, getTrack, getTrackLite, placedTailVersion, requireDb, statementFor, stemBeatsCuesReady, writeFacetResults } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
 import { bindBlendRetag } from './library-db/blend-retag.js';
+import { referenceTempoFor } from './library-db/reference-tempo.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
@@ -82,19 +96,6 @@ function sameSnapshot(a: TrackSnapshot, b: TrackSnapshot | undefined): boolean {
     && a.title === b.title && a.revision === b.revision;
 }
 
-// The stored grid through the one decoder (beat-grid-codec.ts: formats 0, 1
-// and 2), then the schema.
-export function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodingVersion: number | null): WholeTrackBeatGrid | null {
-  try {
-    const raw = decodeWholeBeatGrid(gridJson, gridBlob, encodingVersion);
-    if (raw == null) return null;
-    const parsed = wholeTrackBeatGridSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
 // Whole-track grids (preparation and on-air timing) are the operator's own
 // switch, off unless audio.wholeTrackBeatGrids is set on. ANALYZE_DOWNBEATS
 // opts the analyzer's head and tail window grids in to Beat This and never
@@ -121,7 +122,7 @@ function localAudioPath(row: TrackSnapshot | undefined, trackId: string): string
 function savedGridFor(
   row: Pick<TrackSnapshot, 'gridJson' | 'gridBlob' | 'encodingVersion' | 'bytes' | 'sourceBytes'> | undefined,
 ): WholeTrackBeatGrid | null {
-  const grid = row && parseSavedGrid(row.gridJson, row.gridBlob, row.encodingVersion);
+  const grid = row && parseStoredWholeBeatGrid(row.gridJson, row.gridBlob, row.encodingVersion);
   return grid && (row?.bytes == null || row.bytes === grid.source.bytes)
     && (row?.sourceBytes == null || row.sourceBytes === grid.source.bytes) ? grid : null;
 }
@@ -131,6 +132,7 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
   return cachedWholeBeatGridEvidence(trackId)?.grid ?? null;
 }
 
+// Exactly these fields: hybrid-shadow.ts keys a saved preview on all of them.
 export function cachedWholeBeatGridEvidence(trackId: string | null | undefined): { grid: WholeTrackBeatGrid; revision: string | null; filePath?: string | null } | null {
   if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
@@ -140,6 +142,36 @@ export function cachedWholeBeatGridEvidence(trackId: string | null | undefined):
   } catch {
     return null;
   }
+}
+
+// What the evidence is read from: the grid as stored and the two sizes it is
+// checked against.
+export type GridEvidenceRow = Pick<TrackSnapshot, 'revision' | 'gridJson' | 'gridBlob' | 'encodingVersion' | 'bytes' | 'sourceBytes'>;
+
+// The evidence of one row, by the rule cachedWholeBeatGridEvidence reads: a
+// ready grid of this very recording. Null otherwise. Throws on an unreadable
+// row. `stored` is the row as stored (fitted-grid.ts fittedGridForRow memoises
+// its fit on it, bytes included), null without a revision.
+export type GridEvidence = { grid: WholeTrackBeatGrid; revision: string | null; stored: StoredGridRow | null };
+export function gridEvidenceOf(trackId: string, row: GridEvidenceRow | undefined): GridEvidence | null {
+  const grid = savedGridFor(row);
+  if (grid?.status !== 'ready' || !row) return null;
+  const stored: StoredGridRow | null = row.revision
+    ? { trackId, revision: row.revision, gridJson: row.gridJson, gridBlob: row.gridBlob, encodingVersion: row.encodingVersion }
+    : null;
+  return { grid, revision: row.revision ?? null, stored };
+}
+
+// One track's evidence row without the cue scan, or undefined for a track
+// outside the library: the read behind track-bars.ts and hot-mix-grid.ts, made
+// per candidate. Undefined while the switch is off or the library is not open.
+export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined {
+  if (!wholeBeatGridEnabled() || !getDb()) return undefined;
+  return statementFor(`
+    SELECT t.file_size AS bytes, g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
+           g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes
+    FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
+  `).get(trackId) as GridEvidenceRow | undefined;
 }
 
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
@@ -469,8 +501,23 @@ export async function prepareWholeBeatGrid(
   try {
     if (!claimAnalyzerJob(job)) return analyzerConflict();
     let answer;
+    let evidence: Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> = {};
     try {
       answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source, device, path ?? undefined, deadlineMs);
+      // A new grid in the half-bar case gets its drop, and one whose bars
+      // are held only for their downbeat phase its kicks, before it is saved,
+      // in the same turn of the analyzer. What could not be measured leaves
+      // the grid saved without it (its bars held); the drop-only Backfill
+      // measures it later. So it does for a grid measured for a coming seam:
+      // a second read of the recording there could cost that seam its blend.
+      const measured = job !== 'pick-time-grid' && answer?.status === 'ok' ? wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid).data : undefined;
+      if (measured && (before.bytes == null || measured.source.bytes === before.bytes)) {
+        const due = evidenceDueFor(measured, headBpmOf(trackId));
+        if (due) {
+          const m = await measureHalfBarDrop(trackId, measured.source, due.line, path, deadlineMs, due.kicks);
+          if (m.outcome === 'measured') evidence = evidenceOf(due, m);
+        }
+      }
     } finally {
       releaseAnalyzerJob(job);
     }
@@ -489,7 +536,7 @@ export async function prepareWholeBeatGrid(
 
     const parsed = wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid);
     if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid whole-track beat grid.' };
-    const grid = parsed.data;
+    const grid: WholeTrackBeatGrid = { ...parsed.data, ...evidence };
     if (before.bytes != null && grid.source.bytes !== before.bytes) {
       return { outcome: 'conflict', code: 'size', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
     }
@@ -515,6 +562,21 @@ export async function prepareWholeBeatGrid(
       return true;
     }).immediate();
     if (savedGrid) requestBeatGridCoverageRefresh();
+    // The bar structure on the grid just saved, in the same run, never before
+    // it is safe on disk, and never at pick time or on a caller's deadline (a
+    // coming mix waits on those); what is missed here, the bar-line Backfill
+    // measures.
+    if (savedGrid && job !== 'pick-time-grid' && deadlineMs === undefined && barStructuresReady()) {
+      const line = structureLineDue(trackId, revision, grid);
+      if (line && await barStructureAvailable() && claimAnalyzerJob(job)) {
+        try {
+          await measureBarStructure(trackId, revision, grid, line, path);
+        } finally {
+          releaseAnalyzerJob(job);
+        }
+      }
+      await measurePercussionPhase(trackId, revision, grid, path);
+    }
     const measuredDevice = answer.data?.beat_grid_device;
     const fallbackReason = answer.data?.beat_grid_fallback_reason;
     return savedGrid ? {
@@ -527,32 +589,297 @@ export async function prepareWholeBeatGrid(
   }
 }
 
+// THE HALF-BAR DROP. A grid whose downbeats split between beat 1 and beat 3
+// (the half-bar case, decided by the controller's fit: grid-fit.ts
+// halfBarDropLine) places its bar line from where the track's biggest
+// low-end change lands, a measurement on the audio. The analyzer measures it
+// on the grid line the fit gives (analyze_worker.py half_bar_drop) and the
+// grid stores it as `halfBarDrop`; grid-fit.ts placeHalfBar applies it (a jump
+// of at least 15 dB places the bar line, a weaker one leaves the bars held).
+// A new grid gets it as it is measured (prepareWholeBeatGrid), except at pick
+// time. That one, a grid stored before, or one whose drop request failed, gets it from prepareHalfBarDrop,
+// which the Backfill runs on its own (beat-grid-backfill.ts, `halfBarDropsOnly`):
+// it reads the audio again but never runs Beat This and never changes a beat,
+// so no library rescan is needed. It rewrites only the stored blob with the
+// drop added and keeps the row's revision: the beats are the same, so the
+// Stem Beats cues and stem windows keyed on that revision stay valid
+// (fitted-grid.ts checks the stored bytes for that reason).
+
+//
+// THE KICKS rides the same request. A grid whose bars are held only for their
+// downbeat phase (fitted-grid-policy.ts, the kick case; kickEvidenceDue is the
+// one rule) gets the kicks on its main segment's line (`half_bar_drop_kicks`,
+// analyze_worker.py beat_kicks), stored as `kickBeats` with that line. The
+// same paths measure it: a new grid as it is measured, a stored one through
+// the drop-only Backfill, which takes every grid that wants either.
+
+// What a ready grid still wants measured on its main segment's line: the
+// drop (in the half-bar case, none yet) and the kicks (kickEvidenceDue), or
+// null when neither.
+interface EvidenceDue { line: HalfBarDropLine; drop: boolean; kicks: boolean }
+function evidenceDueFor(grid: WholeTrackBeatGrid, headBpm: number | null, fit = fitStoredGrid(grid)): EvidenceDue | null {
+  if (grid.status !== 'ready') return null;
+  const drop = !grid.halfBarDrop && halfBarDropLine(grid) !== null;
+  const kicks = fit.ok && kickEvidenceDue(fit.grid, headBpm);
+  const line = drop || kicks ? mainSegmentLine(grid) : null;
+  return line ? { line, drop, kicks } : null;
+}
+
+// The trust rules' optional reference tempo for a track, never one a grid
+// wrote (library-db/reference-tempo.ts).
+export const headBpmOf = (trackId: string): number | null => referenceTempoFor(trackId);
+
+// What a measurement adds to the grid: only what was due.
+function evidenceOf(due: EvidenceDue, m: Extract<DropMeasurement, { outcome: 'measured' }>): Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> {
+  const out: Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> = {};
+  if (due.drop) out.halfBarDrop = m.drop;
+  if (due.kicks && m.kicks) {
+    const { anchorMs, periodUs } = kickLineOf(due.line);
+    out.kickBeats = { anchorMs, periodUs, hits: m.kicks };
+  }
+  return out;
+}
+
+type DropMeasurement =
+  | { outcome: 'measured'; drop: HalfBarDrop; kicks: string | null }
+  | { outcome: 'unavailable' | 'failed'; reason: string };
+
+const kicksAnswerSchema = z.string().regex(/^[01]+$/);
+
+async function measureHalfBarDrop(
+  trackId: string,
+  source: BeatGridSource,
+  line: HalfBarDropLine,
+  path: string | null,
+  deadlineMs?: number,
+  kicks = false,
+): Promise<DropMeasurement> {
+  let answer;
+  try {
+    answer = await requestHalfBarDrop(trackId, source, line, path ?? undefined, deadlineMs, kicks);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // An analyzer from before the drop measurement refuses the facet by name.
+    if (/unknown facet/.test(message)) {
+      return { outcome: 'unavailable', reason: 'This analyzer does not measure the half-bar drop; update the analyzer image.' };
+    }
+    return { outcome: 'failed', reason: 'The half-bar drop request failed.' };
+  }
+  if (answer?.status === 'unavailable') {
+    return { outcome: 'unavailable', reason: answer.reason ?? 'The analyzer cannot measure the half-bar drop.' };
+  }
+  if (answer?.status !== 'ok') {
+    const why = typeof answer?.reason === 'string' && answer.reason.trim() ? ` (${answer.reason.trim().slice(0, 240)})` : '';
+    return { outcome: 'failed', reason: `The analyzer could not measure the half-bar drop${why}.` };
+  }
+  const parsed = halfBarDropSchema.safeParse(answer.data?.half_bar_drop);
+  if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid half-bar drop.' };
+  // Kicks only when asked, one per beat of the line; an analyzer from before
+  // them answers without (null).
+  const k = kicks ? kicksAnswerSchema.safeParse((answer.data?.half_bar_drop as { kicks?: unknown } | undefined)?.kicks) : null;
+  const hits = k?.success && k.data.length === line.lastK + 1 ? k.data : null;
+  return { outcome: 'measured', drop: parsed.data, kicks: hits };
+}
+
+// THE BAR STRUCTURE (bar-structure.ts) comes last: it is counted from the bar
+// line the drop and the kicks may just have placed, so it is measured on the
+// grid as stored after them, in the same Backfill run or preparation, and in
+// its own request. Its row is its own too: a failure there is counted on the
+// row and never touches the grid.
+
+// The bar line a ready grid still wants its structure measured on, or null.
+function structureLineDue(trackId: string, revision: string, grid: WholeTrackBeatGrid, fit = fitStoredGrid(grid)): TrustedBarLine | null {
+  return grid.status === 'ready' ? barStructureDue(trackId, revision, gridSideOf(fit, headBpmOf(trackId))) : null;
+}
+
+/** Whether bar structures can be stored here and measured by this analyzer (an older image cannot). */
+export async function canMeasureBarStructures(): Promise<boolean> {
+  return barStructuresReady() && await barStructureAvailable();
+}
+
+// Measure and store one. Every failure counts as an attempt, a request that
+// died included, so a recording that kills the analyzer is not asked for ever;
+// null when the analyzer is not there (any more), which ends a run rather than
+// spending an attempt on every track left.
+async function measureBarStructure(
+  trackId: string, revision: string, grid: WholeTrackBeatGrid, line: TrustedBarLine, path: string | null,
+): Promise<BarStructureOutcome | null> {
+  const started = performance.now();
+  let outcome: BarStructureOutcome;
+  let gone = false;
+  try {
+    const answer = await requestBarStructure(trackId, grid, line, path ?? undefined);
+    if (answer?.status === 'unavailable') return null;
+    const bars = answer?.status === 'ok' ? barStructureSchema.safeParse(answer.data?.bar_structure).data : undefined;
+    outcome = bars ? { status: 'ok', bars } : {
+      status: answer?.status === 'unmeasurable' ? 'unmeasurable' : 'failed',
+      reason: answer?.status === 'ok' ? 'invalid answer' : answer?.reason || 'no answer',
+    };
+  } catch (error) {
+    outcome = { status: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    gone = !await barStructureAvailable();
+  }
+  if (outcome.status !== 'ok') outcome.reason = outcome.reason.replace(/https?:\/\/[^\s"'<>]+/gi, '[stream URL]').slice(0, 240);
+  storeBarStructure(trackId, revision, line.stamp, outcome);
+  logEvent('beatGrid.barStructure', {
+    trackId, elapsedMs: Math.round(performance.now() - started), outcome: outcome.status,
+    bars: outcome.status === 'ok' ? outcome.bars.kick.length : null,
+    reason: outcome.status === 'ok' ? null : outcome.reason,
+  });
+  return gone ? null : outcome;
+}
+
+// The percussion phase of the bars just stored, or stored before without it
+// (percussion-phase-measure.ts): the controller's own ffmpeg, two decodes, so
+// it asks nothing of the analyzer and runs after its slot is released (a Stem
+// Beats render asks for the slot once and gives up), but the preparation it runs
+// in still holds up any other. Null when the row wants none, or when a coming
+// mix waits for a grid, before the decodes or during them: they are stopped
+// then, and the phase stays due with no attempt counted.
+const PHASE_YIELD_CHECK_MS = 100;
+async function measurePercussionPhase(
+  trackId: string, revision: string, grid: WholeTrackBeatGrid, path: string | null,
+): Promise<PhaseMeasure | null> {
+  if (analyzerJobWaiting('pick-time-grid')) return null;
+  const due = percussionPhaseDue(trackId, revision, gridSideOf(fitStoredGrid(grid), headBpmOf(trackId)));
+  if (!due) return null;
+  const started = performance.now();
+  const stop = new AbortController();
+  const watch = setInterval(() => { if (analyzerJobWaiting('pick-time-grid')) stop.abort(); }, PHASE_YIELD_CHECK_MS);
+  let measured: PhaseMeasure;
+  try {
+    measured = await measureStoredPhase(path ?? subsonic.getRawStreamUrl(trackId), due.line.segments, due.bars, stop.signal);
+  } finally {
+    clearInterval(watch);
+  }
+  if (!measured.ok && stop.signal.aborted) return null;
+  writePercussionPhase(trackId, due.line.stamp, measured.ok ? storedPhaseJson(measured.phase) : null);
+  logEvent('beatGrid.percussionPhase', {
+    trackId, elapsedMs: Math.round(performance.now() - started), outcome: measured.ok ? 'ok' : 'failed',
+    ...(measured.ok ? measured.phase : { reason: measured.reason }),
+  });
+  return measured;
+}
+
+/** Whether this track's stored grid wants its half-bar drop, its kicks or (with `structures`) its bar structure or percussion phase measured. */
+export function gridEvidenceDue(trackId: string, structures = false): boolean {
+  if (!getDb()) return false;
+  const row = snapshot(trackId);
+  const grid = savedGridFor(row);
+  if (!grid || !row?.revision) return false;
+  const fit = fitStoredGrid(grid);
+  return evidenceDueFor(grid, headBpmOf(trackId), fit) !== null
+    || (structures && (structureLineDue(trackId, row.revision, grid, fit) !== null
+      || percussionPhaseDue(trackId, row.revision, gridSideOf(fit, headBpmOf(trackId))) !== null));
+}
+
+export type HalfBarDropPreparation =
+  | { outcome: 'measured'; drop: HalfBarDrop | null; kicks: KickBeats | null; structure: BarStructureOutcome | null; phase: PhaseMeasure | null }
+  | { outcome: 'skipped'; reason: string }
+  | Extract<Preparation, { outcome: 'conflict' }>
+  | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
+
+// The drop and the kicks for a grid already stored, whichever it wants:
+// measured on their own (no Beat This, the beats untouched) and written into
+// the same row, same revision. Then, with `structures` (the caller asked
+// canMeasureBarStructures), the bar structure on the line they leave and the
+// percussion phase in its bars.
+export async function prepareHalfBarDrop(
+  trackId: string,
+  job: 'beat-grid' | 'pick-time-grid' = 'beat-grid',
+  structures = false,
+): Promise<HalfBarDropPreparation> {
+  if (!wholeBeatGridEnabled()) return { outcome: 'unavailable', reason: 'Beat This is off.' };
+  if (preparing) {
+    prioritizeAnalyzerJob(job);
+    return { outcome: 'conflict', code: 'grid-busy', reason: 'An analysis job is already preparing a grid or cues.' };
+  }
+  const before = snapshot(trackId);
+  if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
+  const grid = savedGridFor(before);
+  if (!grid || !before.revision) return { outcome: 'skipped', reason: 'No current whole-track grid.' };
+  const revision = before.revision;
+  const due = evidenceDueFor(grid, headBpmOf(trackId));
+  if (!due && !gridEvidenceDue(trackId, structures)) {
+    return { outcome: 'skipped', reason: 'Nothing to measure: no drop, kicks, bar structure or percussion phase wanted, or already measured.' };
+  }
+
+  const dbNonce = getDbNonce();
+  const isCurrent = () => {
+    const now = snapshot(trackId);
+    return wholeBeatGridEnabled() && dbNonce === getDbNonce() && sameSnapshot(before, now)
+      && now?.encodingVersion === before.encodingVersion && now.gridJson === before.gridJson
+      && (now.gridBlob === before.gridBlob || (!!now.gridBlob && !!before.gridBlob && now.gridBlob.equals(before.gridBlob)));
+  };
+  preparing = true;
+  if (!claimAnalyzerJob(job)) {
+    preparing = false;
+    return analyzerConflict();
+  }
+  let slotHeld = true;
+  const releaseSlot = () => {
+    if (slotHeld) releaseAnalyzerJob(job);
+    slotHeld = false;
+  };
+  try {
+    const path = localAudioPath(before, trackId);
+    let added: ReturnType<typeof evidenceOf> = {};
+    if (due) {
+      const measured = await measureHalfBarDrop(trackId, grid.source, due.line, path, undefined, due.kicks);
+      if (measured.outcome !== 'measured') return measured;
+      added = evidenceOf(due, measured);
+      if (!added.halfBarDrop && !added.kickBeats) {
+        // Only the kicks were wanted and none came back.
+        return { outcome: 'unavailable', reason: 'This analyzer does not measure the kicks; update the analyzer image.' };
+      }
+      // The stored grid as it was decoded, with the drop and kicks added: every
+      // other field and every beat goes back exactly as stored.
+      const raw = decodeWholeBeatGrid(before.gridJson, before.gridBlob, before.encodingVersion) as Parameters<typeof encodeWholeBeatGrid>[0];
+      const { blob, encoding } = encodeWholeBeatGrid({ ...raw, ...added });
+      const back = parseStoredWholeBeatGrid(null, blob, encoding);
+      if (!back || (added.halfBarDrop != null && back.halfBarDrop == null)
+        || (added.kickBeats != null && (back.kickBeats == null || !sameKickLine(back.kickBeats, due.line)))
+        || back.beatsMs.length !== grid.beatsMs.length || back.beatsMs.some((t, i) => t !== grid.beatsMs[i])
+        || back.downbeatsMs.length !== grid.downbeatsMs.length || back.downbeatsMs.some((t, i) => t !== grid.downbeatsMs[i])) {
+        return { outcome: 'failed', reason: 'The grid with its drop or kicks did not read back as stored.' };
+      }
+      const db = requireDb();
+      const saved = db.transaction(() => {
+        if (!isCurrent()) return false;
+        return db.prepare(`UPDATE whole_track_beat_grids SET grid_json = '{}', grid_blob = ?, encoding_version = ?
+          WHERE track_id = ? AND revision = ?`).run(blob, encoding, trackId, revision).changes === 1;
+      }).immediate();
+      if (!saved) return sourceChanged;
+    }
+    const placed = { ...grid, ...added };
+    const line = structures ? structureLineDue(trackId, revision, placed) : null;
+    const structure = line && await measureBarStructure(trackId, revision, placed, line, path);
+    if (line && !structure) return { outcome: 'unavailable', reason: 'The analyzer stopped answering.' };
+    if (!due && structure && structure.status !== 'ok') {
+      return { outcome: structure.status === 'failed' ? 'failed' : 'skipped', reason: `No bar structure: ${structure.reason}` };
+    }
+    releaseSlot();
+    const phase = structures ? await measurePercussionPhase(trackId, revision, placed, path) : null;
+    // Only the phase was wanted, and it gave way to a coming mix: ask again.
+    if (!due && !structure && !phase) return analyzerConflict();
+    if (!due && !structure && phase && !phase.ok) return { outcome: 'failed', reason: `No percussion phase: ${phase.reason}` };
+    return { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null, structure, phase };
+  } finally {
+    preparing = false;
+    releaseSlot();
+  }
+}
 
 // The fitter discards markers at EOF because no playable audio follows them.
 export function hasCueCoverage(grid: WholeTrackBeatGrid): boolean {
   return grid.status === 'ready' && grid.beatsMs[63] < grid.durationMs && grid.downbeatsMs[7] < grid.durationMs;
 }
 
-const stemBeatsCueSchema = z.object({
-  sourceSeconds: z.number().min(0).max(1200),
-  bpm: z.number().min(60).max(190),
-  strength: z.number().nonnegative(),
-  reason: z.enum(['opening', 'ending']),
-  barNumber: z.number().int().nonnegative().optional(),
-  timingSource: z.enum(['fitted-grid', 'opening-grid']),
-  timingValidated: z.boolean().optional(),
-  phraseBars: z.union([z.literal(8), z.literal(16)]).optional(),
-  phraseStartSeconds: z.number().min(0).max(1200).optional(),
-  phraseEndSeconds: z.number().min(0).max(1200).optional(),
-});
-const usableCues = z.array(stemBeatsCueSchema).max(8).transform(cues => cues.filter(cue => cue.timingValidated !== false));
-const stemBeatsCuesSchema = z.object({
-  incoming: usableCues,
-  outgoing: usableCues,
-});
 const storedStemBeatsCuesSchema = stemBeatsCuesSchema.extend({ cuePolicy: z.literal(CUE_POLICY) });
 
-export function cachedStemBeatsCues(trackId: string) {
+type StemBeatsCues = z.infer<typeof stemBeatsCuesSchema> & { outgoingEvidence?: StemBeatsEvidence };
+
+export function cachedStemBeatsCues(trackId: string): { grid: WholeTrackBeatGrid; revision: string; cues: StemBeatsCues } | null {
   if (!wholeBeatGridEnabled() || !getDb() || !stemBeatsCuesReady()) return null;
   const row = snapshot(trackId);
   const grid = savedGridFor(row);
@@ -561,8 +888,11 @@ export function cachedStemBeatsCues(trackId: string) {
     'SELECT cues_json FROM stem_beats_cues WHERE track_id = ? AND grid_revision = ? AND json_valid(cues_json)',
   ).pluck().get(trackId, row.revision);
   if (typeof saved !== 'string') return null;
-  const parsed = storedStemBeatsCuesSchema.safeParse(JSON.parse(saved));
-  return parsed.success ? { grid, revision: row.revision, cues: parsed.data } : null;
+  const raw = JSON.parse(saved);
+  const parsed = storedStemBeatsCuesSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const evidence = parseStemBeatsEvidence(raw.outgoingEvidence, raw.outgoing, grid, row.revision, true);
+  return { grid, revision: row.revision, cues: evidence ? { ...parsed.data, outgoingEvidence: evidence } : parsed.data };
 }
 
 export function listStemBeatsCandidates() {
@@ -610,7 +940,7 @@ export function listStemBeatsCandidates() {
 }
 
 type StemBeatsCuePreparation =
-  | { outcome: 'measured' | 'reused'; cues: z.infer<typeof stemBeatsCuesSchema> }
+  | { outcome: 'measured' | 'reused'; cues: StemBeatsCues }
   | Extract<Preparation, { outcome: 'conflict' }>
   | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
 
@@ -656,12 +986,14 @@ export async function prepareStemBeatsCues(
     ).pluck().get(trackId, revision);
     // Check the current raw stream as a same-size replacement can precede the library scan.
     if (!refresh && typeof saved === 'string') {
-      const stored = storedStemBeatsCuesSchema.safeParse(JSON.parse(saved));
+      const raw = JSON.parse(saved);
+      const stored = storedStemBeatsCuesSchema.safeParse(raw);
       if (stored.success) {
+        const evidence = parseStemBeatsEvidence(raw.outgoingEvidence, raw.outgoing, grid, revision, true);
         const verified = await requestWholeBeatGrid(trackId, 'beat_grid_source', undefined, undefined, undefined, deadlineMs);
         if (verified?.status !== 'ok') return { outcome: 'failed', reason: 'Could not verify the current recording.' };
         return isCurrent() && sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)
-          ? { outcome: 'reused', cues: stored.data } : sourceChanged;
+          ? { outcome: 'reused', cues: evidence ? { ...stored.data, outgoingEvidence: evidence } : stored.data } : sourceChanged;
       }
     }
 
@@ -678,7 +1010,8 @@ export async function prepareStemBeatsCues(
     if (answer?.status !== 'ok') {
       return { outcome: 'failed', reason: detail ? `Analyzer cue request failed: ${detail}` : 'Analyzer returned no successful cue result.' };
     }
-    const parsed = stemBeatsCuesSchema.safeParse(answer?.data?.stem_beats_cues);
+    const rawCues = answer?.data?.stem_beats_cues as { outgoing?: unknown; outgoingEvidence?: unknown } | undefined;
+    const parsed = stemBeatsCuesSchema.safeParse(rawCues);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return { outcome: 'failed', reason: `Analyzer returned invalid cue data at ${issue?.path.join('.') || 'cue result'} (${issue?.code ?? 'invalid'}).` };
@@ -695,14 +1028,16 @@ export async function prepareStemBeatsCues(
     if (verified?.status !== 'ok') return { outcome: 'failed', reason: 'Could not verify the current recording.' };
     if (!sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)) return sourceChanged;
     const db = requireDb();
+    const evidence = parseStemBeatsEvidence(rawCues?.outgoingEvidence, rawCues?.outgoing, grid, revision, false);
+    const result = evidence ? { ...parsed.data, outgoingEvidence: evidence } : parsed.data;
     const savedCues = db.transaction(() => {
       if (!isCurrent()) return false;
       db.prepare(`INSERT INTO stem_beats_cues (track_id, grid_revision, cues_json) VALUES (?, ?, ?)
         ON CONFLICT(track_id) DO UPDATE SET grid_revision = excluded.grid_revision, cues_json = excluded.cues_json`)
-        .run(trackId, revision, JSON.stringify({ ...parsed.data, cuePolicy: CUE_POLICY }));
+        .run(trackId, revision, JSON.stringify({ ...result, cuePolicy: CUE_POLICY }));
       return true;
     }).immediate();
-    return savedCues ? { outcome: 'measured', cues: parsed.data } : sourceChanged;
+    return savedCues ? { outcome: 'measured', cues: result } : sourceChanged;
   } finally {
     preparing = false;
     releaseAnalyzerJob(job);

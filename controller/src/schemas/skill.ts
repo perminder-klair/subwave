@@ -1,6 +1,6 @@
 // Shared skill schema — the operator-editable half of a skill (its SKILL.md
 // frontmatter + brief), executed on BOTH sides. The controller runs it in
-// routes/dj.ts for create, custom-edit, built-in-edit and community-install;
+// routes/dj/skills.ts for create, custom-edit, built-in-edit and community-install;
 // the browser runs the mirrored copy (web/lib/schemas.generated.ts) in the
 // skill editor.
 //
@@ -49,7 +49,7 @@ export const SKILL_ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
 // SHAPE ONLY — 5 fields, or 6 with node-cron's optional leading SECONDS field.
 // This file may import only zod, so the per-field range check (`59 * * * *` is
 // shape-valid and `99 * * * *` is not) belongs to node-cron's own validate(),
-// which routes/dj.ts runs at save time and scheduler.ts runs again at
+// which routes/dj/skills.ts runs at save time and scheduler.ts runs again at
 // registration. Both halves are needed and neither is redundant: the route
 // catches what an operator types, the scheduler catches what a hand-edited
 // SKILL.md carries.

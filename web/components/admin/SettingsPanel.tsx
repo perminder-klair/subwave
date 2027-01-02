@@ -681,7 +681,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             )}
             {activeSection === 'theme' && (
               <ThemeSection
-                data={data} busy={busy} saveSettings={saveSettings} fieldErrors={fieldErrors}
+                data={data} busy={busy} saveSettings={saveSettings}
                 adminFetch={adminFetch}
               />
             )}
@@ -1496,8 +1496,36 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     Off by default. A third encoder that carries the broadcast losslessly at about 800–900
                     kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
                     (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
-                    mobile players never pick it. Track metadata travels as chained Ogg tags.
+                    mobile players never pick it.
                   </div>
+                  {form.stream.flacEnabled && (
+                    <div className="mt-3 grid gap-1">
+                      <div className="flex items-center gap-2">
+                        <Label>Song titles in the FLAC stream</Label>
+                        <Pill tone="ink">restart required</Pill>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Seg
+                          options={[
+                            { id: 'on', label: 'On' },
+                            { id: 'off', label: 'Off' },
+                          ]}
+                          value={form.stream.flacTitles ? 'on' : 'off'}
+                          onChange={id =>
+                            setForm(f =>
+                              f ? { ...f, stream: { ...f.stream, flacTitles: id === 'on' } } : f,
+                            )
+                          }
+                        />
+                      </div>
+                      <SettingsFieldError path="stream.flacTitles" errors={fieldErrors} />
+                      <div className="field-hint">
+                        Turn this off if a player stops or cuts out at each new song (VLC does). The
+                        stream then runs without a break, but players that read titles from it, such as
+                        foobar2000, show only the station name.
+                      </div>
+                    </div>
+                  )}
                 </div>
               </Card>
             )}

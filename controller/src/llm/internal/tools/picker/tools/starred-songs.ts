@@ -18,7 +18,7 @@ export default definePickerTool({
         const starred = await subsonic.getStarred();
         await likes.load();
         const curated = likes.operatorStarred(starred, settings.get()?.likes);
-        const res = collect(curated);
+        const res = await collect(curated);
         return res.length ? res : emptyResult(curated.length, 'no usable starred songs right now — choose from your other tool results this round');
       } catch (err) { return { error: (err as Error).message }; }
     },

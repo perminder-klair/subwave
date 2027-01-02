@@ -378,10 +378,10 @@ export function TuneIn() {
             <p>Nothing to install. Or run a station of your own.</p>
             <span className={styles.wayLinks}>
               <Link href="/stations" className={styles.textLink}>
-                <span aria-hidden="true">▶&nbsp;</span> Browse the stations
+                Browse the stations <span aria-hidden="true">→</span>
               </Link>
               <Link href="/setup" className={styles.textLink} {...gaClick('setup_click', 'closing')}>
-                Run your own from the source
+                Run your own from the source <span aria-hidden="true">→</span>
               </Link>
             </span>
           </div>

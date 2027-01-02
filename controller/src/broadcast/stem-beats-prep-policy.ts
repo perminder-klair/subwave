@@ -15,7 +15,7 @@ import { HARD_DEADLINE_SEC } from './drain-policy.js';
 export const STEM_BEATS_RENDER_RESERVE_SEC = HARD_DEADLINE_SEC + 5;
 // No render starts with less budget than this, and none takes more.
 export const STEM_BEATS_MIN_BUDGET_SEC = 20;
-export const STEM_BEATS_MAX_BUDGET_SEC = 240;
+const STEM_BEATS_MAX_BUDGET_SEC = 240;
 // The least time left in which a render can start: its reserve plus its
 // minimum budget.
 export const STEM_BEATS_MIN_RUNWAY_SEC = STEM_BEATS_RENDER_RESERVE_SEC + STEM_BEATS_MIN_BUDGET_SEC;

@@ -4,15 +4,15 @@ import CodeBlock from "@/components/CodeBlock";
 import { CloudCallout } from './CloudNote';
 
 // The overview sorts readers by where the station will live, then hands them to
-// one page. The app and the terminal get equal boxes: the app can't install on
-// Windows, and a server has no screen for it, so neither is the default. What
+// one page. The app and the terminal get equal boxes: a
+// server has no screen for the app, so neither is the default. What
 // the app can install, and where, is DesktopApp.tsx's to say; keep them in step.
 
 const GUIDES = [
   {
     href: '/setup/desktop',
     label: 'Desktop App',
-    blurb: 'the app installs the station, on macOS or Linux. No terminal.',
+    blurb: 'the app installs the station, on macOS, Linux or Windows. No terminal.',
   },
   {
     href: '/setup/quick-start',
@@ -27,12 +27,17 @@ const GUIDES = [
   {
     href: '/setup/windows',
     label: 'Windows',
-    blurb: 'WSL2 with the CLI, or docker compose from PowerShell. The app plays stations here but can’t install one.',
+    blurb: 'the app, WSL2 with the CLI, or docker compose from PowerShell.',
   },
   {
     href: '/setup/linux',
     label: 'Linux',
     blurb: 'Docker Engine, firewall, SELinux, and coming back after a reboot.',
+  },
+  {
+    href: '/setup/omarchy',
+    label: 'Omarchy',
+    blurb: 'a plugin for the bar that gets the app, and the app installs the station.',
   },
   {
     href: '/setup/unraid',
@@ -87,13 +92,13 @@ export default function SetupOverview() {
               </Link>
             </p>
             <p className="text-muted">
-              A Mac needs nothing else. Linux needs Docker, and has had less testing.
-              On Windows, use the terminal route.{' '}
+              A Mac needs nothing else. Linux needs QEMU, and Windows needs WSL,
+              which the app asks for. Both have had less testing.{' '}
               <Link href="/setup/desktop" className="bs-link">Step by step →</Link>
             </p>
           </div>
           <div className="bs-faststart">
-            <p className="bs-eyebrow">ON A SERVER, A NAS, OR WINDOWS</p>
+            <p className="bs-eyebrow">ON A SERVER OR A NAS</p>
             <h3>The terminal</h3>
             <p>
               With Docker running, install the CLI and say yes to its prompts. Then

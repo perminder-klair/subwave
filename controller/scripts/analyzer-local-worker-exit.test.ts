@@ -40,6 +40,13 @@ case "$FAKE_WORKER_MODE" in
   dies-before-ready) exit 1 ;;
   never-ready) exec sleep 60 ;;
   late-ready) trap '' TERM; sleep 1; echo '{"ready":true}'; sleep 2; exit 0 ;;
+  rejects)
+    echo '{"ready":true}'
+    while IFS= read -r line; do
+      id=$(printf '%s\\n' "$line" | sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p')
+      printf '{"id":"%s","ok":false,"error":"decode failed: corrupt FLAC frame at 03:12"}\\n' "$id"
+    done
+    exit 0 ;;
   answers)
     trap '' TERM
     echo '{"ready":true}'
@@ -200,4 +207,10 @@ test('a ready line from a worker shutdown() stopped fails its own boot, and the 
   process.env.FAKE_EXIT_DELAY = '0';
   assert.equal((await analyse('after the late ready')).bpm, 120);
   assert.equal(spawns(), before + 2);
+});
+
+test('local worker errors retain the decoder reason', async () => {
+  analyzer.shutdown();
+  process.env.FAKE_WORKER_MODE = 'rejects';
+  await assert.rejects(() => analyse('corrupt FLAC'), { message: 'decode failed: corrupt FLAC frame at 03:12' });
 });

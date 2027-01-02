@@ -82,6 +82,7 @@ export async function runLeaningsReview({
   log,
   logEvent,
   noteLanguage = null,
+  pickShow,
 }: {
   song: any;
   object: any;
@@ -101,6 +102,9 @@ export async function runLeaningsReview({
   // The on-air persona's note language (pick-reason-language.ts): the review
   // writes its musicalReason in it, and the Booth line is worded for it.
   noteLanguage?: PickNoteLanguage;
+  // The show the pick airs in: the review's `transition` field follows the
+  // pick's own effects choice (settings.pickEffectsActive). Omitted, now.
+  pickShow?: unknown;
 }): Promise<LeaningsPassResult> {
   const preliminaryId = String(song.id);
   resolution.leaningsReview = { outcome: 'not-run', replacementId: null };
@@ -159,7 +163,7 @@ export async function runLeaningsReview({
           interpretableLeaningsOptions: interpretableLeanings,
         },
       }),
-      schema: agenticLeaningsReviewSchema(common.candidateIds, leaningsOptions, preliminaryId),
+      schema: agenticLeaningsReviewSchema(common.candidateIds, leaningsOptions, preliminaryId, pickShow),
       temperature: 0,
       kind: route.kind,
       telemetry: route.telemetry,

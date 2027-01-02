@@ -2,7 +2,7 @@
 import type { ChangeEvent, ReactNode } from 'react';
 import Link from 'next/link';
 import type { AdminAuth } from '../../../lib/adminAuth';
-import { CLOUD_VOICES } from '../../../lib/cloudVoices';
+import { CLOUD_VOICES, ELEVENLABS_PRESET_NOTE } from '../../../lib/cloudVoices';
 import {
   buildCloudVoiceGroups, buildGeminiVoiceGroups, defaultGeminiVoice, isKnownCloudVoice,
   isKnownGeminiVoice, providerSupportsDiscovery, CUSTOM_VOICE_ID,
@@ -596,6 +596,7 @@ export function EngineVoiceFields({
                               enter one that isn&apos;t listed.</>
                           : <>Pick a default voice, or choose <em>Custom voice id…</em> to enter your own
                               (e.g. an OpenAI voice name, ElevenLabs voice id, or Fish Audio reference id).</>}
+                        {!geminiSelected && cloudProvider === 'elevenlabs' && <> {ELEVENLABS_PRESET_NOTE}</>}
                       </div>
                     </>
                   )}

@@ -32,4 +32,3 @@ export const playlistCursorStoreSchema = z.object({
 });
 
 export type PlaylistCursor = z.output<typeof playlistCursorSchema>;
-export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;

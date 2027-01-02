@@ -24,7 +24,6 @@ export const dbMaintenanceBtreeSchema = z.object({
   fillPct: z.number().min(0).max(100).nullable(),
   overflowPages: z.number().int().min(0),
 });
-export type DbMaintenanceBtree = z.infer<typeof dbMaintenanceBtreeSchema>;
 
 export const dbMaintenanceFlaggedSchema = z.object({
   table: z.string(),
@@ -119,16 +118,3 @@ export const dbMaintenanceVacuumBodySchema = z.object({
   restartNow: z.boolean(),
 }).strict();
 export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySchema>;
-
-// POST /library/db-maintenance/vacuum-on-restart: 202 when restarting.
-export const dbMaintenanceVacuumResponseSchema = z.object({
-  pending: dbMaintenancePendingSchema,
-  restarting: z.boolean(),
-});
-
-// POST /library/db-maintenance/report: 202, the refresh runs in the background.
-export const dbMaintenanceRefreshResponseSchema = z.object({
-  refreshing: z.literal(true),
-  // false when a refresh was already running (one at a time).
-  started: z.boolean(),
-});

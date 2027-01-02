@@ -34,7 +34,7 @@ self-host: paste one key in the setup wizard or Settings → DJ Brain, from $6/m
 - **Project site** — [getsubwave.com](https://www.getsubwave.com/)
 - **Demo player** — [getsubwave.com/listen](https://www.getsubwave.com/listen)
 - **Mobile apps** — native players — [iOS on the App Store](https://apps.apple.com/app/sub-wave/id6778786696), [Android on Google Play](https://play.google.com/store/apps/details?id=com.getsubwave.app) ([source](https://github.com/getsubwave/app))
-- **Desktop app** — native macOS / Windows / Linux player, which can also [install a station](https://www.getsubwave.com/setup/desktop) on macOS or Linux — [download](https://www.getsubwave.com/download) ([source](https://github.com/getsubwave/subwave-desktop))
+- **Desktop app** — native macOS / Windows / Linux player, which can also [install a station](https://www.getsubwave.com/setup/desktop) on any of them — [download](https://www.getsubwave.com/download) ([source](https://github.com/getsubwave/subwave-desktop))
 - **Setup walkthrough** — [getsubwave.com/setup](https://www.getsubwave.com/setup)
 - **Operator manual** — [getsubwave.com/manual](https://www.getsubwave.com/manual)
 - **Community** — [join the Discord](https://discord.gg/vjVbVKnMBa)
@@ -130,10 +130,10 @@ work from anywhere afterwards.
 
 ## Quick start (desktop app, no terminal)
 
-On a Mac or a Linux desktop, the [desktop app](https://www.getsubwave.com/download) can
+On a Mac, a Linux desktop or a Windows PC, the [desktop app](https://www.getsubwave.com/download) can
 install the same station for you: open "A station of your own" and choose "On this
-computer". A Mac needs nothing else; Linux needs Docker Engine running, and has had less
-testing. The app plays stations on Windows but can't install one there. The steps are at
+computer". A Mac needs nothing else; Linux needs QEMU and Windows needs WSL, not
+Docker, and both have had less testing. The steps are at
 [getsubwave.com/setup/desktop](https://www.getsubwave.com/setup/desktop).
 
 ## Quick start (no CLI, raw docker)
@@ -354,8 +354,8 @@ bin/subwave        Operator CLI entry: setup, status, doctor, lifecycle
   still works.
 - Several areas (queue/playback path, `radio.liq`, the crossfade, voice
   ducking, the LLM layer) have **non-obvious constraints** that are easy to
-  regress. Read the relevant note in **[`CLAUDE.md`](CLAUDE.md)** before
-  touching them.
+  regress. Read that folder's `CLAUDE.md` before touching them:
+  the root **[`CLAUDE.md`](CLAUDE.md)** lists them.
 
 ## Documentation
 
@@ -366,12 +366,13 @@ bin/subwave        Operator CLI entry: setup, status, doctor, lifecycle
 - **[`docs/unraid.md`](docs/unraid.md):** running on Unraid — one-click from Community Applications, or the Compose Manager Plus stack.
 - **[`docs/tts-heavy.md`](docs/tts-heavy.md):** the opt-in `tts-heavy` voices and the default-on acoustic `analyzer` service — what each does and how to toggle them, including [running analysis on another machine](docs/tts-heavy.md#running-the-analyzer-on-another-machine) (a GPU box elsewhere on the network).
 - **[`docs/custom-tts.md`](docs/custom-tts.md):** bring your own TTS server — point the DJ at any HTTP endpoint you run (your GPU box, a bridge in front of a vendor API), the same way the LLM side takes a custom base URL.
-- **[`docs/gpu-tts.md`](docs/gpu-tts.md):** running Chatterbox on an NVIDIA GPU — via the OpenAI layer, or by GPU-enabling the bundled sidecar.
+- **[`docs/gpu-tts.md`](docs/gpu-tts.md):** running Chatterbox on an NVIDIA GPU — via the OpenAI layer, or by GPU-enabling the bundled sidecar — or on an Apple Silicon Mac's GPU.
 - **[`docs/private-station.md`](docs/private-station.md):** locking the player and the stream behind a password — and how to tune in from apps, VLC and hardware once it's on, including a station behind reverse-proxy HTTP Basic Auth.
 - **[`docs/music-source-plugins.md`](docs/music-source-plugins.md):** playing from Jellyfin, Plex or anything else — and writing a music-source plugin for the router, with a worked example and a conformance kit.
 - **[`docs/navidrome-traffic.md`](docs/navidrome-traffic.md):** DNS counts versus HTTP requests, the two empty-room controls, and how to identify catalogue, analysis and playback traffic.
-- **[`CLAUDE.md`](CLAUDE.md):** the architecture map and one line per
-  non-obvious constraint, each pointing at its reasoning in
+- **[`CLAUDE.md`](CLAUDE.md):** the architecture map. It lists the
+  per-folder `CLAUDE.md` files, which hold one line per non-obvious
+  constraint, each pointing at its reasoning in
   [`docs/internals/`](docs/internals/).
 - **[`CONTRIBUTING.md`](CONTRIBUTING.md):** how to contribute.
 - **[`docs/community.md`](docs/community.md):** the community catalog — sharing and installing DJ skills, personas, and shows, plus the public station map. The content itself lives in [`getsubwave/community`](https://github.com/getsubwave/community).

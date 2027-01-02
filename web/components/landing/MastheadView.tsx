@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import DocIndex from '@/components/docs/DocIndex';
+import type { BarIndexItem } from './BarIndex';
 import Chapters from './Chapters';
 import CommunityMenu from './CommunityMenu';
 import Wordmark from './Wordmark';
@@ -70,21 +72,26 @@ function useHeaderScroll() {
 // `cloud` from the runtime SITE_URL; a client caller (app/error.tsx) imports
 // this directly and gets no Cloud link, since SITE_URL never reaches the
 // browser bundle. `dock` is the landing page's: it has chapters to name, and
-// they take the sections' place while the page is being read.
+// they take the sections' place while the page is being read. `pages` is the
+// manual's and the setup guide's, for the same place on a screen with no sidebar.
 export default function MastheadView({
   cloud = false,
   dock = false,
+  pages,
 }: {
   cloud?: boolean;
   dock?: boolean;
+  pages?: readonly BarIndexItem[];
 }) {
   const pathname = usePathname() ?? '';
   const current = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`) ? 'page' : undefined;
   const { scrolled, folded } = useHeaderScroll();
+  const [header, setHeader] = useState<HTMLElement | null>(null);
 
   return (
     <header
+      ref={setHeader}
       className={styles.header}
       data-scrolled={scrolled ? 'true' : undefined}
       data-folded={folded ? 'true' : undefined}
@@ -101,7 +108,7 @@ export default function MastheadView({
             {l.label}
           </Link>
         ))}
-        <CommunityMenu triggerClassName={styles.navLink} />
+        <CommunityMenu triggerClassName={styles.navLink} phoneHost={header} />
         <Link href="/news" className={styles.navLink} aria-current={current('/news')}>
           News
         </Link>
@@ -121,6 +128,7 @@ export default function MastheadView({
       </nav>
 
       {dock && <Chapters folded={folded} />}
+      {pages && <DocIndex pages={pages} folded={folded} />}
       <ListenChip current={current('/stations')} />
 
       <span className={styles.edge} aria-hidden="true">

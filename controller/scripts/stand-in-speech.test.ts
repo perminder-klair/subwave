@@ -396,7 +396,7 @@ test('the any-label rule drops a person\'s words that end in a named token, by d
 
 test('what the gate does not catch, as the docs say', () => {
   // The list is fixed and the match is whole-line. If one of these starts to
-  // drop, that is an improvement, and the CLAUDE.md line wants updating with it.
+  // drop, that is an improvement, and the line in src/broadcast/CLAUDE.md wants updating with it.
   for (const line of ['[laughs] placeholder', '[sighs] TBD', '{text}', '{{text}}']) {
     assert.equal(standInToken(line), null, line);
   }

@@ -2,7 +2,7 @@
 // makes about its own operator-editable knobs.
 //
 // The bug (issue #1300, bug 11): the News feed field was gated on a hardcoded
-// `isNews: kind === 'news'` in routes/dj.ts, with the UI section gated on that
+// `isNews: kind === 'news'` in routes/dj/skills.ts, with the UI section gated on that
 // flag. Export the News skill, rename it in the .md and the .zip, re-import: the
 // skill loads, airs, and its tool still reads `config.feed` — but no form field
 // exists to set one, so a second news source was impossible. Worse, saving the

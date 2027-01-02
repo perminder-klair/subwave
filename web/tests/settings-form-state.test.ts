@@ -30,6 +30,8 @@ test('cold hydration preserves defaults and independent primary/fallback fields'
   assert.equal(form.llm.requestMatching, 'agentic');
   assert.equal(form.llm.segmentRuntime, 'agentic');
   assert.equal(form.llm.fallback.discoverySteps, 4);
+  assert.equal(form.llm.fallback.shareTagging, true, 'a station from before the switch shares');
+  assert.equal(settingsForm({ llm: { fallback: { shareTagging: false } } }).llm.fallback.shareTagging, false);
   assert.deepEqual(form.llm.headers, [{ name: 'X-Route', value: 'set' }]);
   assert.deepEqual(form.llm.fallback.headers, [{ name: 'X-Other', value: 'set' }]);
 

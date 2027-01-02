@@ -13,6 +13,14 @@ export default function Windows() {
     >
       <section className="bs-section">
         <div className="bs-callout">
+          <div className="bs-eyebrow">NO TERMINAL?</div>
+          <p>
+            The <Link href="/setup/desktop" className="bs-link">desktop app</Link> can install
+            the station on Windows too, in a WSL machine of its own and without Docker
+            Desktop. It is the newest route here and has had the least testing.
+          </p>
+        </div>
+        <div className="bs-callout">
           <div className="bs-eyebrow">WHICH PATH?</div>
           <p>
             <strong>Path A (WSL2)</strong> is the recommended one: you get{' '}

@@ -25,6 +25,10 @@ export const settingsKeys = {
   genreSuggestions: () => ['settings', 'genre-suggestions'] as const,
   // The stem cache's stored size, read beside the budget field.
   stemUsage: () => ['settings', 'stem-usage'] as const,
+  // The languages a speech correction can name, and (given both) what a
+  // persona's language change does to the saved rules.
+  correctionLanguages: (from: string | null = null, to: string | null = null) =>
+    ['settings', 'correction-languages', from, to] as const,
 };
 
 export interface SettingsSaveResult<TSaved = Record<string, unknown>> {
@@ -64,6 +68,43 @@ export function useStemUsageQuery({ adminFetch, enabled }: { adminFetch: AdminFe
     adminFetch,
     enabled,
     request: (fetcher, signal) => adminJson<StemUsageResponse>(fetcher, '/stem-cache/usage', undefined, signal),
+    toastOnError: false,
+  });
+}
+
+export interface CorrectionLanguage {
+  code: string;
+  label: string;
+  personas: string[];
+}
+export interface CorrectionLanguageChange {
+  from: { code: string | null; label: string };
+  to: { code: string | null; label: string };
+  stopping: number;
+  starting: number;
+  everyLanguage: number;
+}
+export interface CorrectionLanguagesResponse {
+  languages: CorrectionLanguage[];
+  change?: CorrectionLanguageChange | null;
+}
+
+/** The languages lines are voiced in (controller audio/correction-language.ts),
+ *  and with `change` the effect of a persona moving from one to the other.
+ *  Silent on failure: the pick list keeps "All languages" and the row's own. */
+export function useCorrectionLanguagesQuery({
+  adminFetch, enabled, change,
+}: {
+  adminFetch: AdminFetch;
+  enabled: boolean;
+  change?: { from: string; to: string };
+}) {
+  const qs = change ? `?${new URLSearchParams({ from: change.from, to: change.to })}` : '';
+  return useAdminQuery<CorrectionLanguagesResponse>({
+    key: settingsKeys.correctionLanguages(change?.from ?? null, change?.to ?? null),
+    adminFetch,
+    enabled,
+    request: (fetcher, signal) => adminJson<CorrectionLanguagesResponse>(fetcher, `/settings/tts/correction-languages${qs}`, undefined, signal),
     toastOnError: false,
   });
 }

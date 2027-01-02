@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { STEM_NAMES } from '../admin/mixing-desk/stem-preview';
 import { DEMO_LEAD_SEC, DEMO_SEC, type DemoMode } from '../admin/stems/stem-demo';
 import { DEMO_SWAPS, demoDial, demoDialLine } from '../admin/stems/demo-dial';
-import { GIVE, PUSH, RINGS, giveUnder, ringAt, ringName, swapPose, swapTimes } from './geometry';
+import { CAMERA, GIVE, PUSH, RINGS, giveUnder, ringAt, ringName, seenFlat, swapPose, swapTimes } from './geometry';
 
 const all = new Set(STEM_NAMES);
 const MODES: DemoMode[] = ['crossfade', 'stem-blend', 'stem-beats'];
@@ -12,7 +12,8 @@ test('a swap lifts the old ring and seats the new one exactly on its moment', ()
   assert.deepEqual(swapPose(-PUSH - 0.01), { from: { z: 0, opacity: 1 }, to: { z: 0, opacity: 0 } });
   assert.ok(Math.abs(swapPose(-1e-9).to.z) < 1e-6);
   assert.ok(Math.abs(swapPose(0).to.z) < 1e-6);
-  assert.equal(swapPose(0.28).from.opacity, 0);
+  assert.deepEqual(swapPose(0.28).from, { z: 0, opacity: 0 });
+  assert.deepEqual(swapPose(60).from, { z: 0, opacity: 0 });
 });
 
 test('two rings never go together, on the beat or off it', () => {
@@ -75,4 +76,23 @@ test('the record gives under the mouse: not in the middle, most at the rim, and 
   assert.equal(giveUnder(0, -100).rx, GIVE);
   const corner = giveUnder(104, 104);
   assert.ok(Math.hypot(corner.rx, corner.ry) <= GIVE + 1e-9);
+});
+
+test('a lifted ring drawn flat lands where the camera would see it', () => {
+  /** A point of the leaning record, `z` above it, as `perspective` draws it. */
+  const seen = (x: number, y: number, z: number, tilt: number) => {
+    const a = (tilt * Math.PI) / 180;
+    const near = CAMERA / (CAMERA - (y * Math.sin(a) + z * Math.cos(a)));
+    return [x * near, (y * Math.cos(a) - z * Math.sin(a)) * near];
+  };
+  for (const tilt of [0, 50]) {
+    for (const z of [-7.5, 0, 1.75, 8, 60]) {
+      const flat = seenFlat(z, tilt);
+      for (const [x, y] of [[0, 0], [100, 0], [-30, 80], [0, -100]] as const) {
+        const [ax, ay] = seen(x, y, z, tilt);
+        const [bx, by] = seen(flat.k * x, flat.k * y + flat.y, 0, tilt);
+        assert.ok(Math.hypot(ax! - bx!, ay! - by!) < 1e-6, `${tilt} ${z}`);
+      }
+    }
+  }
 });

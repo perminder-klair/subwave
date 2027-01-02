@@ -11,7 +11,7 @@ export default definePickerTool({
     execute: async () => {
       try {
         const songs = await subsonic.getRandomSongs({ size: candidateLimit(18) });
-        const res = collect(songs);
+        const res = await collect(songs);
         return res.length ? res : emptyResult(songs.length, 'this random draw came back with nothing usable — choose from your other tool results this round');
       }
       catch (err) { return { error: (err as Error).message }; }

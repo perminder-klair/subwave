@@ -19,7 +19,7 @@ import {
   EMBEDDING_PROVIDER_IDS, ORIGINAL_YEAR_RETRY_DAYS_BOUNDS, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
 } from '../../../lib/schemas.generated';
 import { cn } from '../../../lib/cn';
-import { HeaderRowsEditor } from './LlmSection';
+import { HeaderRowsEditor } from './llm-fields';
 import { effectiveCompatMode } from './compat-mode';
 import { scrobbleReadiness } from './ScrobbleSection';
 import { lastfmTagsChoice, lastfmTagsEnabled, lastfmTagsFromChoice, lastfmTrackTagsBlocker } from './lastfm-track-tags';
@@ -28,6 +28,7 @@ import {
   headerMap,
   type SectionProps,
 } from './shared';
+import { saveSecret, type KeyTestReply } from './secrets';
 import { useHosted } from '../HostedContext';
 import { BeatGridOptIn } from '../library/BeatGridControls';
 
@@ -50,7 +51,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
   // Discogs token: the original-year fallback. Component-local like the key
   // boxes above, saved to state/secrets.env with the rest of the section.
   const [discogsInput, setDiscogsInput] = useState('');
-  const [discogsTest, setDiscogsTest] = useState<{ ok: boolean; message: string; latencyMs: number } | null>(null);
+  const [discogsTest, setDiscogsTest] = useState<KeyTestReply | null>(null);
   const [discogsTesting, setDiscogsTesting] = useState(false);
   const discogsSet = !!data.env?.['DISCOGS_TOKEN'];
   const testDiscogs = async () => {
@@ -71,26 +72,6 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
   };
 
   useEffect(() => { setEmbeddingKeyInput(''); setCompatEmbedKeyInput(''); }, [form.embedding.provider]);
-
-  const saveKey = async (envVar: string, value: string): Promise<boolean> => {
-    if (!value.trim()) return true;
-    try {
-      const r = await adminResponse(adminFetch, '/settings/secrets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [envVar]: value.trim() }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({})) as { error?: string };
-        notify.err(j.error || `Key save failed (${r.status})`);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      notify.err(errorMessage(e));
-      return false;
-    }
-  };
 
   const save = async () => {
     await saveSettings({
@@ -137,11 +118,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
     }
     // embedKeyVar is set only for providers that use a conventional key.
     if (embedKeyVar && embeddingKeyInput.trim()) {
-      const ok = await saveKey('EMBEDDING_API_KEY', embeddingKeyInput);
+      const ok = await saveSecret(adminFetch, 'EMBEDDING_API_KEY', embeddingKeyInput);
       if (ok) { notify.ok('API key saved'); setEmbeddingKeyInput(''); refresh(); }
     }
     if (discogsInput.trim()) {
-      const ok = await saveKey('DISCOGS_TOKEN', discogsInput);
+      const ok = await saveSecret(adminFetch, 'DISCOGS_TOKEN', discogsInput);
       if (ok) { notify.ok('Discogs token saved'); setDiscogsInput(''); setDiscogsTest(null); refresh(); }
     }
   };

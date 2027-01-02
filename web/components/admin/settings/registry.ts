@@ -185,6 +185,7 @@ export const RESTART_PATHS: readonly string[] = [
   'stream.opusEnabled',
   'stream.opusBitrate',
   'stream.flacEnabled',
+  'stream.flacTitles',
   'stream.aacEnabled',
   'stream.aacBitrate',
   'stream.bitrate',
@@ -259,6 +260,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
 
   // ── skin & themes ──────────────────────────────────────────────────────────
   { label: 'Station skin', section: 'theme', card: 'Player skin', keywords: 'classic unit platter drift glass tty listen face' },
+  { label: 'Build your own player', section: 'theme', card: 'Your own player', keywords: 'web player fork github repo custom skin design reference react vite vinyl cd deck dj console' },
   { label: 'Active theme', section: 'theme', card: 'Themes', keywords: 'palette colours colors newsprint nightshift dark light' },
   { label: 'Show the tune-in overlay', section: 'theme', card: 'Tune-in overlay', keywords: 'gate tap to listen splash' },
   { label: 'Show the Booth Sprite', section: 'theme', card: 'Booth Buddy', keywords: 'mascot sprite request box' },
@@ -277,6 +279,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Reasoning', section: 'llm', card: 'Reasoning', keywords: 'thinking trace chain of thought' },
   { label: 'Backup provider', section: 'llm', card: 'Fallback', keywords: 'fallback secondary offline' },
   { label: 'Backup model', section: 'llm', card: 'Fallback', keywords: 'fallback secondary model id' },
+  { label: 'Share library tagging', section: 'llm', card: 'Fallback', keywords: 'fallback backup dual llm tagger moods primary only' },
   { label: 'Track selection', section: 'selection', card: 'Track selection', keywords: 'route agentic tools shortlist local model picker' },
   { label: 'Prepare targeted searches', section: 'selection', card: 'Track selection', keywords: 'optional opt in show brief search preparation' },
   { label: 'Shortlist passes', section: 'selection', card: 'Track selection', keywords: 'controller discovery candidates' },

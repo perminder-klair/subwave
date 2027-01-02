@@ -670,13 +670,14 @@ tree — each is a miss that falls through, never an error.
 
 Nothing is bundled. Every IP-to-country database is a licensed download with its
 own attribution terms, so you fetch one yourself. Any file in **MaxMind's MMDB
-format** works, which includes the free tiers of all three of the usual sources:
+format** works, which includes the free tiers of all the usual sources:
 
 | Database | Cost | Notes |
 | --- | --- | --- |
 | [MaxMind GeoLite2 Country](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) | Free, account + licence key | Weekly updates; attribution required |
 | [DB-IP IP-to-Country Lite](https://db-ip.com/db/download/ip-to-country-lite) | Free, no account | Monthly; CC-BY 4.0 attribution |
 | [IP2Location LITE DB1](https://lite.ip2location.com/database/db1-ip-country) | Free, account | Monthly; attribution required |
+| [InternetData IP Country](https://internetdata.io/databases/ip-country) | Free, account | Daily; CC BY-SA 4.0 attribution |
 
 Put the `.mmdb` file somewhere the **controller** container can read — the state
 dir is already mounted, so that is the easy answer:

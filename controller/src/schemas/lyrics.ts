@@ -60,5 +60,4 @@ export const publicLyricsPayloadSchema = z.object({
   pending: z.boolean().optional(),
 });
 
-export type PublicLyricLine = z.infer<typeof publicLyricLineSchema>;
 export type PublicLyricsPayload = z.infer<typeof publicLyricsPayloadSchema>;

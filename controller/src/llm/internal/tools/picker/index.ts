@@ -70,7 +70,7 @@ export const PICKER_TOOLS: readonly PickerToolModule[] = [
 ];
 
 export { pickerScope };
-export type { PickerScope, PickerContext } from './scope.js';
+export type { PickerScope } from './scope.js';
 export type { PickerToolModule } from './defs.js';
 
 // Builds a fresh tool set scoped to one pick. Takes the scope whole — callers

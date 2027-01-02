@@ -60,7 +60,16 @@ RUN dpkg-deb --fsys-tarfile /tmp/deb-multimedia-keyring.deb \
 # sudo: drop privileges to icecast2/liquidsoap. openssl: first-boot secret
 # generation. curl: liquidsoap's HTTPS Subsonic fetch + the entrypoint's
 # "icecast up yet" probe.
-RUN apt-get update -qq \
+# upgrade: the base image is pinned by digest, so Debian's updates since it was
+# built only arrive here. The pins above keep DMO's copies of Debian packages out
+# of it; the hold keeps the mixer itself, which Debian doesn't ship at this
+# version, from being replaced and losing the patched binary. The release build
+# never takes this stage from its cache (publish-images.yml `no_cache_filters`),
+# or every release after the first would ship the first one's packages.
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update -qq \
+ && apt-mark hold liquidsoap liquidsoap-dbgsym \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
         icecast2 \
         sudo \

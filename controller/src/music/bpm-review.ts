@@ -1,3 +1,4 @@
+import { safeRecoveryTempo } from './hybrid-review-reason.js';
 import { undoHybridIncreases } from './hybrid-upgrade.js';
 import { acceptHybrid, assessHybridRow, hybridCounts, hybridScanScope, undoHybrid } from './hybrid-scan.js';
 // Preview and apply BPM-only changes. Catalogue writes require an explicit
@@ -22,7 +23,15 @@ import { BPM_READINGS, edgeCorrection, SUSPICIOUS_BPM, categoryFor, trustLevel, 
 
 // Recheck on every read and inside each write transaction, including previews
 // saved before a grid was applied. Legacy manual choices also take precedence.
-const protectedGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
+// Only operator scans may revisit unresolved first assessments.
+const readyGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
+const initialGrid = (retry = false) => `(${readyGrid()} AND t.track_bpm IS NULL
+  AND t.track_bpm_estimate IS NULL AND NOT EXISTS (SELECT 1 FROM bpm_upgrade x WHERE x.track_id=t.id
+    ${retry ? "AND x.outcome NOT IN ('undone','deferred','unavailable')" : ''})
+  AND NOT EXISTS (SELECT 1 FROM bpm_review x WHERE x.track_id=t.id
+    ${retry ? `AND NOT coalesce((x.decision IS NULL AND x.origin='librosa'
+      AND CASE WHEN json_valid(x.preview_json) THEN json_extract(x.preview_json, '$.initialGrid') END=1), 0)` : ''}))`;
+const operatorProtected = () => `(${readyGrid()} AND NOT ${initialGrid(true)})`;
 
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 // Basic measurements and retained baselines have no Full pulse score.
@@ -34,7 +43,7 @@ const readyPreview = `(json_extract(r.preview_json, '$.freshAssessment') = 1 AND
     AND json_extract(r.preview_json, '$.previousEstimate') IS t.track_bpm_estimate
     AND json_extract(r.preview_json, '$.after.track') = r.proposed_bpm
     AND r.proposed_bpm BETWEEN 30 AND 300)))`;
-const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
+const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${operatorProtected()} AND ${freshPreview}
   AND r.origin != 'grid' AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
   AND ${readyPreview}
   AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
@@ -56,6 +65,7 @@ interface Preview {
   exitRefined?: boolean;
   acousticRefinement?: { version: string; previousTrack: number; margin: number };
   freshAssessment?: boolean;
+  initialGrid?: boolean;
   measurement?: { version: 'librosa-refined-v1'; scoring: 'scored' | 'failed'; raw: Values; refined: Values };
 }
 type TempoChoices = BpmTempoChoices;
@@ -64,6 +74,8 @@ interface Snapshot {
   head: number | null; tail: number | null; outro: number | null; state: string;
   edgeTailMs: number | null; decodedDurationMs: number | null;
   protectedGrid: number;
+  initialGrid: number;
+  library: number;
   trackBpm: number | null; estimate: string | null;
   id: string; title: string | null; artist: string | null; bpm: number; stamp: string;
   bytes: number | null; headProvenance: string | null; gridJson: string | null; gridBlob: Buffer | null;
@@ -95,18 +107,23 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
   } satisfies Record<BpmReading, [number, number]>;
 }
 
-const snapshotSql = () => `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
+const snapshotSql = (library: boolean) => `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
   t.track_bpm_estimate AS estimate,
   t.head_bpm AS head, t.tail_bpm AS tail, ${outroTempo} AS outro, ${state} AS state,
   t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
   t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
   g.grid_json AS gridJson, g.grid_blob AS gridBlob, g.encoding_version AS encodingVersion,
-  g.source_bytes AS sourceBytes, g.revision, ${protectedGrid()} AS protectedGrid
+  g.source_bytes AS sourceBytes, g.revision, ${library ? readyGrid() : operatorProtected()} AS protectedGrid, ${initialGrid(true)} AS initialGrid,
+  ${library ? 1 : 0} AS library
   FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id`;
 
-function snapshot(id: string) {
-  return requireDb().prepare(snapshotSql() + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
+function snapshot(id: string, library = false) {
+  return requireDb().prepare(snapshotSql(library) + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
 }
+
+// Recheck a row under the grid rule it was read with. The operator's retry
+// exception must never reach a library pass inside its write transaction.
+const reread = (s: Snapshot) => snapshot(s.id, !!s.library);
 
 function review(id: string) {
   return requireDb().prepare(`SELECT r.*, t.bpm, g.revision FROM bpm_review r
@@ -129,8 +146,9 @@ interface Change { bpm: number; preview: Preview; grid: null }
 function saveSuggestion(s: Snapshot, result: LibrosaTempos, change: Change) {
   const db = requireDb();
   return db.transaction(() => {
-    const current = snapshot(s.id);
+    const current = reread(s);
     if (!matches(s, current)) return false;
+    if (s.initialGrid) change.preview.initialGrid = true;
     db.prepare(`INSERT OR REPLACE INTO bpm_review
       (track_id, stamp, original_bpm, proposed_bpm, raw_bpm, origin, grid_sha, grid_revision, preview_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.id, s.stamp, s.bpm, change.bpm, result.head?.raw ?? null,
@@ -165,7 +183,7 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
     const where = `FROM bpm_upgrade u JOIN tracks t ON t.id = u.track_id
       LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
       LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
-      WHERE ${currentUpgrade} AND ${noSuitableBeat} AND NOT ${protectedGrid()} AND r.track_id IS NULL`;
+      WHERE ${currentUpgrade} AND ${noSuitableBeat} AND r.track_id IS NULL`;
     const total = db.prepare('SELECT count(*) ' + where).pluck().get() as number;
     const noBeat = db.prepare(`SELECT t.id, t.title, t.artist, t.album ${where}
       ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?`).all(limit, offset);
@@ -174,7 +192,9 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
   const fresh = freshPreview;
   const where = `FROM bpm_review r JOIN tracks t ON t.id = r.track_id
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-    WHERE r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()}
+    WHERE r.stamp = ${BPM_STAMP_SQL} AND (NOT ${operatorProtected()}
+      OR (${decided ? 1 : 0} AND r.grid_revision IS g.revision AND r.origin='librosa'
+        AND json_extract(r.preview_json,'$.initialGrid')=1))
       AND ${decided ? '1' : fresh}
       AND ${decided
       ? "r.decision IN ('accept', 'keep') AND t.bpm = r.chosen_bpm"
@@ -212,7 +232,7 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
     const r = review(id);
     if (!s || !hasDecision(r) || !r || s.bpm !== expected || r.chosen_bpm !== expected || isHeld(id)) return false;
     const preview = checkedPreview(r, s, token);
-    if (s.protectedGrid) return false;
+    if (s.protectedGrid && !(preview && preview.initialGrid && r.grid_revision === s.revision)) return false;
     if (releaseOnly) {
       // A later analysis owns the measurements. Only remove the decision
       // after the operator explicitly chooses to leave those values intact.
@@ -225,6 +245,16 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
     }
     if (token) db.prepare('DELETE FROM bpm_listening_evidence WHERE track_id = ? AND token = ?').run(id, token);
     db.prepare('DELETE FROM bpm_review WHERE track_id = ?').run(id);
+    // A preview leaves no upgrade record, so without one the track would look
+    // unassessed and pick-time recovery would save the same tempo again.
+    if (preview && preview.initialGrid) {
+      const restored = snapshot(id)!;
+      db.prepare(`INSERT INTO bpm_upgrade (track_id, stamp, version, batch, outcome, revision, state, bpm)
+        VALUES (?, ?, ?, ?, 'undone', ?, ?, ?)
+        ON CONFLICT(track_id) DO UPDATE SET stamp=excluded.stamp, version=excluded.version, outcome='undone',
+          revision=excluded.revision, state=excluded.state, bpm=excluded.bpm, prior=NULL, token=NULL, deferred_json=NULL`)
+        .run(id, restored.stamp, BPM_VERSION, preview.token, restored.revision, restored.state, restored.bpm ?? 0);
+    }
     return true;
   }).immediate();
   if (saved && changed) clearBpmCaches();
@@ -338,6 +368,7 @@ type Job = {
   guardedIncreases?: boolean;
   library?: boolean;
   pickTime?: boolean;
+  recovery?: boolean;
   pickTrackId?: string;
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   batch: string; mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
@@ -363,7 +394,7 @@ function upgradeScope(limit: number, ids: string[] | null, force: boolean) {
     LEFT JOIN bpm_upgrade u ON u.track_id = t.id
     LEFT JOIN bpm_review r ON r.track_id = t.id AND r.stamp = ${BPM_STAMP_SQL}
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-    WHERE (t.bpm > 0 OR (coalesce(t.bpm, 0) = 0 AND t.analysis_version IS NOT NULL)) AND r.decision IS NULL AND NOT ${protectedGrid()}
+    WHERE (t.bpm > 0 OR (coalesce(t.bpm, 0) = 0 AND t.analysis_version IS NOT NULL)) AND r.decision IS NULL AND NOT ${operatorProtected()}
       ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''}
       ${force ? '' : `AND NOT coalesce((${currentPolicy}), 0)`}
     ORDER BY t.rowid`).all(...(ids ? [JSON.stringify(ids)] : [])) as { id: string }[];
@@ -386,12 +417,20 @@ function latestHybridPick() {
     ORDER BY s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
 }
 
+function latestRecoveryPick() {
+  return requireDb().prepare(`SELECT s.id FROM bpm_scan s WHERE s.undone IS NULL
+    AND json_extract(s.summary,'$.recovery')=1
+    AND EXISTS (SELECT 1 FROM bpm_upgrade u WHERE u.batch=s.id AND u.prior IS NOT NULL)
+    ORDER BY s.rowid DESC LIMIT 1`).pluck().get() as string | undefined;
+}
+
 export function bpmScanHistory() {
   const undoable = latestUndoableBatch();
   const pick = latestHybridPick();
+  const recovery = latestRecoveryPick();
   return requireDb().prepare(`SELECT id, started, summary, undone FROM bpm_scan
-    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id IN (?, ?)
-    ORDER BY rowid DESC`).all(undoable ?? null, pick ?? null).map(row => {
+    WHERE id IN (SELECT id FROM bpm_scan ORDER BY rowid DESC LIMIT 5) OR id IN (?, ?, ?)
+    ORDER BY rowid DESC`).all(undoable ?? null, pick ?? null, recovery ?? null).map(row => {
     const r = row as { id: string; started: string; summary: string; undone: number | null };
     const summary = JSON.parse(r.summary) as Job;
     if (job?.batch === r.id) return { ...r, summary: job, canUndo: r.id === undoable || r.id === pick };
@@ -401,7 +440,7 @@ export function bpmScanHistory() {
         count(token) AS manual FROM bpm_upgrade WHERE batch = ?`).get(r.id);
       Object.assign(summary, totals, { status: 'cancelled' });
     }
-    return { ...r, summary, canUndo: r.id === undoable || r.id === pick };
+    return { ...r, summary, canUndo: r.id === undoable || r.id === pick || r.id === recovery };
   });
 }
 
@@ -413,10 +452,10 @@ function matches(s: Snapshot, now: Snapshot | undefined) {
 // Keep unresolved evidence available for a future targeted measurement.
 // A deferred result never writes catalogue tempos or creates a listening task.
 function commitDeferred(s: Snapshot, result: LibrosaTempos,
-  assessment: NonNullable<Awaited<ReturnType<typeof assessFreshLibrosa>>>, run: Job) {
+  assessment: { reason: string | null; values: Values }, run: Job) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL')
       .get(s.id) as { preview_json: string | null } | undefined;
     if (priorReview) {
@@ -444,7 +483,7 @@ function commitDeferred(s: Snapshot, result: LibrosaTempos,
 function commitEstimate(s: Snapshot, run: Job) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
       VALUES (?, ?, ?, ?, 'estimated', ?, ?, ?, NULL, NULL)`)
@@ -458,7 +497,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
   fallback?: { bpm: number; values: Values; source: string | null }) {
   const db = requireDb();
   return db.transaction(() => {
-    if (!matches(s, snapshot(s.id))) return false;
+    if (!matches(s, reread(s))) return false;
     const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL').get(s.id);
     const pending = change?.preview.reason || change?.grid;
     const next = fallback ?? (!change ? null : pending ? null : { bpm: change.bpm, values: change.preview.after });
@@ -469,10 +508,10 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
       writeTempos(s.id, next.bpm, next.values, estimate);
       if (next.bpm !== s.bpm) markTextVectorDirtyIfSoundChanged(s.id, ['measured']);
     }
-    if (run.library && (changed || pending || priorReview)) {
+    if ((run.library || run.recovery) && (changed || pending || priorReview)) {
       db.prepare('INSERT OR IGNORE INTO bpm_scan (id, summary) VALUES (?, ?)').run(run.batch, JSON.stringify(run));
     }
-    const now = snapshot(s.id)!;
+    const now = reread(s)!;
     if (!rejected) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(s.id);
     if (pending && change) {
       // Individual undo restores the post-upgrade baseline. Batch undo owns
@@ -492,8 +531,9 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
         .run(BPM_VERSION, s.id, s.stamp, s.revision, now.state, now.bpm);
       if (retained.changes) return { changed: false, manual: false };
     }
-    const prior = changed || priorReview ? JSON.stringify({
+    const prior = changed || priorReview || s.initialGrid ? JSON.stringify({
       bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, estimate: s.estimate, review: priorReview ?? null,
+      initialGrid: !!s.initialGrid,
     }) : null;
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
@@ -507,14 +547,16 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
 export function undoBpmScan(batch: string) {
   const db = requireDb();
   const restored = db.transaction(() => {
-    if (bpmReviewBusy() || (latestUndoableBatch() !== batch && latestHybridPick() !== batch)) return null;
+    if (bpmReviewBusy() || (latestUndoableBatch() !== batch && latestHybridPick() !== batch && latestRecoveryPick() !== batch)) return null;
+    let count = undoHybridIncreases({ batch });
     const rows = db.prepare(`SELECT u.track_id AS id, u.prior, u.token FROM bpm_upgrade u
       JOIN tracks t ON t.id = u.track_id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
       LEFT JOIN bpm_review r ON r.track_id = t.id
-      WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade} AND NOT ${protectedGrid()} AND r.decision IS NULL
+      WHERE u.batch = ? AND u.outcome != 'hybrid-increase' AND ${currentUpgrade}
+      AND (NOT ${readyGrid()} OR (json_extract(u.prior, '$.initialGrid') = 1
+        AND u.revision IS g.revision)) AND r.decision IS NULL
       AND (r.track_id IS NULL OR u.token IS NOT NULL)`).all(batch) as
       { id: string; prior: string | null; token: string | null }[];
-    let count = undoHybridIncreases({ batch });
     for (const row of rows) {
       if (isHeld(row.id)) continue;
       const prior = row.prior ? JSON.parse(row.prior) as Values & {
@@ -627,6 +669,13 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     // Keep an already qualified Track when the new measurement is weaker.
     if (valid(s.trackBpm) && !s.estimate) return false;
     const basic = valid(result.legacy_head);
+    if (run.recovery && !safeRecoveryTempo(s.bpm, basic)) {
+      if (basic && result.source_sha256) commitDeferred(s, result, {
+        reason: 'Outside automatic recovery limits', values: { track: basic, head: null, tail: null },
+      }, run);
+      run.rejected++;
+      return true;
+    }
     const track = basic ?? valid(s.trackBpm) ?? valid(s.bpm);
     if (track == null) {
       if (s.bpm) return false;
@@ -642,7 +691,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     };
     const source = basic != null ? 'legacy-head' : valid(s.trackBpm) && s.estimate ? s.estimate : 'catalogue';
     const prior = review(id);
-    if (prior) {
+    if (prior && !s.initialGrid) {
       // Only consume an identical fallback preview. Preserve unrelated pending work.
       let p: Preview | undefined;
       try { p = JSON.parse(prior.preview_json ?? 'null'); } catch { /* preserve malformed reviews */ }
@@ -716,6 +765,11 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const track = values.track ?? valid(s.trackBpm);
   const after = { track, head: values.head ?? s.head, tail: values.tail ?? s.tail };
   const bpm = track ?? assessment.catalogue;
+  if (run.recovery && !safeRecoveryTempo(s.bpm, track)) {
+    if (track) commitDeferred(s, result, { reason: 'Outside automatic recovery limits', values }, run);
+    run.rejected++;
+    return;
+  }
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,
@@ -728,13 +782,13 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const change: Change = { bpm, preview, grid: null };
   const complete = !result.stale_tail_window && Object.values(raw).every(v => v != null);
   const prior = review(id);
-  if (prior && !prior.decision && !complete) { run.skipped++; return; }
+  if (prior && !s.initialGrid && !prior.decision && !complete) { run.skipped++; return; }
   const unchanged = bpm === s.bpm && before.track === after.track && before.head === after.head && before.tail === after.tail
     && !(s.estimate && values.track != null);
   if (unchanged && !reason) {
     if (upgrade && !commitUpgrade(s, result, null, run, stats)) { run.skipped++; return; }
     if (!upgrade && complete) db.transaction(() => {
-      if (matches(s, snapshot(id))) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
+      if (matches(s, reread(s))) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
     }).immediate();
     run.unchanged++;
     return;
@@ -758,6 +812,64 @@ const hybridAttempts = new Map<string, number>();
 let hybridPicking = false;
 // An analyzer image without the check cannot answer for any track.
 let hybridOutdatedUntil = 0;
+const recoveryAttempts = new Map<string, number>();
+
+// Recover first assessments when a ready grid arrived before Librosa.
+// This runs on encounter even when optional Hybrid corrections are off.
+export async function prepareQueuedBpmRecovery(ids: string[], secondsLeft: () => number | null) {
+  const db = getDb();
+  const nonce = getDbNonce();
+  const safe = () => {
+    const audio = settings().audio;
+    const left = secondsLeft();
+    return !!db && db === getDb() && nonce === getDbNonce() && audio.wholeTrackBeatGrids
+      && !audio.beatGridBackgroundPaused && !quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio)
+      && !bpmReviewBusy() && !analyzerJobWaiting('pick-time-grid')
+      && left != null && Number.isFinite(left) && left >= 90;
+  };
+  if (!db || !ids.length || hybridPicking || anyAnalyzerJobActive() || !safe()) return 'defer' as const;
+  const eligible = db.prepare(`SELECT 1 FROM tracks t JOIN whole_track_beat_grids g ON g.track_id=t.id
+    WHERE t.id=? AND ${initialGrid()} AND t.bpm>0 AND t.decoded_duration_ms BETWEEN 1 AND 900000
+    AND t.file_size BETWEEN 1 AND 134217728`);
+  const served = servedFilter();
+  const id = ids.find(id => (recoveryAttempts.get(id) ?? 0) <= Date.now()
+    && (!served || served(id)) && !isHeld(id) && eligible.get(id));
+  if (!id) return 'idle' as const;
+  if (!claimAnalyzerJob('pick-time-grid')) return 'defer' as const;
+  const run = newRun('upgrade');
+  run.pickTime = true;
+  run.recovery = true;
+  run.pickTrackId = id;
+  run.total = 1;
+  hybridPicking = true;
+  try {
+    const s = snapshot(id);
+    if (s?.initialGrid && !review(id) && safe()) {
+      try {
+        await measureBpm(s, run, bpmTrustStats(), undefined, undefined, () => safe() && !!eligible.get(id));
+        run.processed++;
+        run.status = 'complete';
+      } catch (error) {
+        run.status = 'failed';
+        run.failed++;
+        run.error = error instanceof Error ? error.message : 'BPM recovery failed';
+      }
+      if (run.applied && db === getDb() && nonce === getDbNonce()) {
+        db.prepare('UPDATE bpm_scan SET summary=? WHERE id=?').run(JSON.stringify(run), run.batch);
+        clearBpmCaches();
+      }
+    }
+  } finally {
+    hybridPicking = false;
+    releaseAnalyzerJob('pick-time-grid');
+    // Retry interrupted work sooner than a completed, inconclusive reading.
+    recoveryAttempts.set(id, Date.now() + (run.status === 'complete' && !run.failed && !run.skipped
+      ? 24 * 60 * 60_000 : 15 * 60_000));
+    if (recoveryAttempts.size > 1000) recoveryAttempts.delete(recoveryAttempts.keys().next().value!);
+  }
+  return 'worked' as const;
+}
+
 export async function prepareQueuedHybrid(ids: string[], secondsLeft: () => number | null) {
   const db = getDb();
   if (!db || hybridPicking || !ids.length || !settings().audio.pickTimeHybrid || Date.now() < hybridOutdatedUntil) return;
@@ -815,7 +927,7 @@ export async function prepareQueuedLibrosa(ids: string[], allowed: () => boolean
       LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
       WHERE t.id = ? AND t.duration_sec > 0 AND t.duration_sec <= 900
         AND coalesce(t.file_size, 0) <= 134217728 AND r.track_id IS NULL
-        AND NOT ${protectedGrid()} AND NOT coalesce((${currentPolicy}), 0)
+        AND NOT ${readyGrid()} AND NOT coalesce((${currentPolicy}), 0)
         AND NOT coalesce((u.outcome = 'undone' AND ${currentUpgrade}), 0)`).get(id);
     if (!due) continue;
     if (!claimAnalyzerJob('pick-time-grid')) return;
@@ -841,7 +953,7 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
   return async (id: string, writeAnalysis: () => void, completePath?: string, measuredWindow?: TailWindow | null) => {
     const db = requireDb();
     const nonce = getDbNonce();
-    const before = snapshot(id);
+    const before = snapshot(id, true);
     const window = measuredWindow === undefined ? tailWindowFor(before) : measuredWindow;
     // An unmeasured recording has no legacy BPM to compare against. Keep
     // ingestion separate from the proposal and upgrade policy.
@@ -862,13 +974,13 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
         // Older analyzers may only support the original analysis. Leave
         // the upgrade unstamped so a later BPM pass can try again.
         db.transaction(() => {
-          if (matches(before, snapshot(id))) writeAnalysis();
+          if (matches(before, snapshot(id, true))) writeAnalysis();
         }).immediate();
         return;
       }
       const values = assessment?.values ?? { track: null, head: null, tail: null };
       const saved = db.transaction(() => {
-        const current = snapshot(id);
+        const current = snapshot(id, true);
         const fresh = !!current && matches(before, current) && !isHeld(id) && !hasDecision(review(id));
         writeAnalysis();
         if (!current) return false;
@@ -881,7 +993,7 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
         }
         // Preserve independently measured fields on a retry and prevent the
         // generic analysis writer from substituting Head for Track.
-        const written = snapshot(id);
+        const written = snapshot(id, true);
         const estimate = current.trackBpm == null && values.track == null
           ? freshTrackEstimate(result, written?.bpm) : null;
         const track = current.trackBpm ?? values.track ?? estimate?.bpm ?? null;
@@ -894,7 +1006,7 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
         return true;
       }).immediate();
       if (!saved) return;
-      const now = snapshot(id);
+      const now = snapshot(id, true);
       if (now && !now.protectedGrid && result && now.estimate) {
         if (assessment?.reason) commitDeferred(now, result, assessment, run);
         else commitEstimate(now, run);
@@ -924,15 +1036,15 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
       }
     }
     if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
-    if (pickAllowed && (!pickAllowed() || !before || !matches(before, snapshot(id)))) return;
+    if (pickAllowed && (!pickAllowed() || !before || !matches(before, snapshot(id, true)))) return;
     // The normal writer also updates outro metadata. Preserve its BPM and
     // any explicit tail override until the measured proposal is accepted.
     const stillCurrent = !!pickAllowed || db.transaction(() => {
-      const current = snapshot(id);
+      const current = snapshot(id, true);
       const fresh = !!before && matches(before, current);
       writeAnalysis();
       if (!current) return false;
-      const written = snapshot(id);
+      const written = snapshot(id, true);
       if (fresh && !current.bpm) {
         // A missing Track candidate does not invalidate independent windows.
         // Use the opening as a baseline, never as a qualified Track. Keep the
@@ -955,7 +1067,7 @@ export function libraryBpmPass(pickAllowed?: () => boolean) {
         WHERE id = ? AND json_valid(outro_json)`).run(current.outro, id);
       return fresh;
     }).immediate();
-    const s = snapshot(id);
+    const s = snapshot(id, true);
     if (!stillCurrent || !result || !s || s.protectedGrid || isHeld(id) || hasDecision(review(id))) return;
     // The ordinary analysis can discover new edges. Do not apply a Tail
     // measured at the old placement; a later pass can measure the new one.
@@ -1075,6 +1187,17 @@ export function startBpmReview(
           }
           if (!s.bpm && r) { run.skipped++; continue; }
           await measureBpm(s, run, stats);
+          // The first assessment can create a Basic control for a ready grid.
+          // Evaluate it in this guarded scan, using the same undo batch.
+          if (s.initialGrid && guardedIncreases && run.hybrid && run.status === 'running') {
+            const fresh = hybridScanScope([id], true)[0];
+            if (fresh) {
+              const outcome = await assessHybridRow(fresh, () => run.status === 'running'
+                && db === getDb() && nonce === getDbNonce() && !maintenanceBusy(), run.batch);
+              run.hybrid[outcome]++;
+              if (outcome === 'applied') run.applied++;
+            }
+          }
         } catch {
           run.failed++;
         } finally {

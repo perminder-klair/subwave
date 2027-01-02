@@ -45,7 +45,7 @@ export function isAvailable(): boolean {
 // actually writes. The station's own system prompt suggests `[laughs]`,
 // `[sighs]`, `[whispers]` (llm/internal/prompts/system.ts) — so the THIRD-PERSON
 // `-s` forms are not optional polish here, they are the prompt's literal
-// examples. `VOCAL_BURST_FORMS` below strips the inflection rather than
+// examples. `vocalBurstFor()` below strips the inflection rather than
 // doubling this table, because a missing `-s` used to mean the bracket SURVIVED
 // into the transcript and Gemini 3.8 — which treats `text` as a verbatim
 // transcript — read the word "laughs" out loud on air.

@@ -5,7 +5,6 @@
   fill: none;
   stroke: color-mix(in oklab, var(--ink) 22%, transparent);
 }
-.tick { stroke: color-mix(in oklab, var(--ink) 45%, transparent); }
 .sweep {
   fill: none;
   stroke: var(--accent);

@@ -21,7 +21,7 @@ export default definePickerTool({
           return albumSourcePool(albums, abortSignal, tracksPerAlbum);
         }, 'frequent-albums', abortSignal);
         if (abortSignal?.aborted) return toolDeadlineResult('frequentAlbums');
-        const out = collect(rows);
+        const out = await collect(rows);
         return out.length ? out : emptyResult(rows.length, 'no fresh tracks from frequently played albums — choose another discovery source');
       } catch (err) { return { error: (err as Error).message }; }
     },

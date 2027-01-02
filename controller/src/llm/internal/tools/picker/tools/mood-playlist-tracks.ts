@@ -23,7 +23,7 @@ export default definePickerTool({
           try { rows.push(...await cachedPickerSource(`mood-playlist:${playlist.id}`, () => playlistStore.getPlaylist(playlist.id, { signal: abortSignal }), undefined, abortSignal)); } catch { /* Try the other playlist. */ }
         }
         if (abortSignal?.aborted) return toolDeadlineResult('moodPlaylistTracks');
-        const out = collect(rows);
+        const out = await collect(rows);
         return out.length ? out : emptyResult(rows.length, 'no fresh tracks in mood-named playlists — choose another discovery source');
       } catch (err) { return { error: (err as Error).message }; }
     },

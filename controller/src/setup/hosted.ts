@@ -115,8 +115,9 @@ export interface AdvertisedMounts { opusEnabled: boolean; flacEnabled: boolean; 
 
 // Which optional mounts the mixer runs, for every surface that lists them
 // (/now-playing, the tune-in files, the admin Connect page, /debug, the
-// Doctor): the saved flags through the same ceiling the mixer files get, so a
-// mount the ceiling switched off is never offered. No ceiling: the saved flags.
+// Doctor, Alexa's mount checks): the saved flags through the same ceiling the
+// mixer files get, so a mount the ceiling switched off is never offered. No
+// ceiling: the saved flags.
 export function advertisedMounts(stream: unknown): AdvertisedMounts {
   const m: Partial<StreamBitrates> = stream && typeof stream === 'object'
     ? capStreamBitrates(stream as StreamBitrates)

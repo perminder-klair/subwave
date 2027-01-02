@@ -34,11 +34,11 @@ export const ORPHANED_AT = '.orphaned-at';
  *  existing walk that filters dot-entries keeps ignoring it. */
 export const NAME_SIDECAR = '.track-meta.json';
 
-// What the analyzer writes into a track's dir (write_stems, write_tail_meta,
-// write_head_meta): <window>-<stem>.flac, tail-meta.json and head-meta.json
+// What the analyzer wrote into a track's dir before #2821 stopped saving
+// stems: <window>-<stem>.flac, tail-meta.json and head-meta.json
 // (the windows' provenance stamps, #2238), each through a .tmp a crash can
 // leave behind. The stem is the model's own source name, not a fixed four: a
-// non-default DEMUCS_MODEL writes guitar and piano too.
+// non-default DEMUCS_MODEL wrote guitar and piano too.
 const STEM_FILE = /^(?:(?:head|tail)-[a-z0-9_]+\.flac|(?:head|tail)-meta\.json)(?:\.tmp)?$/;
 
 /**
@@ -79,14 +79,14 @@ export function exceedsAutoCeiling(quarantine: number, kept: number): boolean {
 }
 export const QUARANTINE_GRACE_MS = 7 * 24 * 3600_000;
 
-/** The stems' own record of the audio they were cut from (write_tail_meta). */
+/** The stems' own record of the audio they were cut from. */
 export const TAIL_META = 'tail-meta.json';
 
 /**
  * How far apart two readings of one file's duration can be. The stems carry
  * the DECODED duration (tail-meta.json's `duration_sec`), the library row the
  * Subsonic one, an integer that the analyzer measured disagreeing by up to ~1 s
- * (analyze_worker.py write_tail_meta).
+ * (analyze_worker.py, before #2821).
  */
 export const SAME_AUDIO_TOLERANCE_SEC = 2;
 

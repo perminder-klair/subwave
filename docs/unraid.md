@@ -360,7 +360,10 @@ stack → edit `.env` and **Pull & Up**.
 
 **Nginx Proxy Manager** — open the proxy host → **Advanced** tab and add a
 location block for the stream (the rest of the site keeps NPM's normal proxying
-from the main tab):
+from the main tab). NPM sets its forwarding headers only inside its own
+locations, so this one sets them itself. Without `Host` and
+`X-Forwarded-Proto`, SUB/WAVE can't turn Icecast's Safari redirect into an
+`https://` link to your hostname, and Safari stalls on "Acquiring".
 
 ```nginx
 location ^~ /stream {
@@ -368,6 +371,10 @@ location ^~ /stream {
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 1h;   # the stream never ends — don't time it out
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 

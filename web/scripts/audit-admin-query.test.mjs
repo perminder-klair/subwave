@@ -77,6 +77,10 @@ const validImperativeFixtures = {
   // admin-query-imperative: generation-job-poll
   return fetcher(\`/playlists/generate/jobs/\${id}\`);
 }\n`,
+  'mixing-desk/NowPlayingWaveform.tsx': `export async function run(adminFetch, endpoint) {
+  // admin-query-imperative: now-playing-waveform-peaks
+  return adminResponse(adminFetch, endpoint);
+}\n`,
   'settings/LlmSection.tsx': `export async function run(adminFetch) {
   // admin-query-imperative: llm-swap-fit-preview
   return adminResponse(adminFetch, '/settings/llm/swap/fit');

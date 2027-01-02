@@ -6,7 +6,7 @@
 // builtin here breaks the mirror. Everything impure — resolving an album id
 // from a track, reading the blocklist, ordering the songs, reading what is on
 // air — lives in broadcast/block-queue.ts, broadcast/skip-policy.ts and
-// routes/dj.ts.
+// routes/dj/.
 import { z } from 'zod';
 
 /** What a block is a block OF. `playlist` (S2) is a Navidrome playlist by
@@ -134,7 +134,7 @@ export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
  * The scripted segments `POST /dj/segment` fires on demand, defined once.
- * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * Each one needs a runner (routes/dj/on-air.ts `SEGMENTS`), a public booth label
  * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
  * enum, and all three are typed from this list, so a type added here without
  * one of them does not compile (#2485).

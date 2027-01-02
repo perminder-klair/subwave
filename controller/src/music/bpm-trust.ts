@@ -35,7 +35,6 @@ export function categoryFor(reading: BpmReading, before: number | null, after: n
 }
 
 type Pulses = Record<BpmReading, number | null>;
-export type PulseHistory = Partial<Record<TrustCategory, { total: number; halves: number; doubles: number }>>;
 
 // A station heuristic, not a maximum tempo. A fast reading alone does
 // not tell us that the music is at half speed.

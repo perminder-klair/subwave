@@ -74,6 +74,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       opusEnabled: v.stream?.opusEnabled ?? true,
       opusBitrate: String(v.stream?.opusBitrate ?? 96),
       flacEnabled: v.stream?.flacEnabled ?? false,
+      flacTitles: v.stream?.flacTitles ?? true,
       aacEnabled: v.stream?.aacEnabled ?? false,
       aacBitrate: String(v.stream?.aacBitrate ?? 192),
       bitrate: String(v.stream?.bitrate ?? 192),
@@ -267,6 +268,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       geminiSafety: normalizeGeminiSafety(v.llm?.geminiSafety),
       fallback: {
         enabled: !!v.llm?.fallback?.enabled,
+        shareTagging: v.llm?.fallback?.shareTagging !== false,
         provider: v.llm?.fallback?.provider ?? 'ollama',
         model: v.llm?.fallback?.model ?? '',
         ollamaUrl: v.llm?.fallback?.ollamaUrl ?? '',

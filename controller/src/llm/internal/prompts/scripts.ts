@@ -374,7 +374,7 @@ export async function generateAdLib({ instruction, context = null, recap = null,
     kind: 'generateAdLib',
     speaker: settings.getEffectivePersona(),
     // A presenter the operator's own instruction names is the operator's
-    // choice (routes/dj.ts hands the gate the same instruction).
+    // choice (routes/dj/on-air.ts hands the gate the same instruction).
     suppliedNames: clipped ? [clipped] : [],
   });
 }
@@ -502,7 +502,7 @@ export function linkPrompt({
 }
 
 // Announce mode normally never needs a model: announceLine composes the fixed
-// English frame in code. A non-English persona or CJK artist tag does need one
+// English frame in code. A non-English persona or non-Latin artist tag does need one
 // narrow translation/romanisation pass, but it must not inherit linkPrompt's
 // editorial task, sleeve notes, recap or high-variance sampling. Those inputs
 // turn a two-word continuity job back into a natural DJ link.
