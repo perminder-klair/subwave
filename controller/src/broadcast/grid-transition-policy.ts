@@ -15,7 +15,7 @@
 //   - a cutoff is the track-length cap or the show-boundary cut, when it is
 //     the cue the item ends on. Otherwise the seam must be an ordinary one:
 //     the track carries a cross stamp, no show fade (a boundary cut is a plain
-//     fade on the existing cue, CLAUDE.md), no length cap in force, and one
+//     fade on the existing cue, ./CLAUDE.md), no length cap in force, and one
 //     of: an operator washout (an automatic washout is the cap's own canvas
 //     and is never re-timed), a loop (never under any washout, as the mixer
 //     arms it), or a plain pair whose incoming side has no sweep, dissolve or

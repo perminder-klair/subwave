@@ -1,7 +1,8 @@
 # Internals: analyzer, Icecast rendering and state layout
 
 Why the sidecars, the Icecast config rendering and the state directory are
-shaped the way they are. The short invariants are in the root `CLAUDE.md`; read
+shaped the way they are. The short invariants are in `controller/CLAUDE.md`,
+`controller/src/music/CLAUDE.md` and `docker/CLAUDE.md`; read
 the matching section here before changing any of them.
 
 **Controller startup readiness.** The HTTP socket opens before asynchronous initialization, but `middleware/startup.ts` returns uncached HTTP 503 with `Retry-After: 1` until persisted settings, blocklist, session/queue recovery, orphaned tagger recovery and listener initialization have completed. `/health` uses the same barrier as the API, so Docker cannot advertise a ready controller that still accepts jobs ahead of its recovery pass. CORS preflight remains available. Do not open only the job routes early: settings writes and reads of privacy defaults also race hydration. Startup recovery must still terminate an actual old worker; ignoring a live pidfile would permit two writers. A held-read integration test in `scripts/startup-readiness.test.ts` proves early requests leave that pidfile alone and a post-ready managed reconciliation completes.

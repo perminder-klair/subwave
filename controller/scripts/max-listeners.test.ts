@@ -22,7 +22,7 @@
 //      demoting it would silently re-ceiling a configured station on upgrade.
 //      docker/broadcast-entrypoint.sh and docker/aio/supervisor.sh carry the
 //      same resolve_max_clients(); a drift between them is exactly the class
-//      the root CLAUDE.md's "keep the entrypoint and the AIO supervisor in
+//      docker/CLAUDE.md's "keep the entrypoint and the AIO supervisor in
 //      lockstep" rule exists for, so both are driven from ONE table below.
 //
 // No containers and no network: the shell half sources each supervisor in

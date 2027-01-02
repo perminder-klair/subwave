@@ -1,7 +1,7 @@
 # Internals: music library, tagging and the picker
 
 Why the library, tagging and track-selection code is shaped the way it is. The
-short invariants are in the root `CLAUDE.md`; read the matching section here
+short invariants are in `controller/src/music/CLAUDE.md`; read the matching section here
 before changing any of them — several record a measured property of a real
 library (an 11k-track station) that is not obvious from the code.
 
