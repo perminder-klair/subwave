@@ -187,5 +187,7 @@ RUN mkdir -p /var/sub-wave/voice && chmod 777 /var/sub-wave
 
 EXPOSE 7701
 # tsx is in `dependencies` (not devDeps) so it survives --omit=dev; we run .ts
-# directly — no build step.
-CMD ["node_modules/.bin/tsx", "src/server.ts"]
+# directly — no build step. Node loads tsx's hooks itself (--import), rather
+# than through the tsx command, which stays resident as a second Node process
+# only to relay signals: ~52 MB RSS (24-30 MB PSS) for the life of the container.
+CMD ["node", "--import", "tsx", "src/server.ts"]
