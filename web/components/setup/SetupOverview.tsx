@@ -35,6 +35,11 @@ const GUIDES = [
     blurb: 'Docker Engine, firewall, SELinux, and coming back after a reboot.',
   },
   {
+    href: '/setup/omarchy',
+    label: 'Omarchy',
+    blurb: 'a plugin for the bar that gets the app, and the app installs the station.',
+  },
+  {
     href: '/setup/unraid',
     label: 'Unraid',
     blurb: 'the one-click Community App, or the full compose stack.',

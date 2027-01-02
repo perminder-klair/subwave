@@ -14,6 +14,7 @@ export const SETUP_PAGES: SetupPageEntry[] = [
   { href: '/setup/macos', label: 'macOS' },
   { href: '/setup/windows', label: 'Windows' },
   { href: '/setup/linux', label: 'Linux' },
+  { href: '/setup/omarchy', label: 'Omarchy' },
   { href: '/setup/manual', label: 'Manual Install' },
   { href: '/setup/unraid', label: 'Unraid' },
   { href: '/setup/development', label: 'Development' },
