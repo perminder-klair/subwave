@@ -567,6 +567,7 @@ function AirLog({ airings, now }: { airings: Airing[]; now?: number }) {
 const ERA_SOURCE: Record<string, string> = {
   'album-tag': 'the album tag',
   musicbrainz: 'MusicBrainz',
+  'musicbrainz-release-group': 'MusicBrainz release group',
   discogs: 'Discogs',
   manual: 'set by hand',
 };

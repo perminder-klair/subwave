@@ -89,6 +89,7 @@ interface SubAlbum {
   originalReleaseDate?: SubDateParts;
   releaseDate?: SubDateParts;
   musicBrainzId?: string;
+  musicBrainzReleaseGroupId?: string;
   song?: SubChild[];
 }
 
@@ -224,6 +225,7 @@ export default defineSource((ctx) => {
     originalReleaseDate: dateOf(a.originalReleaseDate),
     releaseDate: dateOf(a.releaseDate),
     musicBrainzId: a.musicBrainzId,
+    musicBrainzReleaseGroupId: a.musicBrainzReleaseGroupId,
   });
 
   const artist = (a: SubArtist): Artist => ({

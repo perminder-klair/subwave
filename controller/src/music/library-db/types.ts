@@ -16,11 +16,15 @@ export interface TrackRecord {
   // of by normalised name. null = not walked since migration 23.
   albumId: string | null;
   artistId: string | null;
+  // The walk's album MusicBrainz release and release-group ids (#2402).
+  // null = the server supplied none, or the row predates the columns.
+  albumMusicBrainzId: string | null;
+  albumReleaseGroupId: string | null;
   year: number | null;
   // True first-release year when it differs from the file tag (#842). null =
   // unresolved; era filtering then falls back to `year`.
   originalYear: number | null;
-  originalYearSource: string | null;      // 'album-tag' | 'musicbrainz' | 'discogs' | 'manual'
+  originalYearSource: string | null;      // 'album-tag' | 'musicbrainz' | 'discogs' | 'musicbrainz-release-group' | 'manual'
   originalYearCheckedAt: string | null;   // last lookup attempt, hit or miss
   isCompilation: boolean | null;          // Navidrome album FLAG; null = unknown
   // Derived era suspicion (#1418). Separate from isCompilation, which is false on
@@ -171,6 +175,8 @@ export interface TrackRow {
   // NULL on any row not walked since migration 23; consumers fall back to names.
   album_id: string | null;
   artist_id: string | null;
+  album_mbid: string | null;
+  album_release_group_id: string | null;
   year: number | null;
   original_year: number | null;
   original_year_source: string | null;
@@ -239,6 +245,10 @@ export interface TrackMeta {
    *  COALESCEs, so an omitted id never clears a stored one. */
   albumId?: string | null;
   artistId?: string | null;
+  /** The album's MusicBrainz release MBID (Navidrome's album musicBrainzId). */
+  albumMusicBrainzId?: string | null;
+  /** The album's MusicBrainz release-group id, when a server supplies it. */
+  albumReleaseGroupId?: string | null;
   year?: number | string | null;
   genres?: string[] | null;
   duration?: number | null;

@@ -12,7 +12,8 @@ import { loadNavidromeConfig } from '../../setup/config.js';
 import { reportProgress, reportCatalogueReady } from '../tagger-progress.js';
 import { logEvent } from './log.js';
 import { changedAfterMeasure, decideReplacedClear, replacedAnswerFromArgs, type ReplacedAnswer } from '../replaced-file-policy.js';
-import { backfillOriginalYears, pendingOriginalYearIds } from './enrich.js';
+import { backfillAlbumYears, backfillOriginalYears, pendingOriginalYearIds } from './enrich.js';
+import { releaseGroupAlbumKey } from '../original-year-policy.js';
 
 function parseIntFlag(args: string[], name: string): number | null {
   const idx = args.indexOf(name);
@@ -154,6 +155,8 @@ export async function walkNavidrome(
       albumId: song.albumId ?? null,
       artistId: song.artistId ?? null,
       albumArtistId: song.albumArtistId ?? null,
+      albumMusicBrainzId: song.albumMusicBrainzId ?? null,
+      albumReleaseGroupId: song.albumReleaseGroupId ?? null,
       year: song.year,
       // Album-level era signals (#842, #1418). The album's originalReleaseDate
       // is a track's original year only when informative, and never on an
@@ -182,6 +185,11 @@ export async function walkNavidrome(
     // gets its own year back (#2319). After the upsert, so the row holds the
     // album this key names.
     applyWalkForcedYear(song.id, albumEraKey(eraFields.albumArtist, song.album), eraFields.forcedYear);
+    // An album's release-group year already answered (or copied from an
+    // earlier walk/source) reaches a track the walk adds later without a new
+    // request (#2402).
+    const rgKey = releaseGroupAlbumKey(song.albumReleaseGroupId, song.albumMusicBrainzId);
+    if (rgKey) db.applyStoredAlbumYear(song.id, rgKey);
     liveIds.add(song.id);
     if (song.albumEraUntrusted && song.albumEraReason) {
       eraReasons.set(song.albumEraReason, (eraReasons.get(song.albumEraReason) ?? 0) + 1);
@@ -294,6 +302,7 @@ export async function reconcileOnly() {
     reportCatalogueReady(walked);
     const resolved = await backfillOriginalYears(pendingOriginalYearIds(false), 4);
     if (resolved) console.log(`[tag] reconcile resolved ${resolved} original years via MusicBrainz`);
+    await backfillAlbumYears();
   } else {
     // A transient empty Navidrome response must never wipe the DB.
     console.warn('[tag] reconcile: Navidrome returned 0 tracks — skipping prune');

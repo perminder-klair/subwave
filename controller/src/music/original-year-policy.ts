@@ -17,18 +17,63 @@
 // Folding an error into "not found" (the old behaviour) made a network blip a
 // permanent miss: the checked stamp kept every later pass off the track.
 
-// Where a found year came from (tracks.original_year_source). MusicBrainz is
-// asked first; Discogs only when MusicBrainz has no year and a token is set.
-export type YearSource = 'musicbrainz' | 'discogs';
+// Where a found year came from (tracks.original_year_source). Per-track:
+// MusicBrainz is asked first; Discogs only when MusicBrainz has no year and a
+// token is set. The album-level release-group lookup writes its own source.
+export type YearSource = 'musicbrainz' | 'discogs' | 'musicbrainz-release-group';
+
+// The MusicBrainz release group's first release year. It answers an album's
+// original year directly, once per album, even when the album is not an
+// era-suspect anthology.
+export const RELEASE_GROUP_YEAR_SOURCE: YearSource = 'musicbrainz-release-group';
+// A release group that reissued a record one year after its tagged year is
+// usually a promo or pre-release date; only a gap of at least this many years
+// overrides the tagged year.
+export const RELEASE_GROUP_YEAR_MARGIN = 2;
 
 // Per-track years the library walk never overwrites with its album-tag year:
 // one a lookup found (either source) or one the operator typed. The walk's
 // upsert (library-db/tracks.ts) and an id adoption (id-adoption.ts) both keep
 // them; the SQL form is the same list, for the upsert's CASE.
-export const KEPT_YEAR_SOURCES: readonly string[] = ['musicbrainz', 'discogs', 'manual'];
+export const KEPT_YEAR_SOURCES: readonly string[] = ['musicbrainz', 'discogs', 'manual', 'musicbrainz-release-group'];
 export const SQL_KEPT_YEAR_SOURCES = `(${KEPT_YEAR_SOURCES.map((s) => `'${s}'`).join(', ')})`;
 export function yearSourceKept(source: string | null | undefined): boolean {
   return source != null && KEPT_YEAR_SOURCES.includes(source);
+}
+
+// Is this release group a compilation? Its first-release-date is then the
+// compilation's own date, not any recording's, so it never answers the album.
+export function isCompilationReleaseGroup(secondaryTypes: readonly string[] | null | undefined): boolean {
+  return (secondaryTypes ?? []).some((t) => String(t).trim().toLowerCase() === 'compilation');
+}
+
+// Does a release group's first year apply to this track's tagged year? Needs a
+// plausible release year, a tagged year, a non-compilation release group, and
+// the release year at least RELEASE_GROUP_YEAR_MARGIN years earlier.
+// Stable identity for an album's release-group lookup: the release-group id
+// when the server supplied one, else the release MBID, else none.
+export function releaseGroupAlbumKey(
+  releaseGroupId: string | null | undefined,
+  releaseMbid: string | null | undefined,
+): string | null {
+  const g = String(releaseGroupId ?? '').trim();
+  if (g) return `rg:${g}`;
+  const r = String(releaseMbid ?? '').trim();
+  return r ? `rel:${r}` : null;
+}
+
+export function releaseGroupYearApplies(input: {
+  firstYear: number | null | undefined;
+  taggedYear: number | null | undefined;
+  secondaryTypes?: readonly string[] | null;
+  margin?: number;
+}): boolean {
+  const first = Number(input.firstYear);
+  const tagged = Number(input.taggedYear);
+  if (!Number.isFinite(first) || first < 1900 || first > new Date().getUTCFullYear() + 1) return false;
+  if (!Number.isFinite(tagged) || tagged <= 0) return false;
+  if (isCompilationReleaseGroup(input.secondaryTypes)) return false;
+  return tagged - first >= (input.margin ?? RELEASE_GROUP_YEAR_MARGIN);
 }
 
 // `source` is the source that gave this answer (for not-found and error, the

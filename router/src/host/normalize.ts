@@ -229,6 +229,8 @@ export function normAlbum(raw: unknown, codec: IdCodec, warn: Warn): SubAlbum | 
   if (release) album.releaseDate = release;
   const mb = mbid(r.musicBrainzId);
   if (mb) album.musicBrainzId = mb;
+  const mbRg = mbid(r.musicBrainzReleaseGroupId ?? r.mbzReleaseGroupId ?? r.releaseGroupId);
+  if (mbRg) album.musicBrainzReleaseGroupId = mbRg;
   return album;
 }
 

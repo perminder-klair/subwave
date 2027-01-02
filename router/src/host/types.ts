@@ -68,6 +68,7 @@ export interface SubAlbum {
   originalReleaseDate?: SubDate;
   releaseDate?: SubDate;
   musicBrainzId?: string;
+  musicBrainzReleaseGroupId?: string;
 }
 
 export interface SubArtist {

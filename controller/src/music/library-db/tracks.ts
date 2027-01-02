@@ -14,7 +14,7 @@ import {
 } from './facets.js';
 import type { FileInfo, TagWrite, TrackEnrichment, TrackKeyRange, TrackMeta, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
 import { normaliseExplicitStatus, normaliseYear, rowToTrack, safeParseArray } from './rows.js';
-import { SQL_KEPT_YEAR_SOURCES, type OriginalYearOutcome, type YearSource } from '../original-year-policy.js';
+import { RELEASE_GROUP_YEAR_SOURCE, SQL_KEPT_YEAR_SOURCES, releaseGroupYearApplies, type OriginalYearOutcome, type YearSource } from '../original-year-policy.js';
 import { runDdl, stemBeatsCuesReady } from './schema.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { resolveEraYear } from '../era-year.js';
@@ -588,9 +588,9 @@ export function upsertTrackMeta(id: string, meta: TrackMeta): boolean {
   requireDb()
     .prepare(
       `
-      INSERT INTO tracks (id, title, artist, album, album_id, artist_id, year, original_year, original_year_source, is_compilation, era_untrusted, era_reason, album_kind, album_artist, genres, duration_sec,
+      INSERT INTO tracks (id, title, artist, album, album_id, artist_id, album_mbid, album_release_group_id, year, original_year, original_year_source, is_compilation, era_untrusted, era_reason, album_kind, album_artist, genres, duration_sec,
                           file_path, file_suffix, file_size, bit_rate, explicit_status, album_artist_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title        = COALESCE(excluded.title, tracks.title),
         artist       = COALESCE(excluded.artist, tracks.artist),
@@ -599,6 +599,8 @@ export function upsertTrackMeta(id: string, meta: TrackMeta): boolean {
         -- edit or analyzer top-up passing undefined must not blank a walked row.
         album_id     = COALESCE(excluded.album_id, tracks.album_id),
         artist_id    = COALESCE(excluded.artist_id, tracks.artist_id),
+        album_mbid   = COALESCE(excluded.album_mbid, tracks.album_mbid),
+        album_release_group_id = COALESCE(excluded.album_release_group_id, tracks.album_release_group_id),
         year         = COALESCE(excluded.year, tracks.year),
         -- Walk-time 'album-tag' years never clobber a looked-up or typed one
         -- (original-year-policy.KEPT_YEAR_SOURCES: musicbrainz, discogs, manual).
@@ -657,6 +659,8 @@ export function upsertTrackMeta(id: string, meta: TrackMeta): boolean {
       meta.album ?? null,
       meta.albumId ?? null,
       meta.artistId ?? null,
+      meta.albumMusicBrainzId ?? null,
+      meta.albumReleaseGroupId ?? null,
       normaliseYear(meta.year),
       normaliseYear(meta.originalYear),
       normaliseYear(meta.originalYear) != null ? 'album-tag' : null,
@@ -717,6 +721,161 @@ export function setOriginalYear(id: string, year: number | null, source: YearSou
     .run(year, year, source, new Date().toISOString(), id);
   markTextVectorDirtyIfEraChanged(id, eraBefore);
   syncTrackFacets(id, { fresh: ['year'], source });
+}
+
+// Album-level release-group year lookups (#2402). The walk stores each
+// album's release-group / release MBIDs; one request per album answers the
+// release group's first-release-date. The lookup table remembers every album
+// already asked (found or not-found), so passes never re-ask it.
+export interface AlbumYearCandidate {
+  albumKey: string;
+  releaseGroupId: string | null;
+  releaseMbid: string | null;
+}
+
+export function albumYearCandidates(limit?: number): AlbumYearCandidate[] {
+  const rows = requireDb()
+    .prepare(
+      `SELECT DISTINCT
+         CASE WHEN TRIM(COALESCE(t.album_release_group_id, '')) <> ''
+              THEN 'rg:' || TRIM(t.album_release_group_id)
+              ELSE 'rel:' || TRIM(t.album_mbid) END AS k,
+         TRIM(COALESCE(t.album_release_group_id, '')) AS rg,
+         TRIM(COALESCE(t.album_mbid, '')) AS rel
+       FROM tracks t
+       LEFT JOIN album_year_lookup l
+         ON l.album_key = CASE WHEN TRIM(COALESCE(t.album_release_group_id, '')) <> ''
+              THEN 'rg:' || TRIM(t.album_release_group_id)
+              ELSE 'rel:' || TRIM(t.album_mbid) END
+       WHERE (TRIM(COALESCE(t.album_release_group_id, '')) <> '' OR TRIM(COALESCE(t.album_mbid, '')) <> '')
+         AND (t.original_year IS NULL OR t.original_year_source = 'album-tag')
+         AND l.album_key IS NULL
+       ORDER BY k, rg, rel`,
+    )
+    .all() as Array<{ k: string; rg: string; rel: string }>;
+  const seen = new Set<string>();
+  const out: AlbumYearCandidate[] = [];
+  for (const r of rows) {
+    if (seen.has(r.k)) continue;
+    seen.add(r.k);
+    out.push({ albumKey: r.k, releaseGroupId: r.rg || null, releaseMbid: r.rel || null });
+    if (limit && limit > 0 && out.length >= limit) break;
+  }
+  return out;
+}
+
+export function albumYearTrackRows(releaseGroupId: string | null, releaseMbid: string | null): Array<{
+  id: string;
+  year: number | null;
+  originalYear: number | null;
+  originalYearSource: string | null;
+}> {
+  const rg = (releaseGroupId ?? '').trim();
+  const rel = (releaseMbid ?? '').trim();
+  if (!rg && !rel) return [];
+  return (requireDb()
+    .prepare(
+      `SELECT id, year, original_year, original_year_source FROM tracks
+        WHERE (? <> '' AND TRIM(COALESCE(album_release_group_id, '')) = ?)
+           OR (? <> '' AND TRIM(COALESCE(album_mbid, '')) = ?)`,
+    )
+    .all(rg, rg, rel, rel) as Array<{
+    id: string;
+    year: number | null;
+    original_year: number | null;
+    original_year_source: string | null;
+  }>).map((r) => ({
+    id: r.id,
+    year: r.year,
+    originalYear: r.original_year,
+    originalYearSource: r.original_year_source,
+  }));
+}
+
+// The release id lookup learned the album's release-group id: store it on the
+// album's tracks so later passes and the era tab see one stable id.
+export function setAlbumReleaseGroupId(releaseMbid: string, releaseGroupId: string): void {
+  const rel = releaseMbid.trim();
+  const rg = releaseGroupId.trim();
+  if (!rel || !rg) return;
+  requireDb()
+    .prepare(
+      `UPDATE tracks SET album_release_group_id = ?
+        WHERE TRIM(COALESCE(album_mbid, '')) = ?
+          AND TRIM(COALESCE(album_release_group_id, '')) = ''`,
+    )
+    .run(rg, rel);
+}
+
+// Record an album release-group answer. A found answer keeps the year and the
+// compilation flag so a track added later can take it without a new request;
+// a settled miss keeps only the checked stamp (a row with no year).
+export function recordAlbumYearLookup(
+  keys: readonly string[],
+  answer: { firstYear: number | null; compilation: boolean } = { firstYear: null, compilation: false },
+): void {
+  if (!keys.length) return;
+  const d = requireDb();
+  const at = new Date().toISOString();
+  const ins = d.prepare(
+    `INSERT INTO album_year_lookup (album_key, checked_at, first_year, compilation)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(album_key) DO UPDATE SET
+       checked_at = excluded.checked_at,
+       first_year = COALESCE(excluded.first_year, album_year_lookup.first_year),
+       compilation = COALESCE(excluded.compilation, album_year_lookup.compilation)`,
+  );
+  d.transaction(() => {
+    for (const key of keys) ins.run(key, at, answer.firstYear, answer.firstYear == null ? null : (answer.compilation ? 1 : 0));
+  })();
+}
+
+// An album's remembered release-group answer, for a track the walk adds later:
+// null = never answered (or a miss).
+export function albumYearLookupFor(albumKey: string): { firstYear: number; compilation: boolean } | null {
+  const row = requireDb()
+    .prepare('SELECT first_year, compilation FROM album_year_lookup WHERE album_key = ?')
+    .get(albumKey) as { first_year: number | null; compilation: number | null } | undefined;
+  if (!row || row.first_year == null) return null;
+  return { firstYear: row.first_year, compilation: row.compilation === 1 };
+}
+
+// Apply an already-remembered album release-group answer to a newly walked
+// track of that album (#2402): a track added after the album was answered
+// takes the year without another request. Returns whether its year changed.
+export function applyStoredAlbumYear(id: string, albumKey: string): boolean {
+  const answer = albumYearLookupFor(albumKey);
+  if (!answer || answer.compilation) return false;
+  const row = requireDb()
+    .prepare('SELECT year, original_year, original_year_source FROM tracks WHERE id = ?')
+    .get(id) as { year: number | null; original_year: number | null; original_year_source: string | null } | undefined;
+  if (!row) return false;
+  if (row.original_year != null && row.original_year_source !== 'album-tag') return false;
+  if (row.original_year_source != null && row.original_year_source !== 'album-tag') return false;
+  if (!releaseGroupYearApplies({ firstYear: answer.firstYear, taggedYear: row.year })) return false;
+  return setReleaseGroupOriginalYear(id, answer.firstYear);
+}
+
+// Store a release group's first year on a track, as the album-level lookup's
+// answer. A manual or per-track lookup answer is never overwritten; an album
+// tag's year is, since the release group is a real lookup.
+export function setReleaseGroupOriginalYear(id: string, year: number): boolean {
+  const eraBefore = storedEra(id);
+  const res = requireDb()
+    .prepare(
+      `UPDATE tracks SET
+         original_year            = ?,
+         original_year_source     = ?,
+         original_year_checked_at = ?
+       WHERE id = ?
+         AND (original_year IS NULL OR original_year_source = 'album-tag')
+         AND (original_year_source IS NULL OR original_year_source = 'album-tag')`,
+    )
+    .run(year, RELEASE_GROUP_YEAR_SOURCE, new Date().toISOString(), id);
+  if (!res.changes) return false;
+  markTextVectorDirtyIfEraChanged(id, eraBefore);
+  syncTrackFacets(id, { fresh: ['year'], source: RELEASE_GROUP_YEAR_SOURCE });
+  return true;
 }
 
 // The one writer of a year lookup's outcome (original-year-policy.ts). A found /
@@ -781,19 +940,44 @@ export function setManualOriginalYear(id: string, year: number | null): void {
       )
       .run(year, new Date().toISOString(), id);
   } else {
-    // Clearing removes an OVERRIDE only; a non-manual row is a no-op. The
-    // route's applyToAlbum loop runs this over every album track, and a
-    // sibling's 'musicbrainz'/'album-tag' year is a resolution, not an override.
-    requireDb()
-      .prepare(
-        `UPDATE tracks SET
-           original_year            = NULL,
-           original_year_source     = NULL,
-           original_year_checked_at = NULL,
-           era_forced_from          = NULL
-         WHERE id = ? AND original_year_source = 'manual'`,
-      )
-      .run(id);
+    // Clearing removes an operator override or an album release-group answer
+    // (#2402) the operator is undoing; a per-track lookup, album-tag or other
+    // source is a resolution, not an override. The album lookup row becomes a
+    // dismissed marker (never re-asked, never re-applied) so a later walk or
+    // pass does not put the same year back.
+    const row = requireDb()
+      .prepare('SELECT album_mbid, album_release_group_id, original_year_source FROM tracks WHERE id = ?')
+      .get(id) as { album_mbid: string | null; album_release_group_id: string | null; original_year_source: string | null } | undefined;
+    if (!row) return;
+    const clearable = row.original_year_source === 'manual' || row.original_year_source === 'musicbrainz-release-group';
+    if (!clearable) return;
+    const rg = String(row.album_release_group_id ?? '').trim();
+    const rel = String(row.album_mbid ?? '').trim();
+    const keys = [
+      ...(rg ? [`rg:${rg}`] : []),
+      ...(rel ? [`rel:${rel}`] : []),
+    ];
+    requireDb().transaction(() => {
+      requireDb()
+        .prepare(
+          `UPDATE tracks SET
+             original_year            = NULL,
+             original_year_source     = NULL,
+             original_year_checked_at = NULL,
+             era_forced_from          = NULL
+           WHERE id = ? AND original_year_source IN ('manual', 'musicbrainz-release-group')`,
+        )
+        .run(id);
+      if (row.original_year_source === 'musicbrainz-release-group' && keys.length) {
+        const dismiss = requireDb().prepare(
+          `INSERT INTO album_year_lookup (album_key, checked_at, first_year, compilation)
+           VALUES (?, ?, NULL, 1)
+           ON CONFLICT(album_key) DO UPDATE SET checked_at = excluded.checked_at, first_year = NULL, compilation = 1`,
+        );
+        const at = new Date().toISOString();
+        for (const key of keys) dismiss.run(key, at);
+      }
+    })();
   }
   markTextVectorDirtyIfEraChanged(id, eraBefore);
   syncTrackFacets(id);

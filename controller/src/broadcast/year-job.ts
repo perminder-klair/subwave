@@ -174,7 +174,7 @@ const liveJob = onceAsync(async () => {
     busy: () => tagger.tagger.running || libraryRunMode() !== null || pendingSourceSwitch() !== null,
     dueCount: async () => {
       await library.load();
-      return years.dueYearIds({ limit: YEAR_JOB_LIMIT }).length;
+      return years.dueYearJobCount(YEAR_JOB_LIMIT);
     },
     quiet: () => {
       const audio = settings.get()?.audio;
