@@ -8,7 +8,7 @@ import type { RequestEnvelope } from 'ask-sdk-model';
 process.env.STATE_DIR = mkdtempSync(join(tmpdir(), 'subwave-alexa-dedications-'));
 process.env.SITE_URL = 'https://radio.example';
 
-const { createAlexaSkill } = await import('../src/routes/alexa.js');
+const { createAlexaSkill } = await import('../src/alexa/skill.js');
 
 const skillId = 'amzn1.ask.skill.11111111-1111-4111-8111-111111111111';
 
